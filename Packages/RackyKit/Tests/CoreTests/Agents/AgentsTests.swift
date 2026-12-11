@@ -3,6 +3,7 @@ import RackyProtocol
 import RackyStore
 import Foundation
 import SQLite3
+import Synchronization
 import Testing
 
 @testable import RackyCore
@@ -312,12 +313,17 @@ extension AgentMemoryTests {
         nonisolated(unsafe) let other = opened  // SAFETY: a conexão do teste é usada em série (BEGIN aqui, COMMIT na Task, close no fim).
         defer { sqlite3_close(other) }
         #expect(sqlite3_exec(other, "BEGIN IMMEDIATE; INSERT INTO entry(created_at, title, body) VALUES(1, 'held', 'h')", nil, nil, nil) == SQLITE_OK)
-        let release = Task {
-            try? await Task.sleep(for: .milliseconds(400))
-            return sqlite3_exec(other, "COMMIT", nil, nil, nil)
+        // O outro processo solta o lock numa fila do GCD, não no pool cooperativo: `add` espera o lock bloqueando uma thread do pool,
+        // e com o pool cheio (suíte em paralelo) uma Task de liberação não rodava antes do busy timeout.
+        let committed = Mutex<Int32?>(nil)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) {
+            let status = sqlite3_exec(other, "COMMIT", nil, nil, nil)
+            committed.withLock { $0 = status }
         }
         _ = try await m.add(title: "second", body: "y")
-        #expect(await release.value == SQLITE_OK)
+        // O COMMIT soltou o lock antes de `add` gravar; o status é guardado logo depois que `sqlite3_exec` volta.
+        for _ in 0 ..< 200 where committed.withLock({ $0 }) == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(committed.withLock { $0 } == SQLITE_OK)
         #expect(try await m.count() == 3, "a entrada esperou a outra escrita em vez de se perder com `database is locked`")
     }
 }

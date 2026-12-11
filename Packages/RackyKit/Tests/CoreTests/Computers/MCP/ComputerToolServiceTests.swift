@@ -181,9 +181,11 @@ import Testing
         let id = try #require(await rig.call("help_request", ["kind": "mfa", "reason": "code"]).json["request_id"]?.string)
         let started = ContinuousClock.now
         Task { try? await Task.sleep(for: .milliseconds(300)); try? await rig.computer.resolveHelp(id, note: "123456") }
-        let result = await rig.call("help_wait", ["request_id": .string(id), "wait_s": 10])
+        // Espera longa (40 s) e limite na metade: "acordou na resolução" (~0,3 s) e "esperou até o fim" (40 s) ficam longe um do
+        // outro. Com espera de 10 s e limite de 5 s, a suíte em paralelo atrasava a resolução e o teste falhava sem bug.
+        let result = await rig.call("help_wait", ["request_id": .string(id), "wait_s": 40])
         #expect(result.json["status"] == "resolved")
-        #expect(started.duration(to: .now) < .seconds(5))  // acordou na resolução, não no fim da espera
+        #expect(started.duration(to: .now) < .seconds(20))  // acordou na resolução, não no fim da espera
         // o schema recusa > 50 s (nenhuma ferramenta bloqueia mais que isso)
         #expect(errorCode(await rig.call("help_wait", ["request_id": .string(id), "wait_s": 51])) == "invalid_argument")
         #expect(errorCode(await rig.call("help_wait", ["request_id": "nope", "wait_s": 0])) == "not_found")
