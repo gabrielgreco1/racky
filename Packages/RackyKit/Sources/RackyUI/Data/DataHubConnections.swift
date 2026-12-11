@@ -95,6 +95,42 @@ extension DataHubController {
     func startConnecting(_ kind: DataConnectionKind?) {
         connecting = kind
         connectError = nil
+        connectDraft = ConnectDraft()  // cada formulário começa vazio; ao voltar, o que foi digitado some
+    }
+
+    /// Os campos do formulário de conexão aberto. O formulário escreve aqui e "Test and connect" lê daqui.
+    struct ConnectDraft: Equatable {
+        var name = ""
+        var url = ""
+        var auth = SavedConnection.AuthKind.basic
+        var user = ""
+        var secret = ""
+        var host = ""
+        var database = ""
+        // Amazon S3. Abre no perfil do AWS CLI: em empresa o acesso costuma ser por SSO.
+        var s3Mode = S3Settings.Mode.profile
+        var accessKey = ""
+        var sessionToken = ""
+        var profile = ""
+        var region = "us-east-1"
+        var bucket = ""
+
+        /// O que cada formulário manda: Postgres só a connection string; os do helper, campos soltos ou a URL; Prefect, URL e login.
+        func form(for kind: DataConnectionKind?) -> ConnectForm {
+            if kind?.speaksPostgres == true {
+                return ConnectForm(name: name, url: "", auth: .connectionString, user: "", secret: secret)
+            }
+            if kind?.speaksHelper == true {
+                return ConnectForm(name: name, url: url, auth: .connectionString, user: user, secret: secret, host: host, database: database)
+            }
+            return ConnectForm(name: name, url: url, auth: auth, user: user, secret: secret)
+        }
+
+        var s3Form: S3ConnectForm {
+            S3ConnectForm(
+                name: name, mode: s3Mode, region: region, bucket: bucket, accessKey: accessKey, secret: secret, sessionToken: sessionToken,
+                profile: profile)
+        }
     }
 
     /// O que o formulário manda: testa e, se responder, salva (a senha vai para o cofre, aqui só o id).
@@ -129,13 +165,23 @@ extension DataHubController {
             return false
         }
         let id = "conn-\(UUID().uuidString.lowercased().prefix(8))"
+        // A senha tem de estar no cofre antes de a conexão existir: salva sem ela, a conexão passava a ler sem login nenhum.
         var secretID: UUID?
-        if form.auth != .none, let vault {
+        if form.auth != .none {
             let value = form.auth == .basic ? "\(form.user ?? ""):\(form.secret ?? "")" : (form.secret ?? "")
             let name = form.name.isEmpty ? kind.title : form.name
-            secretID = try? await vault.create(NewSecret(
-                name: "\(name) · \(kind.title) connection (\(id))", value: value, kind: .envVar, delivery: .sidecarOnly,
-                note: String(localized: "Data connection credential: only Racky reads it, never an agent's terminal.", bundle: .module))).id
+            guard let vault else {
+                connectError = String(localized: "The secure vault is not available, so the password cannot be stored. Nothing was saved.", bundle: .module)
+                return false
+            }
+            do {
+                secretID = try await vault.create(NewSecret(
+                    name: "\(name) · \(kind.title) connection (\(id))", value: value, kind: .envVar, delivery: .sidecarOnly,
+                    note: String(localized: "Data connection credential: only Racky reads it, never an agent's terminal.", bundle: .module))).id
+            } catch {
+                connectError = String(localized: "The password could not be stored in this Mac's secure vault, so the connection was not saved. Try again.", bundle: .module)
+                return false
+            }
         }
         let entry = SavedConnection(
             id: id, kind: kind, name: form.name.isEmpty ? kind.title : form.name, url: url.absoluteString, auth: form.auth, secretID: secretID)

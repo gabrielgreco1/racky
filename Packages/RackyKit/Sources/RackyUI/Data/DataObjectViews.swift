@@ -78,9 +78,8 @@ struct DataObjectActions: View {
                 } else {
                     DSButton(.dataQueryRun, id: .dataQueryRun, "Run", variant: .primary, size: .sm, symbol: "play.fill", keycap: "⌘Return")
                 }
-            case .webhook:
-                button(.dataWebhookTest, id: .dataWebhookTest, String(localized: "Test: post 2 sample rows to this URL…", bundle: .module), "paperplane", .press)
-            case .folder, .tab, .runs, .notebook:
+            // O webhook (só de exemplo) não tem mais "Test": o botão respondia "sent" sem postar nada. Volta com o envio de verdade.
+            case .webhook, .folder, .tab, .runs, .notebook:
                 EmptyView()
             }
         }
@@ -122,7 +121,9 @@ struct DataGridView: View {
             let textColumns = grid.columns.filter { !numeric($0) && !$0.type.contains("time") }.count
             let bonus = fill && ratio > 1 && textColumns > 0 ? min(viewport.size.width - natural, natural * 2) / CGFloat(textColumns) : 0
             ScrollView([.horizontal, .vertical]) {
-                VStack(spacing: 0) {
+                // Preguiçosa como a grade dos datasets: 1.000 linhas × 40 colunas eram 40.000 `Text` montados de uma vez na thread
+                // da UI; assim só as linhas visíveis existem.
+                LazyVStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 0) {
                         ForEach(Array(grid.columns.enumerated()), id: \.offset) { _, column in
                             HStack(spacing: DS.Space.s1_5) {
@@ -155,8 +156,10 @@ struct DataGridView: View {
                         .overlay(alignment: .bottom) { DS.Color.border.frame(height: ComputersMetrics.separator) }
                     }
                 }
-                // A grade começa no canto de cima, mesmo com poucas linhas.
-                .frame(minWidth: viewport.size.width, minHeight: viewport.size.height, alignment: .topLeading)
+                // Largura conhecida (a soma das colunas, ou a da tela se for maior): com a largura infinita do scroll horizontal a
+                // pilha preguiçosa mediria todas as linhas. E a grade começa no canto de cima, mesmo com poucas linhas.
+                .frame(width: max(viewport.size.width, columnsWidth(scale, bonus)), alignment: .topLeading)
+                .frame(minHeight: viewport.size.height, alignment: .topLeading)
             }
             .moreColumnsCue($moreColumns)
             }
@@ -192,6 +195,10 @@ struct DataGridView: View {
 
     private func numeric(_ column: DataGrid.Column) -> Bool {
         ["int", "numeric", "double", "number", "int4", "int8", "int32", "float"].contains { column.type.hasPrefix($0) }
+    }
+
+    private func columnsWidth(_ scale: CGFloat, _ bonus: CGFloat) -> CGFloat {
+        grid.columns.reduce(.zero) { $0 + width($1, scale, bonus) }
     }
 
     private func width(_ column: DataGrid.Column, _ scale: CGFloat, _ bonus: CGFloat = 0) -> CGFloat {
@@ -234,7 +241,7 @@ struct TableObjectView: View {
                 let page = hub.tablePage(object)
                 let pages = hub.pageCount(for: object)
                 if live {
-                    LiveTableData(hub: hub, object: object, page: page, pages: pages)
+                    LiveTableData(hub: hub, object: object, page: page)
                 } else {
                     DataGridView(
                         grid: DataHubFixtures.grid(for: object, page: page),
@@ -269,7 +276,6 @@ struct LiveTableData: View {
     let hub: DataHubController
     let object: DataObject
     let page: Int
-    let pages: Int
 
     var body: some View {
         let state = hub.tableStates[object] ?? PostgresTableState()
@@ -280,17 +286,9 @@ struct LiveTableData: View {
                     .dsFont(DS.Font.body).foregroundStyle(DS.Color.textTertiary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                let total = state.total.formatted()
-                // "Rows 101–200 of 250": quantas linhas a página mostra (só "page 2 of 3" não dizia).
-                let rowCount = hub.tableGrid(object).rows.count
-                let first = rowCount == 0 ? 0 : page * DataHubController.livePageSize + 1
-                let last = page * DataHubController.livePageSize + rowCount
-                DataGridView(
-                    grid: hub.tableGrid(object),
-                    footer: state.approximate
-                        ? String(localized: "Rows \(first)–\(last) of about \(total) · page \(page + 1) of \(pages.formatted())", bundle: .module)
-                        : String(localized: "Rows \(first)–\(last) of \(total) · page \(page + 1) of \(pages.formatted())", bundle: .module),
-                    pager: (page > 0, page + 1 < pages), fill: true)
+                // "Rows 101–200 of 250": quantas linhas a página mostra (só "page 2 of 3" não dizia). O rótulo é o da página que
+                // está na grade, e Next segue a última leitura (há mais linhas?), não o total estimado.
+                DataGridView(grid: hub.tableGrid(object), footer: hub.tableFooter(object), pager: (page > 0, hub.canPageForward(object)), fill: true)
             }
         }
     }
@@ -475,7 +473,7 @@ struct DataWritersView: View {
         Group {  // quem rola é o painel (DataInlinePanel), só quando não cabe
             VStack(alignment: .leading, spacing: DS.Space.s2) {
                 if list.isEmpty {
-                    Text("Nothing in Racky writes here. Pick it under Save data to when you start a session.", bundle: .module)
+                    Text(hub.isDemo ? "Nothing in Racky writes here. Pick it under Save data to when you start a session." : "No agent has written here yet.", bundle: .module)
                         .dsFont(DS.Font.body).foregroundStyle(DS.Color.textTertiary)
                 }
                 ForEach(list) { writer in
@@ -508,7 +506,8 @@ struct DataWritersView: View {
                         } else {
                             info
                         }
-                        if writer.live || hub.paused.contains(writer.id) {
+                        // "Pause" só nos exemplos: o Racky não segura a escrita de um agente de verdade.
+                        if hub.isDemo, writer.live || hub.paused.contains(writer.id) {
                             DSButton(
                                 .dataPauseWriter, id: .dataWriterPause(writer.id), hub.paused.contains(writer.id) ? "Resume" : "Pause",
                                 variant: .outline, size: .xs, symbol: hub.paused.contains(writer.id) ? "play.fill" : "pause.fill", argument: .select(writer.id))
@@ -568,10 +567,12 @@ struct DataWritersView: View {
         case .agent(let session):
             writer.detail.isEmpty
                 // "Pause" só aparece com o agente gravando agora; sem o botão, a frase não fala dele.
-                ? (writer.live || hub.paused.contains(writer.id)
+                ? (hub.isDemo && (writer.live || hub.paused.contains(writer.id))
                     ? String(localized: "Writes the rows it collects into this table. Pause stops its new writes; rows already written stay.", bundle: .module)
                     : String(localized: "Writes the rows it collects into this table.", bundle: .module))
-                : String(localized: "Agent in session \(session) · \(writer.detail). Pause stops its new writes; rows already written stay.", bundle: .module)
+                : (hub.isDemo
+                    ? String(localized: "Agent in session \(session) · \(writer.detail). Pause stops its new writes; rows already written stay.", bundle: .module)
+                    : String(localized: "Agent in session \(session) · \(writer.detail)", bundle: .module))
         case .sync(let from):
             if case .dataset(let name) = from { String(localized: "One-way: rows go from \(hub.displayName(ofDatasetNamed: name)) on this Mac (the original) to here · \(writer.detail)", bundle: .module) } else { writer.detail }
         }
@@ -636,12 +637,13 @@ struct QueryObjectView: View {
             } else if let result = hub.queryResult[object] {
                 DataGridView(
                     grid: result.grid,
-                    footer: hub.queryTruncated.contains(object)
+                    footer: (hub.queryTruncated.contains(object)
                         ? String(localized: "First \(result.grid.rows.count.formatted()) rows only · \(result.milliseconds) ms", bundle: .module)
                         : String(localized: "\(result.grid.rows.count) rows · \(result.milliseconds) ms", bundle: .module))
+                        + (hub.queryCutCells.contains(object) ? " · " + DataHubController.cutCellsNote : ""))
                     .a11y(.dataQueryResult, kind: "table")
             } else if hub.queryBusy.contains(object) {
-                Text("Running…", bundle: .module).dsFont(DS.Font.body).foregroundStyle(DS.Color.textTertiary)
+                Text("Running the query…", bundle: .module).dsFont(DS.Font.body).foregroundStyle(DS.Color.textTertiary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Text("Run the query to see the result here.", bundle: .module).dsFont(DS.Font.body).foregroundStyle(DS.Color.textTertiary)
@@ -793,7 +795,7 @@ struct DataConnectSheet: View {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: DS.Space.s1) {
                         Text("Add connection", bundle: .module).dsFont(DS.Font.dialogTitle).foregroundStyle(DS.Color.textPrimary)
-                        Text("A place outside Racky: browse it here, and let agents write to it.", bundle: .module).dsFont(DS.Font.body).foregroundStyle(DS.Color.textTertiary)
+                        Text("A place outside Racky, such as your database or a bucket: browse it here. Racky only reads from it.", bundle: .module).dsFont(DS.Font.body).foregroundStyle(DS.Color.textTertiary)
                     }
                     Spacer(minLength: 0)
                     ActionButton(.dataAddConnection, argument: .select("close"), tooltip: String(localized: "Close", bundle: .module)) { Image(systemName: "xmark") }
@@ -1034,17 +1036,18 @@ struct PrefectRunsView: View {
 struct ConnectFormView: View {
     let hub: DataHubController
     let kind: DataConnectionKind
-    @State private var name = ""
-    @State private var url = ""
-    @State private var auth = SavedConnection.AuthKind.basic
-    @State private var user = ""
-    @State private var secret = ""
-    @State private var host = ""
-    @State private var database = ""
+    // Os campos moram no controller (`connectDraft`), não em `@State`: "Test and connect" manda `press` e o controller lê de lá.
+    // Antes a senha ia como argumento do botão, e o argumento de um botão aparece na árvore de automação.
+    private var name: String { hub.connectDraft.name }
+    private var url: String { hub.connectDraft.url }
+    private var auth: SavedConnection.AuthKind { hub.connectDraft.auth }
+    private var user: String { hub.connectDraft.user }
+    private var secret: String { hub.connectDraft.secret }
+    private var host: String { hub.connectDraft.host }
+    private var database: String { hub.connectDraft.database }
 
-    private var payload: String {
-        let form: [String: String] = ["name": name, "url": url, "auth": auth.rawValue, "user": user, "secret": secret]
-        return (try? String(data: JSONSerialization.data(withJSONObject: form), encoding: .utf8)) ?? "{}"
+    private func bind(_ field: WritableKeyPath<DataHubController.ConnectDraft, String>) -> Binding<String> {
+        Binding(get: { hub.connectDraft[keyPath: field] }, set: { hub.connectDraft[keyPath: field] = $0 })
     }
 
     @ViewBuilder var body: some View {
@@ -1054,11 +1057,6 @@ struct ConnectFormView: View {
     /// MySQL/MariaDB, SQL Server e Oracle: campos soltos (host, banco ou service name, usuário, senha) ou uma URL colada. A URL
     /// canônica com a senha vai para o cofre; o estado do app só guarda host:porta/banco.
     private var helperBody: some View {
-        let form: [String: String] = [
-            "name": name, "url": url, "auth": SavedConnection.AuthKind.connectionString.rawValue, "user": user, "secret": secret,
-            "host": host, "database": database,
-        ]
-        let payload = (try? String(data: JSONSerialization.data(withJSONObject: form), encoding: .utf8)) ?? "{}"
         let ready = !url.isEmpty || (!host.isEmpty && !user.isEmpty && (kind != .oracle || !database.isEmpty))
         let isOracle = kind == .oracle
         let hostExample = kind == .sqlServer ? "db.company.com:1433" : (isOracle ? "db.company.com:1521" : "db.company.com:3306")
@@ -1076,20 +1074,20 @@ struct ConnectFormView: View {
                 }
             }
             field("Name (optional)") {
-                DSTextField("e.g. \(kind.title) prod", text: $name, id: .dataConnectName, compact: true)
+                DSTextField("e.g. \(kind.title) prod", text: bind(\.name), id: .dataConnectName, compact: true)
             }
             field("Host and port (required)") {
-                DSTextField(LocalizedStringKey(hostExample), text: $host, id: .dataConnectHost, compact: true, mono: true)
+                DSTextField(LocalizedStringKey(hostExample), text: bind(\.host), id: .dataConnectHost, compact: true, mono: true)
             }
             field(isOracle ? LocalizedStringKey("Service name (required)") : LocalizedStringKey("Database")) {
-                DSTextField(isOracle ? "FREEPDB1" : "shop", text: $database, id: .dataConnectDatabase, compact: true, mono: true)
+                DSTextField(isOracle ? "FREEPDB1" : "shop", text: bind(\.database), id: .dataConnectDatabase, compact: true, mono: true)
             }
             HStack(spacing: DS.Space.s2) {
-                field("User (required)") { DSTextField("user", text: $user, id: .dataConnectUser, compact: true) }
-                field("Password") { DSTextField("Password", text: $secret, id: .dataConnectSecret, compact: true, secure: true) }
+                field("User (required)") { DSTextField("user", text: bind(\.user), id: .dataConnectUser, compact: true) }
+                field("Password") { DSTextField("Password", text: bind(\.secret), id: .dataConnectSecret, compact: true, secure: true) }
             }
             field("Or paste a connection URL") {
-                DSTextField(LocalizedStringKey(urlExample), text: $url, id: .dataConnectUrl, compact: true, mono: true, secure: true)
+                DSTextField(LocalizedStringKey(urlExample), text: bind(\.url), id: .dataConnectUrl, compact: true, mono: true, secure: true)
             }
             Text("Racky only reads: every query runs in a read-only transaction. The password stays in this Mac's secure vault.", bundle: .module)
                 .dsFont(DS.Font.small).foregroundStyle(DS.Color.textTertiary).fixedSize(horizontal: false, vertical: true)
@@ -1109,7 +1107,7 @@ struct ConnectFormView: View {
                     Label { Text("Fill in the host and user, or paste a URL", bundle: .module) } icon: { Image(systemName: "info.circle") }
                         .dsFont(DS.Font.label).foregroundStyle(DS.Color.textPrimary)
                 }
-                DSButton(.dataConnectSave, id: .dataConnectSave, "Test and connect", variant: .primary, size: .sm, argument: .set(payload))
+                DSButton(.dataConnectSave, id: .dataConnectSave, "Test and connect", variant: .primary, size: .sm)
                     .disabled(!ready || hub.connectBusy)
             }
         }
@@ -1118,8 +1116,6 @@ struct ConnectFormView: View {
 
     /// Postgres, RDS e Supabase: uma connection string, que é o segredo inteiro (vai para o cofre; o estado do app só guarda host e banco).
     private var postgresBody: some View {
-        let form: [String: String] = ["name": name, "url": "", "auth": SavedConnection.AuthKind.connectionString.rawValue, "user": "", "secret": secret]
-        let payload = (try? String(data: JSONSerialization.data(withJSONObject: form), encoding: .utf8)) ?? "{}"
         return VStack(alignment: .leading, spacing: DS.Space.s4) {
             HStack(spacing: DS.Space.s2_5) {
                 DSDataLogo(kind.brand, size: DataMetrics.connectLogo, tile: true)
@@ -1129,14 +1125,14 @@ struct ConnectFormView: View {
                 }
             }
             field("Name (optional)") {
-                DSTextField(kind == .supabase ? "e.g. Supabase prod" : "e.g. Analytics", text: $name, id: .dataConnectName, compact: true)
+                DSTextField(kind == .supabase ? "e.g. Supabase prod" : "e.g. Analytics", text: bind(\.name), id: .dataConnectName, compact: true)
             }
             field("Connection string (required)") {
                 DSTextField(
                     kind == .supabase
                         ? "postgresql://postgres.[ref]:[password]@…pooler.supabase.com:6543/postgres"
                         : "postgresql://user:password@host:5432/postgres",
-                    text: $secret, id: .dataConnectSecret, compact: true, mono: true, secure: true)
+                    text: bind(\.secret), id: .dataConnectSecret, compact: true, mono: true, secure: true)
             }
             Text(kind == .supabase
                  ? "Supabase: Project Settings → Database → Connection string (Session pooler)."
@@ -1160,7 +1156,7 @@ struct ConnectFormView: View {
                     Label { Text("Fill in the connection string", bundle: .module) } icon: { Image(systemName: "info.circle") }
                         .dsFont(DS.Font.label).foregroundStyle(DS.Color.textPrimary)
                 }
-                DSButton(.dataConnectSave, id: .dataConnectSave, "Test and connect", variant: .primary, size: .sm, argument: .set(payload))
+                DSButton(.dataConnectSave, id: .dataConnectSave, "Test and connect", variant: .primary, size: .sm)
                     .disabled(secret.isEmpty || hub.connectBusy)
             }
         }
@@ -1177,10 +1173,10 @@ struct ConnectFormView: View {
                 }
             }
             field("Name (optional)") {
-                DSTextField("e.g. Prefect prod", text: $name, id: .dataConnectName, compact: true)
+                DSTextField("e.g. Prefect prod", text: bind(\.name), id: .dataConnectName, compact: true)
             }
             field("Server URL (required)") {
-                DSTextField("prefect.yourcompany.com", text: $url, id: .dataConnectUrl, compact: true, mono: true)
+                DSTextField("prefect.yourcompany.com", text: bind(\.url), id: .dataConnectUrl, compact: true, mono: true)
             }
             field("Authentication") {
                 // Segmentos do próprio DS (o segmentado do sistema tinha um divisor solto e a seleção quase não aparecia).
@@ -1195,11 +1191,11 @@ struct ConnectFormView: View {
             }
             if auth == .basic {
                 HStack(spacing: DS.Space.s2) {
-                    field("User") { DSTextField("admin", text: $user, id: .dataConnectUser, compact: true) }
-                    field("Password") { DSTextField("Password", text: $secret, id: .dataConnectSecret, compact: true, secure: true) }
+                    field("User") { DSTextField("admin", text: bind(\.user), id: .dataConnectUser, compact: true) }
+                    field("Password") { DSTextField("Password", text: bind(\.secret), id: .dataConnectSecret, compact: true, secure: true) }
                 }
             } else if auth == .apiKey {
-                field("API key") { DSTextField("pnu_…", text: $secret, id: .dataConnectSecret, compact: true, secure: true) }
+                field("API key") { DSTextField("pnu_…", text: bind(\.secret), id: .dataConnectSecret, compact: true, secure: true) }
             }
             Text("Racky only reads from Prefect (what runs, when, and how it ended). The password stays in this Mac's secure vault.", bundle: .module)
                 .dsFont(DS.Font.small).foregroundStyle(DS.Color.textTertiary).fixedSize(horizontal: false, vertical: true)
@@ -1220,7 +1216,7 @@ struct ConnectFormView: View {
                     Label { Text("Fill in the server URL", bundle: .module) } icon: { Image(systemName: "info.circle") }
                         .dsFont(DS.Font.label).foregroundStyle(DS.Color.textPrimary)
                 }
-                DSButton(.dataConnectSave, id: .dataConnectSave, "Test and connect", variant: .primary, size: .sm, argument: .set(payload))
+                DSButton(.dataConnectSave, id: .dataConnectSave, "Test and connect", variant: .primary, size: .sm)
                     .disabled(url.isEmpty || hub.connectBusy)
             }
         }
@@ -1236,7 +1232,7 @@ struct ConnectFormView: View {
 
     private func authChoice(_ kind: SavedConnection.AuthKind, _ title: String) -> some View {
         // lint-ui: allow buttons escolha local do formulário (estado da folha, sem ação de registro; o salvar passa pela ação)
-        Button { auth = kind } label: { Text(verbatim: title) }
+        Button { hub.connectDraft.auth = kind } label: { Text(verbatim: title) }
             .buttonStyle(DSSegmentStyle(active: auth == kind, fillWidth: true))
             .background {
                 if auth == kind { RoundedRectangle(cornerRadius: DS.Radius.sm).fill(DS.Color.textPrimary.opacity(0.16)) }
