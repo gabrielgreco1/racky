@@ -43,6 +43,9 @@ public struct AuthoringUpload: Sendable, Equatable, Identifiable {
     public init(name: String, text: String?) {
         self.name = name; path = ""; self.text = text; truncated = false; size = text?.utf8.count ?? 0
     }
+
+    /// O caminho dado (por automação, ou arrastado) ainda aponta para um arquivo.
+    public static func fileExists(atPath path: String) -> Bool { FileManager.default.fileExists(atPath: path) }
 }
 
 public struct AuthoringDraft: Sendable, Equatable {
@@ -70,6 +73,7 @@ public struct AuthoringDraft: Sendable, Equatable {
     public static func slug(_ s: String) -> String {
         let lowered = s.lowercased().folding(options: .diacriticInsensitive, locale: nil)
         let dashed = lowered.replacingOccurrences(of: "[^a-z0-9._]+", with: "-", options: .regularExpression)
+            .replacingOccurrences(of: "\\.{2,}", with: ".", options: .regularExpression)  // `..` não vale em nome de pasta
         return String(dashed.trimmingCharacters(in: CharacterSet(charactersIn: "-._")).prefix(64))
     }
 
@@ -82,11 +86,15 @@ public struct AuthoringDraft: Sendable, Equatable {
 
 public enum AgentAuthoring {
     public static func systemPrompt(for kind: AuthoringKind) -> String {
+        // O computador pronto e as variáveis só entram na conversa quando chegam de fato a um computador (hoje não: o Claude
+        // perguntaria "quer que ele use computador?" e a resposta não mudaria nada).
+        let ready = AgentCLIGenerator.variablesReachComputers
         let what = kind == .agent
-            ? "a Claude Code subagent (a persona with instructions, optional skills and an optional computer)"
+            ? "a Claude Code subagent (a persona with instructions\(ready ? ", optional skills and an optional computer" : " and optional skills"))"
             : "a Claude Code skill (a SKILL.md with a short description and step-by-step instructions, plus reference files)"
+        let computerField = ready ? #", "computer": true only if it needs a browser or its own machine"# : ""
         let fields = kind == .agent
-            ? #"{"name": kebab-case, "description": one sentence on when to use it, "instructions": the full system prompt, "tone": how it talks in summaries, "skills": [skill names], "computer": true only if it needs a browser or its own machine}"#
+            ? #"{"name": kebab-case, "description": one sentence on when to use it, "instructions": the full system prompt, "tone": how it talks in summaries, "skills": [skill names]"# + computerField + "}"
             : #"{"name": kebab-case, "description": one sentence on when to use it (this is what makes Claude pick the skill), "instructions": the body of SKILL.md, "skills": []}"#
         return """
         You help the user create \(what) inside the app Racky. Be brief: ask at most two short questions at a time, and reply in the user's language.
@@ -95,8 +103,15 @@ public enum AgentAuthoring {
         ```draft
         \(fields)
         ```
-        Keep fields the user already settled. Never invent secrets, logins or API keys; tell the user to add those as variables.
+        Keep fields the user already settled. Never invent secrets, logins or API keys; \(secretsAdvice)
         """
+    }
+
+    /// O que o Claude faz com segredos. "Add those as variables" só vale quando o bloco de variáveis existe na página.
+    static var secretsAdvice: String {
+        AgentCLIGenerator.variablesReachComputers
+            ? "tell the user to add those as variables."
+            : "leave them out of the draft."
     }
 
     /// A conversa inteira como um só prompt (sem sessão no Claude: cada chamada é independente).
@@ -148,8 +163,15 @@ public struct ClaudeCLIAuthoringRunner: AuthoringRunner {
     public var searchPath: String?
     public var override: String?
     public var model: String?
-    public init(searchPath: String? = ProcessInfo.processInfo.environment["PATH"], override: String? = nil, model: String? = nil) {
-        self.searchPath = searchPath; self.override = override; self.model = model
+    /// Env do shell de login (o mesmo das sessões). Aberto pelo Finder o app só tem `/usr/bin:/bin:/usr/sbin:/sbin`: sem isto um
+    /// `claude` do nvm/volta/asdf "não está instalado", o do Homebrew não acha o `node` e as variáveis de API key, Bedrock ou
+    /// Vertex do rc do shell não chegam (parece deslogado). `nil` = o ambiente do próprio app.
+    public var loginEnvironment: (@Sendable () async -> [String: String])?
+    public init(
+        searchPath: String? = ProcessInfo.processInfo.environment["PATH"], override: String? = nil, model: String? = nil,
+        loginEnvironment: (@Sendable () async -> [String: String])? = nil
+    ) {
+        self.searchPath = searchPath; self.override = override; self.model = model; self.loginEnvironment = loginEnvironment
     }
 
     public func arguments(system: String) -> [String] {
@@ -159,16 +181,26 @@ public struct ClaudeCLIAuthoringRunner: AuthoringRunner {
     }
 
     public func complete(system: String, prompt: String) async throws -> String {
-        guard let path = CLIExecutableResolver.resolve(name: "claude", searchPath: searchPath, override: override) else { throw AuthoringError.claudeNotFound }
+        let login = await loginEnvironment?() ?? [:]
+        guard let path = CLIExecutableResolver.resolve(name: "claude", searchPath: login["PATH"] ?? searchPath, override: override) else {
+            throw AuthoringError.claudeNotFound
+        }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("racky-authoring", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let out = try await ProcessRunner.run(ProcessRequest(
-            executable: URL(fileURLWithPath: path), arguments: arguments(system: system), currentDirectory: dir, timeout: .seconds(180),
-            stdin: Data(prompt.utf8)))
-        guard out.exitCode == 0 else {
-            let err = String(decoding: out.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw AuthoringError.failed(err.isEmpty ? "Claude Code exited with code \(out.exitCode)." : String(err.suffix(400)))
-        }
+            executable: URL(fileURLWithPath: path), arguments: arguments(system: system), environment: login, currentDirectory: dir,
+            timeout: .seconds(180), stdin: Data(prompt.utf8)))
+        guard out.exitCode == 0 else { throw AuthoringError.failed(Self.failureText(out)) }
         return String(decoding: out.stdout, as: UTF8.self)
+    }
+
+    /// O motivo que o `claude` deu: o stderr ou, vazio, o stdout (`claude -p` sem login escreve "Invalid API key · Please run /login"
+    /// no stdout). Só o código de saída quando ele não disse nada.
+    static func failureText(_ out: ProcessOutput) -> String {
+        for stream in [out.stderr, out.stdout] {
+            let text = String(decoding: stream, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { return String(text.suffix(400)) }
+        }
+        return "Claude Code exited with code \(out.exitCode)."
     }
 }

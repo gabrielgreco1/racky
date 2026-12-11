@@ -26,14 +26,17 @@ final class AgentCreateController {
     @ObservationIgnored var skills = SkillStore(root: SkillStore.defaultRoot())
     @ObservationIgnored var closePage: @MainActor () -> Void = {}
     @ObservationIgnored var skillCreated: @MainActor (String) -> Void = { _ in }
-    @ObservationIgnored private var sending: Task<Void, Never>?
+    /// A chamada ao Claude em andamento. `begin` e `cancel` a cancelam de verdade (o `claude -p` morre) e trocam `conversation`.
+    @ObservationIgnored private var sending: Task<String, any Error>?
+    /// Conta as conversas: a resposta de uma conversa que já foi trocada (cancelada, ou outro rascunho aberto) é descartada.
+    @ObservationIgnored private var conversation = 0
 
     init(agents: AgentsController) { self.agents = agents }
 
     // MARK: Começar
 
     func begin(kind: AgentCreateKind, mode: AgentCreateMode) async {
-        sending?.cancel()
+        abandonReply()
         self.kind = kind
         self.mode = mode
         messages = [AuthoringMessage(role: .assistant, text: Self.greeting(kind))]
@@ -90,16 +93,31 @@ final class AgentCreateController {
         let system = AgentAuthoring.systemPrompt(for: kind == .agent ? .agent : .skill)
         let prompt = AgentAuthoring.prompt(messages: messages.filter { $0.role == .user || $0.text != Self.greeting(kind) }, uploads: uploads, draft: draft)
         let runner = runner
-        defer { isSending = false }
+        let mine = conversation
+        let call = Task { try await runner.complete(system: system, prompt: prompt) }
+        sending = call
+        // Só a conversa que ainda vale mexe no estado: a resposta (ou o erro) de uma conversa cancelada não entra no rascunho novo
+        // nem solta o `isSending` de um envio que está em andamento nele.
+        defer { if mine == conversation { isSending = false; sending = nil } }
         do {
-            let response = try await runner.complete(system: system, prompt: prompt)
+            let response = try await call.value
+            guard mine == conversation else { return }
             let (reply, patch) = AgentAuthoring.parse(response)
             messages.append(AuthoringMessage(role: .assistant, text: reply.isEmpty ? String(localized: "Updated the draft.", bundle: .module) : reply))
             if let patch { draft.apply(patch) }
         } catch {
+            guard mine == conversation else { return }
             self.error = "\(error)"
             throw ActionError.failed(.agentsCreateSend, message: "\(error)")
         }
+    }
+
+    /// Larga a resposta em andamento: cancela a chamada (o `claude -p` morre) e invalida a conversa dela.
+    private func abandonReply() {
+        sending?.cancel()
+        sending = nil
+        conversation += 1
+        isSending = false
     }
 
     // MARK: Rascunho
@@ -185,12 +203,9 @@ final class AgentCreateController {
             try agents.store.create(def)
             if let photo, let data = try? Data(contentsOf: photo) { try agents.store.setPhoto(name, data: data, fileExtension: photo.pathExtension) }
             var manifest = AgentAttachmentManifest()
-            let folder = try agents.store.folder(for: name).appendingPathComponent("files", isDirectory: true)
-            for u in files where !u.path.isEmpty {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                let target = folder.appendingPathComponent(u.name)
-                try? FileManager.default.removeItem(at: target)
-                try FileManager.default.copyItem(at: URL(fileURLWithPath: u.path), to: target)
+            let uploaded = files.filter { !$0.path.isEmpty }
+            let copied = try agents.store.importFiles(name, from: uploaded.map { URL(fileURLWithPath: $0.path) })
+            for (u, target) in zip(uploaded, copied) {
                 manifest.add(AgentAttachment(kind: Self.isSpreadsheet(u.name) ? .spreadsheet : .file, title: u.name, reference: target.path))
             }
             for c in chosen { manifest.add(AgentAttachment(kind: c.kind, title: c.title, reference: c.reference)) }
@@ -211,7 +226,7 @@ final class AgentCreateController {
     static func isSpreadsheet(_ file: String) -> Bool { ["xlsx", "xls", "csv", "tsv", "numbers", "ods"].contains((file as NSString).pathExtension.lowercased()) }
 
     func cancel() {
-        sending?.cancel()
+        abandonReply()
         closePage()
     }
 
@@ -236,7 +251,7 @@ final class AgentCreateController {
                     attach(AgentAttachable(kind: k, title: parts[1], reference: parts[2]))
                     return parts[1]
                 }
-                guard FileManager.default.fileExists(atPath: raw) else { throw ActionError.failed(.agentsCreateAttach, message: String(localized: "That file doesn't exist.", bundle: .module)) }
+                guard AuthoringUpload.fileExists(atPath: raw) else { throw ActionError.failed(.agentsCreateAttach, message: String(localized: "That file doesn't exist.", bundle: .module)) }
                 attach(file: URL(fileURLWithPath: raw))
                 return raw
             }

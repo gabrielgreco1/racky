@@ -145,17 +145,30 @@ extension LaunchInjection {
             files += rendered.files
         }
         let dir = launchDirectory.standardizedFileURL.path
+        var usedKeys = Set<String>()
         for agent in rackyAgents where AgentDefinition.isValidName(agent.name) {
+            let key = Self.codexAgentKey(agent.name, used: &usedKeys)
+            let description = agent.description.trimmingCharacters(in: .whitespacesAndNewlines)
             files.append(LaunchFile(name: "agents-codex/agents/\(agent.name).toml", contents: agent.codexTOML))
             injected += [
-                "-c", "agents.\(agent.name).description=\(CodexAdapter.tomlString(agent.description.isEmpty ? agent.name : agent.description))",
-                "-c", "agents.\(agent.name).config_file=\(CodexAdapter.tomlString("\(dir)/agents-codex/agents/\(agent.name).toml"))",
+                "-c", "agents.\(key).description=\(CodexAdapter.tomlString(description.isEmpty ? agent.name : description))",
+                "-c", "agents.\(key).config_file=\(CodexAdapter.tomlString("\(dir)/agents-codex/agents/\(agent.name).toml"))",
             ]
         }
         if let worker = codexWorker {
             injected += ["-c", "mcp_servers.\(OrchestrationText.codexWorkerServerName)=\(CodexOrchestration.serverTable(helperPath: helperPath, child: worker.child, capability: worker.capability))"]
         }
         return (injected, files)
+    }
+
+    /// Segmento da chave `agents.<chave>` de um `-c` do Codex. O Codex corta a chave em todo ponto, com ou sem aspas (conferido na
+    /// 0.162.1: `agents.v1.2-helper.…` e `agents."v1.2-helper".…` viram o papel `v1`), então o ponto do nome vira traço; se dois
+    /// agentes caem na mesma chave, o segundo ganha um sufixo. O arquivo do papel continua com o nome de verdade.
+    static func codexAgentKey(_ name: String, used: inout Set<String>) -> String {
+        let base = name.replacingOccurrences(of: ".", with: "-")
+        var key = base, n = 2
+        while !used.insert(key).inserted { key = "\(base)-\(n)"; n += 1 }
+        return key
     }
 
     /// OpenCode: `OPENCODE_CONFIG_CONTENT` com a config inline e o arquivo de instruções. Sem Subagent computers não injeta nada.
