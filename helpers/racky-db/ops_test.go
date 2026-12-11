@@ -301,6 +301,7 @@ func TestSessionSetup(t *testing.T) {
 	for d, parts := range map[dialect][]string{
 		mysqlDialect:     {"max_execution_time", "max_statement_time", "SET SESSION TRANSACTION READ ONLY"},
 		sqlServerDialect: {"SET LOCK_TIMEOUT 10000", "SET DEADLOCK_PRIORITY LOW", "SET IMPLICIT_TRANSACTIONS ON"},
+		oracleDialect:    {"ALTER SESSION DISABLE COMMIT IN PROCEDURE"},
 	} {
 		for _, part := range parts {
 			if !has(d, part) {
@@ -450,5 +451,39 @@ func TestOracleTextIsCheckedAgainstTheDatabaseCharset(t *testing.T) {
 	}
 	if charsets < 50 {
 		t.Fatalf("only %d single-byte charsets were checked", charsets)
+	}
+}
+
+// O DBMS_METADATA confirma por dentro; a sessão do Oracle não deixa PL/SQL confirmar. O helper só religa o COMMIT
+// quando a consulta é o DBMS_METADATA sozinho.
+func TestOracleMetadataRunsOnlyAlone(t *testing.T) {
+	const enable = "ALTER SESSION ENABLE COMMIT IN PROCEDURE"
+	ran := on{"dual", gives(oneCell("CREATE TABLE …"))}
+	for _, sql := range []string{
+		"select dbms_metadata.get_ddl('TABLE', 'ORDERS') from dual",
+		"SELECT SYS.DBMS_METADATA.GET_DDL('TABLE','ORDERS','SHOP') AS ddl, dbms_metadata.get_dependent_ddl('INDEX','ORDERS') \"idx\" FROM DUAL;",
+	} {
+		if resp, f := queryOf(t, oracleDialect, sql, ran); !resp.OK || !reflect.DeepEqual(f.seen()[:1], []string{enable}) || len(f.seen()) != 2 {
+			t.Errorf("%q: %+v %q", sql, resp.Error, f.seen())
+		}
+	}
+	for _, sql := range []string{
+		"select dbms_metadata.get_ddl('TABLE', 'ORDERS'), f_auto('x') from dual",
+		"select dbms_metadata.get_ddl('TABLE', f_auto('x')) from dual",
+		"select dbms_metadata.get_ddl('TABLE', table_name) from user_tables",
+		"select dbms_metadata.get_ddl('TABLE', 'ORDERS') from dual where f_auto('x') = 1",
+		"select dbms_metadata.get_ddl('TABLE', 'ORDERS') from dual, v_auto",
+		"select (select dbms_metadata.get_ddl('TABLE', 'ORDERS') from dual) from v_auto",
+		"with x as (select f_auto('x') a from dual) select dbms_metadata.get_ddl('TABLE', 'ORDERS') from dual",
+		"select f_auto(dbms_metadata.get_ddl('TABLE', 'ORDERS')) from dual",
+		"select dbms_metadata.get_ddl('TABLE', 'ORDERS') dbms_metadata from v_auto",
+	} {
+		if resp, f := queryOf(t, oracleDialect, sql, ran); resp.OK || resp.Error.Kind != KindInvalid || len(f.seen()) != 0 {
+			t.Errorf("%q must be refused before anything is sent: %+v %q", sql, resp.Error, f.seen())
+		}
+	}
+	// Uma consulta sem o pacote nunca religa o COMMIT.
+	if resp, f := queryOf(t, oracleDialect, "select 'dbms_metadata' from dual", ran); !resp.OK || f.sent(enable) {
+		t.Errorf("%+v %q", resp.Error, f.seen())
 	}
 }

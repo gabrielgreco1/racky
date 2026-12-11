@@ -34,6 +34,11 @@ type session struct {
 	conn *sql.Conn
 	tx   *sql.Tx
 	db   *sql.DB
+
+	// O que lexMode leu do servidor, guardado para não perguntar duas vezes.
+	modeRead bool
+	mode     lexMode
+	modeErr  error
 }
 
 func openSession(ctx context.Context, d dialect, t *target) (*session, error) {
@@ -62,6 +67,12 @@ func openSession(ctx context.Context, d dialect, t *target) (*session, error) {
 		return nil, err
 	}
 	s.tx = tx
+	if d == mysqlDialect {
+		// Já na abertura, para toda operação: um servidor que ignora o charset pedido na conexão devolveria nomes e
+		// células em latin1 (visto ao vivo num MariaDB com skip-character-set-client-handshake: "São" chegava como
+		// 0x53e36f). Se a leitura falhar, só a operação "query" recusa; o resto segue.
+		_, _ = s.lexMode(ctx)
+	}
 	if d == oracleDialect {
 		// Must be the first statement of the transaction.
 		if _, err := tx.ExecContext(ctx, "SET TRANSACTION READ ONLY"); err != nil {
@@ -100,7 +111,13 @@ func (d dialect) sessionSetup() []string {
 	}
 	// Oracle: não há teto de tempo por sessão sem privilégio de DBA (Resource Manager, profile). Vale o prazo do helper:
 	// ao estourar, o driver manda um "break" e o servidor interrompe o comando (ORA-01013).
-	return nil
+	return []string{
+		// A transação somente-leitura não segura uma transação autônoma: uma função com PRAGMA AUTONOMOUS_TRANSACTION,
+		// chamada num SELECT ou por dentro de uma view, grava e confirma (visto ao vivo no Oracle 23). Com isto o COMMIT
+		// dentro de PL/SQL falha nesta sessão (ORA-00034), e a transação autônoma morre sem gravar; o DDL dentro dela
+		// também, porque o COMMIT implícito dele cai na mesma regra. Não exige privilégio além de CREATE SESSION.
+		"ALTER SESSION DISABLE COMMIT IN PROCEDURE",
+	}
 }
 
 // lexMode lê do servidor o que muda a leitura de aspas (MySQL/MariaDB) e garante que ele lê a consulta em UTF-8, como o
@@ -109,6 +126,14 @@ func (s *session) lexMode(ctx context.Context) (lexMode, error) {
 	if s.d != mysqlDialect {
 		return lexMode{}, nil
 	}
+	if !s.modeRead {
+		s.mode, s.modeErr = s.readLexMode(ctx)
+		s.modeRead = true
+	}
+	return s.mode, s.modeErr
+}
+
+func (s *session) readLexMode(ctx context.Context) (lexMode, error) {
 	read := func() (mode, charset string, err error) {
 		var m, c sql.NullString
 		err = s.tx.QueryRowContext(ctx, "SELECT @@SESSION.sql_mode, @@SESSION.character_set_client").Scan(&m, &c)
@@ -267,6 +292,12 @@ func Execute(ctx context.Context, s *session, req *Request) Response {
 		if d == oracleDialect {
 			if err := s.checkOracleText(ctx, query); err != nil {
 				return fail(err)
+			}
+			if uses, alone := oracleMetadataQuery(query); uses && !alone {
+				return fail(refuse("DBMS_METADATA only works alone in a query, with text arguments: SELECT DBMS_METADATA.GET_DDL('TABLE', 'NAME', 'OWNER') FROM DUAL."))
+			} else if alone {
+				// Só para esta consulta (a sessão acaba com ela): ver oracleMetadataQuery.
+				_, _ = s.tx.ExecContext(ctx, "ALTER SESSION ENABLE COMMIT IN PROCEDURE")
 			}
 		}
 		if d == sqlServerDialect {

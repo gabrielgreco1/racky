@@ -464,6 +464,10 @@ func TestGuardOracleRefuses(t *testing.T) {
 		{"external table pointed at another file", "select * from ext_t external modify (location ('other.csv'))"},
 		{"OLAP DML through a table function", "select * from table(olap_table('aw duration session', '', 'sql execute immediate x', 'measure m from v'))"},
 		{"web toolkit", "select htp.p('x') from dual"},
+		{"package function without parentheses that is not on the list (seen live: it consumes a sequence)", "select dbms_scheduler.generate_job_name from dual"},
+		{"pure package, function not on the list, no parentheses", "select dbms_random.seed from dual"},
+		{"package name alone", "select dbms_random from dual"},
+		{"allowed member then a call on it", "select dbms_random.value.x(1) from dual"},
 
 		// Um comando só, e de leitura.
 		{"stacked statement", "select 1 from dual; drop table t"},
@@ -523,6 +527,8 @@ func TestGuardOracleAllows(t *testing.T) {
 		{"national string", "select N'insert into' from dual"},
 		{"names that contain deny words", "select updated_at, deleted, lock_id, external_id from t"},
 		{"columns named like denied types", "select external, httpuritype, bfilename from t where external in (1, 2)"},
+		{"pure package function without parentheses", "select * from t order by dbms_random.value"},
+		{"pure package function without parentheses, with SYS", "select sys.dbms_random.value, dbms_random.normal from dual"},
 
 		// Comentários.
 		{"line comment", "select * from t -- delete\nwhere a = 1"},
