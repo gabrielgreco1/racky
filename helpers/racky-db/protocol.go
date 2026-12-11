@@ -44,15 +44,27 @@ type Column struct {
 	IsKey    bool   `json:"isKey"`
 }
 
+// RowCount é o total de uma tabela. Value e Exact existem sempre (o app os exige). Os dois campos seguintes são novos e
+// opcionais (só aparecem quando verdadeiros), e quem não os conhece continua lendo Value/Exact:
+//   - Unknown: a contagem não terminou a tempo e não há estimativa; Value é 0 e não quer dizer "vazia".
+//   - AtLeast: há mais linhas que Value (a contagem parou no teto).
 type RowCount struct {
-	Value int64 `json:"value"`
-	Exact bool  `json:"exact"`
+	Value   int64 `json:"value"`
+	Exact   bool  `json:"exact"`
+	Unknown bool  `json:"unknown,omitempty"`
+	AtLeast bool  `json:"atLeast,omitempty"`
 }
 
+// Result são as linhas lidas. Os dois últimos campos são novos e opcionais, só na leitura de páginas (op "rows"):
+//   - OrderedBy: as colunas (ou "ROWID") que ordenaram a página, vindas do pedido ou escolhidas pelo helper.
+//   - UnstableOrder: não havia ordem estável barata (view, tabela sem chave única): entre páginas, linhas podem se
+//     repetir ou faltar, e o app pode avisar.
 type Result struct {
-	Columns   []string   `json:"columns"`
-	Rows      [][]string `json:"rows"`
-	Truncated bool       `json:"truncated"`
+	Columns       []string   `json:"columns"`
+	Rows          [][]string `json:"rows"`
+	Truncated     bool       `json:"truncated"`
+	OrderedBy     []string   `json:"orderedBy,omitempty"`
+	UnstableOrder bool       `json:"unstableOrder,omitempty"`
 }
 
 type ErrorBody struct {
