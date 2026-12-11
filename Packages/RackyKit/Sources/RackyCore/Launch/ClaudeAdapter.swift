@@ -115,7 +115,9 @@ public struct ClaudeAdapter: ProviderAdapter {
         var files: [LaunchFile] = []
         if let injection = context.injection {
             let built = try injection.claudeInjection(launchDirectory: context.launchDirectory)
-            injected = built.injected
+            let gated = AdapterKit.gateInjected(built.injected, adapter: self, capabilities: capabilities)
+            injected = gated.kept
+            warnings += gated.warnings
             files += built.files
         }
 
