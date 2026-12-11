@@ -366,11 +366,17 @@ final class TerminalRuntime {
     private(set) lazy var coordinator: LaunchCoordinator = {
         let gateway = PTYLaunchGateway(client: client, ensureConnected: { [weak self] in await self?.connect() ?? false })
         let login = configuration.loginEnvironment
+        // O que o CLI instalado aceita (`--version` e `--help`, uma vez por binário): sem isto todo lançamento supunha todas as
+        // flags e um CLI antigo morria na largada com "unknown option". Sonda sem resposta: a tabela inteira, como antes.
+        let prober = CLIProber(environment: login)
         return LaunchCoordinator(
             daemon: gateway,
             configuration: .init(
                 launchRoot: configuration.daemonHome.appendingPathComponent("run/launch", isDirectory: true),
                 appSocketPath: configuration.appSocketPath, appVersion: configuration.appVersion, loginEnvironment: login,
+                capabilities: { provider, executable in
+                    await prober.capabilities(ProviderAdapters.adapter(for: provider), executable: executable)
+                },
                 slice: configuration.slice,
                 injection: { [helper = configuration.helperPath] provider in
                     // Codex entra com os hashes de trust sondados (P18); até lá fica sem hooks e o estado é `Status unavailable`.
