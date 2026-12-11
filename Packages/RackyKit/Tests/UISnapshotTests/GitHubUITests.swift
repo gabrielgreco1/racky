@@ -43,6 +43,8 @@ nonisolated final class PRFakeGit: GitCommandRunning, @unchecked Sendable {  // 
     var nameStatus = ""
     var numstat = ""
     var untracked = ""
+    /// Chamado antes de cada resposta (os testes seguram um comando aqui para abrir uma janela de tempo).
+    var beforeRun: (@Sendable ([String]) async -> Void)?
 
     init(remote: String = "https://github.com/acme/widgets.git", status: String = "") {
         self.remote = remote
@@ -54,6 +56,7 @@ nonisolated final class PRFakeGit: GitCommandRunning, @unchecked Sendable {  // 
 
     func run(_ arguments: [String], in directory: URL?, kind: GitCommandKind, timeout: Duration) async throws -> GitCommandResult {
         lock.withLock { _calls.append(arguments) }
+        await beforeRun?(arguments)
         func ok(_ text: String) -> GitCommandResult { GitCommandResult(exitCode: 0, stdout: text, stderr: "") }
         let args = arguments.filter { $0 != "-c" && $0 != "core.quotepath=false" }
         switch args.first {
@@ -102,6 +105,19 @@ nonisolated enum PRFixture {
             }
         }
     }
+}
+
+/// Segura a primeira passagem até `open()`; as seguintes passam direto.
+actor HoldFirst {
+    private var used = false
+    private var waiting: CheckedContinuation<Void, Never>?
+    var isHolding: Bool { waiting != nil }
+    func pass() async {
+        guard !used else { return }
+        used = true
+        await withCheckedContinuation { waiting = $0 }
+    }
+    func open() { waiting?.resume(); waiting = nil }
 }
 
 @MainActor
@@ -236,6 +252,91 @@ struct PRRig {
         await rig.github.tick()
         #expect(rig.registry.availability(of: .gitCreatePR) == .disabled(reason: "This branch already has a pull request."))
         await #expect(throws: ActionError.self) { _ = try await rig.registry.perform(.gitCreatePR, nil) }
+    }
+
+    /// Bug real: dois cliques seguidos em "Create Pull Request…" abriam dois diálogos empilhados (o segundo passava pelo
+    /// `isCreatePROpen` enquanto o primeiro ainda perguntava ao git).
+    @Test func aDoubleClickOnCreatePROpensOneDialog() async throws {
+        let rig = try PRRig.make(graphQL: { PRFixture.noPullRequest })
+        await rig.github.tick()
+        let registry = rig.registry
+        // O primeiro clique fica parado no `git status` (um repositório grande); o segundo chega nesse intervalo.
+        let gate = HoldFirst()
+        rig.git.beforeRun = { args in if args.contains("status") { await gate.pass() } }
+        let first = Task { try await registry.perform(.gitCreatePR, nil) }
+        var waited = 0
+        while await !gate.isHolding, waited < 300 { try await Task.sleep(for: .milliseconds(10)); waited += 1 }
+        #expect(await gate.isHolding)
+        let second = try await registry.perform(.gitCreatePR, nil)
+        #expect(second.message == "open")
+        await gate.open()
+        _ = try await first.value
+        #expect(rig.overlays.live.count == 1, "um diálogo, não dois empilhados")
+        #expect(rig.github.isCreatePROpen)
+        _ = try await registry.perform(.dialogCreatePRCancel, nil)
+        #expect(rig.overlays.live.isEmpty && rig.github.createModel == nil)
+        _ = try await registry.perform(.gitCreatePR, nil)
+        #expect(rig.overlays.live.count == 1, "fechado, abre de novo")
+    }
+
+    /// Bug real: pelo menu da sessão, "Create Pull Request…" abria mesmo sem o `gh` (ou sem login); o Create fazia o push da branch e
+    /// só então falhava.
+    @Test func createPRWithoutGhOrLoginIsDisabledWithWhatToDoAndPushesNothing() async throws {
+        let rig = try PRRig.make(graphQL: { PRFixture.noPullRequest })
+        rig.gh.set { _ in GitCommandResult(exitCode: 1, stdout: "", stderr: "You are not logged into any GitHub hosts. To log in, run: gh auth login") }
+        // Antes de o app saber do login (nenhuma consulta ainda): a ação está ligada, e abrir recusa com o motivo.
+        #expect(rig.registry.availability(of: .gitCreatePR) == .enabled)
+        await #expect(throws: ActionError.failed(.gitCreatePR, message: "Log in to GitHub CLI first: gh auth login")) {
+            _ = try await rig.registry.perform(.gitCreatePR, .select(rig.session.id.uuidString))
+        }
+        #expect(rig.overlays.live.isEmpty && rig.github.createModel == nil)
+        // Depois disso a ação fica desligada com o que fazer (vale para o menu da sessão, a paleta e o painel).
+        #expect(rig.registry.availability(of: .gitCreatePR) == .disabled(reason: "Log in to GitHub CLI first: gh auth login"))
+        #expect(rig.git.pushes.isEmpty && rig.gh.creates.isEmpty)
+        // Feito o login, a próxima consulta religa a ação.
+        rig.gh.set(PRFixture.handler(graphQL: { PRFixture.noPullRequest }))
+        await rig.github.tick()
+        #expect(rig.registry.availability(of: .gitCreatePR) == .enabled)
+    }
+
+    /// O login caiu com o diálogo aberto: o Create não faz o push; mostra o que fazer e o Try Again funciona depois do login.
+    @Test func createPRChecksTheLoginBeforePushing() async throws {
+        let rig = try PRRig.make(graphQL: { PRFixture.noPullRequest }, sessionStatus: GitStatus(branch: "feature", headOID: "abc", upstream: nil, ahead: nil, behind: nil, changedFiles: 0, untrackedFiles: 0, conflictedFiles: 0))
+        await rig.github.tick()
+        _ = try await rig.registry.perform(.gitCreatePR, nil)
+        #expect(rig.github.createModel?.push == .push)
+        rig.gh.set { _ in GitCommandResult(exitCode: 1, stdout: "", stderr: "You are not logged into any GitHub hosts. To log in, run: gh auth login") }
+        await #expect(throws: ActionError.failed(.dialogCreatePRSubmit, message: "Log in to GitHub CLI first: gh auth login")) {
+            _ = try await rig.registry.perform(.dialogCreatePRSubmit, nil)
+        }
+        #expect(rig.git.pushes.isEmpty, "nada sobe sem login")
+        #expect(rig.gh.creates.isEmpty)
+        let model = try #require(rig.github.createModel)
+        #expect(model.phase == .failed("Log in to GitHub CLI first: gh auth login"))
+        #expect(rig.overlays.top?.spec.name == "createPR", "o diálogo continua aberto com o texto")
+        rig.gh.set(PRFixture.handler(graphQL: { PRFixture.noPullRequest }))
+        let retried = try await rig.registry.perform(.dialogCreatePRRetry, nil)
+        #expect(retried.message == "https://github.com/acme/widgets/pull/9")
+        #expect(rig.git.pushes == [["push", "-u", "origin", "feature"]])
+    }
+
+    /// Bug real: dois checks com o mesmo nome (o mesmo job em dois workflows) abriam sempre a página do primeiro.
+    @Test func openCheckOpensTheRowThatWasClickedEvenWithARepeatedName() async throws {
+        let twoBuilds = PRFixture.graphQL()
+            .replacingOccurrences(of: #""name":"lint""#, with: #""name":"build""#)
+        let rig = try PRRig.make(graphQL: { twoBuilds })
+        await rig.github.tick()
+        let items = try #require(rig.github.chips[rig.session.id]?.items.filter { $0.name == "build" })
+        #expect(items.count == 2 && Set(items.map(\.id)).count == 2)
+        for item in items {
+            let opened = try await rig.registry.perform(.gitOpenCheck, .select(item.id))
+            #expect(opened.message == item.url)
+        }
+        #expect(rig.log.opened.map(\.absoluteString) == items.compactMap(\.url))
+        #expect(Set(rig.log.opened).count == 2)
+        // O nome continua aceito (automação); com nome repetido é o primeiro.
+        _ = try await rig.registry.perform(.gitOpenCheck, .select("unit-tests"))
+        #expect(rig.log.opened.last?.absoluteString == "https://github.com/acme/widgets/actions/runs/1/job/4")
     }
 
     @Test func createPRPrefillsAndSendsNothingUntilConfirmed() async throws {

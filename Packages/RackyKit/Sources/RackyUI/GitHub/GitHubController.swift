@@ -75,6 +75,8 @@ final class GitHubController {
     @ObservationIgnored private var defaultBranches: [String: String] = [:]
     @ObservationIgnored private(set) var visibleViews = 0
     @ObservationIgnored var createModel: CreatePRModel?
+    /// `openCreatePR` em andamento (entre o clique e o diálogo aparecer).
+    @ObservationIgnored var openingCreatePR = false
     private let log = LogFacade(.app, category: "github")
 
     init(
@@ -147,13 +149,23 @@ final class GitHubController {
         onChips(next)
     }
 
+    /// Por que o GitHub CLI não serve agora (falta instalar ou falta login); `nil` quando serve ou ainda não se sabe.
+    var accessProblem: String? {
+        switch access {
+        case .ghMissing: String(localized: "Install the GitHub CLI first: brew install gh", bundle: .module)
+        case .loggedOut: String(localized: "Log in to GitHub CLI first: gh auth login", bundle: .module)
+        case .unknown, .ready: nil
+        }
+    }
+
     static func pausedText(_ error: GitHubError?) -> String? {
         if case .rateLimited = error { return String(localized: "Paused · rate limit", bundle: .module) }
         return nil
     }
 
-    private func ensureAuth() async -> Bool {
-        if let auth, clock().timeIntervalSince(auth.at) < 300, auth.state == .connected { return true }
+    /// `fresh`: pergunta ao `gh` de novo mesmo com um "conectado" recente em cache (antes de um push, que não tem volta).
+    func ensureAuth(fresh: Bool = false) async -> Bool {
+        if !fresh, let auth, clock().timeIntervalSince(auth.at) < 300, auth.state == .connected { return true }
         let status = await service.authStatus()
         auth = (status.state, clock())
         switch status.state {
@@ -352,9 +364,11 @@ final class GitHubController {
             return url.path
         }
         try registry.register(.gitOpenCheck) { [unowned self] arg in
-            guard arg.kind == .select, let name = arg.value, let chip = source.selected().flatMap({ chips[$0.id] }),
-                let check = chip.items.first(where: { $0.name == name })
-            else { throw ActionError.failed(.gitOpenCheck, message: "expected select(<check name>)") }
+            // A linha manda o `id` do check (tipo + databaseId): dois checks com o mesmo nome (o mesmo job em dois workflows) abriam
+            // sempre a página do primeiro. O nome continua aceito para quem chama pela automação.
+            guard arg.kind == .select, let value = arg.value, let chip = source.selected().flatMap({ chips[$0.id] }),
+                let check = chip.items.first(where: { $0.id == value }) ?? chip.items.first(where: { $0.name == value })
+            else { throw ActionError.failed(.gitOpenCheck, message: "expected select(<check id or name>)") }
             guard let raw = check.url, let url = URL(string: raw), url.scheme == "https" else {
                 throw ActionError.failed(.gitOpenCheck, message: String(localized: "This check has no page.", bundle: .module))
             }
