@@ -748,7 +748,8 @@ func checkOracleCalls(toks []token) error {
 		if t.is(tkWord, "EXTERNAL") && i+1 < len(toks) && (toks[i+1].is(tkPunct, "(") || toks[i+1].is(tkWord, "MODIFY")) {
 			return refuse("an external table defined in the query (EXTERNAL) is not allowed.")
 		}
-		// Nomes DBMS_/UTL_/…: só os pacotes puros, e só na forma pacote.função(…), que a regra de chamada confere abaixo.
+		// Nomes DBMS_/UTL_/…: só os pacotes puros, e só como pacote.função da lista, com ou sem parênteses
+		// (`ORDER BY dbms_random.value` é uso comum). Com parênteses a regra de chamada abaixo confere de novo.
 		if t.kind == tkWord || t.kind == tkQuoted {
 			forms := []string{t.text}
 			if t.kind == tkWord {
@@ -761,9 +762,9 @@ func checkOracleCalls(toks []token) error {
 				if !hasAnyPrefix(f, oracleDenyPrefixes) {
 					continue
 				}
-				_, pure := oraclePackages[f]
-				called := i+3 < len(toks) && toks[i+1].is(tkPunct, ".") && toks[i+2].isIdent() && toks[i+3].is(tkPunct, "(")
-				if f != t.text || !pure || !called {
+				funcs, pure := oraclePackages[f]
+				member := i+2 < len(toks) && toks[i+1].is(tkPunct, ".") && toks[i+2].isIdent() && (funcs == nil || funcs[toks[i+2].text])
+				if f != t.text || !pure || !member {
 					return refuse(f + " is not allowed.")
 				}
 			}
@@ -788,6 +789,57 @@ func checkOracleCalls(toks []token) error {
 		}
 	}
 	return nil
+}
+
+// oracleMetadataQuery: o DBMS_METADATA (GET_DDL e parentes) confirma uma transação por dentro, e a sessão do helper não
+// deixa PL/SQL confirmar (sessionSetup). Para ele funcionar o helper religa o COMMIT, e só o faz quando a consulta
+// inteira é `SELECT DBMS_METADATA.função('texto', …) [apelido] [, …] FROM DUAL`: sem nenhuma outra função que pudesse
+// aproveitar a brecha. uses diz se a consulta cita o pacote; alone, se ela tem exatamente essa forma.
+func oracleMetadataQuery(sql string) (uses, alone bool) {
+	toks, err := lex("oracle", sql, lexMode{})
+	if err != nil {
+		return false, false
+	}
+	for _, t := range toks {
+		if t.isIdent() && t.text == "DBMS_METADATA" {
+			uses = true
+		}
+	}
+	if !uses || len(toks) == 0 || !toks[0].is(tkWord, "SELECT") {
+		return uses, false
+	}
+	at := func(i int) token {
+		if i < len(toks) {
+			return toks[i]
+		}
+		return token{}
+	}
+	i := 1
+	for {
+		if at(i).is(tkWord, "SYS") && at(i+1).is(tkPunct, ".") {
+			i += 2
+		}
+		if !at(i).is(tkWord, "DBMS_METADATA") || !at(i+1).is(tkPunct, ".") || at(i+2).kind != tkWord || !oraclePackages["DBMS_METADATA"][at(i+2).text] || !at(i+3).is(tkPunct, "(") {
+			return true, false
+		}
+		for i += 4; !at(i).is(tkPunct, ")"); i++ {
+			if at(i).kind != tkString && !at(i).is(tkPunct, ",") {
+				return true, false
+			}
+		}
+		i++
+		if at(i).is(tkWord, "AS") {
+			i++
+		}
+		if (at(i).kind == tkWord && !at(i).is(tkWord, "FROM")) || at(i).kind == tkQuoted {
+			i++ // apelido da coluna
+		}
+		if at(i).is(tkPunct, ",") {
+			i++
+			continue
+		}
+		return true, at(i).is(tkWord, "FROM") && at(i+1).is(tkWord, "DUAL") && i+2 == len(toks)
+	}
 }
 
 func oracleCallAllowed(chain []string, onExpression bool) bool {
