@@ -18,9 +18,9 @@ O usuário vai lidar com dados em lugares diferentes: o que os agentes coletaram
 | **Query** | Um editor SQL aberto numa conexão (ou no Racky). |
 | **Bucket / folder / file** | Armazenamento de objetos (S3, GCS, R2). |
 | **Sheet** | Uma aba de planilha (Google Sheets, Airtable). |
-| **Webhook** | Um destino que só recebe: não dá para navegar, só ver o que foi entregue. |
+| **Webhook** | Um destino que só recebe: não dá para navegar, só ver o que foi entregue. **Não está nesta versão:** não dá para conectar um webhook (em `Add connection` o tipo fica em `Coming soon`, com o selo `Soon`) e o Racky não envia nada para um; só existe como conexão de exemplo (`RACKY_DATA_DEMO=1`). |
 | **Writer** | Quem grava num lugar: um agente (e a sessão dele) ou um sync. |
-| **Sync** | Uma cópia contínua (ou única) de um dataset do Racky para uma conexão. |
+| **Sync** | Uma cópia contínua (ou única) de um dataset do Racky para uma conexão. **Não está nesta versão:** o Racky não copia dados para fora; syncs só aparecem (como writers) nas conexões de exemplo (`RACKY_DATA_DEMO=1`). |
 
 ## Estrutura da tela Data
 
@@ -51,16 +51,16 @@ O usuário vai lidar com dados em lugares diferentes: o que os agentes coletaram
 
 ## Telas de objeto
 
-1. **Dataset (Racky)**: a página atual (cartões, gráfico, filtro, facetas, grade). Ações: `Send to…` (copiar ou sincronizar para uma conexão), `Export`.
+1. **Dataset (Racky)**: a página atual (cartões, gráfico, filtro, facetas, grade). Ações: `Send to…` (copiar ou sincronizar para uma conexão), `Export`. **`Send to…` não está nesta versão:** não há botão, e a ação `data.sendTo` responde `Copying data out of Racky is not available in this version.`
 2. **Table (conexão)**: sub-abas `Data` (grade com filtro), `Structure` (colunas, tipos, chave, índices), `Writers` (agentes e syncs que gravam aqui, com o último envio). Selo `Read only` / `Editable`.
 3. **Query**: editor SQL, conexão alvo bem visível na barra (`Running on …`), `Run` (⌘↩), resultado em grade, tempo e linhas.
 4. **Bucket**: trilha de pastas, lista de arquivos (nome, formato, tamanho, alterado), prévia de Parquet/CSV/JSONL em grade ao lado.
-5. **Webhook**: endpoint, formato, log de entregas (hora, status, linhas, duração), `Send test`.
+5. **Webhook**: endpoint, formato, log de entregas (hora, status, linhas, duração), `Send test`. **Não está nesta versão:** a página só abre para o webhook de exemplo e mostra entregas de exemplo; não há botão `Send test`, e a ação `data.webhookTest` responde `Sending to a webhook is not available in this version. Nothing was sent.`
 6. **Add connection**: tipos agrupados (Databases, Warehouses, Storage, Spreadsheets, Outgoing); cada tipo diz se é `Browse and write` ou `Write only`.
 
 ## Onde o agente grava
 
-No formulário de nova sessão, uma linha **Save data to**: `Racky` (padrão; cria um dataset da sessão) ou uma conexão (escolher conexão › schema › tabela existente ou nova). A sessão na sidebar mostra o destino. Na Data, o lugar escolhido ganha o agente como writer na linha de fluxo.
+No formulário de nova sessão, uma linha **Save data to**: `Racky` (padrão; cria um dataset da sessão) ou uma conexão (escolher conexão › schema › tabela existente ou nova). A sessão na sidebar mostra o destino. Na Data, o lugar escolhido ganha o agente como writer na linha de fluxo. **Escolher uma conexão não está nesta versão:** as conexões de verdade são só leitura e o Racky não copia dados para fora, então a linha oferece só `This Mac (a dataset of this session)` (os agentes gravam num dataset da sessão, neste Mac); lugares de conexão só aparecem na lista com as conexões de exemplo. A linha não aparece quando a sessão é um terminal sem agente.
 
 ## Bancos dentro dos computadores
 

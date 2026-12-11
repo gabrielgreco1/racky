@@ -592,7 +592,7 @@ Overlay DS §12.17, **560** de largura (máx. janela − 32). Abre por ⌘N, `+`
 | Worktree location (New Worktree) | texto read-only mono `textSecondary` + `[Change…]` | `<worktree root>/<repo>/<session name>` (padrão `~/Racky/worktrees`, P21) | `overlay.composer.location` |
 | Subagent computers (Fatia 3) | `DSSegmented`: `Off` · `On This Mac` · `In Container` (v1.1; na v1 o segmento não existe) | `On This Mac` | `overlay.composer.computers` |
 | Subagents run as | `DSSegmented`: `Claude` · `Codex` · `OpenCode` · `Mixed` (só com Subagent computers ligado) | `Claude` | `overlay.composer.subagentHarness` |
-| Save data to | `DSCombobox`: `Racky dataset (this app)` ou um lugar de uma conexão (tabela, nova tabela, pasta, aba, webhook), agrupado por conexão; texto embaixo diz o que acontece (âmbar numa conexão protegida) | `Racky` | `overlay.composer.dataDestination` |
+| Save data to | `DSCombobox` (busca `Search places…`): `This Mac (a dataset of this session)` ou um lugar de uma conexão (tabela, pasta, aba, webhook), agrupado por conexão; com um lugar de conexão escolhido, uma linha embaixo diz o que acontece (âmbar com cadeado numa conexão protegida; `overlay.composer.dataNote`). Nesta versão a lista só tem `This Mac (a dataset of this session)`: lugares de conexão só aparecem com as conexões de exemplo (data-hub). A linha some quando o agente é `Blank Terminal` | `This Mac (a dataset of this session)` | `overlay.composer.dataDestination` |
 | Computer proxy (Fatia 3, P13) | `DSCombobox`: `Default (<nome>)` · `None` · proxies de Settings › Computers › Proxies | o padrão de Settings | `overlay.composer.proxy` |
 | Watch Claude subagents (Fatia 2) | switch | On (Claude) | `overlay.composer.watchSubagents` |
 
@@ -847,7 +847,7 @@ Abre como **tab** (`computer`) na sessão dona; pode ir para janela própria (`O
 |---|---|---|
 | `connecting` | Skeleton com brilho (M-603) | `Connecting…` (`viewer.<id>.connecting`) |
 | Agente no controle | Borda viva 1,5 `aiAccent` (`viewer.<id>.controlFrame`); cursor fantasma e ripple de clique do agente (`.ghostCursor`, `.clickRipple`, M-605); input humano bloqueado (clique mostra tooltip `Claude is using this computer. Take over to interact.`) | — |
-| `revoking` | Borda acelera e dessatura; botão `Requesting control…` com spinner, desabilitado (M-606) | Após 10 s sem ACK: `[Force Take Over]` (`destructive xs`) |
+| `revoking` | Estado de passagem, só enquanto o pedido está em trânsito (o `Take Over` é sempre forçado e o runtime responde na hora, 07 CS-410). Borda acelera e dessatura; botão `Requesting control…` com spinner, desabilitado (M-606) | Só se o runtime não responder em 10 s: `[Force Take Over]` (`destructive xs`) ao lado, que repete o mesmo pedido forçado. Pedido que falha (erro do runtime ou sem resposta em ~17 s): o controle fica com o agente e aparece, no pé do canvas, o cartão `<computer> didn't answer the take over. <Agent> still has control. Try again.` com `[Try Again]` (`outline xs`) e `xmark` (`Dismiss`) |
 | Humano no controle | Borda 2 sólida `#fafafa`; teclado e mouse vão para o computador (M-607) | Selo de teclado capturado (§11.6) |
 | Pedido de ajuda | Borda 2 `#fe6e00` respirando + **banner** de 40 sob a strip (fundo `#fe6e00/10`, borda inferior `/25`): `TriangleAlert` + `<computer> needs you · <reason>` + `[Take Over]` (primary xs) + `[Decline…]` (ghost xs; popover com motivo opcional `Reason (optional)` e `[Decline]`, texto `The agent will be told you declined.`; CS-432) (M-609, `viewer.<id>.helpBanner`) | — |
 | `reconnecting` / `delayed` | Último frame 40% saturação + pill `Reconnecting…` / `Slow connection` (M-610, `viewer.<id>.status`) | `[Reconnect]` |
@@ -859,7 +859,7 @@ Abre como **tab** (`computer`) na sessão dona; pode ir para janela própria (`O
 
 ### 11.5 Hand Back (popover)
 
-Ancorado ao botão `Hand Back`, 300 de largura: label `Note for Claude Code (optional)`, textarea 3 linhas placeholder `e.g. Logged in, continue from page 3`, footer `[Cancel]` · `[Hand Back ⌘↵]`. A nota segue para o agente com o estado reconciliado (R4.9; M-608). ID `viewer.<id>.handBack.note`, `.confirm`.
+Cartão no canto superior direito do canvas, sob o botão `Hand Back` (não é um popover do sistema), 300 de largura: label `Note for <Agent> (optional)` (`<Agent>` é o agente que controla o computador, isto é, o agente pai que o criou: `Claude`, `Codex` ou `OpenCode`; sem agente conhecido, `Claude`), textarea de 64 de altura (≈ 3 linhas) com placeholder `e.g. Logged in, continue from page 3`, footer `[Cancel]` · `[Hand Back ⌘↵]` (⌘↵ só vale com o foco na nota). A nota segue para o agente com o estado reconciliado (R4.9; M-608). ID `viewer.<id>.handBack.note`, `.confirm`.
 
 ### 11.6 Captura de teclado
 
@@ -1127,28 +1127,28 @@ Subseção **Proxies** de `Computers` (P13; `ProxyProfile` de 07 CS-160; deep li
 
 ## 15. Onboarding (primeira abertura)
 
-Overlay sobre a janela já no visual final (sidebar vazia), **640** de largura (máx. janela − 32), raio 14, padding 24. Não bloqueia: pode ser fechado e reaberto em Settings › Diagnostics ou no menu `Racky › Set Up Racky…`. Todas as detecções rodam em paralelo ao abrir (R1.1). Motion: M-004.
+Overlay sobre a janela já no visual final (sidebar vazia), **560** de largura (máx. janela − 32), raio 14, padding 24. Não bloqueia: sai por `Done`, por `Skip` ou ao abrir o Settings (clique fora não fecha; Esc pede `Skip setup?`; abrir o Settings não grava nada, então o onboarding volta na próxima abertura) e reabre pelo menu `Racky › Set Up Racky…` ou `Help › Run Diagnostics`; a mesma checklist fica em Settings › Diagnostics. Todas as detecções rodam em paralelo ao abrir (R1.1). Motion: M-004.
 
-Título `"Set Up Racky"` (18/600). Descrição: `Racky checks what's on this Mac. Fix what you need now; the rest can wait.`
+Título `"Set Up Racky"` (16/600), com `[Check Again]` (`ghost`, refaz as detecções; `onboarding.item.check`) à direita. Descrição: `Racky checks what's on this Mac. Fix what you need now; the rest can wait.`
 
-**Checklist** (linhas 56, cada uma: ícone de estado 16 [spinner / `CircleCheck` emerald / `TriangleAlert` warning / círculo vazio] + título 13/500 + detalhe `small` + ação à direita):
+**Checklist** (linhas 56, cada uma: ícone de estado 16 [spinner / `CircleCheck` emerald / `TriangleAlert` warning / círculo vazio] + título 12/500 + detalhe `small` + ação à direita; as linhas de agente têm ainda o logo do agente):
 
 | # | Item | Detalhe (exemplos) | Ação | ID |
 |---|---|---|---|---|
-| 1 | `Claude Code` | `2.1.302 · Logged in` / `Not logged in` / `Not installed` | `[Log In]` (tab inline com `claude /login` dentro do onboarding, 6 linhas de terminal) / `[Install…]` (abre a página de instalação no navegador) | `onboarding.item.claude` |
+| 1 | `Claude Code` | `2.1.302 · Logged in` / `Not logged in` / `Not installed` | `[Log In]` (abre um terminal do app com `claude /login`: uma tab na sessão aberta ou, sem sessão, uma sessão limpa `Log in to Claude Code`; o onboarding sai da frente sem ser marcado como visto e um toast diz `Finish logging in to Claude Code in the terminal.` · `Open setup again from Racky › Set Up Racky…`) / `[Install…]` (abre a página de instalação no navegador) | `onboarding.item.claude` |
 | 2 | `Codex` | `0.160.0 · Logged in` | idem | `onboarding.item.codex` |
-| 3 | `OpenCode` (opcional) | `1.18.34 · Login can't be verified` | — | `onboarding.item.opencode` |
-| 4 | `GitHub CLI` | `Logged in as octocat · repo, workflow` | `[Log In]` (tab com `gh auth login`) | `onboarding.item.gh` |
-| 5 | `Docker` | `Docker Desktop is installed but not running` / `Running · 16 GB · ≈ 14 headless computers` | `[Start Docker]` (espera o socket, spinner) | `onboarding.item.docker` |
-| 6 | `Computer image` | `Not downloaded · 1.2 GB` / barra com bytes / `Ready` | `[Download]` (continua em segundo plano) | `onboarding.item.image` |
-| 7 | `Notifications` | `So you know when an agent needs you.` | `[Allow]` | `onboarding.item.notifications` |
-| 8 | `Keep agents running` | `Terminals survive quitting Racky.` | `[Allow in Login Items]` | `onboarding.item.background` |
-| 9 | `Conflicts` (só se houver) | `A global "racky" skill may compete with Racky.` · `Codex notify is used by another app (left untouched).` | `[Block in Racky]` · `[Disable Globally…]` · `[Keep]` | `onboarding.item.conflicts` |
+| 3 | `OpenCode` (selo `Optional`) | `1.18.34 · Login can't be verified` | — | `onboarding.item.opencode` |
+| 4 | `GitHub CLI` | `2.63.0 · Logged in as octocat · repo, workflow` / `Not logged in` / `Not installed. Needed for pull requests and checks.` / `2.63.0 · Logged in as octocat · missing the repo scope` | `[Log In]` (terminal com `gh auth login`) / `[Install…]`; secundária `[Copy Command]` (`gh auth login` / `brew install gh`); sem o escopo `repo`, só `[Copy Command]` (`gh auth refresh -s repo`) | `onboarding.item.gh` |
+| 5 | `Computer runtime` (só com o runtime nativo; no lugar de 6 e 7) | `Installed` / `Downloads automatically on first use (~470 MB)` | — | `onboarding.item.runtime` |
+| 6 | `Docker` (só quando os computadores usam Docker) | `Docker Desktop is installed but not running` / `Running · 16 GB · ≈ 14 headless computers` / `Not installed. Needed for subagent computers.` / `Racky needs macOS 26 on Apple silicon, or Docker.` (Mac sem o runtime nativo e sem Docker) | `[Start Docker]` (abre o Docker) / `[Install…]` | `onboarding.item.docker` |
+| 7 | `Computer image` (só quando os computadores usam Docker) | `Not downloaded. It's prepared the first time a computer starts.` / `Waiting for Docker.` / `Ready` / `Couldn't check the image.` | `[Open Settings]` (Settings › Computers; não há `[Download]`) / `[Try Again]` | `onboarding.item.image` |
+| 8 | `Conflicts` (só se houver) | `A global "racky" skill is installed and may compete with Racky tools.` · `Codex notify is used by another app (left untouched).` | `[Block in Racky]` · `[Disable Globally…]` (confirma inline: `Move the global skill to a backup? Restore Skill undoes it.` `[Cancel]` `[Disable]`) · `[Keep]` (depois de desativar: `[Restore Skill]`) | `onboarding.item.conflicts` |
 
-Itens 5 e 6 são da Fatia 3: antes dela, não renderizam.
+O item 4 é da Fatia 2 e os itens 5 a 7 são da Fatia 3: antes delas, não renderizam. Sonda que não responde a tempo mostra `Didn't answer in time.` com `[Try Again]`. Não há linhas de `Notifications` nem de `Keep agents running` no onboarding (ficam em Settings › Notifications e Settings › General).
 
+Abaixo das linhas: `Default agent` (`Used by the + button and clean sessions.`; combobox com os agentes e `Blank Terminal`, `onboarding.item.defaultAgent`) e o aviso `Agents run without permission prompts. You can change this per profile.` (`onboarding.item.permissions`) com `[Review Profiles]` (abre Settings › Agents, o que tira o onboarding da frente; `onboarding.item.reviewProfiles`).
 
-**Footer da checklist:** esquerda `[Skip for Now]` (`ghost`; confirma inline: `Skip setup? You can finish it in Settings › Diagnostics.` `[Keep Setting Up]` `[Skip]`); direita `[Done]` (primary). `Done` fecha e abre o composer com o último projeto usado pré-selecionado (`audit/10 J1.5`); sem projetos, mostra a landing (§19).
+**Footer da checklist:** esquerda `[Skip for Now]` (`ghost`; confirma inline: `Skip setup? You can finish it from Racky › Set Up Racky…` `[Keep Setting Up]` `[Skip]`); direita `[Done]` (primary). `Done` grava o onboarding como visto e fecha o overlay; não abre o composer: fica o que estava atrás (sem sessão selecionada, a landing de §19).
 
 IDs: `onboarding`, `onboarding.step.<name>`, `onboarding.item.<key>`, `onboarding.done`, `onboarding.skip`.
 
@@ -1411,16 +1411,19 @@ IDs: os itens de menu recebem `accessibilityIdentifier` `menu.<group>.<action>` 
 
 ## 19. Tela vazia inicial (landing)
 
-Quando não há projetos nem sessões (primeiro uso, depois do onboarding pulado). Centro `canvas`, coluna de 400 centralizada vertical e horizontalmente (M-901, só fade):
-1. Tile do logo 64×64, raio 18, fundo `secondary`, glifo da marca 32 `textPrimary`.
+Sempre que nenhuma sessão está selecionada, com ou sem projetos (primeiro uso, depois do onboarding fechado); enquanto as sessões restauram ao abrir, não aparece, e também some enquanto uma sessão nova está sendo criada ou qualquer página do centro (Computers, Data, Library, viewer…) está aberta. Centro `canvas`, coluna de 632 centralizada vertical e horizontalmente, com 56 de respiro em cima e embaixo, que rola se a janela for baixa (M-901, só fade); quatro blocos separados por 32 (itens 1–3, 4, 5 e 6):
+1. Logo da marca 56×56 (a imagem do app, sem tile).
 2. `"Racky"` (`display` 28/600), margem superior 16.
-3. `Run Claude Code, Codex and OpenCode side by side, each in its own folder.` (`dialogBody` 14 `textSecondary`), margem 8.
-4. Botões (margem 24, gap 8): `[Add Project…]` (primary default) · `[New Clean Session]` (secondary default).
-5. Lista de atalhos (320, margem 32), linhas 24 com label `small` à esquerda e keycaps à direita: `New session` ⌘N · `New clean session` ⇧⌘N · `Jump to…` ⌘J · `Settings` ⌘,.
+3. `Run coding agents side by side, and give each subagent its own computer.` (`dialogBody` 14 `textSecondary`), margem 8.
+4. Um card por agente (`Claude Code`, `Codex`, `OpenCode`; largura dividida igualmente na coluna, altura 148, raio 14, gap 12; o bloco só aparece se `session.newClean` estiver disponível): logo 44, nome e `Start a session`; o clique cria uma sessão limpa já com esse agente (`session.newClean` com o provider) e o card do agente padrão (se instalado) mostra ⇧⌘N no canto. Agente ausente: card a 50% (100% no hover) com `Not installed · Install…`, e o clique abre a página de instalação (`agent.installHelp`).
+5. Dois atalhos de página (linhas de 60, gap 12): `Computers` (`None running` / `<n> running`, mais `<n> need you` em âmbar) e `Data` (`None yet` / `<linhas> rows · <n> datasets`); o clique abre a página.
+6. Links discretos (`small`, gap 16, cada um só se a ação estiver disponível): `Open a Folder…` (ícone de pasta; `project.add`) · `Clone from GitHub…` (marca do GitHub; `project.cloneFromGitHub`).
 
-Sem ilustração, sem texto de boas-vindas (DS §15). Com projetos mas nenhuma sessão selecionada (raro): o mesmo layout sem o item 3 e com `[New Session…]` primário.
+Com o canal de automação ligado, o canto superior direito mostra o selo `Automation on` (`window.automationBadge`).
 
-IDs: `landing`, `landing.addProject`, `landing.cloneProject`, `landing.newCleanSession`, `landing.newSession`.
+Sem ilustração, sem texto de boas-vindas (DS §15). Não há botões `[Add Project…]` / `[New Clean Session]` / `[New Session…]`, nem lista de atalhos de teclado, nem variante para "com projetos": o layout é sempre este.
+
+IDs: `landing`, `landing.agent.<provider>`, `landing.computers`, `landing.data`, `landing.addProject` (`Open a Folder…`), `landing.cloneProject`. `landing.newCleanSession`, `landing.newSession` e `landing.recent.<sessionId>` continuam no índice de §22, mas nenhum controle da landing os usa.
 
 ---
 
@@ -1585,7 +1588,7 @@ Toda interação da UI é uma ação do registro (`ActionRegistry`: `ActionID` �
 |---|---|---|---|---|---|---|
 | About Racky | `app.about` | — | Overlay §16.14 | — | v1 | `testAction_app_about` |
 | Settings… | `app.settings` | ⌘, | Abre Settings na última seção | — | v1 | `testAction_app_settings` |
-| Set Up Racky… / Run Diagnostics | `app.setup` | — | Abre o onboarding (§15); `Run Diagnostics` abre Settings › Diagnostics e roda as checagens | — | v1 | `testAction_app_setup` |
+| Set Up Racky… / Run Diagnostics | `app.setup` | — | Abre o onboarding (§15). `Run Diagnostics` (menu Help) é a mesma ação: também abre o onboarding, que roda as checagens ao abrir (resultado de menos de 60 s vem do cache; `Check Again` força); com o onboarding já aberto, não faz nada (Settings › Diagnostics é `app.checkProblems` / `app.openDiagnostics`) | — | v1 | `testAction_app_setup` |
 | Check for Problems | `app.checkProblems` | — | Abre Settings › Diagnostics e roda `Run All Checks Again` | — | v1 | `testAction_app_checkProblems` |
 | Check for Updates… | `app.checkForUpdates` | — | Pergunta ao GitHub pela release mais nova do app na hora (um pedido condicional, sem dados do usuário); abre o sheet da versão nova ou o toast `You're up to date` | Build sem versão (desenvolvimento): `This build has no version to compare.` | v1 | `testAction_app_checkForUpdates` |
 | Update Available | `app.showUpdate` | — | Aviso do rodapé da sidebar: abre o sheet da versão nova já conhecida, sem ir à rede | Sem versão nova conhecida: `No update is known.` | v1 | `testAction_app_showUpdate` |
@@ -1745,7 +1748,7 @@ Toda interação da UI é uma ação do registro (`ActionRegistry`: `ActionID` �
 | Open on GitHub / Copy URL (PR) | `git.openPR` / `git.copyPRURL` | — | Navegador / copia | — | v1 | `testAction_git_openPR` · `testAction_git_copyPRURL` |
 | Abrir arquivo alterado (Source Control, §10.2) | `git.openChange` | — | `select(<caminho>)`: abre o arquivo no editor configurado | Arquivo removido: `This file was deleted.` | v1 (Fatia 2) | `testAction_git_openChange` |
 | Abrir check (Checks, §10.3) | `git.openCheck` | — | `select(<nome>)`: abre a página do check no navegador | Sem link: `This check has no page.` | v1 (Fatia 2) | `testAction_git_openCheck` |
-| Log In (gh, Claude, Codex) | `account.logIn` | — | Tab com o comando de login do CLI | — | v1 | `testAction_account_logIn` |
+| Log In (gh, Claude, Codex) | `account.logIn` | — | Terminal do app com o comando de login do CLI (tab na sessão aberta ou, sem sessão, uma sessão limpa `Log in to <name>`), §15 | Sem terminal disponível: `Terminal panes aren't available yet.` | v1 | `testAction_account_logIn` |
 | Send Failures to Claude Code | `checks.sendFailures` | — | Popover §16.12 | — | v1.1 | `testAction_checks_sendFailures` |
 | Resume in New Tab / in Split, Show Transcript | `conversation.resume` / `.resumeSplit` / `.showTranscript` | — | §10.5 | Ativa noutro terminal: aviso `Open in another terminal` antes | v1 | `testAction_conversation_resume` · `testAction_conversation_resumeSplit` · `testAction_conversation_showTranscript` |
 | Menu da conversa / Copy Resume Command / Copy Conversation ID | `conversation.menu` / `conversation.copyResumeCommand` / `conversation.copyId` | — | §10.5 | — | v1 | `testAction_conversation_menu` · `testAction_conversation_copyResumeCommand` · `testAction_conversation_copyId` |
@@ -1774,7 +1777,7 @@ Toda interação da UI é uma ação do registro (`ActionRegistry`: `ActionID` �
 | Data: abrir / fechar objeto | `data.open` / `data.close` | — | `select(<objeto>)` abre (ou foca) a tab: `dataset:<id>`, `table:<conexão>:<schema>:<nome>`, `query:<conexão>:<n>`, `folder:<conexão>:<a/b>`, `webhook:<conexão>`, `sheet:<conexão>:<planilha>:<aba>`; `close` fecha a tab | Objeto desconhecido: `No such object.` | v1 (Data, etapa 2) | `testAction_data_open` · `testAction_data_close` |
 | Data: expandir nó / nova consulta | `data.toggleNode` / `data.newQuery` | — | `select(<id do nó>)` abre/fecha no explorer; `select(<conexão>)` abre um editor SQL nela | Conexão sem SQL: `This connection doesn't run SQL.` | v1 (Data, etapa 2) | `testAction_data_toggleNode` · `testAction_data_newQuery` |
 | Data: sub-aba da tabela / rodar consulta | `data.tableTab` / `data.queryRun` | ⌘↩ (consulta) | `select(data\|structure\|writers)`; roda o SQL da tab ativa na conexão dela | Sem tabela/consulta ativa | v1 (Data, etapa 2) | `testAction_data_tableTab` · `testAction_data_queryRun` |
-| Data: adicionar conexão / enviar para / testar webhook | `data.addConnection` / `data.sendTo` / `data.webhookTest` | — | abre a folha de tipos; abre o destino de um dataset; manda uma entrega de teste | — | v1 (Data, etapa 2) | `testAction_data_addConnection` · `testAction_data_sendTo` · `testAction_data_webhookTest` |
+| Data: adicionar conexão / enviar para / testar webhook | `data.addConnection` / `data.sendTo` / `data.webhookTest` | — | abre a folha de tipos; abre o destino de um dataset; manda uma entrega de teste. Nesta versão as duas últimas não fazem nada além de responder com o erro | `data.sendTo`: `Copying data out of Racky is not available in this version.` · `data.webhookTest`: `Sending to a webhook is not available in this version. Nothing was sent.` | v1 (Data, etapa 2) | `testAction_data_addConnection` · `testAction_data_sendTo` · `testAction_data_webhookTest` |
 | Data: pausar quem grava | `data.pauseWriter` | — | `select(<id do writer>)` pausa um agente ou sync que grava no objeto ativo; `select(all)` pausa todos | — | v1 (Data, etapa 2) | `testAction_data_pauseWriter` |
 | Data: mostrar/recolher o explorer | `data.toggleExplorer` | — | recolhe o explorer da área Data (a largura arrastada fica guardada) | — | v1 (Data, etapa 2) | `testAction_data_toggleExplorer` |
 | Data: renomear dataset | `data.renameDataset` | — | `select(<id>\|<nome>)` troca o nome mostrado do dataset (os agentes seguem gravando no nome original); `select(<id>)` começa a edição no lugar; nome vazio volta ao original | — | v1 (Data, etapa 2) | `testAction_data_renameDataset` |
@@ -1793,7 +1796,7 @@ Toda interação da UI é uma ação do registro (`ActionRegistry`: `ActionID` �
 | Close page | `page.close` | Esc | Volta à sessão | — | v1 | `testAction_page_close` |
 | Mark as Read / Mark All as Read | `inbox.markRead` / `inbox.markAllRead` | — | Marca lido | Nada não lido: `Nothing unread` | v1 | `testAction_inbox_markRead` · `testAction_inbox_markAllRead` |
 | Inbox: filtro | `inbox.filter` | — | `select(all/needsYou/unread)`: filtra o feed (§9.1) | — | v1 (Fatia 2) | `testAction_inbox_filter` |
-| Allow Notifications | `notifications.request` | — | Pede a permissão de notificações ao sistema (só por este clique; Settings › Notifications e onboarding) | Já concedida: `Notifications are on.` | v1 (Fatia 2) | `testAction_notifications_request` |
+| Allow Notifications | `notifications.request` | — | Pede a permissão de notificações ao sistema (só por este clique, em Settings › Notifications; o onboarding não tem este botão) | Já concedida: `Notifications are on.` | v1 (Fatia 2) | `testAction_notifications_request` |
 | Open System Settings | `app.openSystemSettings` | — | `select(notifications)`: abre System Settings › Notifications | — | v1 (Fatia 2) | `testAction_app_openSystemSettings` |
 | Open (notificação) | `notification.open` | — | Ativa o app e seleciona sessão/pane/viewer com rim flash | — | v1 | `testAction_notification_open` |
 | Send Test Notification | `settings.testNotification` | — | Envia uma notificação de exemplo | Permissão negada: `Notifications are off for Racky.` | v1 | `testAction_settings_testNotification` |
@@ -1872,7 +1875,7 @@ Toda interação da UI é uma ação do registro (`ActionRegistry`: `ActionID` �
 
 ### 24.6 Settings e onboarding
 
-Cada controle de §14 é uma ação `settings.<section>.<key>` que grava o valor (regra de §14.1). Botões próprios: `Change…` (`settings.pickPath`), `Detect Again` / `Check Again` (`agent.detect`), `Edit Profiles…` (`library.profiles`), `Show Details` (`agent.hookDetails`), `Allow in Login Items` (`app.allowLoginItem`, abre System Settings › Login Items), `Open System Settings` (`app.openSystemSettings`), `Reset` "Don't ask again" (`settings.resetConfirmations`), `Reveal Keybindings File` (`settings.revealKeybindings`), `Back Up Now` (`db.backup`), `Export Database…` (`db.export`), `Restore from Backup…` (`db.restore`), `Reload Shell Environment` (`terminal.reloadEnv`), `Read` security model (`help.securityModel`), `Reset Racky…` (`app.reset`, confirmação digitando `reset`), `Add Credential` / `Import .env File…` / `Reveal` / `Edit` / `Delete…` (`credential.*`, Reveal pede Touch ID). Onboarding: `Log In` (`account.logIn`), `Install…` (`agent.installHelp`), `Start Docker`, `Download`, `Allow` (`notifications.request`), `Skip for Now` / `Done` (`onboarding.skip` / `onboarding.done`). Nenhum desses fica sem efeito: quando a pré-condição falta, o botão fica desabilitado com o motivo em uma linha.
+Cada controle de §14 é uma ação `settings.<section>.<key>` que grava o valor (regra de §14.1). Botões próprios: `Change…` (`settings.pickPath`), `Check Again` (`agent.detect`), `Edit Profiles…` (`library.editProfiles` na Library, `composer.editProfiles` no composer), `Allow in Login Items` (`settings.general.allowLoginItems`, abre System Settings › Login Items), `Open System Settings` (`app.openSystemSettings`), `Reset` "Don't ask again" (`settings.resetConfirmations`). Os botões seguintes ainda não existem no código (sem botão e sem ação no registro): `Detect Again`, `Show Details` (`agent.hookDetails`), `Reveal Keybindings File` (`settings.revealKeybindings`), `Back Up Now` (`db.backup`), `Export Database…` (`db.export`), `Restore from Backup…` (`db.restore`), `Reload Shell Environment` (`terminal.reloadEnv`), `Read` security model (`help.securityModel`), `Reset Racky…` (`app.reset`, confirmação digitando `reset`), `Add Credential` / `Import .env File…` / `Reveal` / `Edit` / `Delete…` (`credential.*`, Reveal pede Touch ID). Onboarding: `Check Again` (`agent.detect`), `Log In` (`account.logIn`), `Install…` (`agent.installHelp`), `Start Docker` (`docker.start`), `Try Again` (`onboarding.retry`), `Copy Command` (`onboarding.copyCommand`), `Open Settings` (`settings.openSection`), `Block in Racky` / `Disable Globally…` / `Keep` / `Restore Skill` (`conflict.*`), `Review Profiles` (`agent.openSettings`), `Skip for Now` / `Done` (`onboarding.skip` / `onboarding.done`); o onboarding não tem `Download` nem `Allow` (`notifications.request` fica em Settings › Notifications). Nenhum desses fica sem efeito: quando a pré-condição falta, o botão fica desabilitado com o motivo em uma linha.
 
 Chaves da Fatia 1 (T1-26). Todas gravam pela regra de §14.1 (switch, segmented, combobox e stepper na hora; texto no ↵ ou blur; debounce de 300 ms no Store). `set(on/off)` liga e desliga; `select(<valor>)` escolhe; `set(<texto>)` grava texto. Controles de seções de fatias futuras não existem na UI da Fatia 1 (AC-T28).
 
@@ -1953,10 +1956,10 @@ Uma linha por controle de §6.1, §6.2 e §6.3. IDs de acessibilidade (`overlay.
 | Set as Default (agente) | `composer.setDefaultAgent` | — | Torna o agente escolhido o padrão de Settings › Agents | Já é o padrão: `Already the default` | v1 | `testAction_composer_setDefaultAgent` |
 | Manage Agents… (rodapé do combobox de agente) | `composer.manageAgents` | — | Abre Settings › Agents (como `agent.openSettings`, §24.3) | — | v1 | `testAction_composer_manageAgents` |
 | Profile (combobox) | `composer.setProfile` | — | Escolhe o perfil do agente; flags aparecem em mono | — | v1 | `testAction_composer_setProfile` |
-| Edit Profiles… (rodapé do combobox de perfil) | `composer.editProfiles` | — | Abre Library › Profiles (como `library.profiles`, §24.6) | — | v1 | `testAction_composer_editProfiles` |
+| Edit Profiles… (rodapé do combobox de perfil) | `composer.editProfiles` | — | Fecha o composer e abre Settings › Agents, onde os perfis são editados (como `library.editProfiles`, §24.4) | — | v1 | `testAction_composer_editProfiles` |
 | Subagent computers (segmented) | `composer.setSubagentComputers` | — | `select(off/ask/full)`: modo da sessão nova (padrão de Settings › Computers); só com Claude Code | Outro agente: `Subagent computers works with Claude Code.` | v1 (Fatia 3) | `testAction_composer_setSubagentComputers` |
 | Subagents run as (segmented) | `composer.setSubagentHarness` | — | `select(claude/codex/opencode/mixed)`: quem roda os subagentes da sessão nova (padrão de Settings › Computers) | — | v1 (Fatia 3) | `testAction_composer_setSubagentHarness` |
-| Save data to | `composer.setDataDestination` | — | `select(racky)` ou `select(<objeto da área Data>)`: onde os agentes da sessão nova gravam o que coletam (spec data-hub) | — | v1 (Data, etapa 2) | `testAction_composer_setDataDestination` |
+| Save data to | `composer.setDataDestination` | — | `select(racky)` ou `select(<objeto da área Data>)`: onde os agentes da sessão nova gravam o que coletam (spec data-hub). Nesta versão a lista só oferece `racky` (`This Mac (a dataset of this session)`); objetos de conexão só aparecem com as conexões de exemplo | — | v1 (Data, etapa 2) | `testAction_composer_setDataDestination` |
 | Prompt | `composer.setPrompt` | — | Edita o prompt inicial, que vai como argumento do CLI; acima de 16 KiB vira arquivo referenciado | — | v1 | `testAction_composer_setPrompt` |
 | Advanced (disclosure) | `composer.toggleAdvanced` | — | Abre ou fecha as opções avançadas; o estado é lembrado | — | v1 | `testAction_composer_toggleAdvanced` |
 | Session name | `composer.setSessionName` | — | Edita o nome (placeholder com o nome automático) | — | v1 | `testAction_composer_setSessionName` |
