@@ -30,7 +30,7 @@ import Testing
         env.sidebar.select(session)
         let c = await EmptyWindowTreeTests.host(env, size: NSSize(width: 1500, height: 900))
         let window = try #require(c.window)
-        window.makeKeyAndOrderFront(nil)
+        OffscreenAppKit.makeKeyBehind(window)
         let store = try await RackyStore.open(paths: StorePaths(root: home))
         try await store.save(Session(id: session, kind: .clean, folderPath: "/tmp/books", title: "Book prices"))
         await env.datasets.attach(store: store)
