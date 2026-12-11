@@ -160,9 +160,15 @@ actor FocusFlowBackend: ComputerBackend {
     }
 
     static func waitTerminalRunning(_ rig: Rig) async throws {
-        try await eventually("focused terminal running", timeout: .seconds(20)) {
-            guard let id = rig.terminalID else { return false }
-            return rig.env.workspace.terminal(id)?.state == .running && rig.env.workspace.focusedHost() != nil
+        do {
+            try await eventually("focused terminal running", timeout: .seconds(20)) {
+                guard let id = rig.terminalID else { return false }
+                return rig.env.workspace.terminal(id)?.state == .running && rig.env.workspace.focusedHost() != nil
+            }
+        } catch {
+            let terminal = rig.terminalID.flatMap { rig.env.workspace.terminal($0) }
+            Issue.record("focused terminal: provider \(terminal?.launchSpec.provider.rawValue ?? "none"), state \(String(describing: terminal?.state)), host \(rig.env.workspace.focusedHost() != nil)")
+            throw error
         }
     }
 

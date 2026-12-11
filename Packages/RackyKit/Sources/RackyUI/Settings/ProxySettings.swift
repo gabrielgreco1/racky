@@ -62,7 +62,7 @@ extension SettingsModel {
             proxies = try await store.proxies()
             defaultProxyID = try await store.defaultProxy()?.id
         } catch { log.error("could not load proxies: \(error)") }
-        zyteImportAvailable = Self.cliHasZyteKey(at: cliEnvFile)
+        zyteImportAvailable = cliEnvFile.map(Self.cliHasZyteKey(at:)) ?? false
     }
 
     /// `Import from racky CLI…` só aparece se o `.env` do CLI antigo tem chave Zyte (lê só a chave pedida; nunca a mostra).
@@ -256,7 +256,7 @@ extension SettingsModel {
             zyteImportArmed = true
             return "confirm"
         }
-        guard let service = proxyService else { throw SettingsError.noStore }
+        guard let service = proxyService, let cliEnvFile else { throw SettingsError.noStore }
         do {
             let result = try await service.importZyteFromCLI(envFile: cliEnvFile, confirmed: true)
             zyteImportArmed = false

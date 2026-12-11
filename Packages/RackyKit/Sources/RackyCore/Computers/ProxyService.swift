@@ -100,7 +100,7 @@ public struct ProxyService: Sendable {
 
     /// Caminho padrão do `.env` do CLI: `~/.racky/.env`.
     public static func defaultCLIEnvFile(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
-        home.appendingPathComponent(".racky/.env")
+        home.appendingPathComponent(".racky/.env", isDirectory: false)
     }
 
     /// `Import from racky CLI…` (08 AR-343, 07 CS-160): lê SÓ `ZYTE_API_KEY` (e os preços informativos) do `.env` do CLI antigo,

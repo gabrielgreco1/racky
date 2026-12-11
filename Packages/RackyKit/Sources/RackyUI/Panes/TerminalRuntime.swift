@@ -63,6 +63,10 @@ final class TerminalRuntime {
         var backgroundAgent: BackgroundAgentHost?
         /// Env do shell de login. Padrão: captura única com cache.
         var loginEnvironment: @Sendable () async -> [String: String]
+        /// A home que o app enxerga: onde procurar um CLI além do `PATH` e onde o Codex grava os rollouts.
+        var userHome: UserHome = .real
+        /// Só testes: o daemon filho sai quando este processo some (`rackyd --exit-with-parent`).
+        var daemonFollowsApp = false
         /// Fatia ligada: a partir da 2 o Claude leva hooks de atividade por lançamento (06 §2.8). Nada é escrito em `~/.claude`.
         var slice: LaunchSlice = .slice1
         /// `racky` embutido (`Contents/MacOS/racky`): o helper que os hooks chamam. Sem ele não há injeção.
@@ -267,7 +271,7 @@ final class TerminalRuntime {
             return
         }
         guard let exe = configuration.daemonExecutable ?? ChildDaemon.defaultExecutable() else { return }
-        do { try daemon.start(executable: exe, idleExitSeconds: 60) } catch { log.error("daemon respawn failed: \(error)") }
+        do { try daemon.start(executable: exe, idleExitSeconds: 60, exitWithParent: configuration.daemonFollowsApp) } catch { log.error("daemon respawn failed: \(error)") }
     }
 
     private func setConnection(_ value: Connection) {
@@ -297,7 +301,7 @@ final class TerminalRuntime {
             return true
         }
         if let exe = configuration.daemonExecutable ?? ChildDaemon.defaultExecutable() {
-            do { try daemon.start(executable: exe, idleExitSeconds: 60) } catch { log.error("daemon start failed: \(error)") }
+            do { try daemon.start(executable: exe, idleExitSeconds: 60, exitWithParent: configuration.daemonFollowsApp) } catch { log.error("daemon start failed: \(error)") }
         }
         for _ in 0 ..< 100 {
             if (try? await client.start()) != nil {
@@ -392,9 +396,11 @@ final class TerminalRuntime {
             configuration: .init(
                 launchRoot: configuration.daemonHome.appendingPathComponent("run/launch", isDirectory: true),
                 appSocketPath: configuration.appSocketPath, appVersion: configuration.appVersion, loginEnvironment: login,
+                resolveExecutable: { [home = configuration.userHome.cliSearchHome] in CLIExecutableResolver.resolve(name: $0, searchPath: $1, home: home) },
                 capabilities: { provider, executable in
                     await prober.capabilities(ProviderAdapters.adapter(for: provider), executable: executable)
                 },
+                codexRoot: CodexRolloutScanner.defaultRoot(home: configuration.userHome.url.path),
                 slice: configuration.slice,
                 injection: { [helper = configuration.helperPath] provider in
                     // Codex entra com os hashes de trust sondados (P18); até lá fica sem hooks e o estado é `Status unavailable`.

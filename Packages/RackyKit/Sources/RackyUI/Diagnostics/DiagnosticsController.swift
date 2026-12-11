@@ -55,6 +55,8 @@ public final class DiagnosticsController {
         NSPasteboard.general.setString(text, forType: .string)
     }
     @ObservationIgnored var reportsDirectory: URL
+    /// Ambiente somado ao de `git`/`gh`/`docker --version` na exportação; o `AppEnvironment` de teste aponta `HOME` para a pasta dele.
+    @ObservationIgnored var cliEnvironment: [String: String] = [:]
 
     public init(paths: StorePaths, settings: SettingsModel, onboarding: OnboardingModel, toasts: ToastCenter, crash: CrashMonitor? = nil) {
         self.paths = paths
@@ -150,7 +152,7 @@ public final class DiagnosticsController {
         let native = settings.usesNativeRuntime
         let dockerSummary: @Sendable () async -> [String: String] = native
             ? { @Sendable in [:] } : { @Sendable in await DiagnosticsExporter.liveDockerSummary() }
-        for (name, value) in await DiagnosticsExporter.cliVersions(names: native ? ["git", "gh"] : ["git", "gh", "docker"]) { versions[name] = value }
+        for (name, value) in await DiagnosticsExporter.cliVersions(names: native ? ["git", "gh"] : ["git", "gh", "docker"], environment: cliEnvironment) { versions[name] = value }
         var checks: [String: String] = [:]
         for item in onboarding.diagnosticItems { checks[item.key.rawValue] = "\(item.state): \(item.detail)" }
         let context = DiagnosticsExportContext(

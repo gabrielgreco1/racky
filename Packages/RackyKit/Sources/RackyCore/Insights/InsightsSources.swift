@@ -94,6 +94,13 @@ public protocol InsightsCommandRunner: Sendable {
     func run(_ executable: String, arguments: [String]) async -> (status: Int32, stdout: String, stderr: String)?
 }
 
+/// Não roda nada: `claude auth status` e `codex login status` ficam sem resposta e o plano aparece como desconhecido.
+/// É o que vale com a home trocada (`RACKY_USER_HOME`): nenhum CLI do Mac é procurado nem executado.
+public struct NoInsightsCommandRunner: InsightsCommandRunner {
+    public init() {}
+    public func run(_ executable: String, arguments: [String]) async -> (status: Int32, stdout: String, stderr: String)? { nil }
+}
+
 /// Procura o executável nos lugares usuais (o app não herda o PATH do shell) e roda com prazo curto.
 public struct SystemInsightsCommandRunner: InsightsCommandRunner {
     public let timeout: Duration

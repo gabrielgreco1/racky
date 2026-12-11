@@ -59,7 +59,8 @@ final class DaemonHarness: @unchecked Sendable {  // SAFETY: `process` só muda 
         let process = Process()
         process.executableURL = rackydBinary()
         // Nunca `0`: 5 s sem sessões e o daemon de um teste que travou some sozinho (sem órfãos, F10).
-        process.arguments = ["--idle-exit", "5"]
+        // `--exit-with-parent`: o daemon sai sozinho se este processo de teste for morto no meio (com sessões vivas ele não fica ocioso).
+        process.arguments = ["--idle-exit", "5", ChildDaemon.exitWithParentFlag]
         var environment = ProcessInfo.processInfo.environment
         environment["RACKY_HOME"] = home.path
         process.environment = environment

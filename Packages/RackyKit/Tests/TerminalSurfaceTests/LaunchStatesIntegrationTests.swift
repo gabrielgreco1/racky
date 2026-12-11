@@ -29,7 +29,7 @@ import Testing
             runtime = TerminalRuntime(
                 configuration: .init(
                     daemonHome: harness.home, daemonExecutable: rackydBinary(), stopDaemonOnQuit: false, appSocketPath: "/tmp/none.sock",
-                    loginEnvironment: { [dir = binDirectory.path] in ["PATH": "\(dir):/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8"] }),
+                    loginEnvironment: { [dir = binDirectory.path] in ["PATH": "\(dir):/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8"] }, daemonFollowsApp: true),
                 registry: nil, elements: nil)
             model = WorkspaceModel(runtime: runtime)
             area = PaneAreaView(model: model, registry: nil, elements: nil, router: nil)

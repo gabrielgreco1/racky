@@ -64,10 +64,14 @@ public final class SettingsModel {
     var zyteImportAvailable = false
     var zyteImportArmed = false
     @ObservationIgnored var proxyService: ProxyService?
+    /// Cofre das credenciais de proxy: o Keychain do sistema; o `AppEnvironment` de teste troca por um em memória.
+    @ObservationIgnored var keyring: VaultKeyring = .system
     @ObservationIgnored var proxyTester: @Sendable (ProxyProfile, String?) async -> ProxyTestResult = { profile, secret in
         await ProxyTester.test(profile: profile, secret: secret)
     }
-    @ObservationIgnored var cliEnvFile: URL = ProxyService.defaultCLIEnvFile()
+    /// `.env` do CLI antigo (`~/.racky/.env` da home do app); o `AppEnvironment` o define. `nil`: não há o que importar (um
+    /// `SettingsModel` solto, como nos testes, nunca lê o `.env` de quem roda os testes).
+    @ObservationIgnored var cliEnvFile: URL?
 
     /// Settings › General › Storage: pastas para medir e limpar, o último tamanho lido e se a medida está em curso.
     @ObservationIgnored var storage: StorageHooks?
@@ -189,7 +193,7 @@ public final class SettingsModel {
         if let id = try? await store.uiState(Self.sectionStateKey, as: String.self), sections.contains(where: { $0.id == id }) { section = id }
         await reloadProfiles()
         if proxyService == nil {
-            proxyService = ProxyService(store: store, vault: SecretVault(store: store, keyring: .system))
+            proxyService = ProxyService(store: store, vault: SecretVault(store: store, keyring: keyring))
         }
         await reloadProxies()
     }

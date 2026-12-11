@@ -82,12 +82,17 @@ public enum DiagnosticsExporter {
     }
 
     /// Versões de `git`, `gh` e `docker` (procura nos diretórios comuns; o app aberto pelo Finder tem PATH mínimo).
-    public static func cliVersions(names: [String] = ["git", "gh", "docker"], directories: [String] = ["/usr/bin", "/opt/homebrew/bin", "/usr/local/bin"]) async -> [String: String] {
+    /// - Parameter environment: somado ao ambiente herdado; com a home trocada (testes) aponta `HOME` e as pastas de configuração
+    ///   do `gh` e do `docker` para ela, porque até `gh --version` lê `~/.config/gh`.
+    public static func cliVersions(
+        names: [String] = ["git", "gh", "docker"], directories: [String] = ["/usr/bin", "/opt/homebrew/bin", "/usr/local/bin"],
+        environment: [String: String] = [:]
+    ) async -> [String: String] {
         await withTaskGroup(of: (String, String).self) { group in
             for name in names {
                 group.addTask {
                     guard let path = directories.map({ "\($0)/\(name)" }).first(where: { FileManager.default.isExecutableFile(atPath: $0) }),
-                          let out = try? await ProcessRunner.run(ProcessRequest(executable: URL(fileURLWithPath: path), arguments: ["--version"], timeout: .seconds(4))),
+                          let out = try? await ProcessRunner.run(ProcessRequest(executable: URL(fileURLWithPath: path), arguments: ["--version"], environment: environment, timeout: .seconds(4))),
                           out.exitCode == 0 else { return (name, "not found") }
                     return (name, out.stdoutString.split(whereSeparator: \.isNewline).first.map(String.init) ?? "unknown")
                 }

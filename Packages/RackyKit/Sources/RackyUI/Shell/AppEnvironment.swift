@@ -123,18 +123,24 @@ public final class AppEnvironment {
     /// "New Batch…" (T3-07, 03 §16.15).
     private(set) var newBatch: NewBatchController?
     let environmentVariables: [String: String]
+    /// A home que o app enxerga (`~/.claude`, `~/.codex`, `~/Racky`, shell de login, cofre); fora do `.app` nunca é a de verdade.
+    let userHome: UserHome
     private let log = LogFacade(.app, category: "ui")
 
     /// `RACKY_AUTOMATION=1` liga o canal `ctl` (o toggle em Settings > Advanced chega com T1-26).
     /// `RACKY_SLICE=<n>` e `RACKY_SCREEN=<tela>` valem só para dev e testes.
     public init(environment: [String: String] = ProcessInfo.processInfo.environment, dockBadge: (@MainActor (String?) -> Void)? = nil) {
         dockBadgeOverride = dockBadge
+        // Fora do `.app` (testes) o ambiente é contido: dados do app, home e cofre em pastas temporárias, nunca os do dono do Mac.
+        let environment = Self.contained(environment)
+        let userHome = UserHome.resolve(environment: environment)
+        self.userHome = userHome
         let holder = OrchestratorHolder()
         orchestratorHolder = holder
         let activations = SessionActivationStore()
         self.activations = activations
         library = LibraryController(activations: activations)
-        agents = AgentsController(root: environment["RACKY_AGENTS_ROOT"].map { URL(fileURLWithPath: $0, isDirectory: true) })
+        agents = AgentsController(home: userHome.url, root: environment["RACKY_AGENTS_ROOT"].map { URL(fileURLWithPath: $0, isDirectory: true) })
         let flags = SliceFlags.fromEnvironment(environment)
         self.flags = flags
         self.automationEnabled = environment["RACKY_AUTOMATION"] == "1"
@@ -154,19 +160,22 @@ public final class AppEnvironment {
         do { bindings = try KeyBindingRegistry.canonical() } catch { log.publicError("canonical key bindings invalid") }
         if !bindings.conflicts().isEmpty { log.publicError("key binding conflicts detected") }
         self.keyBindings = bindings
-        let settings = SettingsModel(flags: flags, probe: Self.makeProbe(fixture: environment["RACKY_SCREEN"]))
+        let settings = SettingsModel(flags: flags, probe: Self.makeProbe(fixture: environment["RACKY_SCREEN"], userHome: userHome))
+        settings.keyring = userHome.keyring
+        settings.cliEnvFile = ProxyService.defaultCLIEnvFile(home: userHome.url)
         self.settings = settings
         let choice = ConflictChoiceBox()
         let supportRoot = StorePaths.default(environment: environment).root
         // Com sondas de mentira, "Disable Globally…" mexe numa home de mentira dentro do RACKY_HOME, nunca na do usuário.
         let backup = Self.usesFakeDiagnostics(environment)
             ? GlobalSkillBackup(home: supportRoot.appendingPathComponent("fake-home", isDirectory: true), backupRoot: supportRoot)
-            : GlobalSkillBackup(backupRoot: supportRoot)
+            : GlobalSkillBackup(home: userHome.url, backupRoot: supportRoot)
         let probes = Self.makeDiagnosticsProbes(
-            environment: environment, backup: backup, choice: choice, supportRoot: supportRoot,
+            environment: environment, userHome: userHome, backup: backup, choice: choice, supportRoot: supportRoot,
             forceDocker: { await MainActor.run { settings.settings.computers.forceDocker } })
         self.onboarding = OnboardingModel(settings: settings, diagnostics: DiagnosticsEngine(probes: probes), conflictChoice: choice, backup: backup)
         let diagnostics = DiagnosticsController(paths: StorePaths(root: supportRoot), settings: settings, onboarding: onboarding, toasts: toasts)
+        diagnostics.cliEnvironment = Self.cliEnvironment(userHome: userHome)
         self.diagnostics = diagnostics
         settings.diagnostics = diagnostics
         let screen = environment["RACKY_SCREEN"]
@@ -192,8 +201,7 @@ public final class AppEnvironment {
             fakeNotifier = nil
             attention = nil
         }
-        let loginProvider = LoginShellEnvProvider(
-            config: LoginShellEnvConfig(runDirectory: storeRoot.appendingPathComponent("run", isDirectory: true)))
+        let loginEnvironment = Self.loginEnvironment(userHome: userHome, runDirectory: storeRoot.appendingPathComponent("run", isDirectory: true))
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1.0 (dev)"
         let agentStore = agents.store
         let agentHelper = slice2 ? Self.helperPath(environment) : nil
@@ -203,7 +211,7 @@ public final class AppEnvironment {
                 stopDaemonOnQuit: automationEnabled || environment["RACKY_STOP_DAEMON_ON_QUIT"] == "1",
                 appSocketPath: socketPath, build: build,
                 backgroundAgent: Self.makeBackgroundAgent(environment: environment, storeRoot: storeRoot),
-                loginEnvironment: { await loginProvider.environment().variables },
+                loginEnvironment: loginEnvironment, userHome: userHome, daemonFollowsApp: environment[Self.daemonFollowsAppKey] == "1",
                 slice: slice2 ? .slice2 : .slice1, helperPath: slice2 ? Self.helperPath(environment) : nil,
                 sessionLibrary: { session in
                     // Itens da Library ligados só nesta sessão: o plugin nasce a cada lançamento e o que ele levou fica registrado.
@@ -224,11 +232,11 @@ public final class AppEnvironment {
         var githubPolicy = GitHubPollingPolicy()
         githubPolicy.activeInterval = 45
         github = GitHubController(
-            service: GitHubService(policy: githubPolicy), source: Self.makeGitHubSource(sidebar: sidebar), overlays: overlays,
+            service: GitHubService(runner: Self.makeGitHubRunner(userHome: userHome), policy: githubPolicy), source: Self.makeGitHubSource(sidebar: sidebar), overlays: overlays,
             toasts: toasts, openURL: { NSWorkspace.shared.open($0) })
         // Limites exatos (Keychain + rede) só no produto; testes e execuções fora do bundle ficam offline.
         let limits: ClaudeLimitsClient = Bundle.main.bundleURL.pathExtension == "app" ? ClaudeLimitsClient() : .offline
-        insights = InsightsModel(service: InsightsService(config: .standard(supportDirectory: storeRoot), limitsClient: limits))
+        insights = InsightsModel(service: Self.makeInsightsService(supportDirectory: storeRoot, userHome: userHome, limits: limits))
         statusBar = StatusBarController(insights: insights, computers: computers, overlays: overlays, elements: elements, flags: flags)
         updates = Self.makeUpdates(environment: environment, storeRoot: storeRoot, overlays: overlays, toasts: toasts)
         // Ícone real na barra de menus só no produto (`.app`): testes e execuções fora do bundle usam o item de mentira.
@@ -307,7 +315,7 @@ public final class AppEnvironment {
 
     /// Índice do catálogo (`CatalogService`) sobre o Store aberto: leitura das pastas nativas, só com FSEvents/kqueue no app de verdade.
     private func startCatalog(store: RackyStore) async {
-        let service = CatalogService(store: store, roots: .current())
+        let service = CatalogService(store: store, roots: CatalogRoots(home: userHome.url))
         library.loadRows = { roots in
             try? await service.setProjectRoots(roots)
             return ((try? await service.items()) ?? []).map { $0 }
@@ -615,7 +623,7 @@ public final class AppEnvironment {
     public static let setupDemoFixture = "setup-demo"
     private let autoOnboarding: Bool
 
-    private static func makeProbe(fixture: String?) -> AgentProbe {
+    private static func makeProbe(fixture: String?, userHome: UserHome) -> AgentProbe {
         if fixture == setupDemoFixture {
             return { provider, _ in
                 switch provider {
@@ -625,8 +633,7 @@ public final class AppEnvironment {
                 }
             }
         }
-        let loginEnv = LoginShellEnvProvider()
-        let prober = CLIProber(environment: { await loginEnv.environment().captured.variables })
+        let prober = CLIProber(environment: loginEnvironment(userHome: userHome, runDirectory: nil), searchHome: userHome.cliSearchHome)
         return { provider, force in await prober.probe(ProviderAdapters.adapter(for: provider), checkLogin: true, force: force) }
     }
 
@@ -638,11 +645,13 @@ public final class AppEnvironment {
     }
 
     private static func makeDiagnosticsProbes(
-        environment: [String: String], backup: GlobalSkillBackup, choice: ConflictChoiceBox, supportRoot: URL,
+        environment: [String: String], userHome: UserHome, backup: GlobalSkillBackup, choice: ConflictChoiceBox, supportRoot: URL,
         forceDocker: @escaping @Sendable () async -> Bool
     ) -> DiagnosticsProbes {
         guard usesFakeDiagnostics(environment) else {
-            var probes = LiveDiagnosticsProbes.make(backup: backup, choice: { choice.value })
+            var probes = LiveDiagnosticsProbes.make(
+                githubRunner: makeGitHubRunner(userHome: userHome), docker: dockerDetector(userHome: userHome),
+                scanner: GlobalConfigScanner(home: userHome.url), backup: backup, choice: { choice.value })
             probes.runtime = { ComputerRuntimeProbe.mode(environment: environment, supportRoot: supportRoot, forceDocker: await forceDocker()) }
             return probes
         }
@@ -1081,13 +1090,13 @@ public final class AppEnvironment {
             await library.attach(store: opened)
             await attachAgents(store: opened)
             await datasets.attach(store: opened)
-            await dataHub?.attach(store: opened)
+            await dataHub?.attach(store: opened, vault: SecretVault(store: opened, keyring: userHome.keyring))
             dataHub?.startHealthChecks()
             await startCatalog(store: opened)
             await statusBar.attach(store: opened)
             await insights.service?.attach(
                 agents: StoreAgentSource(store: opened), proxies: StoreProxySource(store: opened),
-                computers: Self.computerSource(environment: environmentVariables))
+                computers: Self.computerSource(environment: environmentVariables, userHome: userHome))
             if !headless, fixture == nil { statusBar.start() }
             await files.attach(store: opened)
             launcher?.attach(store: opened)

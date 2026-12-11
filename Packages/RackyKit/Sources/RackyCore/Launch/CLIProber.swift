@@ -19,13 +19,14 @@ public enum CLIExecutableResolver {
         ["\(home)/.local/bin", "\(home)/.bun/bin", "\(home)/.opencode/bin", "/opt/homebrew/bin", "/usr/local/bin"]
     }
 
-    public static func resolve(name: String, searchPath: String?, override: String? = nil, home: String = NSHomeDirectory()) -> String? {
+    /// `home == nil`: só o `searchPath` vale (home trocada por `RACKY_USER_HOME`: os diretórios conhecidos deste Mac não entram).
+    public static func resolve(name: String, searchPath: String?, override: String? = nil, home: String? = NSHomeDirectory()) -> String? {
         let fm = FileManager.default
         if let override, !override.isEmpty {
             return fm.isExecutableFile(atPath: override) ? override : nil
         }
         let fromPath = (searchPath ?? "").split(separator: ":", omittingEmptySubsequences: true).map(String.init)
-        for directory in fromPath + knownDirectories(home: home) {
+        for directory in fromPath + (home.map { knownDirectories(home: $0) } ?? []) {
             let candidate = (directory as NSString).appendingPathComponent(name)
             var isDir: ObjCBool = false
             if fm.fileExists(atPath: candidate, isDirectory: &isDir), !isDir.boolValue, fm.isExecutableFile(atPath: candidate) {
@@ -67,6 +68,7 @@ public actor CLIProber {
     private let environment: @Sendable () async -> [String: String]
     private let overrides: [TerminalProvider: String]
     private let timeout: Duration
+    private let searchHome: String?
     private let stamp: @Sendable (String) -> Date?
     private var cache: [CacheKey: CacheEntry] = [:]
     private var detecting: [CacheKey: Task<CacheEntry, Never>] = [:]
@@ -79,12 +81,13 @@ public actor CLIProber {
         environment: @escaping @Sendable () async -> [String: String],
         overrides: [TerminalProvider: String] = [:],
         timeout: Duration = .seconds(5),
+        searchHome: String? = NSHomeDirectory(),
         stamp: @escaping @Sendable (String) -> Date? = { path in
             (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date
         }
     ) {
         self.runner = runner; self.environment = environment; self.overrides = overrides
-        self.timeout = timeout; self.stamp = stamp
+        self.timeout = timeout; self.searchHome = searchHome; self.stamp = stamp
     }
 
     public func invalidate() { cache.removeAll() }
@@ -95,7 +98,7 @@ public actor CLIProber {
             return CLIProbeResult(provider: adapter.provider, executable: nil, version: nil, versionText: nil, capabilities: nil,
                                   login: .unknown("not an agent CLI"), issues: [])
         }
-        guard let path = CLIExecutableResolver.resolve(name: name, searchPath: env["PATH"], override: overrides[adapter.provider]) else {
+        guard let path = CLIExecutableResolver.resolve(name: name, searchPath: env["PATH"], override: overrides[adapter.provider], home: searchHome) else {
             return CLIProbeResult(provider: adapter.provider, executable: nil, version: nil, versionText: nil, capabilities: nil,
                                   login: .unknown("\(adapter.displayName) is not installed"), issues: ["\(name) not found in PATH"])
         }
