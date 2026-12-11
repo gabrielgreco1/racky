@@ -79,9 +79,12 @@ h1 { font-size: 72px; line-height: 1.02; font-weight: 600; letter-spacing: -.032
   width: 100%; border-radius: 12px; background: #0e0f11;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, .1), 0 40px 120px -20px rgba(0, 0, 0, .8), 0 0 0 9px rgba(255, 255, 255, .025);
 }
+/* the capture stops mid-window: let it fade into the page instead of ending on a hard cut */
+.hero-shot { -webkit-mask-image: linear-gradient(to bottom, #000 80%, transparent 100%); mask-image: linear-gradient(to bottom, #000 80%, transparent 100%); }
 
 /* CLIs strip */
-.clis { padding: 96px 0 0; }
+.clis { padding: 160px 0 0; }
+.clis-note { margin-top: 20px; text-align: center; font-size: 14px; color: var(--fg-3); }
 .clis-title { text-align: center; font-size: 14px; color: var(--fg-3); }
 .clis-row {
   list-style: none; padding: 0; margin: 24px auto 0; max-width: 840px; display: grid; grid-template-columns: repeat(3, 1fr);
@@ -99,7 +102,11 @@ h1 { font-size: 72px; line-height: 1.02; font-weight: 600; letter-spacing: -.032
 h2 { font-size: 48px; line-height: 1.06; font-weight: 600; letter-spacing: -.03em; }
 .sec-head p { margin-top: 18px; font-size: 20px; line-height: 1.5; color: var(--fg-2); letter-spacing: -.008em; }
 
-/* three points under the section title (t3.codes / orca.dev) */
+/* the workspace basics, short, near the end */
+.basics { padding: 120px 0 0; }
+.basics-title { font-size: 15px; line-height: 1.4; font-weight: 500; letter-spacing: -.005em; color: var(--fg-3); }
+.basics .points { margin-top: 20px; }
+/* three points (t3.codes / orca.dev) */
 .points { list-style: none; padding: 0; margin: 56px 0 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; }
 .points li { padding-top: 20px; border-top: 1px solid var(--line-2); }
 .points h3 { font-size: 16px; line-height: 1.4; font-weight: 500; letter-spacing: -.01em; }
@@ -125,6 +132,9 @@ h2 { font-size: 48px; line-height: 1.06; font-weight: 600; letter-spacing: -.03e
   border-radius: 10px 0 0 0; box-shadow: 0 0 0 1px rgba(255, 255, 255, .1), 0 24px 70px rgba(0, 0, 0, .55);
 }
 .feat-flip { grid-template-columns: 8fr 4fr; }
+/* a small piece of UI shown at its own size, centred (cursor.com floats fragments the same way) */
+.feat-visual.frag { display: flex; align-items: center; justify-content: center; padding: 32px; }
+.feat-visual.frag img { position: static; width: 560px; max-width: 100%; border-radius: 12px; border: 1px solid var(--line-2); }
 .feat-flip .feat-text { order: 2; }
 .feat-flip .feat-visual { order: 1; margin: 16px 0 16px 16px; }
 
@@ -209,12 +219,14 @@ h2 { font-size: 48px; line-height: 1.06; font-weight: 600; letter-spacing: -.03e
   .feat-flip .feat-text { order: 0; }
   .feat-text { padding: 32px 28px 8px; }
   .feat-visual, .feat-flip .feat-visual { order: 1; margin: 20px 12px 12px; height: 460px; }
+  .feat-visual.frag { height: auto; min-height: 300px; }
   .install-grid, .faq-grid { grid-template-columns: 1fr; }
   .points { grid-template-columns: 1fr; gap: 0; margin-top: 40px; }
   .points li { padding: 18px 0; }
   .faq-grid { gap: 8px; }
   .steps { padding: 16px 4px 0; }
-  .features, .install, .faq { padding-top: 120px; }
+  .features, .install, .faq, .clis { padding-top: 120px; }
+  .basics { padding-top: 96px; }
   .closing { padding: 150px 0 130px; }
 }
 /* 390 */
@@ -228,17 +240,19 @@ h2 { font-size: 48px; line-height: 1.06; font-weight: 600; letter-spacing: -.03e
   .cta { margin-top: 28px; flex-direction: column; align-items: stretch; }
   .hero-shot { margin-top: 44px; }
   .hero-shot img { border-radius: 8px; }
-  .clis { padding-top: 72px; }
   .clis-row { grid-template-columns: 1fr; }
   .clis-row li + li { border-left: 0; border-top: 1px solid var(--line); }
   h2 { font-size: 32px; }
   .sec-head p { font-size: 17px; }
-  .features, .install, .faq { padding-top: 96px; }
+  .features, .install, .faq, .clis { padding-top: 96px; }
+  .basics { padding-top: 72px; }
+  .feat-visual.frag { padding: 20px; }
   .feat { margin-top: 40px; border-radius: 14px; }
   .feat + .feat { margin-top: 16px; }
   .feat-text { padding: 24px 22px 4px; }
   .feat-text h3, .feat-text p { font-size: 18px; }
   .feat-visual, .feat-flip .feat-visual { height: 300px; margin: 18px 10px 10px; }
+  .feat-visual.frag { height: auto; min-height: 220px; }
   .feat-visual img { left: 20px; top: 20px; width: 560px; }
   .term-body { flex-direction: column; padding: 20px 18px; }
   .term-body code { font-size: 13px; }

@@ -3,20 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Racky: the Mac workspace for coding agents</title>
-<meta name="description" content="Racky runs Claude Code, Codex and OpenCode in sessions that keep running, and gives their subagents Linux computers with a real browser. Free for Macs with Apple silicon.">
+<title>Racky: give every agent its own computer</title>
+<meta name="description" content="Racky gives the subagents of Claude Code, Codex and OpenCode small Linux computers on your Mac, each with its own Chrome. They ask you when they get stuck, and every request they make is recorded. Free for Macs with Apple silicon.">
 <meta name="theme-color" content="#0a0b0d">
 <link rel="canonical" href="https://racky-site.vercel.app/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://racky-site.vercel.app/">
-<meta property="og:title" content="Racky: the Mac workspace for coding agents">
-<meta property="og:description" content="Sessions that keep running, and Linux computers with a real browser for subagents. Free for Macs with Apple silicon.">
+<meta property="og:title" content="Racky: give every agent its own computer">
+<meta property="og:description" content="Small Linux computers on your Mac for your agents, each with its own Chrome. They ask you when they get stuck. Free for Macs with Apple silicon.">
 <meta property="og:image" content="https://racky-site.vercel.app/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Racky: the Mac workspace for coding agents">
-<meta name="twitter:description" content="Sessions that keep running, and Linux computers with a real browser for subagents.">
+<meta name="twitter:title" content="Racky: give every agent its own computer">
+<meta name="twitter:description" content="Small Linux computers on your Mac for your agents, each with its own Chrome.">
 <meta name="twitter:image" content="https://racky-site.vercel.app/assets/og.png">
 <link rel="icon" type="image/png" sizes="64x64" href="assets/icon-64.png">
 <link rel="apple-touch-icon" href="assets/icon-256.png">
@@ -44,8 +44,8 @@
 
   <section class="hero">
     <div class="wrap hero-copy">
-      <h1>The Mac workspace <br>for coding agents</h1>
-      <p class="lead">Run Claude Code, Codex and OpenCode side by side in sessions that keep running. Their subagents get Linux computers with a real browser, and ask for you when they hit a captcha or a login.</p>
+      <h1>Give every agent <br>its own computer</h1>
+      <p class="lead">When Claude Code, Codex or OpenCode hand web work to subagents, each one gets a small Linux computer on your Mac with its own Chrome. Apart from your browser, your logins and your files.</p>
       <div class="cta">
         <a class="btn btn-primary" href="https://github.com/gabrielgreco1/racky/releases/latest/download/Racky.dmg"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.37 12.6c-.02-2.2 1.8-3.26 1.88-3.31-1.03-1.5-2.62-1.7-3.18-1.73-1.35-.14-2.64.8-3.33.8-.69 0-1.74-.78-2.87-.76-1.47.02-2.83.86-3.59 2.18-1.53 2.66-.39 6.6 1.1 8.75.73 1.05 1.6 2.24 2.73 2.2 1.1-.05 1.51-.71 2.84-.71 1.32 0 1.7.71 2.86.69 1.18-.02 1.93-1.07 2.65-2.13.83-1.22 1.18-2.4 1.2-2.46-.03-.01-2.3-.88-2.32-3.5zM14.2 6.13c.6-.73 1.01-1.75.9-2.76-.87.04-1.92.58-2.54 1.31-.56.65-1.05 1.68-.92 2.68.97.07 1.96-.5 2.56-1.23z"/></svg>Download for Mac</a>
         <a class="btn btn-ghost" href="#install">Install with Terminal</a>
@@ -55,76 +55,78 @@
     <div class="wrap-wide">
       <figure class="hero-shot">
         <picture>
-          <source media="(max-width: 640px)" srcset="assets/shots/hero-m-760.webp 760w, assets/shots/hero-m-1520.webp 1520w" sizes="calc(100vw - 32px)" width="1520" height="1600">
-          <img src="assets/shots/hero-1280.webp" srcset="assets/shots/hero-1280.webp 1280w, assets/shots/hero-2560.webp 2560w" sizes="(min-width: 1296px) 1200px, calc(100vw - 32px)" width="2560" height="1600" fetchpriority="high" alt="Racky's main window. The sidebar lists sessions in a storefront project; Checkout tax rules is open with Claude Code on the left and a shell running the tests on the right. One of Claude's subagents is waiting for you, Codex is running a command in another session and OpenCode has finished a third.">
+          <source media="(max-width: 640px)" srcset="assets/shots/hero-m-760.webp 760w, assets/shots/hero-m-1520.webp 1520w" sizes="calc(100vw - 32px)" width="1520" height="885">
+          <img src="assets/shots/hero-1280.webp" srcset="assets/shots/hero-1280.webp 1280w, assets/shots/hero-2560.webp 2560w" sizes="(min-width: 1296px) 1200px, calc(100vw - 32px)" width="2560" height="1179" fetchpriority="high" alt="Racky with a subagent's computer open: its own Chrome on the European Commission's VAT page, marked Claude is using, with a Take Over button. The sidebar shows another computer under Needs You and the VAT audit session with its subagents.">
         </picture>
       </figure>
-    </div>
-  </section>
-
-  <section class="clis" aria-label="Agent CLIs Racky runs">
-    <div class="wrap">
-      <p class="clis-title">Runs the agent CLIs you already use, signed in with your own account</p>
-      <ul class="clis-row">
-        <li><img src="assets/logos/claude.png" width="20" height="20" alt=""><span><b>Claude Code</b><code>claude</code></span></li>
-        <li><img src="assets/logos/codex.png" width="20" height="20" alt=""><span><b>Codex</b><code>codex</code></span></li>
-        <li><img src="assets/logos/opencode.png" width="20" height="20" alt=""><span><b>OpenCode</b><code>opencode</code></span></li>
-      </ul>
     </div>
   </section>
 
   <section id="features" class="features">
     <div class="wrap">
       <header class="sec-head">
-        <h2>Built for agents that run for hours</h2>
-        <p>Racky keeps your agents working on your Mac, and gives the subagents they start computers of their own.</p>
+        <h2>The web, without your browser</h2>
+        <p>Agents browse, sign in and collect data on computers of their own. You can watch, step in and check what they did.</p>
       </header>
 
+      <article class="feat">
+        <div class="feat-text">
+          <h3>Stuck on a captcha? <span class="needs">It asks you.</span></h3>
+          <p>A captcha or a login puts it under Needs You. Take over its browser, solve it, and hand it back with a note.</p>
+        </div>
+        <div class="feat-visual"><img loading="lazy" decoding="async" src="assets/shots/takeover-1x.webp" srcset="assets/shots/takeover-1x.webp 1x, assets/shots/takeover-2x.webp 2x" width="880" height="620" alt="Racky with a subagent's computer stopped on a reCAPTCHA. The sidebar lists it under Needs You with a Take Over button, and a banner names the captcha."></div>
+      </article>
+      <article class="feat feat-flip">
+        <div class="feat-text">
+          <h3>Every request, on the record</h3>
+          <p>Each computer's traffic is recorded. Filter by host or type, open any request, copy it as cURL. No black box.</p>
+        </div>
+        <div class="feat-visual"><img loading="lazy" decoding="async" src="assets/shots/traffic-1x.webp" srcset="assets/shots/traffic-1x.webp 1x, assets/shots/traffic-2x.webp 2x" width="880" height="620" alt="The Traffic view of a computer: hosts on the left and fifty requests with status, method and path."></div>
+      </article>
+      <article class="feat">
+        <div class="feat-text">
+          <h3>Sign in once</h3>
+          <p>Log in during a take over and save it. The agent's next computers start signed in. Racky keeps the cookies, encrypted on your Mac, and never your password.</p>
+        </div>
+        <div class="feat-visual frag"><img loading="lazy" decoding="async" src="assets/shots/sites-1x.webp" srcset="assets/shots/sites-1x.webp 1x, assets/shots/sites-2x.webp 2x" width="500" height="190" alt="The Logged-in sites list on an agent's page: dashboard.stripe.com saved two days ago, admin.shopify.com expired with a prompt to log in again."></div>
+      </article>
+      <article class="feat feat-flip">
+        <div class="feat-text">
+          <h3>Data that stays on your Mac</h3>
+          <p>Tables your agents collect are saved as datasets on your Mac. Your Postgres and MySQL databases open read-only beside them.</p>
+        </div>
+        <div class="feat-visual"><img loading="lazy" decoding="async" src="assets/shots/data-1x.webp" srcset="assets/shots/data-1x.webp 1x, assets/shots/data-2x.webp 2x" width="880" height="620" alt="A Postgres table open in Racky, marked Browsing your database, Racky doesn't write here."></div>
+      </article>
+      <article class="feat">
+        <div class="feat-text">
+          <h3>Agents that remember</h3>
+          <p>Instructions, skills, memory and logged-in sites, set once. Start the agent in Claude Code, Codex or OpenCode.</p>
+        </div>
+        <div class="feat-visual"><img loading="lazy" decoding="async" src="assets/shots/agents-1x.webp" srcset="assets/shots/agents-1x.webp 1x, assets/shots/agents-2x.webp 2x" width="880" height="620" alt="The page of an agent called checkout-qa: description, tone, instructions, skills and the sites it's logged in to."></div>
+      </article>
+    </div>
+  </section>
+
+  <section class="clis" aria-label="Agent CLIs Racky runs">
+    <div class="wrap">
+      <p class="clis-title">Uses the agent CLIs and subscriptions you already have</p>
+      <ul class="clis-row">
+        <li><img src="assets/logos/claude.png" width="20" height="20" alt=""><span><b>Claude Code</b><code>claude</code></span></li>
+        <li><img src="assets/logos/codex.png" width="20" height="20" alt=""><span><b>Codex</b><code>codex</code></span></li>
+        <li><img src="assets/logos/opencode.png" width="20" height="20" alt=""><span><b>OpenCode</b><code>opencode</code></span></li>
+      </ul>
+      <p class="clis-note">Free and local. Nothing leaves your Mac because of Racky itself.</p>
+    </div>
+  </section>
+
+  <section class="basics" aria-labelledby="basics-title">
+    <div class="wrap">
+      <h2 id="basics-title" class="basics-title">And the workspace around them</h2>
       <ul class="points">
         <li><h3>A worktree per session</h3><p>Each session gets its own branch and folder, with tabs and splits for agents and shells.</p></li>
         <li><h3>Keeps running when you close it</h3><p>A background agent holds the terminals. Open Racky again and every session is where you left it.</p></li>
         <li><h3>See who needs you</h3><p>The sidebar shows every agent and subagent as working, done or waiting for you.</p></li>
       </ul>
-
-      <article class="feat">
-        <div class="feat-text">
-          <h3>A computer for each subagent</h3>
-          <p>Subagents that need the web get a small Linux computer with Chrome. Watch them work, away from your own browser.</p>
-        </div>
-        <div class="feat-visual"><img loading="lazy" decoding="async" src="assets/shots/computers-1x.webp" srcset="assets/shots/computers-1x.webp 1x, assets/shots/computers-2x.webp 2x" width="880" height="620" alt="A subagent's computer open in Racky, showing the European Commission's VAT page, with Claude is using and Take Over in the toolbar."></div>
-      </article>
-
-      <article class="feat feat-flip">
-        <div class="feat-text">
-          <h3>Stuck on a captcha? <span class="needs">It asks you.</span></h3>
-          <p>The sidebar says who needs you. Take over the browser, solve it, and hand it back with a note.</p>
-        </div>
-        <div class="feat-visual"><img loading="lazy" decoding="async" src="assets/shots/takeover-1x.webp" srcset="assets/shots/takeover-1x.webp 1x, assets/shots/takeover-2x.webp 2x" width="880" height="620" alt="Racky with a subagent's computer stopped on a reCAPTCHA. The sidebar lists it under Needs You with a Take Over button, and a banner names the captcha."></div>
-      </article>
-
-      <article class="feat">
-        <div class="feat-text">
-          <h3>Every request, recorded</h3>
-          <p>Each computer's traffic is recorded. Filter by host or kind, open a request, copy it as cURL.</p>
-        </div>
-        <div class="feat-visual"><img loading="lazy" decoding="async" src="assets/shots/traffic-1x.webp" srcset="assets/shots/traffic-1x.webp 1x, assets/shots/traffic-2x.webp 2x" width="880" height="620" alt="The Traffic view of a computer: hosts on the left and fifty requests with status, method and path."></div>
-      </article>
-
-      <article class="feat feat-flip">
-        <div class="feat-text">
-          <h3>Your databases, read-only</h3>
-          <p>Browse Postgres, MySQL, SQL Server and Oracle next to your sessions. Racky only ever reads.</p>
-        </div>
-        <div class="feat-visual"><img loading="lazy" decoding="async" src="assets/shots/data-1x.webp" srcset="assets/shots/data-1x.webp 1x, assets/shots/data-2x.webp 2x" width="880" height="620" alt="Racky's Data page with a Postgres connection open on the orders table."></div>
-      </article>
-
-      <article class="feat">
-        <div class="feat-text">
-          <h3>Agents you set up once</h3>
-          <p>Instructions, skills, memory and the sites it's logged in to, in one place. Start it in Claude Code, Codex or OpenCode.</p>
-        </div>
-        <div class="feat-visual"><img loading="lazy" decoding="async" src="assets/shots/agents-1x.webp" srcset="assets/shots/agents-1x.webp 1x, assets/shots/agents-2x.webp 2x" width="880" height="620" alt="The page of an agent called checkout-qa: description, tone, instructions, skills and the sites it's logged in to."></div>
-      </article>
     </div>
   </section>
 
@@ -191,7 +193,7 @@
 
   <section class="closing">
     <div class="wrap">
-      <h2>Give your agents a computer.</h2>
+      <h2>Your agents, on computers <br>of their own.</h2>
       <div class="cta">
         <a class="btn btn-primary" href="https://github.com/gabrielgreco1/racky/releases/latest/download/Racky.dmg">Download for Mac</a>
         <a class="btn btn-ghost" href="#install">Install with Terminal</a>
