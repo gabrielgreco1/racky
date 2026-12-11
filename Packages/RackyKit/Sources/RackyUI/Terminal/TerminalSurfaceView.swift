@@ -87,11 +87,20 @@ public final class TerminalSurfaceView: TerminalView {
         if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor); self.scrollMonitor = nil }
         guard window != nil else { settleSmoothScroll(animated: false); return }
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self, event.window === self.window, self.bounds.contains(self.convert(event.locationInWindow, from: nil)) else { return event }
+            guard let self, event.window === self.window, self.receivesScroll(atWindowPoint: event.locationInWindow) else { return event }
             let before = self.scrollPosition
             DispatchQueue.main.async { [weak self] in self?.trackSmoothScroll(event, before: before) }
             return event
         }
+    }
+
+    /// O scroll só é deste terminal quando o evento chega a ele: estar dentro dos limites não basta, porque overlays, menus e a
+    /// página do Settings são views da mesma janela por cima. Sem isto, rolar a lista de um overlay deslocava o terminal de trás
+    /// em até uma linha.
+    func receivesScroll(atWindowPoint point: NSPoint) -> Bool {
+        guard bounds.contains(convert(point, from: nil)), let content = window?.contentView else { return false }
+        guard let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point) else { return false }
+        return hit === self || hit.isDescendant(of: self)
     }
 
     public override func mouseDown(with event: NSEvent) {
