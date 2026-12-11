@@ -6689,13 +6689,13 @@
         }
       }
     },
-    "Note for Claude Code (optional)": {
+    "Note for %@ (optional)": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Note for Claude Code (optional)"
+            "value": "Note for %@ (optional)"
           }
         }
       }

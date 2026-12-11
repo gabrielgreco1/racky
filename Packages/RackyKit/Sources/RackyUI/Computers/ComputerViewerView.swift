@@ -53,6 +53,7 @@ struct ComputerViewerView: View {
     var pane: ViewerPane? = nil
     @State private var badgeVisible = false
     @State private var breathing = false
+    @FocusState private var noteFocused: Bool
 
     private var model: ComputerViewerModel { controller.model }
     private var id: String { controller.name }
@@ -333,13 +334,16 @@ struct ComputerViewerView: View {
 
     private var handBackCard: some View {
         VStack(alignment: .leading, spacing: DS.Space.s2) {
-            Text("Note for Claude Code (optional)", bundle: .module).dsFont(DS.Font.label).foregroundStyle(DS.Color.textSecondary)
+            // O nome é o do agente deste computador (era sempre "Claude Code", também com Codex ou OpenCode).
+            Text(verbatim: String(localized: "Note for \(computers.agentName(forComputer: id)) (optional)", bundle: .module))
+                .dsFont(DS.Font.label).foregroundStyle(DS.Color.textSecondary)
             ZStack(alignment: .topLeading) {
                 if model.handBackNote.isEmpty {
                     Text("e.g. Logged in, continue from page 3", bundle: .module)
                         .dsFont(DS.Font.inputCompact).foregroundStyle(DS.Color.textQuaternary).allowsHitTesting(false)
                 }
                 TextEditor(text: Bindable(controller.model).handBackNote)
+                    .focused($noteFocused)
                     .scrollContentBackground(.hidden)
                     .dsFont(DS.Font.inputCompact)
                     .foregroundStyle(DS.Color.textPrimary)
@@ -351,6 +355,9 @@ struct ComputerViewerView: View {
                 Spacer(minLength: 0)
                 DSButton(.computerHandBack, "Cancel", variant: .ghost, size: .xs, argument: ViewerCommand.argument(.cancel, id))
                 DSButton(.computerHandBack, id: .viewerHandBackConfirm(id), "Hand Back", variant: .primary, size: .xs, keycap: "⌘↵", argument: ViewerCommand.argument(.confirm, id))
+                    // O botão mostra ⌘↵ e a tecla não fazia nada. Só com o foco nesta nota: com duas telas abertas, cada uma com a
+                    // sua nota, o atalho vale para a que está sendo escrita.
+                    .keyboardShortcut(noteFocused ? KeyboardShortcut(.return, modifiers: .command) : nil)
             }
         }
         .padding(DS.Space.s3)

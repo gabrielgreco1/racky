@@ -43,7 +43,13 @@ struct TrafficPaneView: View {
         }
         .background(DS.Color.canvas)
         .task(id: name) { await traffic.refresh(name) }
-        .onAppear { traffic.openTraffic.insert(name) }
+        .onAppear {
+            traffic.openTraffic.insert(name)
+            // A busca mora no controlador e sobrevive ao pane: reaberto, o campo vinha vazio com a lista ainda filtrada.
+            query = state.query
+        }
+        // Fechado o pane, o log deste computador deixa de ser relido a cada ciclo (antes ficava na lista até o app fechar).
+        .onDisappear { traffic.openTraffic.remove(name) }
         .a11y(.trafficPage, kind: "page", label: name)
     }
 
