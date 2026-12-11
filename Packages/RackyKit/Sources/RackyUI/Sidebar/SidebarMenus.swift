@@ -11,6 +11,8 @@ struct MenuEntry: Identifiable {
     let action: ActionID
     let title: String
     var argument: ActionArgument = .press
+    /// Motivo de desabilitado que depende do alvo do menu (a tab do clique direito), não só do estado da ação no registro.
+    var disabledReason: String?
 }
 
 private func optionHeld() -> Bool { EventModifiers.held(.option) }

@@ -166,4 +166,96 @@ extension WorkspaceModelTests {
         let decoded = try JSONDecoder().decode(PaneLayout.self, from: JSONEncoder().encode(layout))
         #expect(decoded == layout && decoded.datasetIDs == ["01DATASET"])
     }
+
+    // MARK: Fechar tabs e panes sem terminal
+
+    /// Fechar terminal passa por uma consulta assíncrona ao runtime (processo vivo?): espera o resultado em vez de dormir fixo.
+    func settle(_ rig: Rig, until condition: () -> Bool) async throws {
+        for _ in 0 ..< 250 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    /// ⌘W numa tab que só tem uma tabela não fazia nada (procurava um terminal focado).
+    @Test func commandWClosesATabThatHasNoTerminal() async throws {
+        let rig = try await make(tabs: 1)
+        defer { Task { await cleanup(rig) } }
+        rig.model.contentSize = CGSize(width: 1400, height: 800)
+        _ = try #require(rig.model.openDataset("DS1"))
+        #expect(rig.model.tabs.count == 2 && rig.model.activeTab?.layout.terminalIDs.isEmpty == true)
+        _ = try await rig.env.registry.perform(.paneClose, .press)
+        try await settle(rig) { rig.model.tabs.count == 1 }
+        #expect(rig.model.tabs.count == 1 && rig.model.activeTab?.layout.terminalIDs.count == 1)
+    }
+
+    /// Tab mista: ⌘W fecha o pane em que o usuário clicou, não sempre o terminal.
+    @Test func commandWInAMixedTabClosesThePaneThatWasClicked() async throws {
+        let rig = try await make(tabs: 1)
+        defer { Task { await cleanup(rig) } }
+        rig.model.contentSize = CGSize(width: 1400, height: 800)
+        let terminal = try #require(rig.model.focusedTerminalID)
+        let pane = try #require(rig.model.openDataset("DS1", beside: true))
+        #expect(rig.model.activeTab?.layout.leafCount == 2)
+
+        rig.model.noteClick(onOtherPane: pane)  // o que a área de panes anota ao clique na tabela
+        _ = try await rig.env.registry.perform(.paneClose, .press)
+        #expect(rig.model.activeTab?.layout.datasetIDs.isEmpty == true, "a tabela fecha")
+        #expect(rig.model.activeTab?.layout.terminalIDs == [terminal], "o terminal fica")
+
+        // Clicar no terminal devolve o ⌘W a ele.
+        let again = try #require(rig.model.openDataset("DS1", beside: true))
+        rig.model.noteClick(onOtherPane: again)
+        rig.model.noteClick(onOtherPane: nil)
+        _ = try await rig.env.registry.perform(.paneClose, .press)
+        try await settle(rig) { rig.model.activeTab?.layout.terminalIDs.isEmpty == true }
+        #expect(rig.model.activeTab?.layout.datasetIDs == ["DS1"], "o terminal fecha e a tabela fica")
+        #expect(rig.model.activeTab?.layout.terminalIDs.isEmpty == true)
+    }
+
+    /// Close Other Tabs e Close Tabs to the Right só juntavam terminais: tabs de tabela ficavam para trás.
+    @Test func closingOtherTabsOrTabsToTheRightAlsoClosesTabsWithoutATerminal() async throws {
+        let rig = try await make(tabs: 2)
+        defer { Task { await cleanup(rig) } }
+        rig.model.contentSize = CGSize(width: 1400, height: 800)
+        let first = try #require(rig.model.tabs.first?.id)
+        _ = try #require(rig.model.openDataset("DS1"))
+        _ = try #require(rig.model.openDataset("DS2"))
+        #expect(rig.model.tabs.count == 4)
+        _ = try await rig.env.registry.perform(.tabCloseRight, .select(first.uuidString))
+        try await settle(rig) { rig.model.tabs.count == 1 }
+        #expect(rig.model.tabs.map(\.id) == [first])
+
+        _ = try #require(rig.model.openDataset("DS1"))
+        _ = try #require(rig.model.openDataset("DS2"))
+        #expect(rig.model.tabs.count == 3)
+        _ = try await rig.env.registry.perform(.tabCloseOthers, .select(first.uuidString))
+        #expect(rig.model.tabs.map(\.id) == [first])
+    }
+
+    /// O menu de contexto de uma tab decide "Close Tabs to the Right" e "Reset Title" pela tab clicada, não pela ativa.
+    @Test func theTabContextMenuFollowsTheTabThatWasRightClicked() async throws {
+        let rig = try await make(tabs: 3)
+        defer { Task { await cleanup(rig) } }
+        let tabs = rig.model.tabs
+        rig.model.selectTab(tabs[2].id)  // ativa = a última
+        func reason(_ action: ActionID, tab: RackyProtocol.Tab) -> String? {
+            let entries = ContextMenuStyle.entries(groups: TabMenuItems(model: rig.model, tab: tab).groups(), registry: rig.env.registry)
+            for case .item(let item) in entries where item.action == action { return item.disabledReason }
+            Issue.record("no \(action.rawValue) item")
+            return nil
+        }
+        #expect(reason(.tabCloseRight, tab: tabs[0]) == nil, "a primeira tem tabs à direita, mesmo com a última ativa")
+        #expect(reason(.tabCloseRight, tab: tabs[2]) == "No tabs to the right")
+        rig.model.selectTab(tabs[0].id)  // ativa = a primeira
+        #expect(reason(.tabCloseRight, tab: tabs[2]) == "No tabs to the right", "a última não tem, mesmo com a primeira ativa")
+
+        // Reset Title: só a tab renomeada o oferece.
+        #expect(rig.model.beginRename(tabs[1].id))
+        rig.model.commitRename("mine")
+        let renamed = try #require(rig.model.tab(tabs[1].id))
+        #expect(reason(.tabResetTitle, tab: renamed) == nil)
+        #expect(reason(.tabResetTitle, tab: tabs[2]) == "Title isn't customized")
+
+        _ = try await rig.env.registry.perform(.tabCloseRight, .select(tabs[0].id.uuidString))
+        try await settle(rig) { rig.model.tabs.count == 1 }
+        #expect(rig.model.tabs.map(\.id) == [tabs[0].id])
+    }
 }

@@ -7,6 +7,8 @@ import Foundation
 extension WorkspaceModel {
     private static let noSession = "Select a session first."
     private static let onlyOnePane = "Only one pane"
+    static let noTabsToTheRight = "No tabs to the right"
+    static let titleNotCustomized = "Title isn't customized"
 
     /// Registra as ações de tabs, panes e terminal que esta tarefa possui (03 §24.3). Menus, botões, teclado, menus de contexto
     /// e `ctl ui action` disparam o mesmo handler. `includeCloseDialog` liga os botões do overlay "Close this terminal?".
@@ -74,9 +76,10 @@ extension WorkspaceModel {
             closeOtherTabs(except: uuid(arg))
             return nil
         }
+        // O alvo vem no argumento (a tab do clique direito), então o registro só sabe se há mais de uma tab; o menu de contexto
+        // desabilita o item na última tab (`TabMenuItems`).
         try reg(.tabCloseRight, enablement: { [unowned self] in
-            guard isLoaded, let i = tabs.firstIndex(where: { $0.id == activeTabID }), i < tabs.count - 1 else { return .disabled(reason: "No tabs to the right") }
-            return .enabled
+            isLoaded && tabs.count > 1 ? .enabled : .disabled(reason: Self.noTabsToTheRight)
         }) { [unowned self] arg in
             closeTabs(toTheRightOf: uuid(arg))
             return nil
@@ -122,9 +125,10 @@ extension WorkspaceModel {
                 return "renaming"
             }
         }
+        // Como `tab.closeRight`: o alvo pode ser a tab do clique direito, não a ativa; o menu de contexto desabilita por tab.
         try reg(.tabResetTitle, enablement: { [unowned self] in
-            guard isLoaded, let tab = activeTab else { return .disabled(reason: Self.noSession) }
-            return tab.titleLocked ? .enabled : .disabled(reason: "Title isn't customized")
+            guard isLoaded, activeTab != nil else { return .disabled(reason: Self.noSession) }
+            return tabs.contains(where: \.titleLocked) ? .enabled : .disabled(reason: Self.titleNotCustomized)
         }) { [unowned self] arg in
             if let id = uuid(arg) ?? activeTabID { resetTitle(id) }
             return nil
@@ -360,7 +364,10 @@ extension WorkspaceModel {
             [e(.editCopy, "Copy"), e(.editPaste, "Paste"), e(.editSelectAll, "Select All")],
             [e(.findOpen, "Find…"), e(.terminalClear, "Clear")],
             [e(.paneSplitRight, "Split Right", arg), e(.paneSplitDown, "Split Down", arg), e(.paneEqualize, "Equalize Pane Sizes", arg), e(.paneToggleExpand, "Expand Pane", arg)],
-            [e(.tabRename, "Rename…"), e(.tabResetTitle, "Reset Title")],
+            [
+                e(.tabRename, "Rename…"),
+                MenuEntry(action: .tabResetTitle, title: "Reset Title", disabledReason: activeTab?.titleLocked == true ? nil : Self.titleNotCustomized),
+            ],
             [e(.terminalRestart, "Restart", arg), e(.paneClose, "Close Pane", arg)],
         ]
         if option {
