@@ -40,7 +40,13 @@ row and in Settings > Computers > Computer runtime. After that a computer starts
 **Good to know**
 
 - Computers are virtual machines hosted by the app: they stop when you quit Racky (Keep Running in the background keeps them).
-- Nothing leaves your Mac because of Racky itself; the only download is the runtime above, from this repository's releases.
+- Nothing leaves your Mac because of Racky itself. It contacts this repository on GitHub for two things: the runtime download
+  above, and the check for a new version.
+- Updates: when Racky opens and about once a day it asks `api.github.com` for this repository's public release list. The request
+  carries no identifier, no cookie and not your Racky version; GitHub sees your IP address, as any site you visit does. A newer
+  version shows as a quiet **Update available** at the bottom of the sidebar; Racky never downloads or installs it by itself, you
+  run the install command above again. Turn the check off in Settings > General > **Check for updates automatically**; after that
+  only **Racky > Check for Updates…** asks.
 - Uninstall: quit Racky, drag it to the Trash, and delete `~/Library/Application Support/Racky` if you also want the data and
   the runtime gone. Remove the Login Item in System Settings if it is still listed.
 

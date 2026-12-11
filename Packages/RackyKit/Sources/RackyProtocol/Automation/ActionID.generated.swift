@@ -6,6 +6,8 @@ extension ActionID {
     public static let appSettings = ActionID(unchecked: "app.settings")
     public static let appSetup = ActionID(unchecked: "app.setup")
     public static let appCheckProblems = ActionID(unchecked: "app.checkProblems")
+    public static let appCheckForUpdates = ActionID(unchecked: "app.checkForUpdates")
+    public static let appShowUpdate = ActionID(unchecked: "app.showUpdate")
     public static let appHideAppName = ActionID(unchecked: "app.hideAppName")
     public static let appQuit = ActionID(unchecked: "app.quit")
     public static let appQuitCompletely = ActionID(unchecked: "app.quitCompletely")
@@ -397,6 +399,7 @@ extension ActionID {
     public static let settingsGeneralAllowLoginItems = ActionID(unchecked: "settings.general.allowLoginItems")
     public static let settingsGeneralAskBeforeQuit = ActionID(unchecked: "settings.general.askBeforeQuit")
     public static let settingsGeneralResumeAgentsOnOpen = ActionID(unchecked: "settings.general.resumeAgentsOnOpen")
+    public static let settingsGeneralCheckForUpdates = ActionID(unchecked: "settings.general.checkForUpdates")
     public static let settingsGeneralConfirmCloseTerminal = ActionID(unchecked: "settings.general.confirmCloseTerminal")
     public static let settingsGeneralConfirmDeleteSession = ActionID(unchecked: "settings.general.confirmDeleteSession")
     public static let settingsGeneralBranchPrefix = ActionID(unchecked: "settings.general.branchPrefix")
@@ -525,6 +528,10 @@ extension ActionID {
     public static let dialogQuitStopAllConfirm = ActionID(unchecked: "dialog.quit.stopAllConfirm")
     public static let dialogQuitCancel = ActionID(unchecked: "dialog.quit.cancel")
     public static let dialogQuitDontAsk = ActionID(unchecked: "dialog.quit.dontAsk")
+    public static let dialogUpdateCopyCommand = ActionID(unchecked: "dialog.update.copyCommand")
+    public static let dialogUpdateOpenRelease = ActionID(unchecked: "dialog.update.openRelease")
+    public static let dialogUpdateSkip = ActionID(unchecked: "dialog.update.skip")
+    public static let dialogUpdateClose = ActionID(unchecked: "dialog.update.close")
     public static let dialogSkipPermissionsConfirm = ActionID(unchecked: "dialog.skipPermissions.confirm")
     public static let dialogPasteToAgentConfirm = ActionID(unchecked: "dialog.pasteToAgent.confirm")
     public static let dialogRenameBranchConfirm = ActionID(unchecked: "dialog.renameBranch.confirm")
@@ -578,6 +585,8 @@ extension ActionID {
         ActionSpec(id: ActionID(unchecked: "app.settings"), label: "Settings…", shortcut: "⌘,", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "app.setup"), label: "Set Up Racky… / Run Diagnostics", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "app.checkProblems"), label: "Check for Problems", shortcut: "", slice: .slice1),
+        ActionSpec(id: ActionID(unchecked: "app.checkForUpdates"), label: "Check for Updates…", shortcut: "", slice: .slice1),
+        ActionSpec(id: ActionID(unchecked: "app.showUpdate"), label: "Update Available", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "app.hideAppName"), label: "Hide App Name", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "app.quit"), label: "Quit Racky", shortcut: "⌘Q", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "app.quitCompletely"), label: "Quit Racky Completely", shortcut: "", slice: .slice1),
@@ -969,6 +978,7 @@ extension ActionID {
         ActionSpec(id: ActionID(unchecked: "settings.general.allowLoginItems"), label: "Allow in Login Items", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "settings.general.askBeforeQuit"), label: "Ask before quitting with running agents", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "settings.general.resumeAgentsOnOpen"), label: "Resume agents automatically when Racky opens", shortcut: "", slice: .slice1),
+        ActionSpec(id: ActionID(unchecked: "settings.general.checkForUpdates"), label: "Check for updates automatically", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "settings.general.confirmCloseTerminal"), label: "Confirm before closing a running terminal", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "settings.general.confirmDeleteSession"), label: "Confirm before deleting a session", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "settings.general.branchPrefix"), label: "Branch prefix", shortcut: "", slice: .slice1),
@@ -1097,6 +1107,10 @@ extension ActionID {
         ActionSpec(id: ActionID(unchecked: "dialog.quit.stopAllConfirm"), label: "Stop All and Quit (segunda confirmação, §16.10)", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "dialog.quit.cancel"), label: "Cancel (§16.10)", shortcut: "Esc", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "dialog.quit.dontAsk"), label: "Don't ask again (§16.10)", shortcut: "", slice: .slice1),
+        ActionSpec(id: ActionID(unchecked: "dialog.update.copyCommand"), label: "Copy Install Command", shortcut: "", slice: .slice1),
+        ActionSpec(id: ActionID(unchecked: "dialog.update.openRelease"), label: "Open Release Page", shortcut: "", slice: .slice1),
+        ActionSpec(id: ActionID(unchecked: "dialog.update.skip"), label: "Skip This Version", shortcut: "", slice: .slice1),
+        ActionSpec(id: ActionID(unchecked: "dialog.update.close"), label: "Not Now", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "dialog.skipPermissions.confirm"), label: "Use Skip Permissions (§16.11)", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "dialog.pasteToAgent.confirm"), label: "Paste (§16.12)", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "dialog.renameBranch.confirm"), label: "Rename Branch (§16.13)", shortcut: "", slice: .slice1),

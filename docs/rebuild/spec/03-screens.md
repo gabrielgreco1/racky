@@ -1559,6 +1559,7 @@ Atalhos reservados para o terminal (nunca capturados pelo app): ⌃ + letra, ⌥
 | Menu bar | `menuBar.icon`, `menuBar.item.<sessionId>`, `menuBar.open`, `menuBar.newSession`, `menuBar.newCleanSession`, `menuBar.stopAll`, `menuBar.quitCompletely` |
 | Menus do app | `menu.<group>.<actionId>` (actionId de §24) |
 | Toasts | `toast.<kind>`, `toast.<kind>.action` |
+| Aviso de versão nova | `sidebar.footer.update`, `overlay.update`, `overlay.update.copyCommand`, `overlay.update.openRelease`, `overlay.update.skip`, `overlay.update.close` |
 | Agents | `overlay.composer.agents`, `sidebar.agents`, `sidebar.agents.toggle`, `sidebar.agents.new`, `sidebar.agents.empty`, `sidebar.agent.<id>`, `sidebar.projects.toggle`, `sidebar.cleanSessions.toggle`, `agents.page`, `agents.empty`, `agents.avatar`, `agents.avatar.regenerate`, `agents.avatar.upload`, `agents.name`, `agents.description`, `agents.tone`, `agents.instructions`, `agents.skills`, `agents.attachments`, `agents.attachment.<id>`, `agents.attachment.<id>.remove`, `agents.attachment.add`, `agents.computer`, `agents.computer.screen`, `agents.computer.memory`, `agents.computer.country`, `agents.computer.packages`, `agents.variables`, `agents.variable.<name>`, `agents.variable.<name>.remove`, `agents.variable.add`, `agents.variable.envName`, `agents.variable.secret`, `agents.sites`, `agents.site.<host>`, `agents.site.<host>.remove`, `agents.site.<host>.save`, `agents.site.add`, `agents.memory`, `agents.memory.search`, `agents.memory.add`, `agents.memory.addBody`, `agents.memory.entry.<id>`, `agents.memory.entry.<id>.body`, `agents.memory.entry.<id>.delete`, `agents.newSession`, `agents.delete`, `agents.create.page`, `agents.create.mode.<mode>`, `agents.create.chat`, `agents.create.message.<index>`, `agents.create.input`, `agents.create.send`, `agents.create.attach`, `agents.create.upload.<index>`, `agents.create.draft`, `agents.create.name`, `agents.create.description`, `agents.create.tone`, `agents.create.instructions`, `agents.create.skills`, `agents.create.computer`, `agents.create.attachments`, `agents.create.attachment.add`, `agents.create.avatar.<index>`, `agents.create.photo`, `agents.create.confirm`, `agents.create.cancel`, `agents.create.error`, `agents.create.import` |
 
 ---
@@ -1586,6 +1587,8 @@ Toda interação da UI é uma ação do registro (`ActionRegistry`: `ActionID` �
 | Settings… | `app.settings` | ⌘, | Abre Settings na última seção | — | v1 | `testAction_app_settings` |
 | Set Up Racky… / Run Diagnostics | `app.setup` | — | Abre o onboarding (§15); `Run Diagnostics` abre Settings › Diagnostics e roda as checagens | — | v1 | `testAction_app_setup` |
 | Check for Problems | `app.checkProblems` | — | Abre Settings › Diagnostics e roda `Run All Checks Again` | — | v1 | `testAction_app_checkProblems` |
+| Check for Updates… | `app.checkForUpdates` | — | Pergunta ao GitHub pela release mais nova do app na hora (um pedido condicional, sem dados do usuário); abre o sheet da versão nova ou o toast `You're up to date` | Build sem versão (desenvolvimento): `This build has no version to compare.` | v1 | `testAction_app_checkForUpdates` |
+| Update Available | `app.showUpdate` | — | Aviso do rodapé da sidebar: abre o sheet da versão nova já conhecida, sem ir à rede | Sem versão nova conhecida: `No update is known.` | v1 | `testAction_app_showUpdate` |
 | Hide App Name | `app.hideAppName` | — | Esconde o nome na faixa da titlebar; volta em Settings › Appearance | — | v1 | `testAction_app_hideAppName` |
 | Quit Racky | `app.quit` | ⌘Q | §16.10 | — | v1 | `testAction_app_quit` |
 | Quit Racky Completely | `app.quitCompletely` | — | Encerra o app e o ícone; agentes seguem no background service | — | v1 | `testAction_app_quitCompletely` |
@@ -1881,6 +1884,7 @@ Chaves da Fatia 1 (T1-26). Todas gravam pela regra de §14.1 (switch, segmented,
 | Allow in Login Items | `settings.general.allowLoginItems` | — | Abre Ajustes do Sistema › Itens de Início (só por clique; só visível com `Background agents need approval`) | — | v1 | `testAction_settings_general_allowLoginItems` |
 | Ask before quitting with running agents | `settings.general.askBeforeQuit` | — | `set(on/off)` | — | v1 | `testAction_settings_general_askBeforeQuit` |
 | Resume agents automatically when Racky opens | `settings.general.resumeAgentsOnOpen` | — | `set(on/off)` (padrão ligado, P25) | — | v1 | `testAction_settings_general_resumeAgentsOnOpen` |
+| Check for updates automatically | `settings.general.checkForUpdates` | — | `set(on/off)` (padrão ligado). Desligado, só `Check for Updates…` vai à rede | — | v1 | `testAction_settings_general_checkForUpdates` |
 | Confirm before closing a running terminal | `settings.general.confirmCloseTerminal` | — | `set(on/off)` | — | v1 | `testAction_settings_general_confirmCloseTerminal` |
 | Confirm before deleting a session | `settings.general.confirmDeleteSession` | — | `set(on/off)` | — | v1 | `testAction_settings_general_confirmDeleteSession` |
 | Branch prefix | `settings.general.branchPrefix` / `settings.general.branchPrefixCustom` | — | `select(gitUser/custom/none)` / `set(<texto>)` | Custom: só com `Custom` escolhido | v1 | `testAction_settings_general_branchPrefix` · `testAction_settings_general_branchPrefixCustom` |
@@ -2009,6 +2013,10 @@ Cada botão e checkbox dos diálogos de §16 é uma ação. `Cancel` (Esc) exist
 | Stop All and Quit (segunda confirmação, §16.10) | `dialog.quit.stopAllConfirm` | — | Encerra os agentes e computadores e o app | — | v1 | `testAction_dialog_quit_stopAllConfirm` |
 | Cancel (§16.10) | `dialog.quit.cancel` | Esc | Fecha o overlay e mantém tudo como está | — | v1 | `testAction_dialog_quit_cancel` |
 | Don't ask again (§16.10) | `dialog.quit.dontAsk` | — | Desliga `Ask before quitting with running agents` | — | v1 | `testAction_dialog_quit_dontAsk` |
+| Copy Install Command | `dialog.update.copyCommand` | — | Sheet da versão nova: copia o comando de uma linha do instalador (o mesmo do site) | — | v1 | `testAction_dialog_update_copyCommand` |
+| Open Release Page | `dialog.update.openRelease` | — | Sheet da versão nova: abre a página da release no navegador | — | v1 | `testAction_dialog_update_openRelease` |
+| Skip This Version | `dialog.update.skip` | — | Fecha o sheet da versão nova e esconde o aviso até aparecer uma versão maior | — | v1 | `testAction_dialog_update_skip` |
+| Not Now | `dialog.update.close` | — | Fecha o sheet da versão nova; o aviso continua no rodapé da sidebar | — | v1 | `testAction_dialog_update_close` |
 | Use Skip Permissions (§16.11) | `dialog.skipPermissions.confirm` | — | Lança com `Skip Permissions` e lembra a escolha para o perfil | — | v1 | `testAction_dialog_skipPermissions_confirm` |
 | Paste (§16.12) | `dialog.pasteToAgent.confirm` | — | Cola o texto no prompt do agente com bracketed paste, sem Enter (T11) | Agente não está esperando entrada: `The agent isn't ready for input.` | v1 | `testAction_dialog_pasteToAgent_confirm` |
 | Rename Branch (§16.13) | `dialog.renameBranch.confirm` | — | Renomeia a branch local (`session.renameBranch`) | Nome vazio ou igual: `Enter a new name.` | v1 | `testAction_dialog_renameBranch_confirm` |

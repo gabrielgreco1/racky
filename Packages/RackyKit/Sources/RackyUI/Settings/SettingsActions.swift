@@ -73,6 +73,7 @@ extension SettingsModel {
         try bool(.settingsGeneralAskBeforeQuit, \.askBeforeQuit, name: "Ask before quitting")
         try bool(.settingsGeneralConfirmCloseTerminal, \.confirmCloseTerminal, name: "Confirm before closing a terminal")
         try bool(.settingsGeneralConfirmDeleteSession, \.confirmDeleteSession, name: "Confirm before deleting a session")
+        try bool(.settingsGeneralCheckForUpdates, \.checkForUpdates, name: "Check for updates automatically")
 
         try registry.register(.settingsGeneralBranchPrefix) { [unowned self] arg in
             guard let raw = arg.value, let mode = AppSettings.BranchPrefixMode(rawValue: raw) else {
