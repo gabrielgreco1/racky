@@ -73,7 +73,10 @@ struct DataObjectActions: View {
                 if hub.isLivePostgres(connection) {
                     RemoveConnectionControl(hub: hub, connection: connection, compact: compact)
                 }
-                if compact {
+                if hub.queryBusy.contains(object), hub.isLivePostgres(connection) {
+                    // Rodando: o mesmo botão para a consulta (o servidor também a encerra sozinho no prazo).
+                    button(.dataQueryRun, id: .dataQueryRun, String(localized: "Stop", bundle: .module), "stop.fill", .select("stop"))
+                } else if compact {
                     button(.dataQueryRun, id: .dataQueryRun, String(localized: "Run", bundle: .module), "play.fill", .press)
                 } else {
                     DSButton(.dataQueryRun, id: .dataQueryRun, "Run", variant: .primary, size: .sm, symbol: "play.fill", keycap: "⌘Return")
@@ -106,6 +109,8 @@ struct DataGridView: View {
     @State private var moreColumns = false
     /// Anterior/seguinte habilitados (tabelas de conexão paginadas); `nil` = sem paginação.
     var pager: (previous: Bool, next: Bool)? = nil
+    /// Primeira/última página (tabelas de conexão de verdade): habilitadas ou não, e por que a última não está (tabela sem chave).
+    var ends: (first: Bool, last: Bool, lastNote: String?)? = nil
     /// Colunas encolhem para caber na largura (até um mínimo) em vez de cortar à direita (tabelas de leitura, como os flow runs).
     var fit = false
     /// Poucas colunas: elas alargam até ocupar a largura (no máximo 3×), em vez de deixar o resto da tela vazio.
@@ -165,8 +170,16 @@ struct DataGridView: View {
             }
             HStack(spacing: DS.Space.s2) {
                 if let pager {
+                    if let ends {
+                        pageButton("chevron.left.to.line", id: .dataTablePageFirst, argument: "first", enabled: ends.first, tooltip: String(localized: "First page", bundle: .module))
+                    }
                     pageButton("chevron.left", id: .dataTablePagePrev, argument: "prev", enabled: pager.previous)
                     pageButton("chevron.right", id: .dataTablePageNext, argument: "next", enabled: pager.next)
+                    if let ends {
+                        pageButton(
+                            "chevron.right.to.line", id: .dataTablePageLast, argument: "last", enabled: ends.last,
+                            tooltip: ends.lastNote ?? String(localized: "Last page", bundle: .module))
+                    }
                 }
                 Text(verbatim: footer ?? String(localized: "Showing \(grid.rows.count) of \(grid.total.formatted()) rows", bundle: .module))
                     .dsFont(DS.Font.small).foregroundStyle(DS.Color.textTertiary)
@@ -181,8 +194,8 @@ struct DataGridView: View {
         .a11y(.dataTableGrid, kind: "table", value: "\(grid.rows.count)")
     }
 
-    private func pageButton(_ symbol: String, id: A11yID, argument: String, enabled: Bool) -> some View {
-        ActionButton(.dataTablePage, id: id, argument: .select(argument)) {
+    private func pageButton(_ symbol: String, id: A11yID, argument: String, enabled: Bool, tooltip: String? = nil) -> some View {
+        ActionButton(.dataTablePage, id: id, argument: .select(argument), tooltip: tooltip) {
             Image(systemName: symbol).font(.system(size: DS.Space.s2_5, weight: .semibold))
                 .foregroundStyle(enabled ? DS.Color.textSecondary : DS.Color.textQuaternary)
                 .frame(width: DS.Space.s6, height: DS.Space.s6)
@@ -288,7 +301,12 @@ struct LiveTableData: View {
             } else {
                 // "Rows 101–200 of 250": quantas linhas a página mostra (só "page 2 of 3" não dizia). O rótulo é o da página que
                 // está na grade, e Next segue a última leitura (há mais linhas?), não o total estimado.
-                DataGridView(grid: hub.tableGrid(object), footer: hub.tableFooter(object), pager: (page > 0, hub.canPageForward(object)), fill: true)
+                // Numa tabela com chave, Prev e Next pedem a página vizinha pela chave da linha da ponta, e Last lê o fim do índice:
+                // nenhum deles pula linhas. Sem chave, Last fica apagado e diz por quê.
+                let back = hub.canPageBack(object)
+                DataGridView(
+                    grid: hub.tableGrid(object), footer: hub.tableFooter(object), pager: (back, hub.canPageForward(object)),
+                    ends: (back, hub.canJumpToEnd(object), hub.jumpToEndNote(object)), fill: true)
             }
         }
     }
@@ -631,20 +649,37 @@ struct QueryObjectView: View {
                 .background(DS.Color.canvas)
                 .overlay(alignment: .bottom) { DS.Color.border.frame(height: ComputersMetrics.separator) }
                 .a11y(.dataQueryEditor, kind: "textarea")
-            if let error = hub.queryErrors[object] {
-                DataErrorBanner(error: error, id: .dataQueryError)
-                Spacer(minLength: 0)
-            } else if let result = hub.queryResult[object] {
+            let busy = hub.queryBusy.contains(object)
+            if let error = hub.queryErrors[object] { DataErrorBanner(error: error, id: .dataQueryError) }
+            // Enquanto roda: o prazo e o que costuma estourá-lo, antes de o usuário ficar olhando para uma tela parada.
+            if busy, let note = hub.queryRunningNote(object) {
+                HStack(spacing: DS.Space.s2) {
+                    Image(systemName: "hourglass").font(.system(size: DS.Space.s3))
+                    Text(verbatim: note).dsFont(DS.Font.small).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(DS.Color.textSecondary)
+                .padding(.horizontal, DS.Space.s4)
+                .padding(.vertical, DS.Space.s2)
+                .a11y(.dataQueryStatus, kind: "text", label: note)
+            }
+            if let result = hub.queryResult[object] {
+                // Um resultado na tela durante outra execução, ou depois de uma que parou no prazo, é o da execução anterior: o
+                // rodapé diz isso em vez de deixar parecer a resposta da consulta nova.
+                let previous = busy || hub.queryStale.contains(object)
                 DataGridView(
                     grid: result.grid,
-                    footer: (hub.queryTruncated.contains(object)
+                    footer: (previous ? String(localized: "Previous result", bundle: .module) + " · " : "")
+                        + (hub.queryTruncated.contains(object)
                         ? String(localized: "First \(result.grid.rows.count.formatted()) rows only · \(result.milliseconds) ms", bundle: .module)
                         : String(localized: "\(result.grid.rows.count) rows · \(result.milliseconds) ms", bundle: .module))
                         + (hub.queryCutCells.contains(object) ? " · " + DataHubController.cutCellsNote : ""))
                     .a11y(.dataQueryResult, kind: "table")
-            } else if hub.queryBusy.contains(object) {
+            } else if busy {
                 Text("Running the query…", bundle: .module).dsFont(DS.Font.body).foregroundStyle(DS.Color.textTertiary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if hub.queryErrors[object] != nil {
+                Spacer(minLength: 0)
             } else {
                 Text("Run the query to see the result here.", bundle: .module).dsFont(DS.Font.body).foregroundStyle(DS.Color.textTertiary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

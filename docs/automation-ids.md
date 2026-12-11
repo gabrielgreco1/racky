@@ -546,6 +546,9 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 - `data.openInSession`
 - `data.table.page.prev`
 - `data.table.page.next`
+- `data.table.page.first`
+- `data.table.page.last`
+- `data.query.status`
 - `data.moreColumns`
 - `data.rename.field`
 - `data.path`

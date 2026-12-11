@@ -20,6 +20,9 @@ public final class DataHubController {
     /// Página da grade de cada tabela de conexão.
     public internal(set) var tablePages: [DataObject: Int] = [:]
     public func tablePage(_ object: DataObject) -> Int { tablePages[object] ?? 0 }
+    /// Posição pedida de cada tabela de conexão de verdade: pela chave da linha vizinha quando a tabela tem chave, senão pelo
+    /// número de linhas a pular (`tablePages`).
+    @ObservationIgnored var tablePlaces: [DataObject: TablePlace] = [:]
 
     /// Sub-aba de cada tabela aberta (`data`, `structure`, `writers`).
     public private(set) var tableTabs: [DataObject: DataTableTab] = [:]
@@ -81,6 +84,10 @@ public final class DataHubController {
     /// Consultas cujo resultado tem células cortadas no tamanho máximo.
     public internal(set) var queryCutCells: Set<DataObject> = []
     public internal(set) var queryBusy: Set<DataObject> = []
+    /// Consultas cujo resultado na tela é o de uma execução anterior: a última parou no prazo ou foi parada pelo usuário.
+    public internal(set) var queryStale: Set<DataObject> = []
+    /// A execução em andamento de cada consulta (o botão Stop a cancela).
+    @ObservationIgnored var queryTasks: [DataObject: Task<PostgresResult, Error>] = [:]
     /// Abre o conector de uma conexão (trocável nos testes por um servidor falso; nunca toca a rede).
     @ObservationIgnored var postgresFactory: @Sendable (PostgresConnectionInfo) -> any PostgresBrowsing = { PostgresConnector(info: $0) }
     /// MySQL/MariaDB, SQL Server e Oracle: o conector do helper `racky-db` (a URL canônica vai no stdin; os testes trocam o helper por um script).
@@ -367,6 +374,8 @@ public final class DataHubController {
             guard let active, case .query = active else { throw ActionError.failed(.dataQueryRun, message: "no query open") }
             // `set <sql>` escreve no editor antes de rodar (o editor não tem ação própria: sem isso a automação não digitava SQL).
             if arg.kind == .set, let sql = arg.value { queryText[active] = sql }
+            // `select(stop)` para a execução em andamento (o botão vira Stop enquanto a consulta roda).
+            if arg.kind == .select, arg.value == "stop" { return stopQuery(active) ? "stopped" : "idle" }
             if isLivePostgres(active.connectionID) { await runQuery(active) } else { run(active) }
             return "ok"
         }
@@ -431,13 +440,23 @@ public final class DataHubController {
         try registry.register(.dataTablePage) { [unowned self] arg in
             guard let active, case .table = active else { throw ActionError.failed(.dataTablePage, message: "no table open") }
             let page = tablePage(active)
-            switch arg.value {
-            case "next": if canPageForward(active) { tablePages[active] = page + 1 }
-            case "prev": tablePages[active] = max(page - 1, 0)
-            default: throw ActionError.failed(.dataTablePage, message: "expected select(next|prev)")
+            guard let move = arg.value, ["next", "prev", "first", "last"].contains(move) else {
+                throw ActionError.failed(.dataTablePage, message: "expected select(next|prev|first|last)")
             }
-            if isLivePostgres(active.connectionID), tablePage(active) != page { await loadTable(active) }
-            return "\(tablePage(active) + 1)"
+            guard isLivePostgres(active.connectionID) else {
+                // Dados de exemplo: só o número da página.
+                switch move {
+                case "next": if canPageForward(active) { tablePages[active] = page + 1 }
+                case "prev": tablePages[active] = max(page - 1, 0)
+                case "first": tablePages[active] = 0
+                default: tablePages[active] = max(pageCount(for: active) - 1, 0)
+                }
+                return "\(tablePage(active) + 1)"
+            }
+            if move == "last", let why = jumpToEndNote(active) { throw ActionError.failed(.dataTablePage, message: why) }
+            if movePage(active, to: move) { await loadTable(active) }
+            // Depois de ir direto ao fim ninguém sabe o número da página: a resposta diz "last".
+            return tableStates[active]?.place.start == nil ? "last" : "\(tablePage(active) + 1)"
         }
         try registry.register(.dataRenameDataset) { [unowned self] arg in
             // `@explorer:<id>`: a edição começa na linha do explorer (não no título).
