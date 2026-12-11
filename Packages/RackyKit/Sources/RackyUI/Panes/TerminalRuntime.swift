@@ -107,6 +107,7 @@ final class TerminalRuntime {
     /// A conexão com o daemon voltou depois de uma queda (o daemon pode ser outro: sessões podem ter sumido, T1-23).
     var onDaemonRecovered: (() -> Void)?
     private var monitor: Task<Void, Never>?
+    private var quitting = false
 
     init(configuration: Configuration, registry: ActionRegistry?, elements: UIElementStore?) {
         self.configuration = configuration
@@ -122,7 +123,18 @@ final class TerminalRuntime {
     /// Escolhe onde o daemon roda e aponta o cliente para o socket certo (launchd ou o do filho).
     private func prepareHost() async {
         guard let host = configuration.backgroundAgent else { return }
-        await apply(await host.prepare())
+        var mode = await host.prepare()
+        // O daemon filho de uma execução anterior (Login Item ainda não aprovado, app aberto fora de /Applications, launchd que
+        // não respondeu) ainda tem terminais vivos: esta execução fica nele. No daemon do launchd o `list` viria vazio, todo
+        // terminal viraria `interrupted` com o processo vivo e o daemon antigo nunca sairia (só sai sem sessões).
+        if mode.isLaunchAgent, await childDaemonHoldsTerminals() { mode = .childProcess(reason: .childDaemonBusy) }
+        await apply(mode)
+    }
+
+    /// Pergunta ao socket do daemon filho, sem subir nenhum, se ele tem algum terminal rodando.
+    private func childDaemonHoldsTerminals() async -> Bool {
+        guard let sessions = await PTYClient.sessions(atSocket: daemon.socketPath, build: configuration.build) else { return false }
+        return sessions.contains { $0.state == .running }
     }
 
     private func apply(_ mode: DaemonHostMode) async {
@@ -182,7 +194,11 @@ final class TerminalRuntime {
     func probeDaemon() async -> [SessionSummary]? {
         guard connection != .connected else { return try? await client.list() }
         await prepareHost()
-        guard (try? await client.start()) != nil else { return nil }
+        // As mesmas três tentativas do `establish()`: uma só falha aqui (handshake de 2 s com a máquina carregada) marcava
+        // `interrupted` todo terminal vivo. Sem ninguém no socket as três falham na hora.
+        var answered = false
+        for _ in 0 ..< 3 where !answered { answered = (try? await client.start()) != nil }
+        guard answered else { return nil }
         setConnection(.connected)
         startMonitor()
         return try? await client.list()
@@ -240,6 +256,7 @@ final class TerminalRuntime {
     }
 
     private func respawnDaemon() {
+        guard !quitting else { return }
         if hostMode.isLaunchAgent, let host = configuration.backgroundAgent {
             // LaunchAgent: o launchd relança o daemon na próxima conexão; antes, garante que o binário novo pode subir.
             daemonUpdatePending = false
@@ -296,6 +313,7 @@ final class TerminalRuntime {
 
     /// Para o daemon filho se a configuração pede (testes, automação, `RACKY_STOP_DAEMON_ON_QUIT=1`).
     func shutdown() {
+        quitting = true  // parar de propósito não é queda: sem isto o monitor subia outro daemon 2 s depois
         if configuration.stopDaemonOnQuit { daemon.terminate() }
     }
 
