@@ -111,7 +111,10 @@ public struct ConversationHistory: Sendable {
         return out
     }
 
-    /// Mesma varredura fora do ator principal.
+    /// Mesma varredura fora do ator principal. `@concurrent` é o que a tira de lá: este alvo compila com
+    /// `NonisolatedNonsendingByDefault`, e um `async` comum roda no ator de quem chama (a varredura de centenas de transcripts
+    /// rodava inteira no MainActor e a janela travava por segundos ao abrir Conversations).
+    @concurrent
     public func scanAsync(cwds: [String]?, limit: Int = 300) async -> ConversationScan { scan(cwds: cwds, limit: limit) }
 
     /// O transcript de uma conversa pelo ID nativo (para o custo da retomada). `cwd` acelera a busca do Claude.
@@ -265,6 +268,8 @@ public struct ConversationHistory: Sendable {
 
     // MARK: Transcript (leitura)
 
+    /// A leitura do transcript (até 16 MB) fora do ator principal; `@concurrent` pelo mesmo motivo de `scanAsync`.
+    @concurrent
     public func transcriptAsync(of summary: ConversationSummary) async -> [TranscriptBlock] { transcript(of: summary) }
 
     /// Mensagens em ordem, no máximo `maxMessages`, cada uma cortada em `maxChars`.
