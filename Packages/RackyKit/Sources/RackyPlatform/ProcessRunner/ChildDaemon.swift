@@ -30,11 +30,16 @@ public final class ChildDaemon: Sendable {
         executable?.resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("rackyd-launch")
     }
 
-    public func start(executable: URL, idleExitSeconds: Int = 0) throws {
+    /// Flag do `rackyd` que o faz sair quando o processo que o iniciou some. Só testes a usam: no produto os terminais
+    /// sobrevivem ao app, e o daemon só sai por `shutdown` ou ocioso.
+    public static let exitWithParentFlag = "--exit-with-parent"
+
+    /// - Parameter exitWithParent: só testes (ver `exitWithParentFlag`).
+    public func start(executable: URL, idleExitSeconds: Int = 0, exitWithParent: Bool = false) throws {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let child = Process()
         child.executableURL = executable
-        child.arguments = ["--idle-exit", "\(idleExitSeconds)", "--home", home.path]
+        child.arguments = ["--idle-exit", "\(idleExitSeconds)", "--home", home.path] + (exitWithParent ? [Self.exitWithParentFlag] : [])
         child.standardOutput = FileHandle.nullDevice
         child.standardError = FileHandle.nullDevice
         try child.run()
