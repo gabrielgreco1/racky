@@ -27,6 +27,13 @@ public actor RackyStore {
     private var generation = 0
     /// Quantidade de transações de escrita feitas pelo debounce (para testes e métricas).
     public private(set) var debouncedWriteCount = 0
+    /// Contagens de cada dataset, válidas enquanto o `updated_at` dele for o mesmo (ver RackyStore+Datasets.swift).
+    var datasetCounts: [String: DatasetCounts] = [:]
+    /// Quantas vezes este store gravou em cada dataset (linhas ou esquema): parte do `DatasetStamp`.
+    var datasetWrites: [String: Int] = [:]
+    /// Prazo, em segundos, de cada leitura de dataset: passou disso, a consulta é interrompida (`StoreError.timedOut`).
+    public private(set) var datasetReadDeadline: Double = 5
+    public func setDatasetReadDeadline(_ seconds: Double) { datasetReadDeadline = seconds }
 
     init(paths: StorePaths, writer: any DatabaseWriter, mode: StoreAccessMode, notices: [StoreNotice],
          clock: @escaping @Sendable () -> Date, debounce: Duration) {
