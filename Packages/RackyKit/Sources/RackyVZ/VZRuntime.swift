@@ -111,6 +111,8 @@ public actor VZRuntime: NativeComputerRuntime {
             case .preparing: progress(.preparing)
             }
         }
+        // Antes de o backend abrir o ImageStore: as imagens de versões antigas do runtime saem (nunca com uma VM de outro processo viva).
+        await store.removeOldImages(keeping: assets, registry: registry)
         backend = try await makeBackend(paths, assets)
         image = assets.bootImage
     }
