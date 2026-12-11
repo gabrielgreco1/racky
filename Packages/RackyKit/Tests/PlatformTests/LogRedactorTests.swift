@@ -54,6 +54,52 @@ import Testing
         #expect(LogRedactor.redact(text) == text)
     }
 
+    /// Formas que ficavam de fora: cookies (o valor inteiro do cabeçalho), o nome de um volume externo e pasta pessoal com espaço.
+    @Test func cookiesVolumesAndHomeFoldersWithSpaces() {
+        let cookie = LogRedactor.redact("request failed Cookie: sid=abc123; theme=dark; token=zzz")
+        #expect(cookie == "request failed Cookie: \(LogRedactor.marker)")
+        let set = LogRedactor.redact(#"{"msg":"Set-Cookie: session=s3ss10n; Path=/; HttpOnly","level":"info"}"#)
+        #expect(set == #"{"msg":"Set-Cookie: \#(LogRedactor.marker)","level":"info"}"#)
+        let header = LogRedactor.redact(#"headers {"cookie":"a=1; b=two words","accept":"*/*"}"#)
+        #expect(header == #"headers {"cookie":"\#(LogRedactor.marker)","accept":"*/*"}"#)
+        #expect(LogRedactor.redact("loaded 12 cookies for example.com") == "loaded 12 cookies for example.com")
+
+        #expect(LogRedactor.redact("worktree at /Volumes/Ana Backup/code/app/main.swift") == "worktree at /Volumes/\(LogRedactor.marker)/code/app/main.swift")
+        #expect(LogRedactor.redact(#"{"path":"/Volumes/WORK/x"}"#) == #"{"path":"/Volumes/\#(LogRedactor.marker)/x"}"#)
+
+        #expect(LogRedactor.redact("opened /Users/John Smith/code/file.txt") == "opened ~/code/file.txt")
+        #expect(LogRedactor.redact("opened /Users/Maria da Silva/x") == "opened ~/x")
+        // A pasta pessoal de quem roda o app sai inteira, tenha o nome que tiver e esteja onde estiver.
+        #expect(LogRedactor.redact("in /Volumes/Ext/Homes/Ana Maria de Souza Lima/code", home: "/Volumes/Ext/Homes/Ana Maria de Souza Lima") == "in ~/code")
+        #expect(LogRedactor.redact("in /Users/me/code", home: "/Users/me") == "in ~/code")
+    }
+
+    /// Texto cuja redação muda de novo na segunda passada (`/Users//Users/x`) derrubava a exportação inteira do diagnóstico.
+    @Test func everyRedactionIsStableOnASecondPass() {
+        let inputs = [
+            "/Users//Users/x", "/Users///me/a", "a /Users//Users//Users/x/y b", "/Users/~/x", "/Volumes//Volumes/x/y",
+            "Cookie: Cookie: a=b", "password=password=x", "http://a:b@http://c:d@host/", "Bearer Bearer abcdef123456",
+            "token=/Users/me/secret", "/Users/John Smith/a /Users/Ana/b", "Authorization: Bearer abcdef123456 Cookie: sid=1",
+        ]
+        for input in inputs {
+            let once = LogRedactor.redact(input)
+            #expect(LogRedactor.redact(once) == once, "\(input) -> \(once) -> \(LogRedactor.redact(once))")
+            let stable = LogRedactor.redactStable(input)
+            #expect(LogRedactor.isClean(stable), "\(input)")
+        }
+        #expect(LogRedactor.redact("/Users//Users/x") == "~")
+    }
+
+    /// `redactStable` sempre devolve algo que a redação não muda mais; o que não estabiliza sai, e só isso.
+    @Test func redactStableKeepsTheRestOfTheTextWhenOneLineCannotSettle() {
+        let text = "first line\nsecond /Users/me/a\nthird"
+        #expect(LogRedactor.redactStable(text) == "first line\nsecond ~/a\nthird")
+        // Uma regra que nunca estabiliza (acrescenta um caractere a cada passada): só a linha dela é trocada pelo aviso.
+        let unstable = LogRedactor.redactStable("keep me\ngrow here\nkeep me too") { $0.replacingOccurrences(of: "grow", with: "ggrow") }
+        #expect(unstable == "keep me\n\(LogRedactor.removedLine)\nkeep me too")
+        #expect(LogRedactor.isClean(LogRedactor.removedLine))
+    }
+
     @Test func isIdempotentAndCleanDetectsLeaks() {
         let once = LogRedactor.redact("Bearer abcdef123456 password=x /Users/me/a http://u:p@h/")
         #expect(LogRedactor.redact(once) == once)
