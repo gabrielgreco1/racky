@@ -516,6 +516,39 @@ final class EventBox: @unchecked Sendable {  // SAFETY: teste; NSLock protege o 
         #expect(await rig.call("reqlog_get", ["id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"]).json["body"] == nil)
     }
 
+    /// O usuário entra num site durante o Take Over: o POST do login fica no reqlog com o corpo inteiro (runtime antigo). Nenhuma
+    /// ferramenta devolve a senha ao agente, nem a busca a confirma.
+    @Test func aLoginTypedDuringTakeOverNeverHandsThePasswordToTheAgent() async throws {
+        let rig = try await Rig.make()
+        defer { rig.cleanup() }
+        await rig.claim()
+        let json = ULID.generate(nowMs: 1_700_000_000_100), form = ULID.generate(nowMs: 1_700_000_000_200)
+        try rig.seedRequests([
+            ["id": .string(json), "ts": 5.0, "source": "browser", "trust": "observed", "via": "direct", "method": "POST", "url": "https://site.test/api/login",
+             "host": "site.test", "status": 200, "content_type": "application/json", "request_headers": [["Content-Type", "application/json"]],
+             "request_body_file": .string("bodies/\(json).request.txt")],
+            ["id": .string(form), "ts": 6.0, "source": "browser", "trust": "observed", "via": "direct", "method": "POST", "url": "https://site.test/session",
+             "host": "site.test", "status": 302, "request_headers": [["Content-Type", "application/x-www-form-urlencoded"]],
+             "request_body_file": .string("bodies/\(form).request.txt")],
+        ])
+        try rig.seedBody(id: json, kind: "request", text: #"{"email":"ana@example.com","password":"hunter2","remember":true}"#)
+        try rig.seedBody(id: form, kind: "request", text: "password=hunter2&email=ana%40example.com")
+
+        let listed = await rig.call("reqlog_query")
+        #expect(!listed.json.text.contains("hunter2"))
+        #expect(listed.json["records"]?.array?.first?["req_body_snippet"] == #"{"email":"ana@example.com","password":"[redacted]","remember":true}"#)
+        #expect(listed.json["records"]?.array?.last?["req_body_snippet"] == "password=[redacted]&email=ana%40example.com")
+        // A busca não serve de oráculo: o valor redigido não casa, o resto do corpo sim.
+        #expect(ids(await rig.call("reqlog_query", ["grep": "hunter2"])).isEmpty)
+        #expect(ids(await rig.call("reqlog_query", ["grep": "ana@example.com"])) == [json])
+        for id in [json, form] {
+            let got = await rig.call("reqlog_get", ["id": .string(id)])
+            #expect(!got.json.text.contains("hunter2") && got.json["record"]?["request_body"]?.string?.contains("[redacted]") == true)
+            let replay = await rig.call("reqlog_as_curl", ["id": .string(id)])
+            #expect(!replay.json.text.contains("hunter2") && replay.json["curl"]?.string?.contains("[redacted]") == true)
+        }
+    }
+
     @Test func asCurlDropsRedactedHeadersAndEmitsBothSnippets() async throws {
         let rig = try await Rig.make()
         defer { rig.cleanup() }

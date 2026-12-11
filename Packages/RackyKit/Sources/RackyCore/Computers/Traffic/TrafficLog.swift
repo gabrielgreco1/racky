@@ -276,14 +276,16 @@ public final class TrafficLog: @unchecked Sendable {
         return fresh.count
     }
 
-    /// Corpo salvo de uma request (`kind` = `request` ou `response`), confinado a `logs/bodies/`.
+    /// Corpo salvo de uma request (`kind` = `request` ou `response`), confinado a `logs/bodies/`. O da requisição sai com os valores
+    /// sensíveis redigidos (`SensitiveBody`): a tela Traffic e o `Copy as cURL` nunca mostram nem copiam a senha de um login.
     public func body(_ entry: TrafficEntry, kind: String, max: Int = 1_048_576) -> Data? {
         guard let relative = kind == "request" ? entry.requestBodyFile : entry.responseBodyFile, relative.hasPrefix("bodies/"), !relative.contains("..")
         else { return nil }
         let file = logs.appendingPathComponent(relative)
         guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
         defer { try? handle.close() }
-        return try? handle.read(upToCount: max)
+        guard let data = try? handle.read(upToCount: max) else { return nil }
+        return kind == "request" ? SensitiveBody.redact(data) : data
     }
 
     /// Linhas JSON completas a partir de `offset` (uma linha ainda sendo escrita fica para o próximo `poll`).
@@ -301,7 +303,7 @@ public final class TrafficLog: @unchecked Sendable {
 }
 
 extension TrafficEntry {
-    /// `curl` equivalente (cabeçalhos sensíveis viram `<redacted>`; o corpo vai inteiro quando cabe).
+    /// `curl` equivalente (cabeçalhos sensíveis viram `<redacted>`; o corpo vai inteiro quando cabe, com senhas e afins redigidos).
     public func curl(body: Data?) -> String {
         let sensitive: Set<String> = ["cookie", "authorization", "proxy-authorization", "x-api-key"]
         func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
@@ -310,7 +312,7 @@ extension TrafficEntry {
             let value = sensitive.contains(header[0].lowercased()) ? "<redacted>" : header[1]
             parts += ["-H", quote("\(header[0]): \(value)")]
         }
-        if let body, let text = String(data: body, encoding: .utf8), !text.isEmpty { parts += ["--data-raw", quote(text)] }
+        if let body, let text = String(data: body, encoding: .utf8), !text.isEmpty { parts += ["--data-raw", quote(SensitiveBody.redact(text))] }
         return parts.joined(separator: " ")
     }
 }

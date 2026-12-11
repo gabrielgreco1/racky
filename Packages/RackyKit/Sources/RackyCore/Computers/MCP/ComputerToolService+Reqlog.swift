@@ -4,12 +4,15 @@ import Foundation
 extension ComputerToolService {
     static func records(_ c: ManagedComputer) -> [[String: JSON]] { ChainedLog.read(c.run.requestsFile) }
 
-    /// Corpo salvo (`bodies/<id>.<kind>.txt`), confinado a `logs/bodies/`.
+    /// Corpo salvo (`bodies/<id>.<kind>.txt`), confinado a `logs/bodies/`. O da REQUISIÇÃO sai com os valores sensíveis redigidos
+    /// (`SensitiveBody`): é por aqui que `reqlog_query` (trecho e `grep`), `reqlog_get` e `reqlog_as_curl` leem, então a senha que o
+    /// usuário digitou num Take Over nunca chega ao agente, nem como resposta nem como acerto de busca.
     static func bodyData(_ c: ManagedComputer, _ record: [String: JSON], kind: String) -> Data? {
         guard let relative = record["\(kind)_body_file"]?.string, relative.hasPrefix("bodies/"), !relative.contains("..") else { return nil }
         let file = c.run.logs.appendingPathComponent(relative)
         guard file.standardizedFileURL.path.hasPrefix(c.run.logs.appendingPathComponent("bodies").standardizedFileURL.path + "/") else { return nil }
-        return try? Data(contentsOf: file)
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return kind == "request" ? SensitiveBody.redact(data) : data
     }
 
     static func matchesStatus(_ record: [String: JSON], _ wanted: String) -> Bool {
