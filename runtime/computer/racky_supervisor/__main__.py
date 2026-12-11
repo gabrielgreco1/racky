@@ -59,7 +59,8 @@ def service_env(name: str) -> dict[str, str]:
             env[key] = os.environ[key]
     if name == "runtime":
         env["RACKY_PROFILE_DIR"] = "/profile"
-        for key in ("RACKY_CHROMIUM_LEAN", "RACKY_BROWSER_EAGER", "RACKY_CHROMIUM_EXTRA"):  # variantes do navegador (backlog 20)
+        # Variantes do navegador (backlog 20) e o tempo parado até fechá-lo (backlog 21).
+        for key in ("RACKY_CHROMIUM_LEAN", "RACKY_BROWSER_EAGER", "RACKY_CHROMIUM_EXTRA", "RACKY_BROWSER_IDLE_S"):
             if os.environ.get(key):
                 env[key] = os.environ[key]
     # Runtime sem Docker (VM): admin API só em loopback e o encaminhador vsock (o app chega nela pelo vsock, não pelo IP da VM).

@@ -9,9 +9,9 @@ enum VZSwap {
 
     static func script(bytes: Int64) -> String {
         "set -e; [ -e \(path) ] || { fallocate -l \(bytes) \(path); chmod 600 \(path); mkswap \(path) >/dev/null; }; "
-            + "swapon \(path) 2>/dev/null || swapon --show | grep -q \(path); "
-            // Usa o swap só quando precisa: páginas de arquivo (cache) saem antes das do programa.
-            + "echo 30 > /proc/sys/vm/swappiness 2>/dev/null || true; echo ok"
+            // O `vm.swappiness=30` (swap só quando precisa) vem da linha de comando do kernel (`ContainerizationBackend`): aqui dentro
+            // o /proc/sys é só leitura e um `echo` nele não vale.
+            + "swapon \(path) 2>/dev/null || swapon --show | grep -q \(path); echo ok"
     }
 
     /// Liga o swap. Falhar não impede o computador de subir: só fica sem a rede de segurança (e o motivo vai para o log).

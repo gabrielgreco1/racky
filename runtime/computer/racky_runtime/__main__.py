@@ -11,7 +11,8 @@ import sys
 from pathlib import Path
 
 from .browser import BrowserSession, OpError
-from .ingest import Ingestor, load_token
+from . import lease
+from .ingest import SECRETS_DIR, Ingestor, load_token
 from .server import RuntimeServer
 
 DISPLAY = os.environ.get("DISPLAY", ":99")
@@ -110,16 +111,21 @@ async def main() -> int:
     display = Display()
     browser = BrowserSession(Ingestor(token))
     server = RuntimeServer(browser, token, display)
+    # O egress lê quem manda neste arquivo; um runtime que acabou de (re)iniciar está sempre com o agente.
+    lease.publish(server.lease.state, SECRETS_DIR)
+    server.lease.listeners.append(lambda state: lease.publish(state, SECRETS_DIR))
     listener = await asyncio.start_server(server.handle, "127.0.0.1", PORT, limit=1 << 20)  # P24: só loopback do container
     if os.environ.get("RACKY_BROWSER_EAGER") == "1":  # comportamento antigo, para comparar nas medições
         await server.ensure_browser()
     print(f"runtime: API em :{PORT}, display {DISPLAY}, browser sob demanda", flush=True)
+    watcher = asyncio.ensure_future(server.idle_watch())
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
     await stop.wait()
+    watcher.cancel()
     listener.close()
     await browser.stop()
     display.stop()
