@@ -47,6 +47,10 @@ public struct GitProcessRunner: GitCommandRunning {
         self.lookup = lookup
     }
 
+    /// O que dizer quando não há git neste Mac: o problema e o que fazer. O mesmo texto em adicionar projeto, criar sessão,
+    /// clonar e no painel Files.
+    public static let notInstalledMessage = "Git isn't installed. In Terminal, run xcode-select --install (Apple's developer tools include Git), or install Git from git-scm.com, then try again."
+
     /// O `/usr/bin/git` da Apple é um atalho para o git das ferramentas de desenvolvedor.
     static let appleShim = "/usr/bin/git"
     /// Onde o atalho procura o git de verdade: o diretório escolhido com `xcode-select`, as Command Line Tools e o Xcode.

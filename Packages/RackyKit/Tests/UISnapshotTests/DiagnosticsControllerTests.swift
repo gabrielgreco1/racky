@@ -48,6 +48,8 @@ import Testing
         let crash = CrashMonitor(runDirectory: paths.runDirectory, reportsDirectory: reports, isAlive: { alive.contains($0) })
         let controller = DiagnosticsController(paths: paths, settings: settings, onboarding: onboarding, toasts: toasts, crash: crash)
         controller.reportsDirectory = reports
+        // `gh --version` lê `~/.config/gh` (onde fica o token): a exportação consulta os CLIs com a home da pasta do teste.
+        controller.cliEnvironment = AppEnvironment.cliEnvironment(userHome: UserHome(url: root, isRedirected: true))
         settings.diagnostics = controller
         let copied = Box(), revealed = Box()
         controller.copy = { copied.add($0) }

@@ -4082,6 +4082,17 @@
         }
       }
     },
+    "%@ started logged out of its saved sites": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ started logged out of its saved sites"
+          }
+        }
+      }
+    },
     "%@ isn't answering": {
       "extractionState": "manual",
       "localizations": {
@@ -5303,13 +5314,24 @@
         }
       }
     },
-    "Git isn't installed.": {
+    "Git isn't installed": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Git isn't installed."
+            "value": "Git isn't installed"
+          }
+        }
+      }
+    },
+    "Git isn't installed. In Terminal, run xcode-select --install (Apple's developer tools include Git), or install Git from git-scm.com, then try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Git isn't installed. In Terminal, run xcode-select --install (Apple's developer tools include Git), or install Git from git-scm.com, then try again."
           }
         }
       }
@@ -14142,6 +14164,17 @@
     "1 record": {},
     "The connection string is not in the vault. Remove the connection and add it again.": {},
     "The saved login of this connection is not in the vault. Remove the connection and add it again.": {},
+    "Racky can't read its vault key from the Keychain, so it can't load the saved logins into this computer. Nothing was lost. Quit and reopen Racky, then choose Always Allow when macOS asks for the login keychain password.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Racky can't read its vault key from the Keychain, so it can't load the saved logins into this computer. Nothing was lost. Quit and reopen Racky, then choose Always Allow when macOS asks for the login keychain password."
+          }
+        }
+      }
+    },
     "Racky can't read its vault key from the Keychain, so it can't use this saved credential. Nothing was lost. Quit and reopen Racky, then choose Always Allow when macOS asks for the login keychain password.": {},
     "The saved credential can't be decrypted with the vault key in this Mac's Keychain. Remove the connection and add it again.": {},
     "The secure vault is not available, so the connection string cannot be stored.": {},
@@ -16031,6 +16064,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Fixed attachments"
+          }
+        }
+      }
+    },
+    "Files can't show the branch or mark changed files in this repository. In Terminal, run xcode-select --install (Apple's developer tools include Git), or install Git from git-scm.com.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files can't show the branch or mark changed files in this repository. In Terminal, run xcode-select --install (Apple's developer tools include Git), or install Git from git-scm.com."
           }
         }
       }

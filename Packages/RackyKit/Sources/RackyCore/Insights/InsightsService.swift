@@ -47,7 +47,7 @@ public actor InsightsService {
         public var seconds = 0.0
     }
 
-    private let config: InsightsConfig
+    nonisolated let config: InsightsConfig
     private var agents: (any InsightsAgentSource)?
     private var proxies: (any InsightsProxySource)?
     private var computers: (any InsightsComputerSource)?
@@ -335,10 +335,7 @@ public actor InsightsService {
         let cutoff = now.addingTimeInterval(-Double(config.retentionDays) * 86_400)
         let work = ledger
         let cfg = config
-        // DETACHED: varredura de GBs de JSONL fora do ator para não travar `current`/`subscribe`; o resultado volta por `await`.
-        let (updated, report) = await Task.detached(priority: .utility) {
-            Self.scan(ledger: work, config: cfg, cutoff: cutoff)
-        }.value
+        let (updated, report) = await Self.scanOffPool(ledger: work, config: cfg, cutoff: cutoff)
         ledger = updated
         // Nada novo lido: não regrava o livro-razão inteiro (era a cada varredura).
         if report.filesRead > 0 || report.messagesAdded > 0 { try? UsageLedgerStore.save(ledger, to: config.ledgerURL) }
@@ -355,7 +352,19 @@ public actor InsightsService {
         return report
     }
 
-    /// Varre os dois diretórios. `nonisolated` e síncrono: roda numa Task desanexada.
+    /// Fila própria das varreduras: uma por vez no processo e fora do pool cooperativo. A varredura é síncrona e pode ler GBs de
+    /// JSONL; numa `Task` (mesmo desanexada) ela prendia uma thread do pool pelo tempo todo, e várias ao mesmo tempo (um serviço
+    /// por ambiente, como nos testes) prendiam todas: terminais, daemon e UI paravam de responder até a leitura acabar.
+    private static let scanQueue = DispatchQueue(label: "app.racky.insights.scan", qos: .utility)
+
+    /// Roda `scan` na fila das varreduras; fora do ator para não travar `current`/`subscribe`. O resultado volta por `await`.
+    nonisolated static func scanOffPool(ledger: UsageLedger, config: InsightsConfig, cutoff: Date) async -> (UsageLedger, ScanReport) {
+        await withCheckedContinuation { continuation in
+            scanQueue.async { continuation.resume(returning: scan(ledger: ledger, config: config, cutoff: cutoff)) }
+        }
+    }
+
+    /// Varre os dois diretórios. `nonisolated` e síncrono: roda na fila das varreduras (`scanOffPool`).
     nonisolated static func scan(ledger input: UsageLedger, config: InsightsConfig, cutoff: Date) -> (UsageLedger, ScanReport) {
         var ledger = input
         var report = ScanReport()

@@ -169,7 +169,11 @@ public actor LoginShellEnvProvider {
         let outURL: URL
         do { outURL = try makeOutputFile(in: config.runDirectory, nonce: nonce) }
         catch { return .failure(.outputUnreadable("cannot create output file")) }
-        defer { unlink(outURL.path) }
+        // O PTY do macOS pode descartar a saída que o pai ainda não leu quando o shell sai: o marcador final se perdia com o env já
+        // gravado, e a captura interativa caía à toa na não interativa (sem o PATH do `.zshrc`). O `.done`, criado só depois de o
+        // env ser gravado por inteiro, prova o fim mesmo sem o marcador.
+        let doneURL = URL(fileURLWithPath: outURL.path + ".done")
+        defer { unlink(outURL.path); unlink(doneURL.path) }
 
         var mutableEnv = config.baseEnvironment
         let passwd = getpwuid(getuid())
@@ -182,7 +186,8 @@ public actor LoginShellEnvProvider {
         let env = mutableEnv
 
         // O env sai por arquivo (o PTY troca \n por \r\n); o marcador final só sinaliza o fim.
-        let command = "printf '\\n\(beginMarker)\\n'; /usr/bin/env -0 > \"$AB_ENV_OUT\"; printf '\\n\(endMarker)\\n'"
+        let command = "printf '\\n\(beginMarker)\\n'; /usr/bin/env -0 > \"$AB_ENV_OUT\" && : > \"$AB_ENV_OUT.done\"; "
+            + "printf '\\n\(endMarker)\\n'"
         let arguments = interactive ? ["-l", "-i", "-c", command] : ["-l", "-c", command]
         let timeout = interactive ? config.interactiveTimeout : config.nonInteractiveTimeout
         let timeoutMillis = Int(timeout.components.seconds) * 1000 + Int(timeout.components.attoseconds / 1_000_000_000_000_000)
@@ -209,8 +214,9 @@ public actor LoginShellEnvProvider {
         case .cancelled: return .failure(.cancelled)
         case .timedOut: return .failure(.timedOut(milliseconds: timeoutMillis))
         case .spawnFailed(let code): return .failure(.spawnFailed(errno: code))
-        case .exitedWithoutMarker(let status): return .failure(.exitedWithoutMarker(status: status))
-        case .markerSeen:
+        case .exitedWithoutMarker(let status) where status != 0 || access(doneURL.path, F_OK) != 0:
+            return .failure(.exitedWithoutMarker(status: status))
+        case .exitedWithoutMarker, .markerSeen:
             guard let data = try? Data(contentsOf: outURL) else { return .failure(.outputUnreadable("file missing")) }
             let vars = LoginShellEnvParser.parse(data)
             return vars.isEmpty ? .failure(.emptyEnvironment) : .success(vars)

@@ -102,7 +102,9 @@ import Testing
         #expect(rig.hub.tableStates[table]?.totalKnown == true)
         rig.database.rowDelay = [100: .milliseconds(400)]
         let slow = Task { try await rig.registry.perform(.dataTablePage, .select("next")) }
-        for _ in 0..<200 where rig.hub.tablePage(table) != 1 { try await Task.sleep(for: .milliseconds(5)) }
+        // Espera a leitura lenta da página 2 começar, não só o número da página mudar: a página muda antes da leitura sair, e com
+        // a suíte em paralelo o segundo "next" chegava ao banco antes dela (leituras [200, 100]) sem nada errado no hub.
+        for _ in 0..<2000 where !rig.database.reads.contains(100) { try await Task.sleep(for: .milliseconds(5)) }
         _ = try await rig.registry.perform(.dataTablePage, .select("next"))
         #expect(rig.hub.tablePage(table) == 2 && rig.hub.tableStates[table]?.rows.first?.first == "200")
         _ = try await slow.value

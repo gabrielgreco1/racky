@@ -8,7 +8,8 @@ import Foundation
 /// - Degradado e testes: processo filho do app, `bind` em `AB/run/ptyd-v1.sock` (`$RACKY_HOME/run/ptyd-v1.sock` nos testes).
 ///
 /// Opções: `--socket <caminho>`, `--home <diretório>`, `--idle-exit <segundos>` (0 desliga; padrão 60), `--build <texto>`,
-/// `--launchd [<nome>]` (nome da entrada em `Sockets`; padrão `Listeners`), `--socket-fd <n>` (fd de escuta herdado; simula o launchd).
+/// `--launchd [<nome>]` (nome da entrada em `Sockets`; padrão `Listeners`), `--socket-fd <n>` (fd de escuta herdado; simula o launchd),
+/// `--exit-with-parent` (só testes: sai quando o processo que o iniciou some; o produto nunca passa, os terminais sobrevivem ao app).
 /// Configuração explícita de build do modo ad-hoc de desenvolvimento (S-03): `-Xswiftc -DRACKY_ALLOW_ADHOC_PEERS`.
 /// Nunca por variável de ambiente nem argumento. Só tem efeito se o próprio daemon estiver assinado ad-hoc.
 #if RACKY_ALLOW_ADHOC_PEERS
@@ -41,6 +42,7 @@ struct RackyD {
         var idleExit = 60
         var build = "1.0 (dev)"
         var listen = DaemonListenSource.bind
+        var exitWithParent = false
         let rest = Array(CommandLine.arguments.dropFirst())
         var arguments = rest.makeIterator()
         while let argument = arguments.next() {
@@ -49,6 +51,7 @@ struct RackyD {
             case "--home": home = arguments.next()
             case "--idle-exit": idleExit = Int(arguments.next() ?? "") ?? idleExit
             case "--build": build = arguments.next() ?? build
+            case ChildDaemon.exitWithParentFlag: exitWithParent = true
             case "--launchd":
                 // Nome opcional: só consome o próximo argumento se não for outra opção.
                 var name = LaunchdSocketActivation.defaultSocketName
@@ -79,6 +82,7 @@ struct RackyD {
         let policy = PeerAuthPolicy.resolve(daemon: CodeIdentity.ofCurrentProcess(), allowAdhocDevelopment: allowAdhocPeersBuild)
         let configuration = DaemonConfiguration(
             paths: paths, listen: listen, build: build, idleExit: idleExit > 0 ? .seconds(idleExit) : nil,
+            followedParent: exitWithParent ? getppid() : nil,
             peerAuthenticator: PeerAuthenticator(policy: policy))
         do {
             try await DaemonServer(configuration: configuration).run()

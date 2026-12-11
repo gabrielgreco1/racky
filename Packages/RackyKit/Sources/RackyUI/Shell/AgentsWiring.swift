@@ -51,14 +51,23 @@ extension AppEnvironment {
 
     /// Chamado quando o Store abre: carrega a lista e liga a leitura dos nomes do cofre.
     func attachAgents(store: RackyStore) async {
-        let vault = SecretVault(store: store, keyring: .system)
+        let vault = SecretVault(store: store, keyring: userHome.keyring)
         agents.loadSecretNames = { ((try? await vault.list()) ?? []).filter { $0.delivery == SecretDelivery.profileEnv.rawValue }.map(\.name).sorted() }
         agents.captureCookies = { [computers] name, host in
             guard let computer = await computers.hub.computer(named: name) else { throw ActionError.failed(.agentsSaveSite, message: String(localized: "That computer is not running.", bundle: .module)) }
             return try await AgentSiteSessions.capture(from: computer.backend, host: host)
         }
         agents.storeCookies = { agent, host, cookies in try await AgentSiteSessions.save(vault: vault, agent: agent, host: host, cookies: cookies) }
-        agents.loadCookies = { agent, host in (try? await AgentSiteSessions.load(vault: vault, agent: agent, host: host)) ?? [] }
+        agents.loadCookies = { agent, host in try await AgentSiteSessions.load(vault: vault, agent: agent, host: host) }
+        // Keychain negado: antes o `try?` engolia a falha e o agente começava deslogado dos sites salvos sem nenhum aviso.
+        agents.vaultKeyUnavailable = { [toasts] agent in
+            toasts.show(
+                kind: .error, title: String(localized: "\(agent) started logged out of its saved sites", bundle: .module),
+                detail: String(
+                    localized: "Racky can't read its vault key from the Keychain, so it can't load the saved logins into this computer. Nothing was lost. Quit and reopen Racky, then choose Always Allow when macOS asks for the login keychain password.",
+                    bundle: .module),
+                duration: 12)
+        }
         agents.restoreCookies = { [computers] name, cookies in
             guard let computer = await computers.hub.computer(named: name) else { return }
             try await AgentSiteSessions.restore(cookies, into: computer.backend)

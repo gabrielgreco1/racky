@@ -160,9 +160,15 @@ actor FocusFlowBackend: ComputerBackend {
     }
 
     static func waitTerminalRunning(_ rig: Rig) async throws {
-        try await eventually("focused terminal running", timeout: .seconds(20)) {
-            guard let id = rig.terminalID else { return false }
-            return rig.env.workspace.terminal(id)?.state == .running && rig.env.workspace.focusedHost() != nil
+        do {
+            try await eventually("focused terminal running", timeout: .seconds(20)) {
+                guard let id = rig.terminalID else { return false }
+                return rig.env.workspace.terminal(id)?.state == .running && rig.env.workspace.focusedHost() != nil
+            }
+        } catch {
+            let terminal = rig.terminalID.flatMap { rig.env.workspace.terminal($0) }
+            Issue.record("focused terminal: provider \(terminal?.launchSpec.provider.rawValue ?? "none"), state \(String(describing: terminal?.state)), host \(rig.env.workspace.focusedHost() != nil)")
+            throw error
         }
     }
 
@@ -190,9 +196,13 @@ actor FocusFlowBackend: ComputerBackend {
     @Test func quickLaunchEnterOpensANewTabAndTypingFollowsIt() async throws {
         try await Self.withApp { rig in
             let tabs = rig.env.workspace.tabs.count
+            // O menu destaca o primeiro item habilitado. Sem sonda, o agente padrão (Claude) fica habilitado mesmo sem estar instalado
+            // e o Enter abria um terminal que nunca começava; o teste só passava com o `claude` de quem o roda. Com a home do teste
+            // trocada nenhum CLI de agente é encontrado: depois da sonda o primeiro item habilitado é "New Terminal".
+            await rig.env.settings.refreshAgents(force: true)
+            #expect([TerminalProvider.claude, .codex, .opencode].allSatisfy { rig.env.settings.agent($0)?.installedState == false })
             _ = try await rig.env.registry.perform(.tabQuickLaunch, .press)
             try await Self.waitMenuKeyboard(rig)
-            // Primeiro item ("Terminal" ou o agente padrão), com ↓ para cair num shell se o agente não estiver instalado.
             Self.returnKey(rig)
             try await Self.waitForTabs(rig, tabs + 1)
             try await Self.waitTerminalRunning(rig)

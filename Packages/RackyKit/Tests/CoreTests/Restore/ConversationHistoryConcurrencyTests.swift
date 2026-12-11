@@ -54,11 +54,14 @@ struct ConversationHistoryConcurrencyTests {
     private func mainActorStaysFree<T: Sendable>(_ fixture: Fixture, _ work: @escaping @MainActor () async -> T) async throws -> (free: Bool, result: T) {
         let mainRan = Flag(), rescued = Flag()
         let path = fixture.fifo.path
-        // Vigia: se o MainActor não passar do ponto abaixo em 5 s, o leitor está preso nele; solta para o teste falhar e não travar.
+        // Vigia: o leitor fica parado no FIFO até o MainActor passar do ponto abaixo. Se o leitor está preso no MainActor, ele nunca
+        // passa: depois do prazo o vigia solta o leitor para o teste falhar e não travar. O prazo só decide quando desistir de um
+        // MainActor preso; não mede nada. Com 5 s, um MainActor livre mas ocupado pelos testes de UI em paralelo (o mesmo processo)
+        // perdia o prazo e o teste falhava sem o leitor ter tocado no MainActor.
         // (O leitor abre o FIFO duas vezes em sequência nos casos da varredura: o vigia alimenta até o trabalho acabar.)
         let finished = Flag()
         let watchdog = Thread {
-            let deadline = Date().addingTimeInterval(5)
+            let deadline = Date().addingTimeInterval(60)
             while !mainRan.isSet, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
             if !mainRan.isSet { rescued.set() }
             while !finished.isSet { Fixture.feed(path); Thread.sleep(forTimeInterval: 0.02) }

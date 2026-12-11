@@ -19,6 +19,9 @@ struct DaemonConfiguration: Sendable {
     var build: String
     /// Sai depois de tanto tempo sem sessões vivas e sem clientes (06 §1.2). `nil` desliga.
     var idleExit: Duration?
+    /// `--exit-with-parent` (só testes): o pid de quem iniciou o daemon. Quando o pai deixa de ser ele (o processo morreu e o
+    /// daemon foi adotado pelo launchd), o daemon encerra as sessões e sai. `nil` (o produto): os terminais sobrevivem ao app.
+    var followedParent: pid_t?
     /// Autenticação do peer na aceitação da conexão (06 §1.4, T1-07).
     var peerAuthenticator: PeerAuthenticator
 }
@@ -86,6 +89,13 @@ actor DaemonServer {
             var live = 0
             for session in sessions.values where await session.isRunning { live += 1 }
             let now = ContinuousClock.now
+            // Pai `1` desde o início: quem o iniciou já tinha morrido antes de o daemon ler o próprio pai.
+            if let parent = configuration.followedParent, parent == 1 || getppid() != parent {
+                log.publicInfo("the process that started this daemon is gone; exiting (--exit-with-parent)")
+                for session in sessions.values { _ = await session.kill(mode: .force) }
+                listener.close()
+                Darwin.exit(0)
+            }
             if drainWhenIdle, live == 0 {
                 listener.close()
                 Darwin.exit(0)

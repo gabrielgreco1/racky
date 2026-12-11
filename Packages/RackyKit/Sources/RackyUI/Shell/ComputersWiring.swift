@@ -58,7 +58,7 @@ extension AppEnvironment {
             config.allowCIDRs = (environmentVariables["RACKY_ALLOW_CIDRS"] ?? "").split(separator: ",").map { String($0) }
         }
         // F29: `boxes_reserve(proxy:)` e `proxy_set` resolvem o nome para o ProxyProfile salvo (segredo no Vault, só para o egress).
-        let proxyService = ProxyService(store: store, vault: SecretVault(store: store, keyring: .system))
+        let proxyService = ProxyService(store: store, vault: SecretVault(store: store, keyring: userHome.keyring))
         config.resolver = { name, country in
             guard let profile = try await store.proxy(named: name) else { throw ProxyServiceError.unknownProxy(name) }
             var resolved = try await proxyService.egressConfig(for: profile.id)
@@ -229,16 +229,19 @@ extension AppEnvironment {
 /// leitura avulsa (só sonda o socket; nunca inicia o Docker) e devolve `nil` quando ele não responde.
 struct LazyDockerComputerSource: InsightsComputerSource {
     let owner: String
+    /// Onde procurar o socket e o contexto do Docker (`~/.docker`, `~/.colima`, `~/.orbstack`). Home trocada (testes): a pasta do
+    /// teste e o ambiente fixo, nunca a configuração do Docker de quem roda os testes.
+    var home: UserHome = .real
 
     func computerSamples() async -> [ContainerSample]? {
-        guard let detected = try? await RuntimeDetector().detect() else { return nil }
+        guard let detected = try? await AppEnvironment.dockerDetector(userHome: home).detect() else { return nil }
         let client = DockerClient(runtime: detected.runtime, defaultTimeout: .seconds(5))
         return await DockerComputerSource(client: client, owner: owner).computerSamples()
     }
 }
 
 extension AppEnvironment {
-    nonisolated static func computerSource(environment: [String: String]) -> LazyDockerComputerSource {
-        LazyDockerComputerSource(owner: computerOwner(environment))
+    nonisolated static func computerSource(environment: [String: String], userHome: UserHome = .real) -> LazyDockerComputerSource {
+        LazyDockerComputerSource(owner: computerOwner(environment), home: userHome)
     }
 }

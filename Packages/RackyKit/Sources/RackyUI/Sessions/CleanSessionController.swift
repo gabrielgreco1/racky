@@ -265,7 +265,7 @@ final class CleanSessionController {
             let fresh = try await removal.preview(repositoryURL: repository, worktreePath: path)
             if fresh.localOnlyFiles > shown.localOnlyFiles || fresh.unpublished > shown.unpublished {
                 toasts.show(kind: .error, title: String(localized: "The worktree changed.", bundle: .module),
-                            detail: String(localized: "Review what will be lost and delete again.", bundle: .module))
+                            detail: String(localized: "It has more files or commits than this dialog listed. Review them and delete again.", bundle: .module))
                 throw ActionError.failed(action, message: "The worktree changed")
             }
             let trash = trashItem

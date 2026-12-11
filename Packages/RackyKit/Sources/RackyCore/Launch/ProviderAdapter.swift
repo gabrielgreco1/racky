@@ -115,6 +115,37 @@ enum AdapterKit {
         LaunchWarning(.unsupportedFlag, "\(field) not applied: \(CLICapabilities.unsupportedReason(flag: flag, adapter: adapter))")
     }
 
+    /// O que cada injeção do app carrega, para o aviso de quando o CLI instalado não a aceita.
+    static let injectedFields: [String: String] = [
+        "--settings": "Activity status hooks", "--mcp-config": "Racky tools", "--plugin-dir": "Racky plugin and session skills",
+        "--agents": "Session agents", "-c": "Racky hooks, tools and agents",
+    ]
+
+    /// As injeções do app (`--settings`, `--mcp-config`, `--plugin-dir`, `--agents`; `-c` no Codex) passam pelas capacidades
+    /// sondadas, como as flags do perfil: valem para o terminal, o worker de app e o pai com subagentes, que só diferem no que
+    /// injetam. Antes iam sempre, e um CLI antigo morria no start com "unknown option".
+    ///
+    /// Só o `--help` lido do binário tira uma injeção (é o que ele aceita de verdade). Sem `--help` utilizável (CLI novo demais,
+    /// saída ilegível, tabela por versão) tudo segue como antes: a tabela não lista essas flags. Toda injeção é um par flag e valor.
+    static func gateInjected(
+        _ injected: [String], adapter: any ProviderAdapter, capabilities: CLICapabilities
+    ) -> (kept: [String], warnings: [LaunchWarning]) {
+        guard capabilities.source == .help else { return (injected, []) }
+        var kept: [String] = [], dropped: [String] = []
+        var index = 0
+        while index < injected.count {
+            let flag = injected[index]
+            let pair = Array(injected[index ..< min(index + 2, injected.count)])
+            index += 2
+            if capabilities.supports(flag) {
+                kept += pair
+            } else if !dropped.contains(flag) {
+                dropped.append(flag)
+            }
+        }
+        return (kept, dropped.map { unsupported($0, adapter: adapter, field: injectedFields[$0] ?? $0) })
+    }
+
     static func pairOrWarn(
         _ flag: String, _ value: String?, field: String, adapter: any ProviderAdapter,
         capabilities: CLICapabilities, into args: inout [String], warnings: inout [LaunchWarning]

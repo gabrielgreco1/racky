@@ -345,7 +345,8 @@ public actor MachineSampler {
             let path = pathCache[row.pid] ?? Self.path(of: row.pid)
             pathCache[row.pid] = path
             let app = MachineMath.appName(path: path)
-            let name = app ?? URL(fileURLWithPath: path).lastPathComponent
+            // Só o nome: `URL(fileURLWithPath:)` consultaria o disco (é pasta?) para cada processo a cada amostra.
+            let name = app ?? (path as NSString).lastPathComponent
             processes.append((name.isEmpty ? "pid \(row.pid)" : name, app, row.cpu, row.mem))
         }
         return MachineMath.group(processes)

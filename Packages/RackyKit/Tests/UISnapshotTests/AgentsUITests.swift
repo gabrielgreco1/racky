@@ -603,4 +603,39 @@ struct AgentSitesTests {
         #expect(f.pages.last == .agent("qa-engineer"))
         #expect(try f.controller.store.load("qa-engineer").sites.first { $0.host == "never.com" }?.expiresAt == nil, "site nunca logado não é 'vencido'")
     }
+
+    /// Keychain negado: o login continua salvo, só não pode ser lido. O agente começa deslogado, o app avisa uma vez e o site
+    /// NÃO vira "vencido" (antes a falha era engolida e o Inbox pedia um login que não faltava).
+    @Test func aVaultKeyThatCannotBeReadWarnsOnceAndDoesNotExpireTheSavedLogins() async throws {
+        let f = try await AgentsFixture(); defer { f.remove() }
+        let session = UUID()
+        try f.controller.store.update({
+            var a = try f.controller.store.load("qa-engineer")
+            a.sites = [AgentSite(host: "github.com", secretName: "s1", savedAt: Date(), expiresAt: Date().addingTimeInterval(3600)),
+                       AgentSite(host: "app.hubspot.com", secretName: "s2", savedAt: Date(), expiresAt: Date().addingTimeInterval(3600))]
+            return a
+        }())
+        await f.controller.reload()
+        f.controller.agentsInSession = { _ in ["qa-engineer"] }
+        var restored = 0, warned: [String] = []
+        f.controller.restoreCookies = { _, _ in restored += 1 }
+        f.controller.vaultKeyUnavailable = { warned.append($0) }
+        f.controller.loadCookies = { _, _ in throw VaultError.keychain(status: -25293) }
+
+        await f.controller.seedSites(computer: "c1", session: session)
+        await f.controller.seedSites(computer: "c2", session: session)
+        #expect(warned == ["qa-engineer"], "one warning for the run, not one per site or per computer")
+        #expect(restored == 0)
+        #expect(f.controller.needsLogin.isEmpty && f.controller.expiredLogins.isEmpty, "a denied Keychain is not an expired login")
+        #expect(try f.controller.store.load("qa-engineer").sites.allSatisfy { !$0.isExpired(at: Date()) })
+
+        // Um login que não decifra mais não volta: esse sim vale como vencido, sem aviso do Keychain.
+        f.controller.loadCookies = { _, host in
+            if host == "github.com" { throw VaultError.decryptionFailed }
+            return [AgentSiteSessions.Cookie(name: "h", value: "1", domain: "app.hubspot.com")]
+        }
+        await f.controller.seedSites(computer: "c3", session: session)
+        #expect(restored == 1 && warned == ["qa-engineer"])
+        #expect(f.controller.expiredLogins == [AgentExpiredLogin(agent: "qa-engineer", host: "github.com")])
+    }
 }

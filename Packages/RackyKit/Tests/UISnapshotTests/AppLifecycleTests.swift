@@ -163,16 +163,24 @@ import Testing
         let (_, lifecycle, probe) = make()
         lifecycle.forcedExitDelay = .milliseconds(100)
         lifecycle.teardownTimeout = .seconds(30)
-        var tornDown = false
+        var teardownStarted = false, tornDown = false
         var forcedBeforeTeardownEnded = false
-        lifecycle.dependencies.teardown = { try? await Task.sleep(for: .milliseconds(700)); tornDown = true }
+        lifecycle.dependencies.teardown = {
+            teardownStarted = true
+            try? await Task.sleep(for: .milliseconds(700))
+            forcedBeforeTeardownEnded = probe.forcedExits > 0
+            tornDown = true
+        }
         lifecycle.dependencies.forceExit = { probe.forcedExits += 1 }
         lifecycle.dependencies.terminate = { probe.terminated += 1 }
+        // O desligamento já está em curso quando o prazo da saída forçada vence: é o caso que a regra cobre. Antes o teste dependia de
+        // o main actor começar o desligamento em menos de 100 ms depois do sinal; numa máquina carregada a saída forçada vinha antes
+        // dele começar (o que é o comportamento certo: não havia nada em curso para esperar) e o teste falhava.
+        let marking = Task { await lifecycle.markCleanExitBounded() }
+        for _ in 0..<500 where !teardownStarted { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(teardownStarted)
         lifecycle.externalTerminationRequested()
-        for _ in 0..<500 where probe.terminated == 0 {
-            if probe.forcedExits > 0, !tornDown { forcedBeforeTeardownEnded = true }
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        await marking.value
         #expect(tornDown)
         #expect(!forcedBeforeTeardownEnded, "the forced exit waits for the teardown that is under way")
         #expect(probe.cleanExits == 1)

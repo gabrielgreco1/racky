@@ -56,7 +56,8 @@ final class DaemonHarness: @unchecked Sendable {  // SAFETY: `process` só muda 
     /// `POSIX_SPAWN_SETSID`). Foi assim que os filhos ficavam sem tty de controle e o resize não virava SIGWINCH.
     func start(idleExit: Int = 0, binary: URL? = nil, sessionLeader: Bool = false) async throws {
         // Nunca `0`: um daemon órfão de um teste que travou some sozinho 5 s depois de ficar sem sessões.
-        let daemonArguments = ["--idle-exit", "\(idleExit == 0 ? 5 : idleExit)"]
+        // `--exit-with-parent`: o daemon sai sozinho se este processo de teste for morto no meio (com sessões vivas ele não fica ocioso).
+        let daemonArguments = ["--idle-exit", "\(idleExit == 0 ? 5 : idleExit)", ChildDaemon.exitWithParentFlag]
         let daemon = binary ?? rackydBinary()
         var environment = ProcessInfo.processInfo.environment
         environment["RACKY_HOME"] = home.path

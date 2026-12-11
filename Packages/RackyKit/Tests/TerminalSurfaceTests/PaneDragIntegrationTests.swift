@@ -33,7 +33,7 @@ import Testing
         let runtime = TerminalRuntime(
             configuration: .init(
                 daemonHome: harness.home, daemonExecutable: rackydBinary(), stopDaemonOnQuit: false, appSocketPath: "/tmp/none.sock",
-                loginEnvironment: { ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8"] }),
+                loginEnvironment: { ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8"] }, daemonFollowsApp: true),
             registry: nil, elements: nil)
         let model = WorkspaceModel(runtime: runtime)
         let session = Session(kind: .clean, folderPath: NSTemporaryDirectory(), title: "drag")

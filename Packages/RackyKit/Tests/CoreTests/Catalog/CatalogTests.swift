@@ -292,22 +292,6 @@ struct CatalogFixture {
         #expect(!FileManager.default.fileExists(atPath: f.base.appendingPathComponent("ab").path))
     }
 
-    @Test func watchPicksUpANewAgentFileWithinTwoSeconds() async throws {
-        let f = try CatalogFixture(); defer { f.remove() }
-        try f.populate()
-        let (store, service) = try await open(f)   // debounce padrão de 1 s (06 §4.1)
-        let changes = try await service.startWatching()
-        let started = ContinuousClock.now
-        try f.write(".claude/agents/hot.md", "---\nname: hot\ndescription: appears live\n---\n")
-        var elapsed: Duration?
-        for await diff in changes where diff.added.count == 1 { elapsed = ContinuousClock.now - started; break }
-        await service.stopWatching()
-        let took = try #require(elapsed)
-        #expect(took < .seconds(2), "TA-401: aparece em até 2 s (levou \(took))")
-        #expect(try await store.catalogItems().contains { $0.name == "hot" })
-        try await store.close()
-    }
-
     @Test func watchFollowsNewSkillFoldersAndEditsInsideThem() async throws {
         let f = try CatalogFixture(); defer { f.remove() }
         try f.populate()
@@ -336,5 +320,30 @@ struct CatalogFixture {
         try await store.close()
         let after = f.fingerprint().filter { !$0.contains("/ab-elsewhere") }
         #expect(after == before.filter { !$0.contains("/ab-elsewhere") })
+    }
+}
+
+/// TA-401 é um prazo de relógio (aparece em até 2 s com o debounce de 1 s): roda na fase em série (`integration`), não no meio da
+/// suíte em paralelo, onde a disputa de CPU com centenas de testes passava do prazo sem nada errado no catálogo.
+@Suite(.serialized, .tags(.integration)) struct CatalogWatchLatencyTests {
+    private func open(_ f: CatalogFixture, debounce: Duration = .seconds(1)) async throws -> (RackyStore, CatalogService) {
+        let store = try await RackyStore.open(paths: StorePaths(root: f.base.appendingPathComponent("ab", isDirectory: true)))
+        return (store, CatalogService(store: store, roots: CatalogRoots(home: f.home), debounce: debounce))
+    }
+
+    @Test func watchPicksUpANewAgentFileWithinTwoSeconds() async throws {
+        let f = try CatalogFixture(); defer { f.remove() }
+        try f.populate()
+        let (store, service) = try await open(f)   // debounce padrão de 1 s (06 §4.1)
+        let changes = try await service.startWatching()
+        let started = ContinuousClock.now
+        try f.write(".claude/agents/hot.md", "---\nname: hot\ndescription: appears live\n---\n")
+        var elapsed: Duration?
+        for await diff in changes where diff.added.count == 1 { elapsed = ContinuousClock.now - started; break }
+        await service.stopWatching()
+        let took = try #require(elapsed)
+        #expect(took < .seconds(2), "TA-401: aparece em até 2 s (levou \(took))")
+        #expect(try await store.catalogItems().contains { $0.name == "hot" })
+        try await store.close()
     }
 }

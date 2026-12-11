@@ -147,6 +147,7 @@ public struct LineChangeMarks: Sendable, Equatable {
 }
 
 /// Consulta o git para a árvore e o visualizador. Falha (sem git, fora de repositório, timeout) devolve vazio: a árvore nunca depende disto.
+/// Um repositório num Mac sem git volta vazio com `gitMissing`, para o painel dizer por que não marca os arquivos alterados.
 public struct FilesGitService: Sendable {
     private let runner: any GitCommandRunning
     private let timeout: Duration
@@ -160,10 +161,21 @@ public struct FilesGitService: Sendable {
         public var repositoryRoot: String?
         public var changes: GitChangeMap
         public var branch: String?
+        /// A pasta é um repositório, mas não há git neste Mac: nada de branch nem de arquivos alterados.
+        public var gitMissing = false
     }
 
     public func snapshot(at directory: String) async -> Snapshot {
-        guard let top = await repositoryRoot(at: directory) else { return Snapshot(repositoryRoot: nil, changes: .empty, branch: nil) }
+        let found: String?
+        do {
+            found = try await resolveRoot(at: directory)
+        } catch GitError.gitNotInstalled {
+            let repository = GitProcessRunner.looksLikeRepository(URL(fileURLWithPath: directory, isDirectory: true))
+            return Snapshot(repositoryRoot: nil, changes: .empty, branch: nil, gitMissing: repository)
+        } catch {
+            found = nil
+        }
+        guard let top = found else { return Snapshot(repositoryRoot: nil, changes: .empty, branch: nil) }
         let url = URL(fileURLWithPath: top, isDirectory: true)
         let status = try? await runner.run(
             ["status", "--porcelain=v1", "-z", "--untracked-files=normal"], in: url, kind: .read, timeout: timeout)
@@ -174,10 +186,14 @@ public struct FilesGitService: Sendable {
     }
 
     public func repositoryRoot(at directory: String) async -> String? {
+        (try? await resolveRoot(at: directory)) ?? nil
+    }
+
+    /// Raiz do repositório; `nil` fora de um. Lança o erro do runner (`gitNotInstalled`, timeout).
+    private func resolveRoot(at directory: String) async throws -> String? {
         let url = URL(fileURLWithPath: directory, isDirectory: true)
-        guard let result = try? await runner.run(["rev-parse", "--show-toplevel"], in: url, kind: .read, timeout: timeout), result.succeeded else {
-            return nil
-        }
+        let result = try await runner.run(["rev-parse", "--show-toplevel"], in: url, kind: .read, timeout: timeout)
+        guard result.succeeded else { return nil }
         let text = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? nil : FileTreeLoader.canonical(text)
     }

@@ -23,6 +23,15 @@ async def origin_handler(reader, writer):
         writer.close()
         return
     line = head.split(b"\r\n", 1)[0].decode()
+    # Lê o corpo do pedido antes de responder, como um servidor de verdade. Fechar com o corpo ainda não lido faz o kernel mandar
+    # RST, e o proxy perdia a resposta já recebida (ECONNRESET) quando o corpo chegava logo antes do fechamento (máquina ocupada).
+    length = next((int(v) for k, _, v in (h.decode("latin-1").partition(":") for h in head.split(b"\r\n")[1:])
+                   if k.strip().lower() == "content-length" and v.strip().isdigit()), 0)
+    if length:
+        try:
+            await reader.readexactly(length)
+        except asyncio.IncompleteReadError:
+            pass
     body = json.dumps({"line": line, "secret": "sk-ant-api03-LEAKYTOKEN123456"}).encode()
     writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(body) + body)
     await writer.drain()
@@ -195,13 +204,18 @@ class DirectMode(unittest.TestCase):
                 payload = b"note=typed+by+the+human&user=ana"
                 req = (f"POST http://127.0.0.1:{h.origin_port}/login HTTP/1.1\r\nHost: 127.0.0.1\r\n"
                        f"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(payload)}\r\n\r\n").encode() + payload
-                for lease, withheld in (("human", True), ("revoking", True), ("agent", False), (None, False)):
+                for n, (lease, withheld) in enumerate((("human", True), ("revoking", True), ("agent", False), (None, False)), 1):
                     if lease is None:
                         h.proxy.lease_file.unlink()
                     else:
                         h.proxy.lease_file.write_text(lease)
                     self.assertIn(b"200 OK", await raw_request(h.port, req))
-                    await asyncio.sleep(0.1)
+                    # O registro é gravado depois que o cliente já leu a resposta: espera o n-ésimo registro em vez de 0,1 s fixo
+                    # (com a máquina ocupada, o registro lido era o do pedido anterior ou ainda não existia).
+                    for _ in range(200):
+                        if len(h.records()) >= n:
+                            break
+                        await asyncio.sleep(0.025)
                     rec = h.records()[-1]
                     if withheld:
                         self.assertEqual((rec["human"], rec["request_body_withheld"], rec["request_body_withheld_bytes"]),

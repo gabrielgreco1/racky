@@ -1,0 +1,102 @@
+@testable import RackyCore
+import RackyPlatform
+import RackyStore
+import Foundation
+import Testing
+
+@testable import RackyUI
+
+/// Um `AppEnvironment` fora do `.app` (todo teste) nunca alcança os dados de quem o roda: nem `~/Library/Application Support/Racky`,
+/// nem `~/.claude`, `~/.codex`, `~/Racky`, nem o shell de login, nem o Keychain. Dentro do `.app` nada muda.
+@Suite(.offscreenAppKit) struct AppEnvironmentContainmentTests {
+    private let realHome = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+    private let realSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].standardizedFileURL.path
+
+    private func outsideRealHome(_ url: URL) -> Bool {
+        let path = url.standardizedFileURL.path
+        return path != realHome && !path.hasPrefix(realHome + "/")
+    }
+
+    @Test func outsideTheAppAnEnvironmentWithoutAHomeGetsATemporaryOne() {
+        let env = AppEnvironment.contained([:], bundled: false)
+        let home = env["RACKY_HOME"]
+        #expect(home?.hasPrefix("/tmp/") == true)
+        #expect(env[UserHome.environmentKey] == home, "the user home mirrors RACKY_HOME, as <RACKY_HOME>/Racky already mirrored ~/Racky")
+        #expect(env[AppEnvironment.daemonFollowsAppKey] == "1")
+        // Dois ambientes sem home não dividem pasta.
+        #expect(AppEnvironment.contained([:], bundled: false)["RACKY_HOME"] != home)
+    }
+
+    @Test func outsideTheAppWhatTheTestPassedIsKept() {
+        let env = AppEnvironment.contained(
+            ["RACKY_HOME": "/tmp/given", UserHome.environmentKey: "/tmp/other-home", AppEnvironment.daemonFollowsAppKey: "0", "RACKY_SLICE": "2"], bundled: false)
+        #expect(env["RACKY_HOME"] == "/tmp/given" && env[UserHome.environmentKey] == "/tmp/other-home")
+        #expect(env[AppEnvironment.daemonFollowsAppKey] == "0" && env["RACKY_SLICE"] == "2")
+        #expect(AppEnvironment.contained(["RACKY_HOME": "/tmp/given"], bundled: false)[UserHome.environmentKey] == "/tmp/given")
+    }
+
+    @Test func insideTheAppNothingChanges() {
+        #expect(AppEnvironment.contained([:], bundled: true) == [:])
+        #expect(AppEnvironment.contained(["RACKY_HOME": "/tmp/x"], bundled: true) == ["RACKY_HOME": "/tmp/x"])
+        // Sem `RACKY_USER_HOME` o produto usa a home de verdade, o shell do usuário e o Keychain.
+        let product = UserHome.resolve(environment: [:])
+        #expect(!product.isRedirected && product.url.standardizedFileURL.path == realHome)
+        #expect(product.cliSearchHome == product.url.path && product.keyring === VaultKeyring.system)
+    }
+
+    @Test func aRedirectedHomeHasAFixedEnvironmentItsOwnVaultAndNoKnownCLIFolders() throws {
+        let home = UserHome.resolve(environment: [UserHome.environmentKey: "/tmp/some-home"])
+        #expect(home.isRedirected && home.url.path == "/tmp/some-home")
+        #expect(home.fixedEnvironment["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin" && home.fixedEnvironment["HOME"] == "/tmp/some-home")
+        #expect(home.keyring !== VaultKeyring.system, "a redirected home never opens the login Keychain")
+        #expect(home.keyring === UserHome.resolve(environment: [UserHome.environmentKey: "/tmp/another"]).keyring, "one key per process, like one Keychain")
+        #expect(home.cliSearchHome == nil)
+
+        // Um CLI em `~/.local/bin` só é achado com a home; com a home trocada vale só o PATH dado.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("containment-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bin = root.appendingPathComponent(".local/bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let tool = bin.appendingPathComponent("racky-test-tool")
+        try Data("#!/bin/sh\n".utf8).write(to: tool)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        #expect(CLIExecutableResolver.resolve(name: "racky-test-tool", searchPath: "/usr/bin", home: root.path) == tool.path)
+        #expect(CLIExecutableResolver.resolve(name: "racky-test-tool", searchPath: "/usr/bin", home: nil) == nil)
+        #expect(CLIExecutableResolver.resolve(name: "racky-test-tool", searchPath: bin.path, home: nil) == tool.path)
+    }
+
+    /// O caso que abria o banco de verdade: `AppEnvironment(environment: [:])`, sem `RACKY_HOME`.
+    @Test func anEnvironmentBuiltWithNothingKeepsEveryFolderOutOfTheRealHome() async throws {
+        let env = AppEnvironment(environment: [:])
+        defer { try? FileManager.default.removeItem(at: StorePaths.default(environment: env.environmentVariables).root) }
+        #expect(env.userHome.isRedirected)
+        let store = StorePaths.default(environment: env.environmentVariables).root
+        #expect(outsideRealHome(store) && store.standardizedFileURL.path != realSupport + "/Racky")
+        #expect(outsideRealHome(URL(fileURLWithPath: env.socketPath)))
+        #expect(outsideRealHome(env.userHome.url))
+        #expect(outsideRealHome(env.agents.home) && outsideRealHome(env.agents.store.root))
+        #expect(try outsideRealHome(#require(env.settings.cliEnvFile)))
+        #expect(env.settings.keyring !== VaultKeyring.system)
+        let config = try #require(env.insights.service?.config)
+        for url in [config.claudeProjects, config.codexSessions, config.ledgerURL, config.claudeRateLimitsURL, config.exactLimitsConsentURL] {
+            #expect(outsideRealHome(url), "\(url.path) is inside the real home")
+        }
+    }
+
+    /// A leitura de uso lê as conversas da home do ambiente (a pasta do teste), não as do Mac.
+    @Test func insightsScansTheTranscriptsOfTheEnvironmentHome() async throws {
+        let root = URL(fileURLWithPath: "/tmp/rkc-\(UInt32.random(in: 0 ... 0xFFFFFF))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let projects = root.appendingPathComponent(".claude/projects/-tmp-demo", isDirectory: true)
+        try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
+        try Data("{\"type\":\"summary\"}\n".utf8).write(to: projects.appendingPathComponent("11111111-2222-3333-4444-555555555555.jsonl"))
+        try FileManager.default.createDirectory(at: root.appendingPathComponent(".codex/sessions/2026/01/01"), withIntermediateDirectories: true)
+        try Data("{}\n".utf8).write(to: root.appendingPathComponent(".codex/sessions/2026/01/01/rollout-2026-01-01T00-00-00-aaaa.jsonl"))
+
+        let env = AppEnvironment(environment: ["RACKY_HOME": root.path])
+        let service = try #require(env.insights.service)
+        #expect(service.config.claudeProjects.path == root.appendingPathComponent(".claude/projects").path)
+        let report = await service.refreshUsage()
+        #expect(report.filesSeen == 2, "exactly the two transcripts of the test home, got \(report.filesSeen)")
+    }
+}

@@ -52,7 +52,7 @@ import Testing
         posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0)
         posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
         let binary = rackydBinary().path
-        let arguments = [binary, "--idle-exit", "\(idleExit == 0 ? 5 : idleExit)", "--home", home.path, "--socket-fd", "3"] + extra
+        let arguments = [binary, "--idle-exit", "\(idleExit == 0 ? 5 : idleExit)", "--home", home.path, "--socket-fd", "3", ChildDaemon.exitWithParentFlag] + extra
         var argv: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) } + [nil]
         defer { for pointer in argv { free(pointer) } }
         var pid: pid_t = 0
