@@ -181,7 +181,7 @@ public final class SettingsModel {
         if let id = try? await store.uiState(Self.sectionStateKey, as: String.self), sections.contains(where: { $0.id == id }) { section = id }
         await reloadProfiles()
         if proxyService == nil {
-            proxyService = ProxyService(store: store, vault: SecretVault(store: store, keyring: VaultKeyring(backend: SystemKeychainBackend.system())))
+            proxyService = ProxyService(store: store, vault: SecretVault(store: store, keyring: .system))
         }
         await reloadProxies()
     }

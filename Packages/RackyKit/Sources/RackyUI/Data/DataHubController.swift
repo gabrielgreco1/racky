@@ -67,6 +67,8 @@ public final class DataHubController {
     public internal(set) var health: [String: ConnectionHealth] = [:]
     @ObservationIgnored var healthTask: Task<Void, Never>?
     @ObservationIgnored var healthCheckedAt: [String: Date] = [:]
+    /// O usuário já abriu a área Data nesta execução (`dataPageShown`): só depois disso a checagem de segundo plano lê o cofre.
+    @ObservationIgnored var dataPageWasShown = false
     public internal(set) var tableStates: [DataObject: PostgresTableState] = [:]
     /// Número da leitura mais nova começada em cada tabela, e as contagens de total em andamento ou já tentadas.
     @ObservationIgnored var tableLoads: [DataObject: Int] = [:]

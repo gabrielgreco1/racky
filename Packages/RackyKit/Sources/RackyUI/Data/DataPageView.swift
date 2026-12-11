@@ -165,6 +165,8 @@ struct DataPageView: View {
         .onDisappear { hub.cameFromSession = false }
         .a11y(.dataPage, kind: "page")
         .task { await hub.datasets.reloadList() }
+        // A primeira leitura do cofre (que pode abrir o diálogo do Keychain) vem de abrir esta área, não do início do app.
+        .task { await hub.dataPageShown() }
         // Na área Data a prévia "Data" do painel direito seria a mesma coisa duas vezes: ela se recolhe.
         .onAppear { hub.datasets.hideDataPanel() }
     }
