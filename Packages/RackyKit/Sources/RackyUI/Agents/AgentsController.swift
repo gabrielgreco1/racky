@@ -51,7 +51,12 @@ final class AgentsController {
     /// Cookies do site no navegador de um computador (depois do Take over), o cofre e o computador de destino; ligados pelo app.
     @ObservationIgnored var captureCookies: @MainActor (_ computer: String, _ host: String) async throws -> [AgentSiteSessions.Cookie] = { _, _ in [] }
     @ObservationIgnored var storeCookies: @MainActor (_ agent: String, _ host: String, _ cookies: [AgentSiteSessions.Cookie]) async throws -> Date? = { _, _, _ in nil }
-    @ObservationIgnored var loadCookies: @MainActor (_ agent: String, _ host: String) async -> [AgentSiteSessions.Cookie] = { _, _ in [] }
+    /// Lança quando o cofre não entrega o login (Keychain negado, valor que não decifra); sem login salvo devolve vazio.
+    @ObservationIgnored var loadCookies: @MainActor (_ agent: String, _ host: String) async throws -> [AgentSiteSessions.Cookie] = { _, _ in [] }
+    /// O Keychain não entregou a chave do cofre e um agente começou sem os logins salvos: o app avisa (uma vez por execução,
+    /// que é quanto dura a recusa do Keychain).
+    @ObservationIgnored var vaultKeyUnavailable: @MainActor (_ agent: String) -> Void = { _ in }
+    @ObservationIgnored private var vaultKeyWarned = false
     @ObservationIgnored var restoreCookies: @MainActor (_ computer: String, _ cookies: [AgentSiteSessions.Cookie]) async throws -> Void = { _, _ in }
     /// Agentes do Racky ligados numa sessão (para carregar os sites deles no computador dela).
     @ObservationIgnored var agentsInSession: @MainActor (_ session: UUID) async -> [String] = { _ in [] }
@@ -229,7 +234,20 @@ final class AgentsController {
         for name in await agentsInSession(session) {
             guard let a = agent(name) else { continue }
             for site in a.sites where site.savedAt != nil {
-                let cookies = await loadCookies(name, site.host)
+                let cookies: [AgentSiteSessions.Cookie]
+                do {
+                    cookies = try await loadCookies(name, site.host)
+                } catch where SecretReadFailure(error) == .keyUnavailable {
+                    // O login continua salvo; só não dá para lê-lo agora. Não é login vencido: o agente começa deslogado e o
+                    // app diz por quê, em vez de marcar o site como vencido e pedir um login que não falta.
+                    if !vaultKeyWarned {
+                        vaultKeyWarned = true
+                        vaultKeyUnavailable(name)
+                    }
+                    continue
+                } catch {
+                    cookies = []  // o valor salvo não volta (não decifra): vale como vencido, o login precisa ser refeito
+                }
                 if cookies.isEmpty {
                     try? mutate(name) { x in
                         if let i = x.sites.firstIndex(where: { $0.host == site.host }) { x.sites[i].expiresAt = Date(timeIntervalSince1970: 1) }
