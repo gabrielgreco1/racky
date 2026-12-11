@@ -21,13 +21,15 @@ public struct VZComputerProvisioning: ComputerProvisioning {
     public var isTest: Bool
     public var resolver: ProxyConfigResolver?
     public var runtimeReadyTimeout: Duration
+    /// VM compartilhada pelos computadores de uma sessão (padrão). `nil` = uma VM por computador (`RACKY_VZ_ONE_VM_PER_COMPUTER=1`).
+    public var placement: VZPlacement?
 
     public init(
         registry: VZRegistry, secrets: BoxSecretFiles, owner: String, allowCIDRs: [String] = [], isTest: Bool = false,
-        resolver: ProxyConfigResolver? = nil, runtimeReadyTimeout: Duration = .seconds(90), context: @escaping Context
+        resolver: ProxyConfigResolver? = nil, runtimeReadyTimeout: Duration = .seconds(90), placement: VZPlacement? = nil, context: @escaping Context
     ) {
         self.registry = registry; self.secrets = secrets; self.owner = owner; self.allowCIDRs = allowCIDRs; self.isTest = isTest
-        self.resolver = resolver; self.runtimeReadyTimeout = runtimeReadyTimeout; self.context = context
+        self.resolver = resolver; self.runtimeReadyTimeout = runtimeReadyTimeout; self.placement = placement; self.context = context
     }
 
     /// A VM é um filho do app: não existe o que readotar depois de um reinício (a lista é sempre vazia, o scheduler baixa as linhas).
@@ -70,6 +72,9 @@ public struct VZComputerProvisioning: ComputerProvisioning {
         let work = spec.run.work, logs = spec.run.logs
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
         try fm.createDirectory(at: logs, withIntermediateDirectories: true)
+        if let placement {
+            return try await provisionShared(spec, request: request, config: config, proxyCA: proxyCA, token: token, labels: labels, placement: placement)
+        }
 
         let vmID = "\(labels.containerName)-\(String(UUID().uuidString.prefix(4)).lowercased())"
         let taskSecrets = try secrets.ensureRoleDirectory(computerID, role: .work)
@@ -115,6 +120,47 @@ public struct VZComputerProvisioning: ComputerProvisioning {
             }
         } catch {
             await cleanup(vm, bridge)
+            throw error
+        }
+    }
+
+    /// Computador numa VM compartilhada pela sessão (`VZPlacement`): mesma especificação, mesmos segredos por stdin, mesma admin API
+    /// pela ponte; o que muda é onde ele roda (namespaces dentro da VM da sessão, ver `VZPodScript`).
+    private func provisionShared(
+        _ spec: ComputerSpec, request: ComputerProvisionRequest, config: EgressConfigFile, proxyCA: String?, token: String, labels: ComputerLabels,
+        placement: VZPlacement
+    ) async throws -> ProvisionedHandle {
+        let computerID = labels.computerID
+        let runs = spec.run.root.deletingLastPathComponent()
+        let (pod, slot) = await placement.reserve(key: VZPodKey(session: spec.parent, runs: runs))
+        var computer: VZPodComputer?
+        do {
+            let podSecrets = pod.secrets
+            let taskSecrets = try podSecrets.ensureRoleDirectory(computerID, role: .work)
+            let containerSpec = Self.containerSpec(request, work: spec.run.work, logs: spec.run.logs, taskSecrets: taskSecrets)
+            let plan = try VZVMPlan(spec: containerSpec, vmID: "\(pod.id)-c\(slot)")
+            let member = try VZPodMember(plan: plan, runs: runs, secrets: podSecrets.boxesDirectory, sizing: pod.sizing)
+            let created = VZPodComputer(
+                pod: pod, slot: slot, member: member, display: spec.display, config: config, proxyCA: proxyCA, token: token, keepAwake: spec.keepAwake,
+                runtimeReadyTimeout: runtimeReadyTimeout, browserReserve: placement.config.browserReserve)
+            computer = created
+            await pod.attach(created, slot: slot)
+            let port = try await created.openBridge()
+            try await created.start(fresh: true)
+            let admin = EgressAdminClient(port: port, token: token)
+            let provisioned = ProvisionedComputer(
+                labels: labels, display: spec.display, containerID: created.vmID, containerName: containerSpec.name, adminPort: port, profileVolume: nil,
+                workDirectory: spec.run.work, logsDirectory: spec.run.logs, admin: admin, host: .local)
+            let inner = DockerComputerBackend(
+                transport: VZExecTransport(vm: created), computer: provisioned, secrets: podSecrets, baseConfig: config, resolver: resolver)
+            await created.setJobProbe(inner)
+            return ProvisionedHandle(backend: VZPodComputerBackend(inner: inner, computer: created)) {
+                await created.stop()
+                try? podSecrets.removeAll(computerID: computerID)
+            }
+        } catch {
+            if let computer { await computer.stop() } else { await pod.removeMember(slot: slot) }
+            try? pod.secrets.removeAll(computerID: computerID)
             throw error
         }
     }
