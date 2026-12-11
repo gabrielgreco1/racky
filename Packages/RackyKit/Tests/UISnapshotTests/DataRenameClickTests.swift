@@ -47,7 +47,7 @@ import Testing
         let c = await EmptyWindowTreeTests.host(env, size: NSSize(width: 1500, height: 900))
         defer { c.window?.close() }
         let window = try #require(c.window)
-        window.makeKeyAndOrderFront(nil)
+        OffscreenAppKit.makeKeyBehind(window)
         let store = try await RackyStore.open(paths: StorePaths(root: home))
         defer { Task { try? await store.close() } }
         try await store.save(Session(id: session, kind: .clean, folderPath: "/tmp/books", title: "Book prices"))

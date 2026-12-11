@@ -14,6 +14,8 @@ public struct ProcessRequest: Sendable {
     public var onStderrChunk: (@Sendable (Data) -> Void)?
     /// Entrada do processo (escrita inteira e fechada logo depois do início); `nil` = `/dev/null`.
     public var stdin: Data?
+    /// `false` = o processo recebe só `environment`, nada do ambiente do app (o helper de banco roda assim).
+    public var inheritsEnvironment = true
 
     public init(executable: URL, arguments: [String], environment: [String: String] = [:],
                 currentDirectory: URL? = nil, timeout: Duration = .seconds(30),
@@ -107,7 +109,8 @@ private final class ProcessSession: @unchecked Sendable { // SAFETY: todo estado
         process.executableURL = request.executable
         process.arguments = request.arguments
         process.currentDirectoryURL = request.currentDirectory
-        process.environment = ProcessInfo.processInfo.environment.merging(request.environment) { _, new in new }
+        process.environment = request.inheritsEnvironment
+            ? ProcessInfo.processInfo.environment.merging(request.environment) { _, new in new } : request.environment
         let inPipe = request.stdin.map { _ in Pipe() }
         process.standardInput = inPipe ?? FileHandle.nullDevice
         process.standardOutput = outPipe

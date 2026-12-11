@@ -123,9 +123,16 @@ extension DataHubController {
 
     // MARK: Conectar
 
+    /// `press` (o botão do formulário) lê os campos do estado do controller; `set({...})` é a automação mandando os próprios valores.
     func saveS3(_ arg: ActionArgument) async throws -> String {
-        guard arg.kind == .set, let raw = arg.value, let form = try? JSONDecoder().decode(S3ConnectForm.self, from: Data(raw.utf8)) else {
-            throw ActionError.failed(.dataConnectSave, message: "expected set({\"name\",\"mode\",\"region\",\"bucket\",\"accessKey\",\"secret\",\"sessionToken\",\"profile\"})")
+        let form: S3ConnectForm
+        if arg.kind == .set {
+            guard let raw = arg.value, let decoded = try? JSONDecoder().decode(S3ConnectForm.self, from: Data(raw.utf8)) else {
+                throw ActionError.failed(.dataConnectSave, message: "expected press (the open form) or set({\"name\",\"mode\",\"region\",\"bucket\",\"accessKey\",\"secret\",\"sessionToken\",\"profile\"})")
+            }
+            form = decoded
+        } else {
+            form = connectDraft.s3Form
         }
         guard await saveS3Connection(form) else { throw ActionError.failed(.dataConnectSave, message: connectError ?? "") }
         return "saved"
@@ -167,15 +174,26 @@ extension DataHubController {
             s3Providers[id] = nil
             return false
         }
+        // As chaves têm de estar no cofre antes de a conexão existir: salva sem elas, a conexão funcionava até reiniciar o app (o
+        // client em memória tinha as chaves) e depois falhava com erro de credenciais.
         var secretID: UUID?
-        if let keys, let vault {
+        if let keys {
             var payload = ["secret": keys.secretAccessKey]
             if let token = keys.sessionToken { payload["token"] = token }
-            let value = (try? String(data: JSONSerialization.data(withJSONObject: payload), encoding: .utf8)) ?? ""
             let title = clean(form.name).isEmpty ? DataConnectionKind.s3.title : clean(form.name)
-            secretID = try? await vault.create(NewSecret(
-                name: "\(title) · \(DataConnectionKind.s3.title) connection (\(id))", value: value, kind: .envVar, delivery: .sidecarOnly,
-                note: String(localized: "Data connection credential: only Racky reads it, never an agent's terminal.", bundle: .module))).id
+            guard let vault else {
+                connectError = String(localized: "The secure vault is not available, so the keys cannot be stored. Nothing was saved.", bundle: .module)
+                return false
+            }
+            do {
+                let value = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+                secretID = try await vault.create(NewSecret(
+                    name: "\(title) · \(DataConnectionKind.s3.title) connection (\(id))", value: value, kind: .envVar, delivery: .sidecarOnly,
+                    note: String(localized: "Data connection credential: only Racky reads it, never an agent's terminal.", bundle: .module))).id
+            } catch {
+                connectError = String(localized: "The keys could not be stored in this Mac's secure vault, so the connection was not saved. Try again.", bundle: .module)
+                return false
+            }
         }
         let name = clean(form.name).isEmpty ? (settings.bucket ?? DataConnectionKind.s3.title) : clean(form.name)
         let address = settings.bucket.map { "s3://\($0) · \(region)" } ?? "Amazon S3 · \(region)"

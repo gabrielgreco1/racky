@@ -279,6 +279,6 @@ struct ComposerDataDestination: Equatable {
         ComposerDataDestination(
             key: "racky", title: String(localized: "This Mac (a dataset of this session)", bundle: .module), group: String(localized: "This Mac", bundle: .module),
             production: false,
-            explanation: String(localized: "Agents save what they collect in a dataset of this session, on this Mac. You can copy it to a connection later.", bundle: .module))
+            explanation: String(localized: "Agents save what they collect in a dataset of this session, on this Mac.", bundle: .module))
     }
 }

@@ -1,7 +1,9 @@
 import Foundation
 import Testing
 
+import RackyCore
 import RackyProtocol
+import RackyStore
 @testable import RackyUI
 
 /// Notebook de datasets: o `.ipynb` nasce com o import do pandas, cada dataset novo ganha uma célula que lê o CSV, e reabrir
@@ -10,8 +12,9 @@ struct NotebookFileTests {
     @Test func appendsOneCellPerNewDatasetAndNeverRepeats() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("nb-\(UUID().uuidString).ipynb")
         defer { try? FileManager.default.removeItem(at: url) }
-        try NotebookFile.append(cells: [("hotels", "data/hotels.csv", "hotels")], title: "hotels", to: url)
-        try NotebookFile.append(cells: [("hotels", "data/hotels.csv", "hotels"), ("stays", "data/stays.csv", "stays")], title: "hotels", to: url)
+        let hotels = NotebookDatasetCell(variable: "hotels", file: "data/hotels.csv", name: "hotels")
+        try NotebookFile.append(cells: [hotels], title: "hotels", to: url)
+        try NotebookFile.append(cells: [hotels, NotebookDatasetCell(variable: "stays", file: "data/stays.csv", name: "stays")], title: "hotels", to: url)
         let object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let sources = (object["cells"] as? [[String: Any]] ?? []).compactMap { $0["source"] as? String }
         #expect(sources.filter { $0.contains("data/hotels.csv") }.count == 1)
@@ -87,38 +90,38 @@ struct NotebookPaneLayoutTests {
 
     private func file() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent("owner-\(UUID().uuidString)") }
 
-    @Test func killsAnOrphanWhoseOwnerIsDead() throws {
+    @Test func killsAnOrphanWhoseOwnerIsDead() async throws {
         let shell = try watcher()
         let owner = file()
         defer { shell.terminate(); try? FileManager.default.removeItem(at: owner) }
-        NotebookController.writeOwner(shell.processIdentifier, to: owner, appPID: try deadPID())
+        JupyterServer.writeOwner(shell.processIdentifier, to: owner, appPID: try deadPID())
         let started = Date()
-        NotebookController.killStale(ownerFile: owner, ownPID: getpid())
+        await JupyterServer.killStale(ownerFile: owner, ownPID: getpid())
         shell.waitUntilExit()
         #expect(!shell.isRunning)
         #expect(Date().timeIntervalSince(started) < 10)  // morreu pelo kill, não esperando o sleep acabar
         #expect(!FileManager.default.fileExists(atPath: owner.path))
     }
 
-    @Test func leavesAServerWhoseOwnerIsAliveAlone() throws {
+    @Test func leavesAServerWhoseOwnerIsAliveAlone() async throws {
         let shell = try watcher()
         let owner = file()
         defer { shell.terminate(); try? FileManager.default.removeItem(at: owner) }
-        NotebookController.writeOwner(shell.processIdentifier, to: owner, appPID: getppid())  // outra instância viva
-        NotebookController.killStale(ownerFile: owner, ownPID: getpid())
+        JupyterServer.writeOwner(shell.processIdentifier, to: owner, appPID: getppid())  // outra instância viva
+        await JupyterServer.killStale(ownerFile: owner, ownPID: getpid())
         #expect(shell.isRunning)
         #expect(FileManager.default.fileExists(atPath: owner.path))
     }
 
-    @Test func ignoresAPidThatIsNotTheJupyterWatcher() throws {
+    @Test func ignoresAPidThatIsNotTheJupyterWatcher() async throws {
         let other = Process()
         other.executableURL = URL(fileURLWithPath: "/bin/sleep")
         other.arguments = ["20"]
         try other.run()
         let owner = file()
         defer { other.terminate(); try? FileManager.default.removeItem(at: owner) }
-        NotebookController.writeOwner(other.processIdentifier, to: owner, appPID: try deadPID())
-        NotebookController.killStale(ownerFile: owner, ownPID: getpid())
+        JupyterServer.writeOwner(other.processIdentifier, to: owner, appPID: try deadPID())
+        await JupyterServer.killStale(ownerFile: owner, ownPID: getpid())
         #expect(other.isRunning)
     }
 }
@@ -139,18 +142,111 @@ struct NotebookPaneLayoutTests {
     }
 }
 
-/// "Load into notebook" roda o notebook: cada dataset aparece com a contagem de linhas salva no `.ipynb` (precisa do `uv`).
-@MainActor @Suite(.tags(.integration), .enabled(if: NotebookController.uvPath() != nil)) struct NotebookExecuteTests {
-    @Test func loadingRunsEveryDatasetCell() async throws {
+/// Achado 1: abrir um notebook num Mac sem `uv` mostra o motivo e o que fazer, não "The operation couldn't be completed".
+@MainActor struct NotebookStartFailureTests {
+    @Test func withoutUVTheNotebookSaysHowToInstallIt() async throws {
+        let f = try await DatasetsFixture.make(automation: false); defer { f.remove() }
+        let root = f.root.appendingPathComponent("notebooks", isDirectory: true)
+        let notebooks = NotebookController(datasets: f.controller, library: NotebookLibrary(root: root), server: JupyterServer(root: root, uv: { nil }))
+        let registry = ActionRegistry(flags: SliceFlags(current: .slice4, restricted: false), surface: FakeSurface())  // como o app
+        try notebooks.register(in: registry) { _, _ in }
+        let hotels = try #require(f.controller.summaries.first { $0.dataset.name == "hotels" }).id
+        let id = try #require(try await registry.perform(.datasetNotebook, .select(hotels)).message)
+        for _ in 0..<200 where !Self.failed(notebooks.notebooks[id]?.status) { try await Task.sleep(for: .milliseconds(25)) }
+        guard case .failed(let message)? = notebooks.notebooks[id]?.status else {
+            Issue.record("the notebook should have failed to start: \(String(describing: notebooks.notebooks[id]?.status))")
+            return
+        }
+        #expect(message.contains("uv") && message.contains("brew install uv") && message.contains("astral.sh/uv/install.sh"))
+        #expect(!message.contains("ActionError") && !message.contains("couldn"))
+        #expect(notebooks.server == .failed(message), "the server status says the same")
+        // "Load into notebook" de novo: o mesmo motivo, agora também pelo erro da ação.
+        do {
+            _ = try await registry.perform(.notebookApply, .select(id))
+            Issue.record("loading without uv should fail")
+        } catch {
+            #expect(error.localizedDescription == message, "an ActionError describes itself with its message")
+        }
+    }
+
+    private static func failed(_ status: NotebookController.Status?) -> Bool { if case .failed = status { true } else { false } }
+
+    @Test func everyStartFailureHasItsOwnSentence() {
+        let stopped = NotebookController.message(for: .stopped(detail: "error: No virtual environment found"))
+        #expect(stopped.contains("error: No virtual environment found"))
+        #expect(NotebookController.message(for: .offline(detail: "dns error")).contains("offline"))
+        #expect(NotebookController.message(for: .portTaken).contains("port"))
+        #expect(NotebookController.message(for: .noAnswer(minutes: 15, detail: "Downloading pandas")).contains("Downloading pandas"))
+        #expect(ActionError.failed(.datasetNotebook, message: "Install uv").localizedDescription == "Install uv")
+        #expect(ActionError.disabled(.datasetNotebook, reason: "Open a dataset first.").localizedDescription == "Open a dataset first.")
+    }
+}
+
+/// "Load into notebook" de verdade, com o JupyterLab local (precisa do `uv` e do JupyterLab já baixado ou de rede): só as células
+/// geradas rodam, a célula do usuário não roda, o JupyterLab continua na tela e o CSV chega sem a guarda de fórmula.
+@MainActor @Suite(.serialized, .tags(.integration), .enabled(if: NotebookController.uvPath() != nil)) struct NotebookExecuteTests {
+    @Test func loadingRunsOnlyTheGeneratedCells() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nb-run-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("data"), withIntermediateDirectories: true)
         try "name\na\nb\n".write(to: folder.appendingPathComponent("data/one.csv"), atomically: true, encoding: .utf8)
         try "name\nx\n".write(to: folder.appendingPathComponent("data/two.csv"), atomically: true, encoding: .utf8)
-        let file = folder.appendingPathComponent("nb.ipynb")
-        try NotebookFile.append(cells: [("one", "data/one.csv", "one"), ("two", "data/two.csv", "two")], title: "nb", to: file)
-        await NotebookController.execute(file)
-        let text = try String(contentsOf: file, encoding: .utf8)
-        #expect(text.contains("2 rows") && text.contains("1 rows"))
+        let cells = [NotebookDatasetCell(variable: "one", file: "data/one.csv", name: "one"), NotebookDatasetCell(variable: "two", file: "data/two.csv", name: "two")]
+        let uv = try #require(NotebookController.uvPath())
+        let outputs = await NotebookFile.run(cells: cells, in: folder, uv: uv)
+        let text = outputs.values.map { String(decoding: $0, as: UTF8.self) }.joined()
+        #expect(outputs.count == 2 && text.contains("2 rows") && text.contains("1 rows"))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted().filter { !$0.hasPrefix(".ipynb_checkpoints") } == ["data"], "the scratch notebook is gone")
+    }
+
+    @Test func aLoadKeepsJupyterOnScreenAndNeverRunsTheUsersCells() async throws {
+        let f = try await DatasetsFixture.make(automation: false); defer { f.remove() }
+        let library = NotebookLibrary(root: f.root.appendingPathComponent("notebooks", isDirectory: true))
+        let server = JupyterServer(root: library.root)
+        let notebooks = NotebookController(datasets: f.controller, library: library, server: server)
+        let all = f.controller.summaries
+        let first = try #require(all.first).id
+        let id = try await notebooks.open(datasetID: first)
+        guard case .ready(let url)? = notebooks.notebooks[id]?.status else {
+            Issue.record("Jupyter should be up: \(String(describing: notebooks.notebooks[id]?.status))")
+            await notebooks.stop()
+            return
+        }
+        #expect(url.absoluteString.contains("/doc/tree/\(id)/\(id).ipynb"))
+        let opened = try String(contentsOf: library.file(id), encoding: .utf8)
+        #expect(opened.contains(" rows"), "the first load shows the data: the generated cell ran")
+        let revision = try #require(notebooks.notebooks[id]?.revision)
+
+        // O usuário escreveu uma célula com efeito colateral. Uma carga sem dataset novo não toca no arquivo nem recarrega a página.
+        var mine = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: library.file(id))) as? [String: Any])
+        let marker = library.folder(id).appendingPathComponent("side-effect.txt")
+        mine["cells"] = (mine["cells"] as? [[String: Any]] ?? []) + [[
+            "cell_type": "code", "id": "usercell", "metadata": [String: Any](), "outputs": [Any](), "execution_count": NSNull(),
+            "source": "open('side-effect.txt', 'w').write('ran')",
+        ]]
+        try JSONSerialization.data(withJSONObject: mine).write(to: library.file(id))
+        let before = try Data(contentsOf: library.file(id))
+        var seen: [NotebookController.Status] = []
+        let watch = Task { @MainActor in
+            while !Task.isCancelled {
+                if let status = notebooks.notebooks[id]?.status, seen.last != status { seen.append(status) }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        try await notebooks.apply(id)
+        #expect(try Data(contentsOf: library.file(id)) == before && notebooks.notebooks[id]?.revision == revision)
+
+        // Com um dataset novo: a célula dele entra já rodada, a do usuário continua sem rodar e o JupyterLab não sai da tela.
+        if let second = all.dropFirst().first?.id {
+            try notebooks.toggle(id, dataset: second)
+            try await notebooks.apply(id)
+            #expect(notebooks.notebooks[id]?.revision == revision + 1 && notebooks.notebooks[id]?.loaded.contains(second) == true)
+        }
+        watch.cancel()
+        #expect(seen.allSatisfy { if case .ready = $0 { true } else { false } }, "the web view was never taken down: \(seen)")
+        #expect(!FileManager.default.fileExists(atPath: marker.path), "the user's cell must not run")
+        let after = try String(contentsOf: library.file(id), encoding: .utf8)
+        #expect(after.contains("side-effect.txt"))
+        await notebooks.stop()
     }
 }

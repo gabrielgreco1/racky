@@ -23,7 +23,7 @@ import Testing
         env.sidebar.select(ids[0])
         let c = await EmptyWindowTreeTests.host(env, size: NSSize(width: 1500, height: 900))
         let window = try #require(c.window)
-        window.makeKeyAndOrderFront(nil)
+        window.makeKey()
         defer { window.close() }
         await VisualBatchTests.settle(500)
 

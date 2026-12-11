@@ -63,7 +63,8 @@ struct PostgresConnectorTests {
 
     @Test func buildsAStablePageOfTextCells() {
         let sql = PostgresSQL.selectPage(schema: "public", table: "my\"t", columns: ["id", "Name"], limit: 100, offset: 200, orderBy: ["id"])
-        #expect(sql == "SELECT t.\"id\"::text AS \"id\", t.\"Name\"::text AS \"Name\" FROM \"public\".\"my\"\"t\" AS t ORDER BY t.\"id\" LIMIT 100 OFFSET 200")
+        // Cada coluna vem cortada no servidor (um caractere além do teto, para o app saber que cortou).
+        #expect(sql == "SELECT left(t.\"id\"::text, 20001) AS \"id\", left(t.\"Name\"::text, 20001) AS \"Name\" FROM \"public\".\"my\"\"t\" AS t ORDER BY t.\"id\" LIMIT 100 OFFSET 200")
         #expect(PostgresSQL.selectPage(schema: "s", table: "t", columns: [], limit: 0, offset: -5, orderBy: []) == "SELECT * FROM \"s\".\"t\" AS t LIMIT 1 OFFSET 0")
     }
 
@@ -112,5 +113,29 @@ struct PostgresConnectorTests {
             == .sql("cannot execute INSERT in a read-only transaction"))
         #expect(PostgresConnector.map(CancellationError()) == .timeout)
         #expect(PostgresConnector.map(PostgresConnector.Failure.timeout) == .timeout)
+    }
+
+    // MARK: Tamanho das células (achado 5)
+
+    /// Um jsonb de megabytes não chega inteiro: a célula fica com o teto e a marca "…", e o conector conta quantas cortou.
+    @Test func aHugeCellIsCutAndMarked() {
+        let long = String(repeating: "é", count: PostgresSQL.maxCellCharacters + 500)
+        let (text, cut) = PostgresCellText.capped(long)
+        #expect(cut && text.count == PostgresSQL.maxCellCharacters + 1 && text.hasSuffix("…"))
+        #expect(PostgresCellText.looksCut(text))
+        let exact = String(repeating: "a", count: PostgresSQL.maxCellCharacters)
+        #expect(PostgresCellText.capped(exact) == (exact, false) && !PostgresCellText.looksCut(exact))
+        #expect(PostgresCellText.capped("short…") == ("short…", false) && !PostgresCellText.looksCut("short…"))
+    }
+
+    /// O prazo de uma operação resolve uma vez só, com quem chegar primeiro (a troca do NSLock por Mutex não mudou isso).
+    @Test func theDeadlineAnswersOnceWithWhoeverComesFirst() async throws {
+        #expect(try await PostgresConnector.withDeadline(5) { 7 } == 7)
+        await #expect(throws: PostgresConnector.Failure.timeout) {
+            try await PostgresConnector.withDeadline(0.05) { try await Task.sleep(for: .seconds(5)); return 1 }
+        }
+        await #expect(throws: PostgresConnector.Failure.sql("boom")) {
+            try await PostgresConnector.withDeadline(5) { () async throws -> Int in throw PostgresConnector.Failure.sql("boom") }
+        }
     }
 }

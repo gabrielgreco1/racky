@@ -17,9 +17,18 @@ public struct PostgresCatalogState: Equatable, Sendable {
 public struct PostgresTableState: Equatable, Sendable {
     public var columns: [PostgresColumn] = []
     public var rows: [[String]] = []
+    /// A página que `rows` mostra (pode não ser mais a pedida: a leitura da nova ainda não voltou).
+    public var page = 0
+    /// Total de linhas, quando se sabe (`totalKnown`). Views nunca são contadas, e uma contagem que falha ou demora não impede de
+    /// ler as linhas: o total fica desconhecido.
     public var total = 0
+    public var totalKnown = false
     /// O total é uma estimativa do servidor (tabela grande).
     public var approximate = false
+    /// A última leitura veio com mais linhas depois dela: há próxima página, diga o total o que disser.
+    public var hasMore = false
+    /// Alguma célula desta página foi cortada no tamanho máximo.
+    public var cutCells = false
     public var error: String?
     public var loading = false
     public var loaded = false
@@ -224,34 +233,79 @@ extension DataHubController {
 
     // MARK: Tabela
 
-    /// Lê a página atual da tabela (e, na primeira vez, colunas e total).
+    /// Lê a página atual da tabela (e, na primeira vez, as colunas e depois o total).
+    ///
+    /// Cada clique em Next/Prev começa a sua leitura, numa conexão nova, e elas podem voltar fora de ordem. Só a leitura mais nova
+    /// de cada tabela escreve o resultado: a de uma página que o usuário já deixou é jogada fora (antes a grade podia ficar com as
+    /// linhas de uma página sob o rótulo de outra).
     func loadTable(_ object: DataObject) async {
         guard case .table(let connection, let schema, let name) = object, isLivePostgres(connection) else { return }
+        let load = (tableLoads[object] ?? 0) + 1
+        tableLoads[object] = load
         var state = tableStates[object] ?? PostgresTableState()
         state.loading = true
         tableStates[object] = state
         let page = tablePage(object)
+        let isView = catalogTable(connection, schema: schema, name: name)?.isView ?? false
         do {
             let browser = try await postgresBrowser(for: connection)
-            if !state.loaded {
-                state.columns = try await browser.columns(schema: schema, table: name)
-                let count = try await browser.rowCount(schema: schema, table: name)
-                state.total = count.value
-                state.approximate = !count.exact
-            }
+            if state.columns.isEmpty { state.columns = try await browser.columns(schema: schema, table: name) }
             // Páginas estáveis: pela chave primária; sem ela, pelo `ctid` (tabelas; uma view não tem).
             let keys = state.columns.filter(\.isKey).map(\.name)
-            let isView = catalogTable(connection, schema: schema, name: name)?.isView ?? false
             let order = keys.isEmpty ? (isView || !isPostgresDialect(connection) ? [] : ["ctid"]) : keys
             let result = try await browser.rows(schema: schema, table: name, limit: Self.livePageSize, offset: page * Self.livePageSize, orderBy: order)
-            state.rows = result.rows
-            state.loaded = true
-            state.error = nil
+            // Uma leitura que chegou tarde não escreve nada, mas quem a esperava ainda espera o total (abaixo) como as outras.
+            if var latest = current(object, page: page, load: load) {
+                // O total (e o que mais outra leitura tenha escrito enquanto esta esperava) fica como está.
+                tableShown[object] = load
+                latest.columns = state.columns
+                latest.rows = result.rows
+                latest.page = page
+                latest.hasMore = result.truncated
+                latest.cutCells = result.cutCells > 0
+                latest.loaded = true
+                latest.error = nil
+                latest.loading = false
+                tableStates[object] = latest
+            }
         } catch {
-            state.error = Self.describe(error)
+            guard var latest = current(object, page: page, load: load) else { return }
+            latest.error = Self.describe(error)
+            latest.loading = false
+            tableStates[object] = latest
+            return
         }
-        state.loading = false
-        tableStates[object] = state
+        // As linhas já estão na tela; o total vem depois e só de tabelas (contar uma view roda a consulta inteira dela).
+        if !isView { await loadTotal(object, connection: connection, schema: schema, name: name) }
+    }
+
+    /// O estado onde a leitura `load` da página `page` pode escrever, ou `nil` se ela chegou tarde: a página pedida já é outra
+    /// (Next/Prev depressa), uma leitura mais nova já está na tela, ou a conexão foi removida. Sem isto as linhas de uma página
+    /// apareciam sob o rótulo de outra.
+    private func current(_ object: DataObject, page: Int, load: Int) -> PostgresTableState? {
+        guard tablePage(object) == page, load > (tableShown[object] ?? 0) else { return nil }
+        return tableStates[object]
+    }
+
+    /// Pergunta o total uma vez por tabela aberta. Uma contagem lenta (tabela grande nunca analisada) ou que falha deixa o total
+    /// desconhecido; as linhas continuam na tela e a paginação segue pelo "há mais linhas" de cada leitura.
+    private func loadTotal(_ object: DataObject, connection: String, schema: String, name: String) async {
+        // Uma contagem já em andamento (outra leitura da mesma tabela a começou): esta espera a mesma, não pergunta de novo.
+        if let running = tableCounting[object] { return await running.value }
+        guard tableStates[object]?.totalKnown == false, !tableCounted.contains(object) else { return }
+        let task = Task { [weak self] in
+            let count = try? await self?.postgresBrowser(for: connection).rowCount(schema: schema, table: name)
+            guard let self else { return }
+            tableCounting[object] = nil
+            guard tableStates[object] != nil else { return }  // a conexão foi removida enquanto contava
+            tableCounted.insert(object)
+            guard let count else { return }
+            tableStates[object]?.total = count.value
+            tableStates[object]?.approximate = !count.exact
+            tableStates[object]?.totalKnown = true
+        }
+        tableCounting[object] = task
+        await task.value
     }
 
     /// A grade de uma tabela: a de verdade (conexão salva) ou a de exemplo.
@@ -268,11 +322,52 @@ extension DataHubController {
         return max(Int((Double(total) / Double(Self.livePageSize)).rounded(.up)), 1)
     }
 
+    /// O rodapé da grade de uma tabela de verdade: as linhas na tela, o total quando se sabe (uma estimativa aparece como
+    /// estimativa, também no número de páginas) e o aviso de células cortadas.
+    func tableFooter(_ object: DataObject) -> String {
+        let state = tableStates[object] ?? PostgresTableState()
+        let page = state.page
+        let first = state.rows.isEmpty ? 0 : page * Self.livePageSize + 1
+        let last = page * Self.livePageSize + state.rows.count
+        let pages = pageCount(for: object).formatted()
+        var text: String
+        // As próprias linhas desmentem o total (estatística velha, ou linhas que entraram depois da contagem): ele não é mostrado.
+        let contradicted = last > state.total || (state.hasMore && last >= state.total)
+        if !state.totalKnown || contradicted {
+            text = String(localized: "Rows \(first)–\(last) · page \(page + 1)", bundle: .module)
+        } else if state.approximate {
+            text = String(localized: "Rows \(first)–\(last) of about \(state.total.formatted()) · page \(page + 1) of about \(pages)", bundle: .module)
+        } else {
+            text = String(localized: "Rows \(first)–\(last) of \(state.total.formatted()) · page \(page + 1) of \(pages)", bundle: .module)
+        }
+        if state.cutCells { text += " · " + Self.cutCellsNote }
+        return text
+    }
+
+    static var cutCellsNote: String {
+        String(localized: "values longer than \(PostgresSQL.maxCellCharacters.formatted()) characters are cut (they end in …)", bundle: .module)
+    }
+
+    /// Dá para ir à página seguinte? Numa tabela de verdade quem manda é a última leitura: se vieram mais linhas depois da página,
+    /// há próxima, mesmo que o total (uma estimativa que pode estar velha) diga que acabou; uma página incompleta é a última. Só
+    /// quando a leitura não sabe dizer (página cheia, sem a marca) é que o total decide.
+    func canPageForward(_ object: DataObject) -> Bool {
+        let page = tablePage(object)
+        guard isLivePostgres(object.connectionID) else { return page + 1 < pageCount(for: object) }
+        guard let state = tableStates[object], state.loaded else { return false }
+        // A página pedida ainda está sendo lida: só o total conhecido diz se há outra depois dela (cliques rápidos em Next).
+        guard state.page == page else { return state.totalKnown && page + 1 < pageCount(for: object) }
+        // A página na tela é a pedida: vale o que a leitura dela disse (ela pede uma linha a mais para saber). O total, que pode ser
+        // uma estimativa velha, não decide.
+        return state.hasMore
+    }
+
     /// Total de linhas de uma tabela aberta (a barra de localização).
-    func rowTotal(_ object: DataObject) -> (total: Int, approximate: Bool) {
+    func rowTotal(_ object: DataObject) -> (total: Int?, approximate: Bool) {
         guard isLivePostgres(object.connectionID) else { return (DataHubFixtures.grid(for: object).total, false) }
-        let state = tableStates[object]
-        return (state?.total ?? catalogTable(object)?.estimatedRows ?? 0, state?.approximate ?? true)
+        // Sem total lido (ainda, ou porque não dá para saber): a estimativa do catálogo, se houver; `nil` = desconhecido.
+        if let state = tableStates[object], state.totalKnown { return (state.total, state.approximate) }
+        return (catalogTable(object)?.estimatedRows, true)
     }
 
     private func catalogTable(_ object: DataObject) -> PostgresTable? {
@@ -295,11 +390,13 @@ extension DataHubController {
             let ms = Int(elapsed.components.seconds * 1_000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
             queryResult[object] = (DataGrid(columns: result.columns.map { .init(name: $0, type: "") }, rows: result.rows, total: result.rows.count), ms)
             queryErrors[object] = nil
+            if result.cutCells > 0 { queryCutCells.insert(object) } else { queryCutCells.remove(object) }
             if result.truncated { queryTruncated.insert(object) } else { queryTruncated.remove(object) }
         } catch {
             queryResult[object] = nil
             queryErrors[object] = Self.describe(error)
             queryTruncated.remove(object)
+            queryCutCells.remove(object)
         }
     }
 
@@ -307,7 +404,9 @@ extension DataHubController {
     func forgetPostgres(_ connection: String) {
         catalogs[connection] = nil
         health[connection] = nil
-        for object in tableStates.keys where object.connectionID == connection { tableStates[object] = nil; tablePages[object] = nil }
+        for object in tableStates.keys where object.connectionID == connection {
+            tableStates[object] = nil; tablePages[object] = nil; tableLoads[object] = nil; tableShown[object] = nil; tableCounted.remove(object)
+        }
         for object in Array(queryResult.keys) where object.connectionID == connection { queryResult[object] = nil }
         for object in Array(queryErrors.keys) where object.connectionID == connection { queryErrors[object] = nil }
         for object in Array(queryText.keys) where object.connectionID == connection { queryText[object] = nil }

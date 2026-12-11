@@ -1,4 +1,5 @@
 import Foundation
+import RackyPlatform
 
 /// Credenciais da AWS de uma conexão: chaves fixas ou temporárias (com token de sessão e validade).
 public struct AWSCredentials: Sendable, Equatable {
@@ -116,43 +117,19 @@ public actor AWSProfileCredentials {
         return dirs.map { URL(fileURLWithPath: $0).appendingPathComponent("aws") }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 
-    /// Roda o `aws` de verdade (fora da thread principal, com limite de 30 s).
+    /// Roda o `aws` de verdade pelo `ProcessRunner` (os pipes são dele), com limite de 30 s: passou disso, o CLI é encerrado.
     static func runAWS(_ arguments: [String]) async throws -> AWSCLIResult {
         guard let executable = locateAWS() else { throw AWSCredentialsFailure.cliMissing }
-        return try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                process.executableURL = executable
-                process.arguments = arguments
-                var env = ProcessInfo.processInfo.environment
-                env["PATH"] = ((env["PATH"] ?? "").split(separator: ":").map(String.init) + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]).joined(separator: ":")
-                env["AWS_PAGER"] = ""
-                process.environment = env
-                let out = Pipe(), err = Pipe()
-                process.standardOutput = out
-                process.standardError = err
-                process.standardInput = FileHandle.nullDevice
-                do { try process.run() } catch { continuation.resume(throwing: AWSCredentialsFailure.cli(error.localizedDescription)); return }
-                let timer = DispatchWorkItem { if process.isRunning { process.terminate() } }
-                DispatchQueue.global().asyncAfter(deadline: .now() + 30, execute: timer)
-                // Os dois pipes são lidos ao mesmo tempo para nenhum encher e travar o CLI.
-                let errBox = LockedData()
-                let group = DispatchGroup()
-                group.enter()
-                DispatchQueue.global().async { errBox.set(err.fileHandleForReading.readDataToEndOfFile()); group.leave() }
-                let outData = out.fileHandleForReading.readDataToEndOfFile()
-                group.wait()
-                process.waitUntilExit()
-                timer.cancel()
-                continuation.resume(returning: AWSCLIResult(status: process.terminationStatus, stdout: outData, stderr: String(decoding: errBox.get(), as: UTF8.self)))
-            }
+        let inherited = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        let path = (inherited + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]).joined(separator: ":")
+        do {
+            let output = try await ProcessRunner.run(ProcessRequest(
+                executable: executable, arguments: arguments, environment: ["PATH": path, "AWS_PAGER": ""], timeout: .seconds(30)))
+            return AWSCLIResult(status: output.exitCode, stdout: output.stdout, stderr: output.stderrString)
+        } catch ProcessRunnerError.timedOut {
+            throw AWSCredentialsFailure.cli("the AWS CLI did not answer in 30 seconds")
+        } catch ProcessRunnerError.launchFailed(let why) {
+            throw AWSCredentialsFailure.cli(why)
         }
     }
-}
-
-private final class LockedData: @unchecked Sendable {
-    private let lock = NSLock()
-    private var data = Data()
-    func set(_ new: Data) { lock.lock(); data = new; lock.unlock() }
-    func get() -> Data { lock.lock(); defer { lock.unlock() }; return data }
 }

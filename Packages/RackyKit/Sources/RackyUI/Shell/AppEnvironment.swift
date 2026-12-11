@@ -1242,7 +1242,7 @@ public final class AppEnvironment {
         computerSweeper?.cancel()
         catalogWatch?.cancel()
         statusBar.stop()
-        dataHub?.notebooks.stop()
+        await dataHub?.notebooks.stop()
         await ctl?.stop()
         ctl = nil
         await hub?.stop()

@@ -93,7 +93,7 @@ public struct PrefectClient: Sendable {
     /// `POST /flow_runs/filter`: runs nos estados pedidos, os mais recentes primeiro. `since` limita pelo início esperado.
     public func flowRuns(states: [StateType], since: Date? = nil, limit: Int = 100) async throws -> [FlowRun] {
         var flowRuns: [String: Any] = ["state": ["type": ["any_": states.map(\.rawValue)]]]
-        if let since { flowRuns["expected_start_time"] = ["after_": Self.iso.string(from: since)] }
+        if let since { flowRuns["expected_start_time"] = ["after_": Self.isoFormatter().string(from: since)] }
         let body: [String: Any] = ["flow_runs": flowRuns, "sort": "EXPECTED_START_TIME_DESC", "limit": limit, "offset": 0]
         let data = try await post("flow_runs/filter", body: body)
         guard let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { throw Failure.decoding }
@@ -139,15 +139,16 @@ public struct PrefectClient: Sendable {
 
     // MARK: Decodificação
 
-    nonisolated(unsafe) static let iso: ISO8601DateFormatter = {
+    /// Um formatador por uso: `ISO8601DateFormatter` não é `Sendable`, e um compartilhado pediria `nonisolated(unsafe)`.
+    static func isoFormatter() -> ISO8601DateFormatter {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f
-    }()
+    }
 
     static func date(_ value: Any?) -> Date? {
         guard let text = value as? String else { return nil }
-        if let d = iso.date(from: text) { return d }
+        if let d = isoFormatter().date(from: text) { return d }
         let plain = ISO8601DateFormatter()
         return plain.date(from: text)
     }

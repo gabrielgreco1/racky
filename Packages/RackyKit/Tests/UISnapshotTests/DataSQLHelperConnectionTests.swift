@@ -26,7 +26,7 @@ import Testing
           *'"op":"columns"'*) echo '{"ok":true,"columns":[{"name":"id","type":"int","nullable":false,"isKey":true},{"name":"city","type":"varchar(40)","nullable":true,"isKey":false}]}' ;;
           *'"op":"rowCount"'*) echo '{"ok":true,"rowCount":{"value":250,"exact":true}}' ;;
           *'"op":"rows"'*) echo '{"ok":true,"result":{"columns":["id","city"],"rows":[["1","Austin"],["2","NULL"]],"truncated":false}}' ;;
-          *'"op":"query"'*delete*) echo '{"ok":false,"error":{"kind":"invalid","message":"Racky only reads: DELETE is not allowed. Start with SELECT or WITH."}}' ;;
+          *'"op":"query"'*delete*|*delete*'"op":"query"'*) echo '{"ok":false,"error":{"kind":"invalid","message":"Racky only reads: DELETE is not allowed. Start with SELECT or WITH."}}' ;;
           *'"op":"query"'*) echo '{"ok":true,"result":{"columns":["n"],"rows":[["1"],["2"]],"truncated":false}}' ;;
         esac
         """
