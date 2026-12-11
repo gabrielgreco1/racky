@@ -310,16 +310,19 @@ extension AgentMemoryTests {
         // Outro processo (`racky memory add` de um segundo subagente) no meio de uma escrita no mesmo arquivo.
         var opened: OpaquePointer?
         #expect(sqlite3_open_v2(dir.appendingPathComponent("a/memory.sqlite").path, &opened, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK)
-        nonisolated(unsafe) let other = opened  // SAFETY: a conexão do teste é usada em série (BEGIN aqui, COMMIT na Task, close no fim).
+        nonisolated(unsafe) let other = opened  // SAFETY: a conexão do teste é usada em série (BEGIN aqui, COMMIT na thread, close no fim).
         defer { sqlite3_close(other) }
         #expect(sqlite3_exec(other, "BEGIN IMMEDIATE; INSERT INTO entry(created_at, title, body) VALUES(1, 'held', 'h')", nil, nil, nil) == SQLITE_OK)
-        // O outro processo solta o lock numa fila do GCD, não no pool cooperativo: `add` espera o lock bloqueando uma thread do pool,
-        // e com o pool cheio (suíte em paralelo) uma Task de liberação não rodava antes do busy timeout.
+        // O outro processo solta o lock numa thread só dele, não no pool cooperativo nem numa fila do GCD: `add` espera o lock
+        // bloqueando uma thread do pool, e com a suíte em paralelo as threads do pool e do GCD ficavam todas ocupadas; a liberação
+        // só rodava depois do busy timeout (3 s) e a escrita falhava sem bug no store.
         let committed = Mutex<Int32?>(nil)
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) {
+        let releaser = Thread {
+            Thread.sleep(forTimeInterval: 0.4)
             let status = sqlite3_exec(other, "COMMIT", nil, nil, nil)
             committed.withLock { $0 = status }
         }
+        releaser.start()
         _ = try await m.add(title: "second", body: "y")
         // O COMMIT soltou o lock antes de `add` gravar; o status é guardado logo depois que `sqlite3_exec` volta.
         for _ in 0 ..< 200 where committed.withLock({ $0 }) == nil { try await Task.sleep(for: .milliseconds(10)) }
