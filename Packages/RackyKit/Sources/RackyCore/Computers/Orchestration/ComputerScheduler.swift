@@ -491,7 +491,7 @@ public actor ComputerScheduler: ComputerLifecycle, ParentOrchestrating {
             await persist(name)
         } catch {
             perf.end(tags: ["result": "failed"])
-            log.error("computer \(name) failed to start: \(error)")
+            log.error("computer \(name) failed to start: \(Self.logKind(error))")
             guard var current = entries[name] else { return }
             current.phase = .failed
             current.failure = Self.describe(error)
@@ -775,6 +775,21 @@ public actor ComputerScheduler: ComputerLifecycle, ParentOrchestrating {
     /// Texto legível de uma falha de criação: o do próprio erro quando ele sabe se explicar (Docker parado), senão o genérico.
     nonisolated static func describe(_ error: any Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? "\(error)"
+    }
+
+    /// O que vai para o log de um erro de provisionamento: o tipo e o caso, nunca o texto nem os valores. O texto pode trazer o
+    /// nome que o usuário deu a um proxy ("unknown proxy <nome>") e o log sai no pacote de diagnóstico. A mensagem inteira
+    /// continua no detalhe do computador, na tela de quem escolheu o nome.
+    nonisolated static func logKind(_ error: any Error) -> String {
+        let type = String(describing: type(of: error))
+        let mirror = Mirror(reflecting: error)
+        if mirror.displayStyle == .enum {
+            // Caso com valores: o rótulo do filho é o nome do caso. Sem valores não há filho, e não há o que vazar.
+            if let label = mirror.children.first?.label { return "\(type).\(label)" }
+            return mirror.children.isEmpty ? "\(type).\(String(reflecting: error).split(separator: ".").last ?? "")" : type
+        }
+        let ns = error as NSError
+        return mirror.displayStyle == .class ? "\(ns.domain) \(ns.code)" : type
     }
 
     /// `racky-worker-3` para o filho `<id>-w3` (a ordem do slot está no sufixo; ver `WorkerSlot`).
