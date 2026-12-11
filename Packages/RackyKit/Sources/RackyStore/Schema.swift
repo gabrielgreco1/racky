@@ -540,9 +540,58 @@ enum StoreMigrations {
         """)
     }
 
+    /// `v12_library_identity` (docs/design/library.md §2.2, §2.9): uma linha por skill ou agente na Library. `catalog_item` continua uma
+    /// linha por caminho, mas ganha o caminho real (symlinks que apontam para a mesma pasta são a mesma cópia), o carimbo da árvore
+    /// (contagem, tamanho e mtime: só refaz hash do que mudou), os hashes de árvore, corpo e frontmatter e a origem do lock do CLI
+    /// `skills`. As fontes passam a aceitar `cursor` e o escopo `builtin` (skills que a própria ferramenta traz); como CHECK não se
+    /// altera no SQLite, a tabela é recriada com as linhas copiadas como estão. `library_choice`: qual cópia vence quando o usuário
+    /// escolhe (vazia até o passo 2 da Library).
+    static let v12LibraryIdentity = StoreMigration(id: "v12_library_identity") { db in
+        try db.execute(sql: """
+        CREATE TABLE catalog_item_v12 (
+            id TEXT PRIMARY KEY NOT NULL,
+            source TEXT NOT NULL CHECK (source IN ('claude','codex','agents','opencode','plugin','cursor')),
+            kind TEXT NOT NULL CHECK (kind IN ('agent','skill','plugin','mcp','instructions')),
+            path TEXT NOT NULL,
+            name TEXT NOT NULL,
+            description TEXT,
+            content_hash TEXT,
+            clients_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(clients_json)),
+            discovered_at INTEGER NOT NULL,
+            missing_at INTEGER,
+            scope TEXT NOT NULL DEFAULT 'user' CHECK (scope IN ('user','project','plugin','builtin')),
+            mtime INTEGER,
+            frontmatter_json TEXT CHECK (frontmatter_json IS NULL OR json_valid(frontmatter_json)),
+            parse_error TEXT,
+            shadowed_by TEXT,
+            real_path TEXT,
+            size INTEGER,
+            tree_stamp TEXT,
+            tree_hash TEXT,
+            body_hash TEXT,
+            meta_hash TEXT,
+            provenance_json TEXT CHECK (provenance_json IS NULL OR json_valid(provenance_json))
+        ) STRICT;
+        INSERT INTO catalog_item_v12(id, source, kind, path, name, description, content_hash, clients_json, discovered_at, missing_at,
+                                     scope, mtime, frontmatter_json, parse_error, shadowed_by)
+            SELECT id, source, kind, path, name, description, content_hash, clients_json, discovered_at, missing_at,
+                   scope, mtime, frontmatter_json, parse_error, shadowed_by FROM catalog_item;
+        DROP TABLE catalog_item;
+        ALTER TABLE catalog_item_v12 RENAME TO catalog_item;
+        CREATE INDEX catalog_item_name ON catalog_item(kind, name);
+        CREATE INDEX catalog_item_real_path ON catalog_item(real_path);
+
+        CREATE TABLE library_choice (
+            entity_key TEXT PRIMARY KEY NOT NULL,
+            chosen_copy_id TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+        ) STRICT;
+        """)
+    }
+
     static let all: [StoreMigration] = [
         v1Initial, v2Activity, v3Computers, v4VaultCatalog, v5ProxyExt, v6AgentTree, v7SubagentComputers, v8OrchestrationIdentity, v9OrchestrationPool,
-        v10Datasets, v11SubagentHarness,
+        v10Datasets, v11SubagentHarness, v12LibraryIdentity,
     ]
 
     static func migrator(_ migrations: [StoreMigration]) -> DatabaseMigrator {
