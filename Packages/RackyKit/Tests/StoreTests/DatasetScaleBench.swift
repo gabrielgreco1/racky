@@ -31,7 +31,8 @@ struct DatasetScaleBench {
             try await store.save(session)
             try await store.createDataset(Dataset(id: Self.id, sessionID: session.id, name: "listings", columns: Self.columns, key: ["name"]))
         }
-        var have = try await store.datasetRowCount(datasetID: Self.id)
+        // Contagem crua: as contagens guardadas da store ficam para a medição (a primeira leitura do resumo é a que conta).
+        var have = try await store.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM dataset_row WHERE dataset_id = ?", arguments: [Self.id]) ?? 0 }
         let cities = ["Austin", "Lisbon", "Osaka", "Recife", "Turin", "Quito", "Perth", "Leeds"]
         let t0 = Date(timeIntervalSince1970: 1_800_000_000)
         let generating = clock.now
