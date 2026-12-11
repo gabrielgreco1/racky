@@ -1,9 +1,12 @@
+import RackyPlatform
 import RackyUI
 import AppKit
 import Foundation
 
 // Escrita num pipe/socket fechado não pode derrubar o app com SIGPIPE (o rackyd já ignora).
 signal(SIGPIPE, SIG_IGN)
+// O padrão do launchd são 256 descritores; o app hospeda as VMs, os sockets delas e os dos helpers.
+FileDescriptorLimit.raise()
 
 // Casca AppKit (00 T5): sem cena SwiftUI; a janela é um NSWindow configurado à mão.
 MainActor.assumeIsolated {

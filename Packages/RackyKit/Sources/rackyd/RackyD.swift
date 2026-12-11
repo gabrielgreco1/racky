@@ -25,6 +25,8 @@ struct RackyD {
         if launch.count >= 3, launch[1] == PTYSpawner.cttyFlag { PTYSpawner.execWithControllingTTY(Array(launch.dropFirst(2))) }
         PTYSpawner.cttyShim = PTYSpawner.ownExecutablePath()
         signal(SIGPIPE, SIG_IGN)
+        // Depois do trampolim: 256 descritores (o padrão do launchd) acabam com pouco mais de cem sessões.
+        FileDescriptorLimit.raise()
         // F30: o daemon só encerra por `shutdown` (protocolo) ou ocioso sem sessões. SIGTERM/SIGHUP/SIGINT do app, do shell ou de
         // um `kill` por engano são ignorados. Um handler (e não `SIG_IGN`) para que os filhos PTY voltem ao padrão no `exec`.
         for ignored in [SIGTERM, SIGHUP, SIGINT] {

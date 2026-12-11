@@ -174,6 +174,50 @@ private func waitForFile(_ box: Sandbox, _ name: String, deadline: Duration = .s
         #expect(box.runDirIsClean())
     }
 
+    /// O `.zshrc` travou uma vez (aviso de atualização, assistente de primeira execução) e a captura caiu no `-l -c`, sem o PATH
+    /// do gerenciador de versões. Esse resultado ficava no cache pela vida do processo. Agora, passado o prazo, quem pede o env
+    /// recebe o do cache na hora e uma captura nova roda em segundo plano; a chamada seguinte já tem o env completo.
+    @Test func degradedCaptureIsRetriedInTheBackgroundAndHeals() async throws {
+        let box = Sandbox()
+        // Interativo só funciona depois que `unblocked` existe (o usuário respondeu o aviso num terminal de verdade).
+        let shell = box.script(
+            "moody", "if [ \"$2\" = \"-i\" ]; then [ -f \"\(box.path("unblocked"))\" ] || exit 3; export PATH=\"/opt/version-manager/bin:$PATH\"; fi\neval \"${@: -1}\"")
+        var config = box.config(shell: shell, interactive: .seconds(20))
+        config.degradedRetryAfter = .zero
+        let provider = LoginShellEnvProvider(config: config)
+
+        let first = await provider.environment()
+        guard case .nonInteractive = first else { Issue.record("esperado nonInteractive: \(first)"); return }
+        #expect(first.variables["PATH"]?.contains("/opt/version-manager/bin") == false)
+
+        // Ainda travado: a nova tentativa continua degradada e o env anterior segue valendo.
+        let stillDegraded = await provider.environment()
+        #expect(stillDegraded.isInteractive == false)
+
+        box.write("unblocked", "1")
+        let deadline = ContinuousClock.now + .seconds(30)
+        var healed = false
+        while !healed, ContinuousClock.now < deadline {
+            healed = await provider.environment().isInteractive  // devolve o cache na hora; a captura corre por fora
+            if !healed { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        #expect(healed, "a captura interativa deveria ter sido refeita em segundo plano")
+        #expect(await provider.environment().variables["PATH"]?.contains("/opt/version-manager/bin") == true)
+        #expect(box.runDirIsClean())
+    }
+
+    /// Com o prazo padrão (1 min, dobrando até 16 min) nada é refeito de imediato: duas chamadas seguidas são uma captura só.
+    @Test func degradedCaptureIsNotRetriedBeforeItsDeadline() async {
+        let box = Sandbox()
+        let shell = box.script("count-i", "echo run >> \"\(box.path("runs"))\"\nif [ \"$2\" = \"-i\" ]; then exit 3; fi\neval \"${@: -1}\"")
+        let provider = LoginShellEnvProvider(config: box.config(shell: shell))
+        _ = await provider.environment()
+        _ = await provider.environment()
+        _ = await provider.environment()
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(box.read("runs")?.split(separator: "\n").count == 2, "uma tentativa interativa e uma não interativa, mais nada")
+    }
+
     @Test func interactiveExitWithoutMarkerFallsBackToNonInteractive() async {
         let box = Sandbox()
         let shell = box.script("no-i", "if [ \"$2\" = \"-i\" ]; then exit 3; fi\nexport ONLY_NONINT=1\neval \"${@: -1}\"")
