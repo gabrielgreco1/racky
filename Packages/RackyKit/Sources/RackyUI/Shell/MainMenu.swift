@@ -35,7 +35,8 @@ nonisolated final class ActionMenuItem: NSMenuItem {
     @objc nonisolated private func fire(_ sender: Any?) {
         guard let registry else { return }
         let id = actionID, argument = argument
-        Task { @MainActor in _ = try? await registry.perform(id, argument) }
+        // Falha do handler vira toast com o motivo: antes o item do menu engolia o erro e nada acontecia.
+        Task { @MainActor in await registry.performFromUI(id, argument, explainingRefusal: true) }
     }
 
     nonisolated override var isEnabled: Bool {

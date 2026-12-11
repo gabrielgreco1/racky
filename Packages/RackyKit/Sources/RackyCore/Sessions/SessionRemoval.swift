@@ -48,6 +48,12 @@ public enum SessionFolderProbe {
         var isDirectory: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
+
+    /// Quais destes caminhos não existem mais no disco. Roda fora da main: a sidebar pergunta a cada snapshot.
+    @concurrent
+    public static func missing(among paths: Set<String>) async -> Set<String> {
+        Set(paths.filter { !$0.isEmpty && !FileManager.default.fileExists(atPath: $0) })
+    }
 }
 
 /// Resultado de remover o worktree de uma sessão.

@@ -380,7 +380,7 @@ struct TabItemView: View {
 
     private func perform(_ action: ActionID, _ argument: ActionArgument) {
         guard let registry else { return }
-        Task { _ = try? await registry.perform(action, argument) }
+        Task { await registry.performFromUI(action, argument, explainingRefusal: true) }
     }
 }
 
@@ -391,10 +391,14 @@ struct TabMenuItems {
 
     @MainActor func groups() -> [[MenuEntry]] {
         let arg = ActionArgument.select(tab.id.uuidString)
+        // O estado destes dois depende da tab do clique direito, não da ativa (que é só o que o registro conhece).
+        let isLast = model.tabs.last?.id == tab.id
         return [
             [
                 MenuEntry(action: .tabRename, title: String(localized: "Rename…", bundle: .module), argument: arg),
-                MenuEntry(action: .tabResetTitle, title: String(localized: "Reset Title", bundle: .module), argument: arg),
+                MenuEntry(
+                    action: .tabResetTitle, title: String(localized: "Reset Title", bundle: .module), argument: arg,
+                    disabledReason: tab.titleLocked ? nil : WorkspaceModel.titleNotCustomized),
             ],
             [
                 MenuEntry(action: .paneSplitRight, title: String(localized: "Split Right", bundle: .module), argument: splitArgument),
@@ -403,7 +407,9 @@ struct TabMenuItems {
             [
                 MenuEntry(action: .tabClose, title: String(localized: "Close Tab", bundle: .module), argument: arg),
                 MenuEntry(action: .tabCloseOthers, title: String(localized: "Close Other Tabs", bundle: .module), argument: arg),
-                MenuEntry(action: .tabCloseRight, title: String(localized: "Close Tabs to the Right", bundle: .module), argument: arg),
+                MenuEntry(
+                    action: .tabCloseRight, title: String(localized: "Close Tabs to the Right", bundle: .module), argument: arg,
+                    disabledReason: isLast ? WorkspaceModel.noTabsToTheRight : nil),
             ],
             EventModifiers.held(.option)
                 ? [MenuEntry(action: .terminalCopyId, title: String(localized: "Copy Terminal ID", bundle: .module), argument: terminalArgument)] : [],
@@ -431,7 +437,7 @@ struct TabRowBackground: NSViewRepresentable {
 
     func updateNSView(_ view: DragView, context: Context) {
         let registry = registry
-        view.onDoubleClick = { Task { _ = try? await registry?.perform(.tabNewAgent, .press) } }
+        view.onDoubleClick = { Task { await registry?.performFromUI(.tabNewAgent, .press, explainingRefusal: true) } }
     }
 }
 

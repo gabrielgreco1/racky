@@ -24,3 +24,32 @@ struct SmoothScrollTests {
         #expect(s.offset(atTop: true, atBottom: false) == -5)
     }
 }
+
+/// O monitor de scroll liso só vale para o terminal que de fato recebe o evento: overlays, menus e páginas são views da mesma janela.
+@MainActor
+@Suite(.serialized, .offscreenAppKit) struct SmoothScrollTargetTests {
+    @Test func scrollBelongsToTheTerminalOnlyWhenTheEventReachesIt() {
+        let window = OffscreenAppKit.makeWindow(size: NSSize(width: 400, height: 300))
+        defer { window.close() }
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        window.contentView = content
+        let surface = TerminalSurfaceView()
+        surface.frame = content.bounds
+        content.addSubview(surface)
+        let middle = NSPoint(x: 200, y: 150), corner = NSPoint(x: 20, y: 20)
+        #expect(surface.receivesScroll(atWindowPoint: middle))
+
+        // Um overlay por cima do meio do terminal: o scroll ali é do overlay; fora dele continua do terminal.
+        let cover = NSView(frame: NSRect(x: 100, y: 100, width: 200, height: 100))
+        content.addSubview(cover)
+        #expect(!surface.receivesScroll(atWindowPoint: middle))
+        #expect(surface.receivesScroll(atWindowPoint: corner))
+        cover.removeFromSuperview()
+
+        // Terminal escondido (Settings aberto, outra tab) não reage a scroll nenhum.
+        surface.isHidden = true
+        #expect(!surface.receivesScroll(atWindowPoint: middle))
+        surface.isHidden = false
+        #expect(!surface.receivesScroll(atWindowPoint: NSPoint(x: 900, y: 900)), "fora dos limites")
+    }
+}

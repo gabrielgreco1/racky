@@ -53,9 +53,10 @@ public final class OnboardingModel {
     @ObservationIgnored private var checked = false
     @ObservationIgnored private let log = LogFacade(.app, category: "onboarding")
 
-    /// Abre o terminal inline com o comando oficial de login (`claude /login`, `codex login`). Sem painel de terminal
-    /// disponível (T1-14 ainda não existe nesta base) fica nulo e `account.logIn` aparece desabilitado com o motivo.
-    @ObservationIgnored public var loginLauncher: (@MainActor (TerminalProvider, [String]) async -> Void)?
+    /// Abre um terminal do app com o comando oficial de login (`claude /login`, `codex login`, `gh auth login`); o `AppEnvironment`
+    /// liga ao workspace. Nulo (modelo solto, testes) deixa `account.logIn` desabilitado com o motivo. Se lançar, o comando vai para
+    /// a área de transferência e o erro diz o que fazer.
+    @ObservationIgnored public var loginLauncher: (@MainActor (TerminalProvider, [String]) async throws -> Void)?
     @ObservationIgnored var present: @MainActor () -> Void = {}
     @ObservationIgnored var dismiss: @MainActor () -> Void = {}
 
@@ -183,7 +184,7 @@ public final class OnboardingModel {
         ) { [unowned self] arg in
             if arg.value == "gh" {
                 guard let launcher = loginLauncher else { throw ActionError.failed(.accountLogIn, message: Self.loginUnavailableReason) }
-                await launcher(.shell, DiagnosticsEvaluator.ghLoginCommand)
+                try await runLogin(launcher, .shell, DiagnosticsEvaluator.ghLoginCommand)
                 await runDiagnostics(force: true, keys: [.gh])
                 return diagnostics[.gh]?.detail
             }
@@ -195,12 +196,27 @@ public final class OnboardingModel {
                 throw ActionError.failed(.accountLogIn, message: "\(info.displayName) has no login command.")
             }
             guard let launcher = loginLauncher else { throw ActionError.failed(.accountLogIn, message: Self.loginUnavailableReason) }
-            await launcher(provider, command)
+            try await runLogin(launcher, provider, command)
             // Ao fim do login o item vira "Logged in" sem reiniciar o onboarding (AC-104).
             await settings.refreshAgents(force: true, only: provider)
             return settings.agent(provider)?.statusText
         }
         try registerDiagnosticActions(in: registry)
+    }
+
+    /// Sem terminal para abrir (banco fechado, pasta de sessão que não se cria), o clique não some: o comando vai para a área de
+    /// transferência e o erro diz onde colar.
+    private func runLogin(
+        _ launcher: @MainActor (TerminalProvider, [String]) async throws -> Void, _ provider: TerminalProvider, _ command: [String]
+    ) async throws {
+        do {
+            try await launcher(provider, command)
+        } catch {
+            let text = command.joined(separator: " ")
+            copyToPasteboard(text)
+            throw ActionError.failed(
+                .accountLogIn, message: "Racky couldn't open a terminal. \"\(text)\" was copied: paste it into Terminal, then choose Check Again.")
+        }
     }
 }
 

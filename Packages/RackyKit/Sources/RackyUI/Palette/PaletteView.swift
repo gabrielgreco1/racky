@@ -50,7 +50,7 @@ struct PaletteView: View {
 
     private func openHighlighted() {
         guard let registry else { return }
-        Task { _ = try? await registry.perform(.paletteOpenRow, .press) }
+        Task { await registry.performFromUI(.paletteOpenRow, .press) }
     }
 
     @ViewBuilder private var list: some View {

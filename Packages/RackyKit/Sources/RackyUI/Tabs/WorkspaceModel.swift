@@ -415,6 +415,7 @@ final class WorkspaceModel {
         guard let sid = currentSessionID, tabs.contains(where: { $0.id == id }) else { return }
         if activeTabIDs[sid] != id {
             activeTabIDs[sid] = id
+            clickedOtherPane = nil
             states[sid]?.recent.removeAll { $0 == id }
             states[sid]?.recent.insert(id, at: 0)
             saveUIState()
@@ -550,6 +551,7 @@ final class WorkspaceModel {
 
     func focus(terminalID: UUID) {
         guard let tab = tabContaining(terminalID: terminalID) else { return }
+        clickedOtherPane = nil
         if tab.focusedTerminalID != terminalID {
             update(tab: tab.id) { $0.focusedTerminalID = terminalID }
             saveLayout(of: tab.id, final: false)
@@ -712,27 +714,51 @@ final class WorkspaceModel {
         get async { (try? await store?.setting(Self.confirmCloseSettingKey, as: Bool.self)) ?? true }
     }
 
+    /// Pane sem terminal (tabela, tela de computador, notebook, tráfego) em que o usuário clicou por último; clicar num terminal,
+    /// focar um ou trocar de tab limpa. É o alvo do ⌘W numa tab mista: fecha o que o usuário está olhando, não o terminal ao lado.
+    @ObservationIgnored private var clickedOtherPane: (tab: UUID, pane: UUID)?
+
+    /// A área de panes avisa onde caiu o clique: `nil` = num terminal (ou fora de qualquer pane sem terminal).
+    func noteClick(onOtherPane paneID: UUID?) {
+        clickedOtherPane = paneID.flatMap { id in activeTabID.map { ($0, id) } }
+    }
+
     /// Fecha um pane (⌘W). O último pane fecha a tab; a última tab deixa a sessão sem tabs (nunca fecha a janela).
+    /// Sem alvo explícito: o pane sem terminal clicado por último, senão o terminal focado; tab sem terminal nenhum fecha inteira
+    /// (antes o ⌘W não fazia nada nela).
     func closePane(_ terminalID: UUID? = nil) {
+        if terminalID == nil, let tab = activeTab {
+            if let clicked = clickedOtherPane, clicked.tab == tab.id,
+               tab.layout.panes.contains(where: { $0.id == clicked.pane && $0.content.terminalID == nil }) {
+                clickedOtherPane = nil
+                return closePane(id: clicked.pane)
+            }
+            if tab.layout.terminalIDs.isEmpty { return closeTab(tab.id) }
+        }
         guard let id = terminalID ?? focusedTerminalID, terminal(id) != nil else { return }
         request(close: [id])
     }
 
     func closeTab(_ tabID: UUID? = nil) {
         guard let id = tabID ?? activeTabID, let t = tab(id) else { return }
-        // Panes sem terminal (datasets) saem na hora; os terminais seguem o fluxo normal (confirma se há processo vivo).
-        for pane in t.layout.panes where pane.content.terminalID == nil { closePane(id: pane.id) }
-        request(close: t.layout.terminalIDs)
+        close(tabs: [t])
     }
 
     func closeOtherTabs(except tabID: UUID? = nil) {
         guard let keep = tabID ?? activeTabID else { return }
-        request(close: tabs.filter { $0.id != keep }.flatMap { $0.layout.terminalIDs })
+        close(tabs: tabs.filter { $0.id != keep })
     }
 
     func closeTabs(toTheRightOf tabID: UUID? = nil) {
         guard let from = tabID ?? activeTabID, let i = tabs.firstIndex(where: { $0.id == from }) else { return }
-        request(close: tabs[(i + 1)...].flatMap { $0.layout.terminalIDs })
+        close(tabs: Array(tabs[(i + 1)...]))
+    }
+
+    /// Panes sem terminal (datasets, telas, notebooks) saem na hora, e a tab que só tinha deles fecha junto; os terminais de todas
+    /// as tabs seguem o fluxo normal numa só confirmação (se há processo vivo).
+    private func close(tabs closing: [Tab]) {
+        for t in closing { for pane in t.layout.panes where pane.content.terminalID == nil { closePane(id: pane.id) } }
+        request(close: closing.flatMap { $0.layout.terminalIDs })
     }
 
     func closeOtherPanes(keeping terminalID: UUID? = nil) {
