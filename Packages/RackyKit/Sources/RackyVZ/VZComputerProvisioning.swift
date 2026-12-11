@@ -106,6 +106,31 @@ public struct VZComputerProvisioning: ComputerProvisioning {
                 workDirectory: work, logsDirectory: logs, admin: admin, host: .local)
             let backendForTools = DockerComputerBackend(
                 transport: VZExecTransport(vm: started), computer: provisioned, secrets: secrets, baseConfig: config, resolver: resolver)
+            if VZSleepSpike.enabled {
+                // SPIKE: o que um reinício a frio precisa repetir depois do boot (o disco, o token e a ponte continuam os mesmos).
+                let display = spec.display, readyTimeout = runtimeReadyTimeout, payload = config, payloadCA = proxyCA
+                VZSleepSpike.update(vmID) { entry in
+                    entry.reprovision = {
+                        let clock = ContinuousClock()
+                        var marks: [(String, Int)] = []
+                        var last = clock.now
+                        func mark(_ name: String) {
+                            let now = clock.now
+                            marks.append((name, Int(last.duration(to: now) / .milliseconds(1))))
+                            last = now
+                        }
+                        _ = await VZSwap.enable(on: started, bytes: display == .http ? 1 << 30 : 2 << 30)
+                        mark("swap on")
+                        try await VZProvisionPayload.deliver(config: payload, proxyCA: payloadCA, token: token, to: started)
+                        mark("deliver secrets")
+                        try await admin.waitUntilHealthy()
+                        mark("admin API healthy")
+                        if display != .http { try await Self.waitRuntimeReady(admin, timeout: readyTimeout) }
+                        mark("runtime ready")
+                        return marks
+                    }
+                }
+            }
             let stopBridge = dial
             return ProvisionedHandle(backend: backendForTools) {
                 stopBridge.stop()

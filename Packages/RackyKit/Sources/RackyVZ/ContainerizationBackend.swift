@@ -29,6 +29,7 @@ public actor ContainerizationBackend: VZBackend {
         // linhas no bootlog. `warning` mantém erros e as mensagens do kernel (o OOM de 02/11 foi achado por elas).
         var commandLine = Kernel.CommandLine(debug: false, panic: 0)
         commandLine.setAgentLogLevel(level: .warning)
+        commandLine.kernelArgs += VZSleepSpike.extraKernelArguments  // vazio numa execução normal (spike: `init_on_free=1`)
         let kernel = Kernel(path: assets.kernel, platform: .linuxArm, commandline: commandLine)
         let initfs = Mount.block(format: "ext4", source: assets.initfs.path, destination: "/", options: ["ro"])
         let network = try VmnetNetwork()
@@ -58,28 +59,34 @@ public actor ContainerizationBackend: VZBackend {
             guard let nic = interface, let gateway = nic.ipv4Gateway else { throw VZError.bootFailed("no vmnet interface") }
             let imageConfig = try await containerImage.config(for: .current).config
             let balloon = VZBalloonHandle()
-            let container = try LinuxContainer(plan.vmID, rootfs: rootfs, vmm: VZBalloonVMM(base: vmm, handle: balloon), vm: resources) { config in
-                if let imageConfig { config.process = .init(from: imageConfig) }
-                config.interfaces = [nic]
-                config.dns = .init(nameservers: [gateway.description])
-                config.bootLog = BootLog.file(path: directory.appendingPathComponent("bootlog.log"))
-                config.cpus = plan.cpus
-                config.memoryInBytes = plan.memoryBytes
-                config.hostname = plan.hostname
-                config.useInit = plan.useInit
-                config.sysctl = plan.sysctl
-                config.process.workingDirectory = plan.workingDirectory
-                config.process.environmentVariables = environment
-                config.process.noNewPrivileges = plan.noNewPrivileges
-                if !plan.capabilities.isEmpty { config.process.capabilities = LinuxCapabilities(capabilities: capabilities) }
-                if let pids = plan.pidsMax { config.unified["pids.max"] = "\(pids)" }
-                for tmpfs in plan.tmpfs {
-                    config.mounts.append(.any(type: "tmpfs", source: "tmpfs", destination: tmpfs.destination, options: tmpfs.options))
-                }
-                for share in plan.shares {
-                    config.mounts.append(.share(source: share.hostPath, destination: share.guestPath, options: share.readOnly ? ["ro"] : []))
+            let sleep = VZSleepSpike.enabled ? VZSleepHandle() : nil
+            let vmm = vmm
+            // Uma função (e não o container direto) porque o spike de reinício a frio monta OUTRO container sobre o mesmo disco.
+            let makeContainer: @Sendable () throws -> LinuxContainer = {
+                try LinuxContainer(plan.vmID, rootfs: rootfs, vmm: VZBalloonVMM(base: vmm, handle: balloon, sleep: sleep), vm: resources) { config in
+                    if let imageConfig { config.process = .init(from: imageConfig) }
+                    config.interfaces = [nic]
+                    config.dns = .init(nameservers: [gateway.description])
+                    config.bootLog = BootLog.file(path: directory.appendingPathComponent("bootlog.log"))
+                    config.cpus = plan.cpus
+                    config.memoryInBytes = plan.memoryBytes
+                    config.hostname = plan.hostname
+                    config.useInit = plan.useInit
+                    config.sysctl = plan.sysctl
+                    config.process.workingDirectory = plan.workingDirectory
+                    config.process.environmentVariables = environment
+                    config.process.noNewPrivileges = plan.noNewPrivileges
+                    if !plan.capabilities.isEmpty { config.process.capabilities = LinuxCapabilities(capabilities: capabilities) }
+                    if let pids = plan.pidsMax { config.unified["pids.max"] = "\(pids)" }
+                    for tmpfs in plan.tmpfs {
+                        config.mounts.append(.any(type: "tmpfs", source: "tmpfs", destination: tmpfs.destination, options: tmpfs.options))
+                    }
+                    for share in plan.shares {
+                        config.mounts.append(.share(source: share.hostPath, destination: share.guestPath, options: share.readOnly ? ["ro"] : []))
+                    }
                 }
             }
+            let container = try makeContainer()
             do {
                 try await container.create()
                 try await container.start()
@@ -91,6 +98,12 @@ public actor ContainerizationBackend: VZBackend {
                 vmID: plan.vmID, container: container, baseEnvironment: environment, ipAddress: container.interfaces.first.map { "\($0.ipv4Address.address)" },
                 rootfs: rootfsURL, balloon: balloon, memoryBytes: resources.memoryInBytes, release: { [weak self] id in await self?.release(id) })
             live[plan.vmID] = vm
+            if let sleep {
+                vm.spike = (sleep, makeContainer)
+                VZSleepSpike.register(plan.vmID, .init(
+                    handle: sleep, vm: vm, coldRestart: { [vm] polite in try await vm.spikeColdRestart(polite: polite) },
+                    setBalloon: { bytes in await balloon.setTarget(bytes: bytes) }, resetBalloon: { [vm] in await vm.spikeResetBalloon() }))
+            }
             if ProcessInfo.processInfo.environment["RACKY_VZ_DEV_NO_BALLOON"] != "1" { vm.startReclaiming() }
             return vm
         } catch let error as VZError {
@@ -105,6 +118,7 @@ public actor ContainerizationBackend: VZBackend {
     /// Libera rede e pasta da VM (depois de parada, ou de um boot que falhou).
     func release(_ id: String) {
         live[id] = nil
+        VZSleepSpike.remove(id)
         try? network.releaseInterface(id)
         try? FileManager.default.removeItem(at: paths.containerDirectory(id))
     }
@@ -146,7 +160,15 @@ public actor ContainerizationBackend: VZBackend {
 final class ContainerizationVM: RunningVM {
     let vmID: String
     let ipAddress: String?
-    private let container: LinuxContainer
+    /// Troca só no spike de reinício a frio (`spikeColdRestart`); numa execução normal é o container do boot até o fim.
+    private let containerBox: Mutex<LinuxContainer>
+    private var container: LinuxContainer { containerBox.withLock { $0 } }
+    private let spikeBox = Mutex<(handle: VZSleepHandle, makeContainer: @Sendable () throws -> LinuxContainer)?>(nil)
+    /// Spike de dormir/acordar: o alcance à `VZVirtualMachine` e como montar outro container sobre o mesmo disco.
+    var spike: (handle: VZSleepHandle, makeContainer: @Sendable () throws -> LinuxContainer)? {
+        get { spikeBox.withLock { $0 } }
+        set { spikeBox.withLock { $0 = newValue } }
+    }
     private let baseEnvironment: [String]
     private let release: @Sendable (String) async -> Void
     private let stopped = Mutex(false)
@@ -162,7 +184,7 @@ final class ContainerizationVM: RunningVM {
         self.rootfs = rootfs
         self.balloon = balloon
         self.memoryBytes = memoryBytes
-        self.container = container
+        containerBox = Mutex(container)
         self.baseEnvironment = baseEnvironment
         self.ipAddress = ipAddress
         self.release = release
@@ -183,7 +205,9 @@ final class ContainerizationVM: RunningVM {
                 config.capabilities = LinuxCapabilities(capabilities: [])
                 config.noNewPrivileges = true
             } else if request.systemAdmin {
-                config.capabilities = LinuxCapabilities(capabilities: [.sysAdmin, .dacOverride, .chown, .fowner])
+                // SPIKE de vários computadores numa VM: o exec de administração monta os namespaces e a rede de cada um, e para isso
+                // precisa de todas as capacidades. Numa execução normal continua com as quatro de sempre.
+                config.capabilities = VZSleepSpike.adminHasAllCapabilities ? .allCapabilities : LinuxCapabilities(capabilities: [.sysAdmin, .dacOverride, .chown, .fowner])
             }
             config.stdout = FrameWriter(kind: .stdout, continuation: continuation)
             config.stderr = FrameWriter(kind: .stderr, continuation: continuation)
@@ -230,7 +254,7 @@ final class ContainerizationVM: RunningVM {
 
     /// Um passo do ajuste; devolve o tamanho em vigor depois dele.
     func adjustBalloon(current: UInt64) async -> UInt64 {
-        guard balloon.isAttached else { return current }
+        guard balloon.isAttached, spike?.handle.isAsleep != true else { return current }
         // Leitura que falha ou não volta em 10 s conta como "não sei": o balão esvazia e a próxima volta tenta de novo.
         let out = try? await run(VZExecRequest(command: ["cat", "/proc/meminfo"], user: "root"), timeout: .seconds(10))
         let info = out.flatMap { VZBalloonPolicy.parse($0.stdoutString) }
@@ -242,6 +266,47 @@ final class ContainerizationVM: RunningVM {
             }
         }
         return next
+    }
+
+    /// SPIKE: depois de restaurar, o guest volta com o balão cheio (estado salvo) e o Mac com a memória INTEIRA da VM ocupada. Pedir
+    /// quase tudo de volta faz o guest esvaziar o balão; o ajuste automático recomeça do tamanho cheio e enche de novo, e é ao encher
+    /// que o Mac recebe a memória de volta.
+    func spikeResetBalloon() async {
+        reclaimer.withLock { $0?.cancel(); $0 = nil }
+        await balloon.setTarget(bytes: memoryBytes - (1 << 20))
+        if ProcessInfo.processInfo.environment["RACKY_VZ_DEV_NO_BALLOON"] != "1" { startReclaiming() }
+    }
+
+    /// SPIKE: reinício a frio com o disco preservado. Para a VM (educado: mata os processos, desmonta e sincroniza pelo agente;
+    /// seco: SIGKILL no processo da VM, como uma queda de energia) e sobe outra sobre o MESMO `rootfs.ext4`, com a mesma interface
+    /// de rede. Quem chama refaz o que o provisionamento entrega depois do boot (swap, segredos). Devolve os tempos em ms.
+    func spikeColdRestart(polite: Bool) async throws -> [(String, Int)] {
+        guard let spike else { throw VZError.notReady("sleep spike is off") }
+        let clock = ContinuousClock()
+        var marks: [(String, Int)] = []
+        var last = clock.now
+        func mark(_ name: String) {
+            let now = clock.now
+            marks.append((name, Int(last.duration(to: now) / .milliseconds(1))))
+            last = now
+        }
+        reclaimer.withLock { $0?.cancel(); $0 = nil }
+        let old = container
+        if polite {
+            try? await old.stop()
+            mark("stop (polite)")
+        } else {
+            await VZForceStop.killVM(holding: rootfs)
+            mark("stop (kill the VM process)")
+        }
+        let new = try spike.makeContainer()
+        try await new.create()
+        mark("create (VM boot + mounts)")
+        try await new.start()
+        mark("start (container init process)")
+        containerBox.withLock { $0 = new }
+        startReclaiming()
+        return marks
     }
 
     func stop() async {

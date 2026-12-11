@@ -60,10 +60,13 @@ struct VZBalloonVMM: VirtualMachineManager {
     let base: VZVirtualMachineManager
     /// Um por container: um `LinuxContainer` cria exatamente uma VM.
     let handle: VZBalloonHandle
+    /// Só no spike de dormir/acordar (`RACKY_VZ_DEV_SLEEP_SPIKE=1`); `nil` numa execução normal.
+    var sleep: VZSleepHandle?
 
     func create(config: some VMCreationConfig) async throws -> any VirtualMachineInstance {
         var configuration = config.configuration
         configuration.extensions.append(VZBalloonExtension(handle: handle))
+        if let sleep { configuration.extensions.append(VZSleepSpikeExtension(handle: sleep)) }
         return try base.create(config: StandardVMConfig(configuration: configuration))
     }
 }

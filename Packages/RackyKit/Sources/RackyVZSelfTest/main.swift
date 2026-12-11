@@ -71,6 +71,7 @@ var manifest: String?
 var hold = false
 var measure = false
 var load = 0
+var sleepSpike = false
 var arguments = CommandLine.arguments.dropFirst()
 while let flag = arguments.popFirst() {
     switch flag {
@@ -78,6 +79,7 @@ while let flag = arguments.popFirst() {
     case "--manifest": manifest = arguments.popFirst()
     case "--hold": hold = true
     case "--measure": measure = true
+    case "--sleep-spike": sleepSpike = true
     case "--load": load = Int(arguments.popFirst() ?? "") ?? 4
     default:
         emit("usage: racky-vz-selftest --home <dir> --manifest <vz-manifest.json>")
@@ -277,6 +279,270 @@ if measure {
         await handle.teardown()
     }
     emit("MEASURE done")
+    exit(0)
+}
+
+// `--sleep-spike` (SPIKE DE MEDIÇÃO, precisa de `RACKY_VZ_DEV_SLEEP_SPIKE=1`): sobe UM computador headless pelo caminho do app e fica
+// obedecendo a comandos deixados em `<home>/spike-cmd/<nome>.cmd` (primeira linha = verbo e argumento, resto = corpo); a resposta
+// sai em `<nome>.out`. Assim um script de fora mede o Mac (`footprint`, `vm_stat`) entre um passo e outro. Verbos:
+//   sleep <arquivo>   pausa, salva o estado e para a máquina (tempos de cada passo e tamanho do arquivo)
+//   snapshot <arquivo> pausa, salva e retoma sem parar (tempo de salvar e tamanho, sem depender de restaurar)
+//   wake <arquivo>    restaura, retoma e mede até a admin API, um exec e o runtime responderem (corpo `fix`: refaz relógio, virtiofs e balão antes)
+//   wakecall <arquivo> restaura, retoma, refaz tudo e serve a chamada do corpo (JSON = `read` do runtime; senão um exec em /work)
+//   fix | balloon <MiB> | balloonreset   os consertos de depois de restaurar, avulsos; alvo do balão à mão; esvaziar e recomeçar o ajuste
+//   clock             acerta o relógio da VM por uma conexão nova com o agente
+//   describe          estado da VZVirtualMachine e identidade dos dispositivos
+//   probe             um exec, uma chamada à admin API e uma ao runtime, com o tempo de cada
+//   root|agent|admin [cwd]   roda o corpo com bash na VM (`admin` = root com CAP_SYS_ADMIN, como o app usa para o swap)
+//   bg <id>           roda o corpo como `agent` em segundo plano; o fim sai em `bg-<id>.out`
+//   open <url> | rt <operação> (corpo = JSON)   chamadas ao runtime do navegador
+//   cold polite|kill  reinício a frio com o disco preservado + o que o provisionamento refaz
+//   bridge <porta>    ponte TCP do Mac para outra porta vsock da VM (vários computadores numa VM)
+//   quit              desmonta e sai
+if sleepSpike {
+    guard VZSleepSpike.enabled else {
+        emit("set RACKY_VZ_DEV_SLEEP_SPIKE=1")
+        exit(2)
+    }
+    let commands = home.appendingPathComponent("spike-cmd", isDirectory: true)
+    try? FileManager.default.removeItem(at: commands)
+    try FileManager.default.createDirectory(at: commands, withIntermediateDirectories: true)
+    let clock = ContinuousClock()
+    func ms(_ from: ContinuousClock.Instant) -> Int { Int(from.duration(to: clock.now) / .milliseconds(1)) }
+    let run = home.appendingPathComponent("runs/spike", isDirectory: true)
+    let spec = ComputerSpec(name: "spike", parent: "selftest", display: .headless, profile: nil, proxy: "direct", proxiesAllowed: [],
+                            allowHosts: [], batch: nil, run: RunFolder(root: run))
+    let bootStart = clock.now
+    guard let handle = await step("provision headless", { try await runtime.provision(spec) }) else { exit(1) }
+    guard let vmID = VZSleepSpike.vmIDs.first, let entry = VZSleepSpike.entry(vmID) else {
+        emit("FAIL no spike entry")
+        exit(1)
+    }
+    emit("SPIKE ready vm=\(vmID) provision_ms=\(ms(bootStart)) pid=\(getpid())")
+    for line in entry.handle.validation { emit("SPIKE \(line)") }
+
+    func text(_ outcome: BackendExecOutcome?) -> String {
+        guard let outcome else { return "exec failed to start" }
+        return String(decoding: outcome.stdout, as: UTF8.self) + String(decoding: outcome.stderr, as: UTF8.self)
+            + "EXIT \(outcome.exitCode.map(String.init) ?? "nil") timedOut=\(outcome.timedOut)"
+    }
+    /// Cada caminho de controle uma vez, com o tempo: exec (vminitd por vsock), admin API (ponte vsock) e runtime do navegador.
+    func probe() async -> String {
+        var parts: [String] = []
+        var start = clock.now
+        do {
+            let o = try await handle.backend.execRun(BackendExec(argv: ["true"], cwd: "/work"), timeout: .seconds(20))
+            parts.append("exec_true=\(o.exitCode == 0 ? "ok" : "FAIL(\(o))") \(ms(start))ms")
+        } catch { parts.append("exec_true=FAIL(\(error)) \(ms(start))ms") }
+        start = clock.now
+        do { _ = try await handle.backend.usage(); parts.append("admin_usage=ok \(ms(start))ms") } catch { parts.append("admin_usage=FAIL(\(error)) \(ms(start))ms") }
+        start = clock.now
+        do {
+            let r = try await handle.backend.runtime("status", [:], timeout: 20)
+            parts.append("runtime_status=ok \(ms(start))ms \(String(decoding: r.data(), as: UTF8.self).prefix(300))")
+        } catch { parts.append("runtime_status=FAIL(\(error)) \(ms(start))ms") }
+        return parts.joined(separator: "\n")
+    }
+    /// Tenta até responder (ou 60 s); devolve ms desde `since` e quantas tentativas.
+    func until(_ since: ContinuousClock.Instant, _ body: () async -> Bool) async -> String {
+        var attempts = 0
+        while ms(since) < 60000 {
+            attempts += 1
+            if await body() { return "\(ms(since))ms (attempt \(attempts))" }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        return "NO ANSWER in 60 s (\(attempts) attempts)"
+    }
+    /// O que o produto teria de refazer depois de restaurar, com o tempo de cada passo: relógio, montagens virtiofs e balão.
+    func fixAfterWake() async -> [String] {
+        var lines: [String] = []
+        var last = clock.now
+        do { try await entry.handle.syncClock(); lines.append("fix clock \(ms(last))ms") } catch { lines.append("fix clock FAILED \(ms(last))ms \(error)") }
+        last = clock.now
+        do {
+            let r = try await entry.vm.run(VZExecRequest(command: ["sh", "-c", VZSleepSpike.rebindShares], user: "root", systemAdmin: true), timeout: .seconds(30))
+            lines.append("fix virtiofs rebind \(ms(last))ms exit=\(r.exitCode) \(r.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)) \(r.stderrString.prefix(300))")
+        } catch { lines.append("fix virtiofs rebind FAILED \(ms(last))ms \(error)") }
+        last = clock.now
+        await entry.resetBalloon?()
+        lines.append("fix balloon reset \(ms(last))ms")
+        return lines
+    }
+    var bridges: [VZPortBridge] = []
+    func execute(_ verb: String, _ argument: String, _ body: String) async -> String {
+        switch verb {
+        case "describe": return await entry.handle.describe()
+        case "probe": return await probe()
+        case "clock":
+            let start = clock.now
+            do { try await entry.handle.syncClock(); return "clock synced \(ms(start))ms" } catch { return "clock sync FAILED \(ms(start))ms \(error)" }
+        case "balloon":
+            guard let mib = UInt64(argument), let set = entry.setBalloon else { return "usage: balloon <MiB>" }
+            await set(mib << 20)
+            return "balloon target \(mib) MiB"
+        case "balloonreset":
+            await entry.resetBalloon?()
+            return "balloon emptied; automatic adjustment restarted from the full size"
+        case "fix": return await fixAfterWake().joined(separator: "\n")
+        case "root", "agent", "admin":
+            do {
+                // Sem pasta de trabalho por padrão (`/`): depois de restaurar, `/work` (virtiofs) pode estar quebrado e é isso que se quer ver.
+                let r = try await entry.vm.run(VZExecRequest(command: ["bash", "-lc", body], user: verb == "admin" ? "root" : verb, workingDirectory: argument.isEmpty ? nil : argument, systemAdmin: verb == "admin"), timeout: .seconds(300))
+                return r.stdoutString + r.stderrString + "EXIT \(r.exitCode)"
+            } catch { return "FAILED \(error)" }
+        case "bridge":
+            // Ponte TCP do Mac para OUTRA porta vsock da VM (spike de vários computadores numa VM: cada um escuta numa porta).
+            guard let port = UInt32(argument) else { return "usage: bridge <vsock port>" }
+            do {
+                let vm = entry.vm
+                let bridge = try VZPortBridge(dial: { try await vm.dialVsock(port: port) })
+                let hostPort = try await bridge.start()
+                bridges.append(bridge)
+                return "bridge \(port) -> 127.0.0.1:\(hostPort)"
+            } catch { return "bridge FAILED \(error)" }
+        case "bg":
+            let out = commands.appendingPathComponent("bg-\(argument).out")
+            Task {
+                let start = clock.now
+                let o = try? await handle.backend.execRun(BackendExec(argv: ["bash", "-lc", body], cwd: "/work"), timeout: .seconds(3600))
+                try? Data((text(o) + "\nafter \(ms(start))ms\n").utf8).write(to: out, options: .atomic)
+            }
+            return "started"
+        case "open":
+            let start = clock.now
+            do {
+                let r = try await handle.backend.runtime("open", ["url": .string(argument)], timeout: 90)
+                return "open ok \(ms(start))ms \(String(decoding: r.data(), as: UTF8.self).prefix(400))"
+            } catch { return "open FAILED \(ms(start))ms \(error)" }
+        case "rt":
+            let start = clock.now
+            do {
+                let args = try JSON.parse(Data((body.isEmpty ? "{}" : body).utf8))
+                let r = try await handle.backend.runtime(argument, args, timeout: 90)
+                return "rt \(argument) ok \(ms(start))ms \(String(decoding: r.data(), as: UTF8.self).prefix(1500))"
+            } catch { return "rt \(argument) FAILED \(ms(start))ms \(error)" }
+        case "snapshot":
+            // Pausa, salva e RETOMA (sem parar a máquina): mede o tempo de salvar e o tamanho do arquivo sem precisar restaurar.
+            let url = URL(fileURLWithPath: argument)
+            try? FileManager.default.removeItem(at: url)
+            var lines: [String] = []
+            let start = clock.now
+            do {
+                var last = clock.now
+                try await entry.handle.pause()
+                lines.append("pause \(ms(last))ms")
+                last = clock.now
+                try await entry.handle.save(to: url)
+                lines.append("save \(ms(last))ms")
+                last = clock.now
+                try await entry.handle.resume()
+                lines.append("resume \(ms(last))ms")
+                let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? -1
+                lines.append("state_file_bytes \(size) (\(size >> 20) MiB)")
+            } catch { lines.append("snapshot FAILED after \(ms(start))ms: \(error)") }
+            return lines.joined(separator: "\n")
+        case "sleep":
+            let url = URL(fileURLWithPath: argument)
+            try? FileManager.default.removeItem(at: url)
+            var lines = ["before: \(await entry.handle.describe())"]
+            let start = clock.now
+            do {
+                var last = clock.now
+                try await entry.handle.pause()
+                lines.append("pause \(ms(last))ms")
+                last = clock.now
+                try await entry.handle.save(to: url)
+                lines.append("save \(ms(last))ms")
+                last = clock.now
+                try await entry.handle.stopMachine()
+                lines.append("stop \(ms(last))ms")
+                lines.append("sleep_total \(ms(start))ms")
+                let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? -1
+                lines.append("state_file_bytes \(size) (\(size >> 20) MiB)")
+            } catch { lines.append("sleep FAILED after \(ms(start))ms: \(error) | \((error as NSError).domain) \((error as NSError).code) \((error as NSError).userInfo)") }
+            lines.append("after: \(await entry.handle.describe())")
+            return lines.joined(separator: "\n")
+        case "wake", "wakecall":
+            // `wakecall`: como se a chamada de ferramenta do agente chegasse com o computador dormindo: acorda e serve a chamada do corpo.
+            let url = URL(fileURLWithPath: argument)
+            var lines: [String] = []
+            let start = clock.now
+            do {
+                var last = clock.now
+                try await entry.handle.restore(from: url)
+                lines.append("restore \(ms(last))ms")
+                last = clock.now
+                try await entry.handle.resume()
+                entry.handle.markAwake()
+                lines.append("resume \(ms(last))ms")
+                lines.append("machine_running_at \(ms(start))ms")
+            } catch {
+                lines.append("wake FAILED after \(ms(start))ms: \(error) | \((error as NSError).domain) \((error as NSError).code) \((error as NSError).userInfo)")
+                lines.append("after: \(await entry.handle.describe())")
+                return lines.joined(separator: "\n")
+            }
+            if verb == "wakecall" || body == "fix" {
+                lines += await fixAfterWake()
+                lines.append("fixed_at \(ms(start))ms")
+            }
+            if verb == "wakecall" {
+                if body.hasPrefix("{") {
+                    let args = (try? JSON.parse(Data(body.utf8))) ?? [:]
+                    do {
+                        let r = try await handle.backend.runtime("read", args, timeout: 60)
+                        lines.append("agent_call(runtime read) served_at \(ms(start))ms \(String(decoding: r.data(), as: UTF8.self).prefix(200))")
+                    } catch { lines.append("agent_call(runtime read) FAILED at \(ms(start))ms \(error)") }
+                } else {
+                    let o = try? await handle.backend.execRun(BackendExec(argv: ["bash", "-lc", body], cwd: "/work"), timeout: .seconds(60))
+                    lines.append("agent_call(exec) served_at \(ms(start))ms \(text(o).prefix(200))")
+                }
+            } else {
+                lines.append("admin_api_answers_at " + (await until(start) { (try? await handle.backend.usage()) != nil }))
+                lines.append("exec_answers_at " + (await until(start) {
+                    (try? await handle.backend.execRun(BackendExec(argv: ["true"], cwd: "/work"), timeout: .seconds(10)))?.exitCode == 0
+                }))
+                lines.append("runtime_answers_at " + (await until(start) { (try? await handle.backend.runtime("status", [:], timeout: 10)) != nil }))
+            }
+            lines.append("after: \(await entry.handle.describe())")
+            return lines.joined(separator: "\n")
+        case "cold":
+            guard let coldRestart = entry.coldRestart, let reprovision = VZSleepSpike.entry(vmID)?.reprovision else { return "no cold restart hook" }
+            var lines: [String] = []
+            let start = clock.now
+            do {
+                for (name, took) in try await coldRestart(argument != "kill") { lines.append("\(name) \(took)ms") }
+                lines.append("vm_up_at \(ms(start))ms")
+                for (name, took) in try await reprovision() { lines.append("\(name) \(took)ms") }
+                lines.append("control_api_answers_at \(ms(start))ms")
+                let o = try? await handle.backend.execRun(BackendExec(argv: ["true"], cwd: "/work"), timeout: .seconds(20))
+                lines.append("exec_answers_at \(ms(start))ms \(o?.exitCode == 0 ? "ok" : "FAIL")")
+            } catch { lines.append("cold restart FAILED after \(ms(start))ms: \(error)") }
+            return lines.joined(separator: "\n")
+        default: return "unknown verb \(verb)"
+        }
+    }
+    var done = false
+    while !done {
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: commands.path)) ?? []).filter { $0.hasSuffix(".cmd") }.sorted()
+        for name in names {
+            let file = commands.appendingPathComponent(name)
+            let content = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+            try? FileManager.default.removeItem(at: file)
+            let head = content.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+            let first = (head.first ?? "").split(separator: " ", maxSplits: 1)
+            let verb = String(first.first ?? ""), argument = first.count > 1 ? String(first[1]) : ""
+            let body = head.count > 1 ? String(head[1]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+            let start = clock.now
+            let result = verb == "quit" ? "bye" : await execute(verb, argument, body)
+            let out = commands.appendingPathComponent(String(name.dropLast(4)) + ".out")
+            try? Data((result + "\n[\(verb) took \(ms(start))ms]\n").utf8).write(to: out, options: .atomic)
+            emit("SPIKE cmd \(verb) \(argument.prefix(60)) -> \(ms(start))ms")
+            if verb == "quit" { done = true }
+        }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    await handle.teardown()
+    emit("SPIKE done")
     exit(0)
 }
 
