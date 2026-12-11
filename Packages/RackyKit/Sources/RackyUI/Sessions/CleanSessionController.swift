@@ -73,12 +73,17 @@ final class CleanSessionController {
 
     // MARK: Criar
 
-    /// Agente padrão pronto para uso? `nil` = pode usar; senão o motivo (03 §24.2).
-    private func defaultAgentBlockReason() -> String? {
-        let agent = settings.settings.agents.defaultAgent
+    /// Agente pronto para uso? `nil` = pode usar; senão o motivo (03 §24.2). O padrão é o efetivo: com o configurado ausente e
+    /// outro instalado, vale o instalado.
+    private func blockReason(for agent: TerminalProvider, isDefault: Bool) -> String? {
         guard settings.agent(agent)?.installedState == false else { return nil }
-        return String(localized: "Install \(AgentInfo.displayName(agent)) or choose another default agent.", bundle: .module)
+        let name = AgentInfo.displayName(agent)
+        return isDefault
+            ? String(localized: "Install \(name) or choose another default agent.", bundle: .module)
+            : String(localized: "\(name) isn't installed.", bundle: .module)
     }
+
+    private func defaultAgentBlockReason() -> String? { blockReason(for: settings.effectiveDefaultAgent, isDefault: true) }
 
     /// ⇧⌘N e o `+` de "Sessions": pasta nova gerenciada + agente padrão, sem diálogo (AC-1101). `set(<json>)` troca o agente, o modelo,
     /// os argumentos ou o prompt (automação e testes; é o mesmo pedido de `session.launch`).
@@ -114,9 +119,14 @@ final class CleanSessionController {
 
     private func start(_ original: SessionLaunchRequest, action: ActionID) async throws -> String? {
         var request = original
-        if request.provider == nil {
+        if let raw = request.provider {
+            // Agente pedido (card da tela inicial, automação): vale o estado dele, não o do padrão.
+            if let agent = TerminalProvider(rawValue: raw), let reason = blockReason(for: agent, isDefault: false) {
+                throw ActionError.failed(action, message: reason)
+            }
+        } else {
             if let reason = defaultAgentBlockReason() { throw ActionError.failed(action, message: reason) }
-            request.provider = settings.settings.agents.defaultAgent.rawValue
+            request.provider = settings.effectiveDefaultAgent.rawValue
         }
         if request.origin == nil, let frame = elements.frame(of: .sidebarCleanSessionsNew), frame.width > 0 {
             request.origin = [Double(frame.midX), Double(frame.midY)]

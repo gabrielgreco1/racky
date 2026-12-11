@@ -171,7 +171,7 @@ final class PaletteController {
                 _ = open(insertMode: true)
                 return "insert"
             }
-            Task { _ = try? await registry.perform(action, .press) }
+            Task { await registry.performFromUI(action, .press, explainingRefusal: true) }
             return "command"
         default:
             // Skill ou agente (modo de inserção): cola sem Enter e devolve o foco ao terminal.

@@ -97,7 +97,7 @@ private struct DSMenuPanelContent: View {
                 dismiss()
                 onActivate?(item)
                 if let action = item.action, let registry {
-                    Task { await registry.performFromUI(action, item.argument) }
+                    Task { await registry.performFromUI(action, item.argument, explainingRefusal: true) }
                 }
             }
         }

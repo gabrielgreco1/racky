@@ -76,9 +76,10 @@ final class ComposerModel {
         var draft = ComposerDraft(projectID: project?.id)
         if let project { draft.whereChoice = ComposerDraft.defaultWhere(hasProject: true, kind: project.kind) }
         let installed = { (provider: TerminalProvider) -> Bool in
-            provider == .shell || settings.agent(provider)?.isInstalled != false
+            // `installedState`: ainda sondando (nil) não é ausente; `isInstalled` dava falso e o último agente usado era descartado.
+            provider == .shell || settings.agent(provider)?.installedState != false
         }
-        let wanted = initial.provider.flatMap { installed($0) ? $0 : nil } ?? settings.settings.agents.defaultAgent
+        let wanted = initial.provider.flatMap { installed($0) ? $0 : nil } ?? settings.effectiveDefaultAgent
         draft.provider = wanted
         draft.subagentComputers = settings.settings.computers.defaultSubagentMode
         draft.subagentHarness = settings.settings.computers.defaultSubagentHarness

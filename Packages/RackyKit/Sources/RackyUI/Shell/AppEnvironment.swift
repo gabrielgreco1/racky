@@ -668,6 +668,33 @@ public final class AppEnvironment {
             // Abrir o Settings (Review Profiles, ⌘,) tira o onboarding da frente sem registrá-lo como concluído.
             if open { onboarding.hide() }
         }
+        onboarding.loginLauncher = { [weak self] provider, argv in try await self?.openLoginTerminal(provider, argv) }
+    }
+
+    /// `Log In` (onboarding e Settings › Agents): o comando oficial de login num terminal do app. Com uma sessão aberta, uma tab
+    /// nela; na primeira abertura não existe sessão nenhuma, então nasce uma sessão limpa só para o login. O onboarding (sem ficar
+    /// registrado como concluído), o Settings e a página do centro saem da frente para o terminal aparecer.
+    func openLoginTerminal(_ provider: TerminalProvider, _ argv: [String]) async throws {
+        let name = provider.isAgent ? AgentInfo.displayName(provider) : "GitHub"
+        if workspace.isLoaded {
+            guard workspace.newTab(provider: .custom, customArgv: argv) != nil else {
+                throw ActionError.failed(.accountLogIn, message: "Couldn't open a terminal.")
+            }
+        } else {
+            guard let launcher else { throw ActionError.failed(.accountLogIn, message: "Couldn't open a terminal.") }
+            var request = SessionLaunchRequest()
+            request.provider = TerminalProvider.custom.rawValue
+            request.argv = argv
+            request.name = String(localized: "Log in to \(name)", bundle: .module)
+            _ = try await launcher.launch(request)
+        }
+        let fromSetup = onboarding.isVisible
+        onboarding.hide()
+        if settings.isOpen { settings.close() }
+        if computers.page != .workspace { computers.closePage() }
+        toasts.show(
+            kind: .info, title: String(localized: "Finish logging in to \(name) in the terminal.", bundle: .module),
+            detail: fromSetup ? String(localized: "Open setup again from Racky › Set Up Racky…", bundle: .module) : nil)
     }
 
     /// Diagnostics (T4-04): estado do daemon, versão e modos do app, e as ações `app.checkProblems`, `help.exportDiagnostics` etc.
@@ -736,7 +763,7 @@ public final class AppEnvironment {
             return true
         }
         // Agente padrão e instalação detectada vêm do Settings; ⌥⌘T e o Quick Launch usam os mesmos.
-        workspace.defaultAgent = { [settings] in settings.settings.agents.defaultAgent }
+        workspace.defaultAgent = { [settings] in settings.effectiveDefaultAgent }
         workspace.agentInstalled = { [settings] in settings.agent($0)?.installedState }
         let isolatedHome = environmentVariables["RACKY_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
         let sessionsRoot: () -> URL = { [settings] in
@@ -1068,8 +1095,30 @@ public final class AppEnvironment {
             projects.attach(store: opened)
         } catch {
             log.error("store failed to open: \(error)")
+            presentStoreFailure(error)
         }
     }
+
+    /// O Store não abriu (pasta sem permissão, disco cheio): a janela aparecia vazia e todo clique falhava calado. Um overlay que
+    /// não fecha (Esc e scrim não o tiram) diz o motivo e onde ficam os dados; as saídas são os logs e sair.
+    private func presentStoreFailure(_ error: any Error) {
+        let ns = error as NSError
+        let reason = [NSCocoaErrorDomain, NSPOSIXErrorDomain].contains(ns.domain) ? ns.localizedDescription : String(describing: error)
+        let folder = (StorePaths.default(environment: environmentVariables).root.path as NSString).abbreviatingWithTildeInPath
+        let model = ConfirmationModel(
+            name: Self.storeFailedOverlay, rootID: .overlay(Self.storeFailedOverlay),
+            title: String(localized: "Racky couldn't open its data", bundle: .module),
+            message: reason + "\n\n" + String(
+                localized: "Sessions and settings live in \(folder). Nothing can load or be saved until that folder opens; the logs have the details.",
+                bundle: .module),
+            confirmTitle: "Quit", cancelTitle: "Reveal Logs in Finder", confirmAction: .appQuit,
+            confirmID: .overlaySubmit(Self.storeFailedOverlay), cancelAction: .helpRevealLogs, cancelID: .overlayCancel(Self.storeFailedOverlay),
+            destructive: false, symbol: "exclamationmark.triangle")
+        overlays.dismissAll()
+        _ = overlays.present(.confirmation(model, dismissOnScrim: false))
+    }
+
+    static let storeFailedOverlay = "storeFailed"
 
     /// P25: com "Resume agents automatically when Racky opens" ligado (padrão), relança em silêncio os agentes que morreram
     /// com o app fechado ou no reinício do Mac, e avisa com um toast. Desligado: o banner da sessão oferece "Resume All".

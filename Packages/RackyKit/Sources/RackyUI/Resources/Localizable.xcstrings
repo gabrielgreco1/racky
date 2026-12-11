@@ -2509,6 +2509,17 @@
         }
       }
     },
+    "Racky couldn't open its data": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Racky couldn't open its data"
+          }
+        }
+      }
+    },
     "Agent Settings…": {
       "extractionState": "manual",
       "localizations": {
@@ -5083,6 +5094,17 @@
         }
       }
     },
+    "Finish logging in to %@ in the terminal.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish logging in to %@ in the terminal."
+          }
+        }
+      }
+    },
     "Finish logging in to GitHub in the new tab, then try again.": {
       "extractionState": "manual",
       "localizations": {
@@ -6612,6 +6634,17 @@
         }
       }
     },
+    "Not installed · Install…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not installed · Install…"
+          }
+        }
+      }
+    },
     "Not logged in": {
       "extractionState": "manual",
       "localizations": {
@@ -7257,6 +7290,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Queued · %lld"
+          }
+        }
+      }
+    },
+    "Quit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit"
           }
         }
       }
@@ -7950,6 +7994,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sessions"
+          }
+        }
+      }
+    },
+    "Sessions and settings live in %@. Nothing can load or be saved until that folder opens; the logs have the details.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sessions and settings live in %@. Nothing can load or be saved until that folder opens; the logs have the details."
           }
         }
       }
@@ -10029,6 +10084,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Open Settings"
+          }
+        }
+      }
+    },
+    "Open setup again from Racky › Set Up Racky…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open setup again from Racky › Set Up Racky…"
           }
         }
       }
@@ -14455,6 +14521,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Log in once with Take over on the agent's computer. Racky keeps the cookies encrypted in the vault and loads them before the agent starts."
+          }
+        }
+      }
+    },
+    "Log in to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Log in to %@"
           }
         }
       }
