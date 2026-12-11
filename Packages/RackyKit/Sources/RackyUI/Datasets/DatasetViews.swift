@@ -592,7 +592,7 @@ struct DatasetPageView: View {
     private func footer(_ snapshot: DatasetPageSnapshot) -> some View {
         HStack(spacing: DS.Space.s2) {
             pageButton("chevron.left", id: .datasetPagePrev, argument: "prev", enabled: model.page > 0)
-            pageButton("chevron.right", id: .datasetPageNext, argument: "next", enabled: model.page + 1 < model.pageCount)
+            pageButton("chevron.right", id: .datasetPageNext, argument: "next", enabled: model.page + 1 < model.pageCount || snapshot.hasMore)
             Text(verbatim: String(localized: "Page \(model.page + 1) of \(model.pageCount)", bundle: .module))
                 .dsFont(DS.Font.small).foregroundStyle(DS.Color.textSecondary)
                 .lineLimit(1).fixedSize()
@@ -631,6 +631,7 @@ struct DatasetPageView: View {
         if snapshot.stats.duplicatesMerged > 0 {
             parts.append(String(localized: "duplicates merged: \(snapshot.stats.duplicatesMerged.formatted())", bundle: .module))
         }
+        parts += DatasetNotes.notes(snapshot)
         return parts.joined(separator: " · ")
     }
 }
@@ -1019,4 +1020,26 @@ struct MoreColumnsNote: View {
 
 extension View {
     func moreColumnsCue(_ more: Binding<Bool>) -> some View { modifier(MoreColumnsCue(more: more)) }
+}
+
+/// O que a página de um dataset grande precisa dizer para não mentir: de onde saíram os números e quando uma leitura foi cortada.
+enum DatasetNotes {
+    /// "based on the newest 50,000 rows", quando os números caros saíram de uma amostra; `nil` = são do dataset inteiro.
+    static func sample(_ stats: DatasetStats) -> String? {
+        stats.sampledRows.map { String(localized: "based on the newest \($0.formatted()) rows", bundle: .module) }
+    }
+
+    static func notes(_ snapshot: DatasetPageSnapshot) -> [String] {
+        var notes: [String] = []
+        if let sampled = snapshot.stats.sampledRows {
+            notes.append(String(localized: "facets, column values and fill are based on the newest \(sampled.formatted()) rows", bundle: .module))
+        }
+        if snapshot.timedOut {
+            notes.append(
+                String(
+                    localized: "this search took more than \(Int(DatasetsController.readDeadline)) seconds and was stopped, so the rows are from before it",
+                    bundle: .module))
+        }
+        return notes
+    }
 }

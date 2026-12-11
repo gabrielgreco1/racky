@@ -107,3 +107,45 @@ func TestLivePageOrderComesFromTheCatalog(t *testing.T) {
 		}
 	})
 }
+
+// Ao vivo, só MySQL/MariaDB: uma consulta parada pelo app (o contexto cancelado pelo SIGTERM) para também no servidor, não
+// só no helper. Sem o KILL QUERY de `run`, o servidor seguia com ela até o teto de 20 s.
+func TestLiveAStoppedQueryStopsOnTheServer(t *testing.T) {
+	dsn := os.Getenv("RACKY_DB_TEST_MYSQL")
+	if dsn == "" {
+		t.Skip("RACKY_DB_TEST_MYSQL is not set")
+	}
+	const marker = "racky_stop_probe"
+	running := func() int {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		s := liveSession(t, ctx, "mysql", dsn)
+		defer s.close()
+		var n int
+		// A própria consulta à lista de processos traz o marcador no texto: ela é descontada pelo SLEEP que não tem.
+		err := s.tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.processlist WHERE info LIKE '%"+marker+"%' AND info LIKE '%SLEEP(15)%' AND info NOT LIKE '%processlist%'").Scan(&n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan Response, 1)
+	go func() {
+		done <- run(ctx, &Request{Engine: "mysql", Dsn: dsn, Op: "query", SQL: "SELECT SLEEP(15) AS " + marker, Limit: 1, TimeoutSeconds: 27})
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for running() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the query never showed up on the server")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	if resp := <-done; resp.OK {
+		t.Fatalf("a stopped query answered: %+v", resp)
+	}
+	if n := running(); n != 0 {
+		t.Fatalf("%d stopped queries still run on the server", n)
+	}
+}

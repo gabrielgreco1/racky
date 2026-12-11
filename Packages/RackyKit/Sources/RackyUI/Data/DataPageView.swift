@@ -1036,10 +1036,9 @@ struct DataLocationBar: View {
         case .dataset(let id):
             return hub.summary(ofDataset: id).map { $0.rowCount == 1 ? String(localized: "1 row", bundle: .module) : String(localized: "\($0.rowCount.formatted()) rows", bundle: .module) }
         case .table where hub.isLivePostgres(object.connectionID):
-            // Sem total (uma view, ou a contagem não voltou): nada, em vez de "0 rows".
-            let rows = hub.rowTotal(object)
-            guard let total = rows.total else { return nil }
-            return rows.approximate ? String(localized: "about \(total.formatted()) rows", bundle: .module) : String(localized: "\(total.formatted()) rows", bundle: .module)
+            // Sem total (uma view, ou a contagem não voltou): nada, em vez de "0 rows". Um piso aparece como "at least", e uma
+            // contagem que o servidor não soube responder como "row count unknown".
+            return hub.rowTotalLabel(object)
         case .table, .tab:
             let total = DataHubFixtures.grid(for: object).total
             return String(localized: "\(total.formatted()) rows", bundle: .module)

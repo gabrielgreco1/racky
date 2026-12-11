@@ -16034,6 +16034,237 @@
           }
         }
       }
+    },
+    "Rows %lld–%lld of at least %@ · page %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rows %lld–%lld of at least %@ · page %lld"
+          }
+        }
+      }
+    },
+    "Rows %lld–%lld of %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rows %lld–%lld of %@"
+          }
+        }
+      }
+    },
+    "Rows %lld–%lld from the end": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rows %lld–%lld from the end"
+          }
+        }
+      }
+    },
+    "The last row": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The last row"
+          }
+        }
+      }
+    },
+    "The last %lld rows": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The last %lld rows"
+          }
+        }
+      }
+    },
+    "%@ of at least %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ of at least %@"
+          }
+        }
+      }
+    },
+    "%@ of about %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ of about %@"
+          }
+        }
+      }
+    },
+    "no stable order, so pages may repeat or skip rows": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "no stable order, so pages may repeat or skip rows"
+          }
+        }
+      }
+    },
+    "This table has no key to jump by. Use Next, or run a query with a filter.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This table has no key to jump by. Use Next, or run a query with a filter."
+          }
+        }
+      }
+    },
+    "row count unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "row count unknown"
+          }
+        }
+      }
+    },
+    "at least %@ rows": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "at least %@ rows"
+          }
+        }
+      }
+    },
+    "First page": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "First page"
+          }
+        }
+      }
+    },
+    "Last page": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last page"
+          }
+        }
+      }
+    },
+    "Previous result": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous result"
+          }
+        }
+      }
+    },
+    "You stopped the query.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You stopped the query."
+          }
+        }
+      }
+    },
+    "The query was stopped after %lld seconds. A sort or filter on a column with no index reads the whole table: add a LIMIT, filter on an indexed column, or sort by the key.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The query was stopped after %lld seconds. A sort or filter on a column with no index reads the whole table: add a LIMIT, filter on an indexed column, or sort by the key."
+          }
+        }
+      }
+    },
+    "The rows below are from the previous run.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The rows below are from the previous run."
+          }
+        }
+      }
+    },
+    "Running. It stops by itself after %lld seconds: a sort or filter on a column with no index reads the whole table.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running. It stops by itself after %lld seconds: a sort or filter on a column with no index reads the whole table."
+          }
+        }
+      }
+    },
+    "facets, column values and fill are based on the newest %@ rows": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "facets, column values and fill are based on the newest %@ rows"
+          }
+        }
+      }
+    },
+    "this search took more than %lld seconds and was stopped, so the rows are from before it": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "this search took more than %lld seconds and was stopped, so the rows are from before it"
+          }
+        }
+      }
+    },
+    "based on the newest %@ rows": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "based on the newest %@ rows"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

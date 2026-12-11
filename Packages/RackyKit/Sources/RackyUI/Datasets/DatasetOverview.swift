@@ -149,8 +149,11 @@ struct DatasetOverviewTiles: View {
             icon: "square.grid.3x3.topleft.filled", title: String(localized: "Fields filled", bundle: .module),
             help: String(localized: "Share of cells with a value. Each bar is a column; short bars are columns the scraper often misses.", bundle: .module),
             value: Self.percent(s.filled), unit: nil, badge: nil,
-            footer: s.weakestColumn.map { String(localized: "Lowest: \($0.name) \(Self.percent($0.fill))", bundle: .module) }
-                ?? String(localized: "Every column filled in every row", bundle: .module),
+            footer: [
+                s.weakestColumn.map { String(localized: "Lowest: \($0.name) \(Self.percent($0.fill))", bundle: .module) }
+                    ?? (s.sampledRows == nil ? String(localized: "Every column filled in every row", bundle: .module) : nil),
+                DatasetNotes.sample(s),
+            ].compactMap { $0 }.joined(separator: " · "),
             footerTone: (s.weakestColumn?.fill ?? 1) < 0.9 ? DS.Color.warning : DS.Color.textTertiary
         ) {
             ColumnFillBars(names: columns, fills: fills)

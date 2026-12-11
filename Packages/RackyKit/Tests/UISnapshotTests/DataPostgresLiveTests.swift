@@ -43,6 +43,18 @@ struct DataPostgresLiveTests {
         _ = try await registry.perform(.dataTablePage, .select("next"))
         for _ in 0 ..< 100 where hub.tableGrid(table).rows.first?.first != "101" { try await Task.sleep(for: .milliseconds(50)) }
         #expect(hub.tableGrid(table).rows.first?.first == "101", "página 2 em ordem numérica da chave")
+        // Pela chave: a página 2 veio de "depois do id 100", Last lê o fim do índice, e Prev volta a partir da primeira linha na tela.
+        #expect(hub.tableStates[table]?.place.position == .after(["100"]) && hub.tableFooter(table) == "Rows 101–200 of 250 · page 2 of 3")
+        _ = try await registry.perform(.dataTablePage, .select("last"))
+        #expect(hub.tableGrid(table).rows.first?.first == "151" && hub.tableFooter(table) == "Rows 151–250 of 250" && !hub.canPageForward(table))
+        _ = try await registry.perform(.dataTablePage, .select("prev"))
+        #expect(hub.tableGrid(table).rows.first?.first == "51" && hub.tableStates[table]?.place.position == .before(["151"]))
+        _ = try await registry.perform(.dataTablePage, .select("prev"))
+        #expect(hub.tableGrid(table).rows.first?.first == "1" && hub.tableFooter(table) == "Rows 1–100 of 250 · page 1 of 3")
+        // Uma view não tem chave: pagina pulando linhas e o rodapé avisa.
+        let view = DataObject.table(connection: saved.id, schema: "shop", name: "cheap")
+        await hub.loadTable(view)
+        #expect(hub.tableFooter(view).contains("no stable order") && !hub.canJumpToEnd(view))
 
         let query = hub.newQuery(on: saved.id)
         hub.queryText[query] = "select count(*) from shop.books"

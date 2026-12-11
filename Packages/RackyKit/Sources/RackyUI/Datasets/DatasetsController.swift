@@ -59,6 +59,11 @@ nonisolated public struct DatasetPageSnapshot: Sendable, Equatable {
     public var profiles: [String: DatasetColumnProfile] = [:]
     /// Janela escolhida no gráfico (o gráfico não a aplica; a grade, as facetas e os perfis sim).
     public var window: ClosedRange<Date>?
+    /// A posição da última linha da página e se há linhas depois dela: a página seguinte começa ali, sem pular as anteriores.
+    public var lastCursor: DatasetRowCursor?
+    public var hasMore = false
+    /// A leitura das linhas (ou da contagem) passou do prazo e foi interrompida: as linhas na tela são as da leitura anterior.
+    public var timedOut = false
 }
 
 /// O que o controlador pede ao loader.
@@ -69,6 +74,11 @@ nonisolated struct DatasetPageRequest: Sendable, Equatable {
     var page: Int
     var pageSize: Int
     var window: ClosedRange<Date>?
+    /// A página começa depois desta linha (a última da página anterior). `nil` na primeira página, ou quando a página anterior não
+    /// foi lida (aí a leitura pula `page * pageSize` linhas).
+    var before: DatasetRowCursor?
+    /// Acima disto de linhas, os números que exigem ler cada linha saem só das mais novas (`DatasetLoader.sampleRows`).
+    var sample: Int = DatasetLoader.sampleRows
 }
 
 /// A barra de consulta como pills: cada token que o `parse` entende vira uma condição; o resto é texto livre. Funções puras sobre o texto.
@@ -150,17 +160,29 @@ nonisolated enum DatasetLoader {
         (try? await store.datasetSummaries()) ?? []
     }
 
-    /// `reuse`: facetas e perfis das colunas da última leitura completa com o mesmo pedido (as consultas mais caras); com eles a
-    /// atualização de cada segundo só lê linhas, contagens e o gráfico.
+    /// `reuse`: a última leitura completa com o mesmo pedido. Com ela, a atualização de cada segundo só lê o que é barato (a página
+    /// de linhas pelo índice, as contagens guardadas, as linhas recentes) e repete o resto: os números do topo, as facetas e os
+    /// perfis das colunas (as consultas que leem linha por linha) e, num dataset grande, o gráfico e a contagem de um filtro.
+    /// `previous`: o que está na tela; se a leitura das linhas passar do prazo, elas ficam.
     @concurrent
     static func page(
-        store: RackyStore, request: DatasetPageRequest, now: Date = Date(), reuse: DatasetPageSnapshot? = nil
+        store: RackyStore, request: DatasetPageRequest, now: Date = Date(), reuse: DatasetPageSnapshot? = nil, previous: DatasetPageSnapshot? = nil
     ) async -> DatasetPageSnapshot? {
         guard let summary = try? await store.datasetSummary(id: request.id) else { return nil }
         let id = request.id
         var query = request.query
-        let stats = (try? await store.datasetStats(
-            datasetID: id, columns: summary.dataset.columns.map(\.name), recentSince: now.addingTimeInterval(-recentWindow))) ?? DatasetStats()
+        var stats: DatasetStats
+        if let reuse {
+            stats = reuse.stats
+            // Linhas e inválidas vêm das contagens guardadas (exatas e baratas); a última chegada acompanha quando há linha nova.
+            if summary.rowCount > stats.rows { stats.lastSeen = max(stats.lastSeen ?? summary.dataset.updatedAt, summary.dataset.updatedAt) }
+            stats.rows = summary.rowCount
+            stats.invalid = summary.invalidCount
+        } else {
+            stats = (try? await store.datasetStats(
+                datasetID: id, columns: summary.dataset.columns.map(\.name), recentSince: now.addingTimeInterval(-recentWindow), sample: request.sample))
+                ?? previous?.stats ?? DatasetStats(rows: summary.rowCount, invalid: summary.invalidCount)
+        }
         let first = stats.firstSeen ?? summary.dataset.createdAt
         // "All time": da primeira à última linha (com folga), ou até agora se ainda chega coisa; senão, o período escolhido até agora.
         let end: Date
@@ -179,8 +201,33 @@ nonisolated enum DatasetLoader {
             query.since = window.lowerBound
             query.until = window.upperBound.addingTimeInterval(0.001)
         }
-        let rows = (try? await store.datasetRows(datasetID: id, query: query, limit: request.pageSize, offset: request.page * request.pageSize)) ?? []
-        let matching = (try? await store.datasetRowCount(datasetID: id, query: query)) ?? rows.count
+        var timedOut = false
+        var rows: [DatasetRow] = []
+        var lastCursor: DatasetRowCursor?
+        var hasMore = false
+        do {
+            if request.page == 0 || request.before != nil {
+                // Pela posição: o índice vai direto à página, seja a primeira ou a de número 60.000.
+                let page = try await store.datasetRowPage(datasetID: id, query: query, limit: request.pageSize, after: request.page == 0 ? nil : request.before)
+                (rows, lastCursor, hasMore) = (page.rows, page.last, page.hasMore)
+            } else {
+                rows = try await store.datasetRows(datasetID: id, query: query, limit: request.pageSize, offset: request.page * request.pageSize)
+                hasMore = rows.count == request.pageSize
+            }
+        } catch {
+            timedOut = (error as? StoreError) == .timedOut
+        }
+        // A contagem de um filtro lê o dataset inteiro: na atualização leve de um dataset grande vale a da última leitura completa.
+        let big = stats.sampledRows != nil
+        var matching = rows.count
+        if let reuse, big, query != DatasetQuery.all {
+            matching = reuse.matching
+        } else {
+            do { matching = try await store.datasetRowCount(datasetID: id, query: query) } catch {
+                timedOut = timedOut || (error as? StoreError) == .timedOut
+                matching = max(previous?.matching ?? 0, request.page * request.pageSize + rows.count + (hasMore ? 1 : 0))
+            }
+        }
         let columns = summary.dataset.columns
         let display = rows.map { row -> DatasetDisplayRow in
             let object = DatasetExporter.decode(row)
@@ -190,17 +237,37 @@ nonisolated enum DatasetLoader {
         let span = max(end.timeIntervalSince(start), minimumSpan)
         // Períodos curtos usam faixas fracionárias (arredondar para segundos inteiros esticaria o eixo além dos dados).
         let bucket = span >= Double(activityBuckets) ? (span / Double(activityBuckets)).rounded(.up) : span / Double(activityBuckets)
-        let activity = (try? await store.datasetActivity(datasetID: id, until: end, bucket: bucket, buckets: activityBuckets, query: chartQuery)) ?? []
-        // Ritmo: linhas novas nos últimos 5 minutos, por minuto.
+        // Ritmo: linhas novas nos últimos 5 minutos, por minuto (o índice de chegada responde sem ler o resto).
         let recent = (try? await store.datasetActivity(datasetID: id, until: now, bucket: 300, buckets: 1))?.first
         let perMinute = Double((recent?.valid ?? 0) + (recent?.invalid ?? 0)) / 5
-        let facets = if let reuse { reuse.facets } else { (try? await store.datasetFacets(datasetID: id, query: query)) ?? [:] }
-        let profiles = if let reuse { reuse.profiles } else { (try? await store.datasetColumnProfiles(datasetID: id, columns: columns, query: query)) ?? [:] }
-        return DatasetPageSnapshot(
-            summary: summary, rows: display, matching: matching, activity: activity, activityStart: end.addingTimeInterval(-bucket * Double(activityBuckets)),
+        if reuse != nil { stats.recent = (recent?.valid ?? 0) + (recent?.invalid ?? 0) }
+        let facets = if let reuse { reuse.facets } else { (try? await store.datasetFacets(datasetID: id, query: query, sample: stats.sampledRows)) ?? previous?.facets ?? [:] }
+        let profiles = if let reuse { reuse.profiles } else {
+            (try? await store.datasetColumnProfiles(datasetID: id, columns: columns, query: query, sample: stats.sampledRows)) ?? previous?.profiles ?? [:]
+        }
+        var snapshot = DatasetPageSnapshot(
+            summary: summary, rows: display, matching: matching, activity: [], activityStart: end.addingTimeInterval(-bucket * Double(activityBuckets)),
             activityEnd: end, bucketSeconds: bucket, perMinute: perMinute, facets: facets, stats: stats,
             profiles: profiles, window: request.window)
+        if let reuse, big {
+            // O gráfico de um dataset grande lê todas as linhas do período: na atualização leve fica o da última leitura completa.
+            (snapshot.activity, snapshot.activityStart, snapshot.activityEnd, snapshot.bucketSeconds) = (reuse.activity, reuse.activityStart, reuse.activityEnd, reuse.bucketSeconds)
+        } else {
+            snapshot.activity = (try? await store.datasetActivity(datasetID: id, until: end, bucket: bucket, buckets: activityBuckets, query: chartQuery)) ?? previous?.activity ?? []
+        }
+        snapshot.lastCursor = lastCursor
+        snapshot.hasMore = hasMore
+        snapshot.timedOut = timedOut
+        if timedOut, let previous {
+            // A leitura foi interrompida no prazo: as linhas da leitura anterior ficam na tela, com o aviso.
+            (snapshot.rows, snapshot.lastCursor, snapshot.hasMore) = (previous.rows, previous.lastCursor, previous.hasMore)
+        }
+        return snapshot
     }
+
+    /// Acima disto de linhas, os números que exigem ler cada linha (preenchimento, facetas, perfis das colunas) saem só das mais
+    /// novas, e a tela diz "based on the newest N rows".
+    static let sampleRows = 50_000
 
     /// O período vira 48 barras.
     static let activityBuckets = 48
@@ -345,21 +412,82 @@ public final class DatasetViewModel: Identifiable {
     fileprivate var request: DatasetPageRequest {
         let parsed = DatasetLoader.parse(search, columns: columns)
         let query = DatasetQuery(excluded: excluded, errorKinds: errorKinds, text: parsed.text, conditions: parsed.conditions)
-        return DatasetPageRequest(id: id, query: query, range: range, page: page, pageSize: DatasetsController.pageSize, window: window)
+        // A âncora só vale para a consulta em que foi anotada: com outro filtro, a página N começa em outro lugar.
+        let anchor = anchors[page].flatMap { $0.scope == AnchorScope(query: query, range: range, window: window) ? $0.cursor : nil }
+        return DatasetPageRequest(
+            id: id, query: query, range: range, page: page, pageSize: DatasetsController.pageSize, window: window, before: page == 0 ? nil : anchor,
+            sample: sampleRows)
+    }
+
+    /// A consulta de uma leitura, sem a página: o que uma âncora precisa ter igual para valer.
+    fileprivate struct AnchorScope: Equatable {
+        var query: DatasetQuery
+        var range: DatasetRange
+        var window: ClosedRange<Date>?
+
+        init(query: DatasetQuery, range: DatasetRange, window: ClosedRange<Date>?) { self.query = query; self.range = range; self.window = window }
+        init(_ request: DatasetPageRequest) { self.init(query: request.query, range: request.range, window: request.window) }
+    }
+
+    /// O tamanho da amostra dos números caros (os testes usam um menor).
+    @ObservationIgnored var sampleRows = DatasetLoader.sampleRows
+    /// Quantas vezes a página foi lida do banco de fato (uma atualização que não achou nada novo não conta).
+    @ObservationIgnored private(set) var loadCount = 0
+
+    /// Onde cada página já visitada começa (a posição da última linha da página anterior): Next anota a da seguinte, Prev volta a
+    /// uma já anotada. Linhas que chegam enquanto o usuário pagina não empurram as páginas de baixo.
+    @ObservationIgnored fileprivate var anchors: [Int: (scope: AnchorScope, cursor: DatasetRowCursor)] = [:]
+    /// A consulta da leitura que está na tela (o cursor dela só serve para essa consulta).
+    @ObservationIgnored private var snapshotScope: AnchorScope?
+
+    /// Vai para a página seguinte, a partir da última linha na tela.
+    fileprivate func advance() {
+        guard page + 1 < pageCount || snapshot?.hasMore == true else { return }
+        let current = AnchorScope(request)
+        if snapshot?.hasMore == true, let cursor = snapshot?.lastCursor, snapshotScope == current {
+            anchors[page + 1] = (current, cursor)
+        } else {
+            anchors[page + 1] = nil
+        }
+        page += 1
     }
 
     /// Última leitura completa (com facetas e perfis) e o pedido dela: até `fullEvery` depois, com o mesmo pedido, a leitura é leve.
     @ObservationIgnored private var lastFull: (at: Date, request: DatasetPageRequest)?
     static let fullEvery: TimeInterval = 10
 
+    /// O `updated_at` do dataset e a hora da última leitura: com o mesmo pedido e o mesmo `updated_at`, nada do que está na tela
+    /// mudou no banco.
+    @ObservationIgnored private var lastStamp: DatasetStamp?
+    @ObservationIgnored private var lastLoad: Date?
+
     fileprivate func reload(store: RackyStore, now: Date) async {
         let wanted = request
-        let light = lastFull.map { $0.request == wanted && now.timeIntervalSince($0.at) < Self.fullEvery } ?? false
-        let loaded = await DatasetLoader.page(store: store, request: wanted, now: now, reuse: light ? snapshot : nil)
+        let stamp = try? await store.datasetStamp(id: id)
+        let unchanged = stamp != nil && stamp == lastStamp && lastFull?.request == wanted && snapshot != nil && snapshot?.timedOut == false
+        if unchanged, let lastLoad {
+            // Nada gravado desde a última leitura. Sem período relativo e com a coleta parada, nada na tela depende da hora: não
+            // há o que ler (antes, cada segundo relia o dataset inteiro para mostrar os mesmos números).
+            // (Vale depois de uma leitura feita já com a coleta parada: é ela que zera o "+N in 5 min" e fecha o gráfico.)
+            let last = snapshot?.stats.lastSeen
+            let idle = last.map { now.timeIntervalSince($0) > DatasetLoader.idleAfter } ?? true
+            let settled = last.map { lastLoad.timeIntervalSince($0) > DatasetLoader.idleAfter } ?? true
+            if wanted.range.seconds == nil, idle, settled { return }
+            // Só a hora anda (o gráfico, "+N in 5 min", o período relativo): de 10 em 10 s basta.
+            if now.timeIntervalSince(lastLoad) < Self.fullEvery { return }
+        }
+        var light = lastFull.map { $0.request == wanted && now.timeIntervalSince($0.at) < Self.fullEvery } ?? false
+        // Sem gravação nova e sem período relativo, facetas, perfis e números do topo não têm como ter mudado.
+        if unchanged, wanted.range.seconds == nil { light = true }
+        loadCount += 1
+        let loaded = await DatasetLoader.page(store: store, request: wanted, now: now, reuse: light ? snapshot : nil, previous: snapshot)
         if !light { lastFull = (now, wanted) }
+        lastStamp = stamp
+        lastLoad = now
         // Uma consulta lenta não sobrescreve o que o usuário mudou enquanto ela rodava.
         guard request == wanted else { return }
         loadedSearch = search
+        snapshotScope = AnchorScope(wanted)
         if loaded != snapshot { snapshot = loaded }
     }
 }
@@ -368,6 +496,8 @@ public final class DatasetViewModel: Identifiable {
 @Observable
 public final class DatasetsController {
     public static let pageSize = 50
+    /// Prazo de cada leitura de dataset (o do store): o aviso de busca interrompida cita este número.
+    public static let readDeadline: Double = 5
 
     public private(set) var summaries: [DatasetSummary] = []
     public private(set) var listLoaded = false
@@ -804,7 +934,7 @@ public final class DatasetsController {
         try registry.register(.datasetPage, enablement: hasDataset) { [unowned self] arg in
             guard let m = active else { return "1" }
             switch arg.value {
-            case "next": m.page = min(m.page + 1, m.pageCount - 1)
+            case "next": m.advance()
             case "prev": m.page = max(m.page - 1, 0)
             case "first": m.page = 0
             default: throw ActionError.failed(.datasetPage, message: "expected select(next|prev|first)")
@@ -814,7 +944,7 @@ public final class DatasetsController {
         }
         try registry.register(.datasetLoadMore, enablement: hasDataset) { [unowned self] _ in
             guard let m = active else { return "1" }
-            m.page = min(m.page + 1, m.pageCount - 1)
+            m.advance()
             await reload(m)
             return "\(m.page + 1)"
         }

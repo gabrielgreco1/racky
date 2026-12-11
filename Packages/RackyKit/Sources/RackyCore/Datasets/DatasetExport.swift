@@ -99,10 +99,13 @@ extension DatasetExporter {
             case .json: try handle.write(contentsOf: Data("[".utf8))
             case .jsonl: break
             }
-            var offset = 0
+            // Cada página começa depois da última linha da anterior (pela posição dela), em vez de pular as já escritas: com
+            // `OFFSET`, a página N relia as N-1 anteriores, e exportar um dataset grande ficava cada vez mais lento.
+            var cursor: DatasetRowCursor?
             while true {
                 try Task.checkCancellation()
-                let chunk = try await store.datasetRows(datasetID: dataset.id, limit: pageSize, offset: offset)
+                let page = try await store.datasetRowPage(datasetID: dataset.id, limit: pageSize, after: cursor, newestFirst: false)
+                let chunk = page.rows
                 var text = ""
                 for row in chunk {
                     guard row.valid else { written.skipped += 1; continue }
@@ -114,8 +117,8 @@ extension DatasetExporter {
                     written.rows += 1
                 }
                 if !text.isEmpty { try handle.write(contentsOf: Data(text.utf8)) }
-                guard chunk.count == pageSize else { break }
-                offset += pageSize
+                guard page.hasMore, let last = page.last else { break }
+                cursor = last
             }
             if format == .json { try handle.write(contentsOf: Data((written.rows == 0 ? "]\n" : "\n]\n").utf8)) }
             try handle.synchronize()

@@ -125,6 +125,43 @@ public struct PostgresConnectionInfo: Sendable, Equatable {
     public var displayAddress: String { "\(host):\(port)/\(database)" }
 }
 
+/// De onde uma página de tabela começa. Com uma chave (primária, índice único, `ctid`), a página vizinha é pedida pela chave da
+/// linha da ponta (o cursor que veio na página anterior) e o servidor vai direto a ela; sem chave, só resta pular linhas.
+public enum TablePosition: Sendable, Equatable {
+    /// Pula as linhas do `offset` do pedido (0 = a primeira página).
+    case offset
+    /// As linhas depois da linha com este cursor (o `lastKey` de uma página).
+    case after([String])
+    /// As linhas antes da linha com este cursor (o `firstKey` de uma página).
+    case before([String])
+    /// A última página da tabela, sem contar as linhas dela.
+    case last
+}
+
+/// Endereço físico de uma linha do Postgres, `(bloco,posição)`: o cursor das tabelas sem chave primária.
+public struct PostgresTID: Sendable, Equatable {
+    public var block: Int64
+    public var offset: Int
+
+    public init(block: Int64, offset: Int) { self.block = block; self.offset = offset }
+
+    /// Lê `(12,34)`. Só dígitos: o texto volta para o SQL, então nada além disso é aceito.
+    public init?(_ text: String) {
+        guard text.hasPrefix("("), text.hasSuffix(")") else { return nil }
+        let parts = text.dropFirst().dropLast().split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts.allSatisfy({ !$0.isEmpty && $0.count <= 12 && $0.allSatisfy(\.isASCIIDigit) }),
+            let block = Int64(parts[0]), let offset = Int(parts[1])
+        else { return nil }
+        self.init(block: block, offset: offset)
+    }
+
+    public var text: String { "(\(block),\(offset))" }
+}
+
+extension Character {
+    fileprivate var isASCIIDigit: Bool { isASCII && isNumber }
+}
+
 /// O SQL que o conector manda, em funções puras (testáveis sem servidor).
 public enum PostgresSQL {
     /// Tempo máximo de cada comando no servidor.
@@ -169,6 +206,76 @@ public enum PostgresSQL {
 
     public static func exactCount(schema: String, table: String) -> String {
         "SELECT count(*)::bigint FROM \(quoteIdentifier(schema)).\(quoteIdentifier(table))"
+    }
+
+    /// Conta no máximo `cap` linhas: numa tabela enorme que o servidor nunca analisou (sem estimativa), contar tudo levava o prazo
+    /// inteiro e o total ficava desconhecido; assim a resposta vem logo e diz "pelo menos `cap`".
+    public static func cappedCount(schema: String, table: String, cap: Int) -> String {
+        "SELECT count(*)::bigint FROM (SELECT 1 FROM \(quoteIdentifier(schema)).\(quoteIdentifier(table)) LIMIT \(max(cap, 1))) AS racky_count"
+    }
+
+    // MARK: Paginação pela chave
+
+    /// Um texto como literal que o servidor lê do mesmo jeito com qualquer `standard_conforming_strings`: `E'…'`, com `\` e `'`
+    /// dobrados. Sem tipo: o servidor dá a ele o tipo da coluna com que é comparado (`t."id" > E'100'` compara inteiros).
+    public static func literal(_ text: String) -> String {
+        "E'" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "''") + "'"
+    }
+
+    private static func cellList(_ columns: [String]) -> String {
+        columns.map { "left(t.\(quoteIdentifier($0))::text, \(maxCellCharacters + 1)) AS \(quoteIdentifier($0))" }.joined(separator: ", ")
+    }
+
+    /// Uma página na ordem da chave `key` (as colunas da chave primária, na ordem do índice), sem pular linhas: `after` começa logo
+    /// depois da chave dada (`(k1, k2) > (…)`, que o índice resolve direto), `before` lê de trás para a frente as que vêm antes e
+    /// `last` as do fim da tabela. Com `OFFSET`, a página 10.000 fazia o servidor ler e jogar fora um milhão de linhas antes dela.
+    /// `before` e `last` vêm em ordem decrescente: quem lê desvira. Um cursor que não casa com a chave vira `offset`.
+    public static func selectKeyPage(
+        schema: String, table: String, columns: [String], key: [String], position: TablePosition, limit: Int, offset: Int = 0
+    ) -> String {
+        let keys = key.map { "t." + quoteIdentifier($0) }
+        var sql = "SELECT \(cellList(columns)) FROM \(quoteIdentifier(schema)).\(quoteIdentifier(table)) AS t"
+        func compare(_ cursor: [String], _ op: String) -> String {
+            let values = cursor.map(literal)
+            return keys.count == 1 ? " WHERE \(keys[0]) \(op) \(values[0])" : " WHERE (\(keys.joined(separator: ", "))) \(op) (\(values.joined(separator: ", ")))"
+        }
+        let ascending = " ORDER BY " + keys.joined(separator: ", ")
+        let descending = " ORDER BY " + keys.map { $0 + " DESC" }.joined(separator: ", ")
+        switch position {
+        case .after(let cursor) where cursor.count == keys.count && !keys.isEmpty:
+            sql += compare(cursor, ">") + ascending
+        case .before(let cursor) where cursor.count == keys.count && !keys.isEmpty:
+            sql += compare(cursor, "<") + descending
+        case .last where !keys.isEmpty:
+            sql += descending
+        default:
+            return sql + (keys.isEmpty ? "" : ascending) + " LIMIT \(max(limit, 1)) OFFSET \(max(offset, 0))"
+        }
+        return sql + " LIMIT \(max(limit, 1))"
+    }
+
+    /// Nome da coluna extra com o `ctid` de cada linha (a última do resultado; o conector a tira antes de devolver as linhas).
+    public static let ctidColumn = "racky_ctid"
+
+    /// Uma página de uma tabela sem chave primária, na ordem física (`ctid`), lendo só um trecho de blocos: `after`/`from` e
+    /// `before`/`until` cercam o trecho e o servidor vai direto a ele (TID range scan, PostgreSQL 14+). Sem a cerca, `ORDER BY ctid`
+    /// ordenava a tabela inteira a cada página, até para abrir a primeira.
+    ///   - `after`: só linhas depois deste `ctid`; `from`: só do bloco `from` em diante.
+    ///   - `before`: só linhas antes deste `ctid`; `until`: só até o bloco `until` (exclusive).
+    public static func selectCtidPage(
+        schema: String, table: String, columns: [String], after: PostgresTID? = nil, from: Int64? = nil, before: PostgresTID? = nil,
+        until: Int64? = nil, descending: Bool = false, limit: Int
+    ) -> String {
+        var list = cellList(columns)
+        list += (list.isEmpty ? "" : ", ") + "t.ctid::text AS \(quoteIdentifier(ctidColumn))"
+        var clauses: [String] = []
+        if let after { clauses.append("t.ctid > '\(after.text)'::tid") }
+        if let from { clauses.append("t.ctid >= '\(PostgresTID(block: max(from, 0), offset: 0).text)'::tid") }
+        if let before { clauses.append("t.ctid < '\(before.text)'::tid") }
+        if let until { clauses.append("t.ctid < '\(PostgresTID(block: max(until, 0), offset: 0).text)'::tid") }
+        var sql = "SELECT \(list) FROM \(quoteIdentifier(schema)).\(quoteIdentifier(table)) AS t"
+        if !clauses.isEmpty { sql += " WHERE " + clauses.joined(separator: " AND ") }
+        return sql + " ORDER BY t.ctid\(descending ? " DESC" : "") LIMIT \(max(limit, 1))"
     }
 
     /// `integer` → `int4`, `timestamp with time zone` → `timestamptz`…: os nomes curtos que a grade já entende.

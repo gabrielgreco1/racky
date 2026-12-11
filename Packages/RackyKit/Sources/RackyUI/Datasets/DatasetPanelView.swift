@@ -167,7 +167,8 @@ private struct DatasetPanelContent: View {
             ) { SegmentBar(segments: [(Double(s.rows - s.invalid), DS.Color.dataValid), (Double(s.invalid), DS.Color.warning)]) }
             CompactTile(
                 title: String(localized: "Fields filled", bundle: .module), value: DatasetOverviewTiles.percent(s.filled), unit: nil,
-                detail: s.weakestColumn.map { "\($0.name) \(DatasetOverviewTiles.percent($0.fill))" }, detailTone: DS.Color.warning
+                detail: DatasetNotes.sample(s) ?? s.weakestColumn.map { "\($0.name) \(DatasetOverviewTiles.percent($0.fill))" },
+                detailTone: s.sampledRows == nil ? DS.Color.warning : DS.Color.textTertiary
             ) { ColumnFillBars(names: columns, fills: columns.map { s.columnFill[$0] ?? 0 }) }
         }
         .padding(.horizontal, DS.Space.s3)

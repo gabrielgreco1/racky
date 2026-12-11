@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import SQLite3
 
 // Datasets v1 (`v10_datasets`): tabelas nomeadas que os subagentes de uma sessão preenchem. O store só guarda e deduplica; validação,
 // coerção de tipos e hash da chave moram em RackyCore (`DatasetEngine`), que entrega as linhas já prontas (`DatasetRowInput`).
@@ -133,6 +134,53 @@ public struct DatasetSummary: Sendable, Equatable, Identifiable {
     }
 }
 
+/// A marca do estado de um dataset: o `updated_at` do banco (muda também quando outro processo grava) e quantas vezes este store
+/// gravou nele (duas gravações no mesmo milissegundo têm o mesmo `updated_at`).
+public struct DatasetStamp: Sendable, Equatable {
+    public var updatedAt: Int64
+    public var writes: Int
+}
+
+/// Posição de uma linha na ordem de chegada (`first_seen`, depois `rowid`): o cursor da paginação. O índice
+/// `dataset_row_first (dataset_id, first_seen)` entrega as linhas nessa ordem sem ordenar nada.
+public struct DatasetRowCursor: Sendable, Equatable, Hashable {
+    public var firstSeen: Int64
+    public var rowid: Int64
+    public init(firstSeen: Int64, rowid: Int64) { self.firstSeen = firstSeen; self.rowid = rowid }
+}
+
+/// Uma página de linhas lida pela posição: as linhas na ordem da leitura, o cursor da última e se há mais depois dela.
+public struct DatasetRowPage: Sendable, Equatable {
+    public var rows: [DatasetRow]
+    public var last: DatasetRowCursor?
+    public var hasMore: Bool
+    public init(rows: [DatasetRow] = [], last: DatasetRowCursor? = nil, hasMore: Bool = false) { self.rows = rows; self.last = last; self.hasMore = hasMore }
+}
+
+/// Contagens de um dataset guardadas em memória, com o `updated_at` em que valiam. Cada gravação pelo store as ajusta pela
+/// diferença (linhas novas, validade que mudou); se o `updated_at` do banco for outro (outro processo gravou), são recontadas.
+struct DatasetCounts: Sendable, Equatable {
+    var stamp: Int64
+    var rows = 0
+    var invalid = 0
+    /// Linhas por computador (as sem computador contam só em `rows`).
+    var byComputer: [String: Int] = [:]
+
+    /// O computador de mais linhas (empate: o de menor nome, para a resposta não mudar de uma leitura para outra).
+    var topComputer: String? { byComputer.filter { $0.value > 0 }.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key }
+
+    func summary(_ dataset: Dataset) -> DatasetSummary {
+        DatasetSummary(dataset: dataset, rowCount: rows, invalidCount: invalid, computer: topComputer)
+    }
+}
+
+/// O que uma gravação mudou nas contagens.
+struct DatasetCountsDelta: Sendable {
+    var rows = 0
+    var invalid = 0
+    var byComputer: [String: Int] = [:]
+}
+
 public enum DatasetRowFilter: String, Sendable, CaseIterable {
     case all, invalid
 }
@@ -187,6 +235,7 @@ extension RackyStore {
         try await write { db in
             try db.execute(sql: "UPDATE dataset SET columns = ?, key = ?, updated_at = ? WHERE id = ?", arguments: [columns, key, ms, id])
         }
+        datasetWrites[id, default: 0] += 1
     }
 
     public func dataset(id: String) async throws -> Dataset? {
@@ -203,35 +252,57 @@ extension RackyStore {
     /// Resumos (com contagens) de todos os datasets, ou só os de uma sessão; os mais recentes primeiro.
     public func datasetSummaries(sessionID: UUID? = nil) async throws -> [DatasetSummary] {
         let session = sessionID?.uuidString
-        return try await read { db in
+        let datasets = try await read { db in
             try Row.fetchAll(
-                db,
-                sql: """
-                SELECT d.*, COUNT(r.row_key) AS row_count, COALESCE(SUM(1 - r.valid), 0) AS invalid_count,
-                  (SELECT c.computer FROM dataset_row c WHERE c.dataset_id = d.id AND c.computer IS NOT NULL
-                   GROUP BY c.computer ORDER BY COUNT(*) DESC LIMIT 1) AS computer FROM dataset d
-                LEFT JOIN dataset_row r ON r.dataset_id = d.id
-                WHERE (?1 IS NULL OR d.session_id = ?1) GROUP BY d.id ORDER BY d.updated_at DESC, d.id DESC
-                """, arguments: [session]
-            ).map { DatasetSummary(dataset: try Dataset(row: $0), rowCount: $0["row_count"], invalidCount: $0["invalid_count"], computer: $0["computer"]) }
+                db, sql: "SELECT * FROM dataset WHERE (?1 IS NULL OR session_id = ?1) ORDER BY updated_at DESC, id DESC", arguments: [session]
+            ).map { try Dataset(row: $0) }
         }
+        var result: [DatasetSummary] = []
+        for dataset in datasets {
+            // Um dataset apagado entre uma leitura e outra some da lista.
+            if let summary = try await summary(of: dataset) { result.append(summary) }
+        }
+        return result
     }
 
     /// O resumo de um dataset só (antes somava as linhas de todos os datasets para ler um, a cada segundo).
     public func datasetSummary(id: String) async throws -> DatasetSummary? {
-        try await read { db in
-            try Row.fetchOne(
-                db,
-                sql: """
-                SELECT d.*, COUNT(r.row_key) AS row_count, COALESCE(SUM(1 - r.valid), 0) AS invalid_count,
-                  (SELECT c.computer FROM dataset_row c WHERE c.dataset_id = d.id AND c.computer IS NOT NULL
-                   GROUP BY c.computer ORDER BY COUNT(*) DESC LIMIT 1) AS computer FROM dataset d
-                LEFT JOIN dataset_row r ON r.dataset_id = d.id
-                WHERE d.id = ?1 GROUP BY d.id
-                """, arguments: [id]
-            ).map { DatasetSummary(dataset: try Dataset(row: $0), rowCount: $0["row_count"], invalidCount: $0["invalid_count"], computer: $0["computer"]) }
-        }
+        guard let dataset = try await dataset(id: id) else { return nil }
+        return try await summary(of: dataset)
     }
+
+    /// A marca do estado de um dataset: muda a cada gravação de linhas ou de esquema. Quem mostra o dataset compara com a da
+    /// última leitura para não refazer consultas quando nada mudou. `nil` = o dataset não existe.
+    public func datasetStamp(id: String) async throws -> DatasetStamp? {
+        let updated = try await read { db in try Int64.fetchOne(db, sql: "SELECT updated_at FROM dataset WHERE id = ?", arguments: [id]) }
+        return updated.map { DatasetStamp(updatedAt: $0, writes: datasetWrites[id] ?? 0) }
+    }
+
+    /// As contagens do dataset: as guardadas, se o `updated_at` ainda é o delas; senão conta de novo (uma passada pelas linhas) e
+    /// guarda. Contar a cada leitura levava mais de um segundo num dataset de milhões de linhas, e a tela lia isto a cada segundo.
+    private func summary(of dataset: Dataset) async throws -> DatasetSummary? {
+        if let cached = datasetCounts[dataset.id], cached.stamp == RowCodec.ms(dataset.updatedAt) { return cached.summary(dataset) }
+        let id = dataset.id
+        let counted = try await readBounded(seconds: max(datasetReadDeadline, Self.countDeadline)) { db -> (Dataset, DatasetCounts)? in
+            // O `updated_at` e as contagens saem da mesma transação de leitura: um não vale sem o outro.
+            guard let fresh = try Row.fetchOne(db, sql: "SELECT * FROM dataset WHERE id = ?", arguments: [id]).map({ try Dataset(row: $0) }) else { return nil }
+            var counts = DatasetCounts(stamp: RowCodec.ms(fresh.updatedAt))
+            for row in try Row.fetchAll(
+                db, sql: "SELECT computer, COUNT(*) AS n, COALESCE(SUM(1 - valid), 0) AS invalid FROM dataset_row WHERE dataset_id = ? GROUP BY computer", arguments: [id])
+            {
+                counts.rows += row["n"] as Int
+                counts.invalid += row["invalid"] as Int
+                if let computer = row["computer"] as String? { counts.byComputer[computer] = row["n"] }
+            }
+            return (fresh, counts)
+        }
+        guard let (fresh, counts) = counted else { datasetCounts[id] = nil; return nil }
+        datasetCounts[id] = counts
+        return counts.summary(fresh)
+    }
+
+    /// Contar um dataset inteiro pela primeira vez pode levar mais que o prazo das leituras da tela.
+    static let countDeadline: Double = 30
 
     // MARK: Linhas
 
@@ -239,12 +310,16 @@ extension RackyStore {
     /// (troca dado, validade e proveniência; mantém `first_seen`), chave nova = `inserted`.
     public func upsertDatasetRows(datasetID: String, rows: [DatasetRowInput], at date: Date? = nil) async throws -> DatasetUpsertCounts {
         let now = RowCodec.ms(date ?? clock()) as Int64
-        return try await write { db in
+        let (counts, delta, previous) = try await write { db -> (DatasetUpsertCounts, DatasetCountsDelta, Int64?) in
             var counts = DatasetUpsertCounts()
+            var delta = DatasetCountsDelta()
+            let previous = try Int64.fetchOne(db, sql: "SELECT updated_at FROM dataset WHERE id = ?", arguments: [datasetID])
             for row in rows {
-                let existing = try Row.fetchOne(db, sql: "SELECT data, valid, error FROM dataset_row WHERE dataset_id = ? AND row_key = ?", arguments: [datasetID, row.rowKey])
+                let existing = try Row.fetchOne(
+                    db, sql: "SELECT data, valid, error, computer FROM dataset_row WHERE dataset_id = ? AND row_key = ?", arguments: [datasetID, row.rowKey])
                 if let existing {
-                    let same = (existing["data"] as String) == row.data && ((existing["valid"] as Int) == 1) == row.valid
+                    let wasValid = (existing["valid"] as Int) == 1
+                    let same = (existing["data"] as String) == row.data && wasValid == row.valid
                     if same {
                         try db.execute(
                             sql: "UPDATE dataset_row SET last_seen = ?, seen_count = seen_count + 1 WHERE dataset_id = ? AND row_key = ?", arguments: [now, datasetID, row.rowKey])
@@ -261,6 +336,9 @@ extension RackyStore {
                                 row.trust.rawValue, row.request?.method, row.request?.status, row.request?.milliseconds, row.errorKind, now, datasetID, row.rowKey,
                             ])
                         counts.updated += 1
+                        delta.invalid += (row.valid ? 0 : 1) - (wasValid ? 0 : 1)
+                        if let old = existing["computer"] as String? { delta.byComputer[old, default: 0] -= 1 }
+                        if let computer = row.computer { delta.byComputer[computer, default: 0] += 1 }
                     }
                 } else {
                     try db.execute(
@@ -274,18 +352,38 @@ extension RackyStore {
                             datasetHost(row.sourceURL), row.trust.rawValue, row.request?.method, row.request?.status, row.request?.milliseconds, row.errorKind, now, now,
                         ])
                     counts.inserted += 1
+                    delta.rows += 1
+                    delta.invalid += row.valid ? 0 : 1
+                    if let computer = row.computer { delta.byComputer[computer, default: 0] += 1 }
                 }
             }
             if !rows.isEmpty { try db.execute(sql: "UPDATE dataset SET updated_at = ? WHERE id = ?", arguments: [now, datasetID]) }
-            return counts
+            return (counts, delta, previous)
         }
+        // As contagens guardadas acompanham a gravação, se eram as do estado de antes dela; senão são recontadas na próxima leitura.
+        if !rows.isEmpty {
+            datasetWrites[datasetID, default: 0] += 1
+            if var cached = datasetCounts[datasetID], cached.stamp == previous {
+                cached.stamp = now
+                cached.rows += delta.rows
+                cached.invalid += delta.invalid
+                for (computer, change) in delta.byComputer { cached.byComputer[computer, default: 0] += change }
+                datasetCounts[datasetID] = cached
+            } else {
+                datasetCounts[datasetID] = nil
+            }
+        }
+        return counts
     }
 
-    /// Linhas por ordem de chegada (`rowid`; `newestFirst` inverte, para a tabela viva), com filtro de validade e busca de texto no dado e na URL de origem.
+    /// Linhas por ordem de chegada (`newestFirst` inverte, para a tabela viva), com filtro de validade e busca de texto no dado e na
+    /// URL de origem. A ordem é `first_seen, rowid`: a mesma da chegada, e o índice `dataset_row_first` a entrega pronta. Com
+    /// `ORDER BY rowid` o SQLite juntava todas as linhas do dataset e as ordenava a cada leitura, até para a primeira página.
+    /// Pular linhas (`offset`) ainda lê as puladas: quem percorre o dataset inteiro usa `datasetRowPage`.
     public func datasetRows(
         datasetID: String, filter: DatasetRowFilter = .all, search: String? = nil, limit: Int = 1000, offset: Int = 0, newestFirst: Bool = false
     ) async throws -> [DatasetRow] {
-        try await read { db in
+        try await readBounded(seconds: datasetReadDeadline) { db in
             var sql = "SELECT * FROM dataset_row WHERE dataset_id = ?"
             var arguments: StatementArguments = [datasetID]
             if filter == .invalid { sql += " AND valid = 0" }
@@ -293,7 +391,7 @@ extension RackyStore {
                 sql += " AND (data LIKE ? ESCAPE '\\' OR COALESCE(source_url, '') LIKE ? ESCAPE '\\')"
                 arguments += [likePattern(search), likePattern(search)]
             }
-            sql += newestFirst ? " ORDER BY rowid DESC LIMIT ? OFFSET ?" : " ORDER BY rowid LIMIT ? OFFSET ?"
+            sql += newestFirst ? " ORDER BY first_seen DESC, rowid DESC LIMIT ? OFFSET ?" : " ORDER BY first_seen, rowid LIMIT ? OFFSET ?"
             arguments += [limit, offset]
             return try Row.fetchAll(db, sql: sql, arguments: arguments).map { try DatasetRow(row: $0) }
         }
@@ -301,7 +399,12 @@ extension RackyStore {
 
     /// Total que casa o filtro e a busca (a paginação da UI e o "n of m").
     public func datasetRowCount(datasetID: String, filter: DatasetRowFilter = .all, search: String? = nil) async throws -> Int {
-        try await read { db in
+        // Sem busca, o número já está nas contagens guardadas (cada gravação de linhas pedia este total três vezes).
+        if search?.isEmpty ?? true {
+            let summary = try await datasetSummary(id: datasetID)
+            return (filter == .invalid ? summary?.invalidCount : summary?.rowCount) ?? 0
+        }
+        return try await readBounded(seconds: datasetReadDeadline) { db in
             var sql = "SELECT COUNT(*) FROM dataset_row WHERE dataset_id = ?"
             var arguments: StatementArguments = [datasetID]
             if filter == .invalid { sql += " AND valid = 0" }
@@ -320,7 +423,7 @@ extension RackyStore {
         let width = max(Int64(bucket * 1000), 1)
         let end = RowCodec.ms(until)
         let start = end - width * Int64(buckets)
-        let counted = try await read { db in
+        let counted = try await readBounded(seconds: datasetReadDeadline) { db in
             var filter = DatasetQuery.all
             if let query { filter = query; filter.since = nil }
             let (clauses, filterArguments) = datasetWhere(datasetID: datasetID, query: filter, skipping: nil)
@@ -462,6 +565,9 @@ public struct DatasetStats: Sendable, Equatable {
     public var requestStatus: [Int: Int] = [:]
     /// Os 5 sites com mais linhas.
     public var topHosts: [DatasetHostCount] = []
+    /// `nil` = os números são do dataset inteiro. Um valor = preenchimento, duplicadas, requisições e sites saíram só das N linhas
+    /// mais novas (o dataset é grande demais para ler inteiro a cada atualização); a tela diz isso.
+    public var sampledRows: Int?
 
     public init(rows: Int = 0, invalid: Int = 0, computers: Int = 0, filled: Double = 0, duplicatesMerged: Int = 0, firstSeen: Date? = nil) {
         self.rows = rows; self.invalid = invalid; self.computers = computers; self.filled = filled; self.duplicatesMerged = duplicatesMerged
@@ -477,23 +583,48 @@ public struct DatasetStats: Sendable, Equatable {
         a.rows == b.rows && a.invalid == b.invalid && a.computers == b.computers && a.filled == b.filled && a.duplicatesMerged == b.duplicatesMerged
             && a.firstSeen == b.firstSeen && a.lastSeen == b.lastSeen && a.recent == b.recent && a.requests == b.requests
             && a.failedRequests == b.failedRequests && a.averageRequestMs == b.averageRequestMs && a.hosts == b.hosts && a.columnFill == b.columnFill
-            && a.requestStatus == b.requestStatus && a.topHosts == b.topHosts
+            && a.requestStatus == b.requestStatus && a.topHosts == b.topHosts && a.sampledRows == b.sampledRows
     }
 }
 
 extension RackyStore {
     /// Linhas da página atual (mais nova primeiro) para a consulta.
     public func datasetRows(datasetID: String, query: DatasetQuery, limit: Int, offset: Int) async throws -> [DatasetRow] {
-        try await read { db in
+        try await readBounded(seconds: datasetReadDeadline) { db in
             var (sql, arguments) = datasetWhere(datasetID: datasetID, query: query, skipping: nil)
-            sql = "SELECT * FROM dataset_row WHERE " + sql + " ORDER BY rowid DESC LIMIT ? OFFSET ?"
+            sql = "SELECT * FROM dataset_row WHERE " + sql + " ORDER BY first_seen DESC, rowid DESC LIMIT ? OFFSET ?"
             arguments += [limit, offset]
             return try Row.fetchAll(db, sql: sql, arguments: arguments).map { try DatasetRow(row: $0) }
         }
     }
 
+    /// Uma página pela posição, sem pular linhas: as `limit` linhas depois de `cursor` na direção da leitura (`newestFirst`: as mais
+    /// antigas que ele; senão as mais novas), ou as primeiras da direção sem cursor. O índice vai direto ao ponto: a página 60.000
+    /// custa o mesmo que a primeira, e linhas que chegam enquanto o usuário pagina não empurram as páginas seguintes.
+    public func datasetRowPage(
+        datasetID: String, query: DatasetQuery = .all, limit: Int, after cursor: DatasetRowCursor? = nil, newestFirst: Bool = true
+    ) async throws -> DatasetRowPage {
+        try await readBounded(seconds: datasetReadDeadline) { db in
+            var (sql, arguments) = datasetWhere(datasetID: datasetID, query: query, skipping: nil)
+            if let cursor {
+                sql += " AND (first_seen, rowid) \(newestFirst ? "<" : ">") (?, ?)"
+                arguments += [cursor.firstSeen, cursor.rowid]
+            }
+            sql = "SELECT rowid AS racky_rowid, * FROM dataset_row WHERE " + sql
+                + (newestFirst ? " ORDER BY first_seen DESC, rowid DESC" : " ORDER BY first_seen, rowid") + " LIMIT ?"
+            arguments += [max(limit, 1) + 1]
+            let fetched = try Row.fetchAll(db, sql: sql, arguments: arguments)
+            let kept = fetched.prefix(max(limit, 1))
+            return DatasetRowPage(
+                rows: try kept.map { try DatasetRow(row: $0) },
+                last: kept.last.map { DatasetRowCursor(firstSeen: $0["first_seen"], rowid: $0["racky_rowid"]) }, hasMore: fetched.count > kept.count)
+        }
+    }
+
     public func datasetRowCount(datasetID: String, query: DatasetQuery) async throws -> Int {
-        try await read { db in
+        // Sem condição nenhuma é o total do dataset, que já está nas contagens guardadas.
+        if query == .all { return try await datasetSummary(id: datasetID)?.rowCount ?? 0 }
+        return try await readBounded(seconds: datasetReadDeadline) { db in
             let (sql, arguments) = datasetWhere(datasetID: datasetID, query: query, skipping: nil)
             return try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM dataset_row WHERE " + sql, arguments: arguments) ?? 0
         }
@@ -501,8 +632,10 @@ extension RackyStore {
 
     /// Contagens de cada faceta com o resto da consulta aplicado, menos a própria faceta (como no Datadog: desmarcar um valor não zera
     /// a contagem dele).
-    public func datasetFacets(datasetID: String, query: DatasetQuery) async throws -> [DatasetFacet: [DatasetFacetCount]] {
-        try await read { db in
+    /// `sample`: só as `sample` linhas mais novas entram na conta (ver `datasetStats`).
+    public func datasetFacets(datasetID: String, query: DatasetQuery, sample: Int? = nil) async throws -> [DatasetFacet: [DatasetFacetCount]] {
+        let source = datasetSource(datasetID, sample: sample)
+        return try await readBounded(seconds: datasetReadDeadline) { db in
             var result: [DatasetFacet: [DatasetFacetCount]] = [:]
             for facet in DatasetFacet.allCases {
                 let (sql, arguments) = datasetWhere(datasetID: datasetID, query: query, skipping: facet)
@@ -516,7 +649,7 @@ extension RackyStore {
                 }
                 let extra = facet == .error ? " AND error_kind IS NOT NULL" : " AND \(column) IS NOT NULL"
                 let rows = try Row.fetchAll(
-                    db, sql: "SELECT \(column) AS value, COUNT(*) AS n FROM dataset_row WHERE \(sql)\(extra) GROUP BY value ORDER BY n DESC, value LIMIT 50",
+                    db, sql: "SELECT \(column) AS value, COUNT(*) AS n FROM \(source) WHERE \(sql)\(extra) GROUP BY value ORDER BY n DESC, value LIMIT 50",
                     arguments: arguments)
                 result[facet] = rows.map { DatasetFacetCount(value: $0["value"], count: $0["n"]) }
             }
@@ -525,8 +658,12 @@ extension RackyStore {
     }
 
     /// Perfil de cada coluna com a consulta aplicada, menos as condições da própria coluna (como as facetas com a delas).
-    public func datasetColumnProfiles(datasetID: String, columns: [DatasetColumn], query: DatasetQuery) async throws -> [String: DatasetColumnProfile] {
-        try await read { db in
+    /// `sample`: só as `sample` linhas mais novas entram na conta (ver `datasetStats`).
+    public func datasetColumnProfiles(
+        datasetID: String, columns: [DatasetColumn], query: DatasetQuery, sample: Int? = nil
+    ) async throws -> [String: DatasetColumnProfile] {
+        let source = datasetSource(datasetID, sample: sample)
+        return try await readBounded(seconds: datasetReadDeadline) { db in
             var result: [String: DatasetColumnProfile] = [:]
             for column in columns {
                 let (clauses, base) = datasetWhere(datasetID: datasetID, query: query, skipping: nil, skippingColumn: column.name)
@@ -536,7 +673,7 @@ extension RackyStore {
                 var withPresent = base
                 withPresent += [path, path]
                 guard let counts = try Row.fetchOne(
-                    db, sql: "SELECT COUNT(*) AS filled, COUNT(DISTINCT json_extract(data, ?)) AS distinct_n FROM dataset_row WHERE \(clauses) AND \(present)",
+                    db, sql: "SELECT COUNT(*) AS filled, COUNT(DISTINCT json_extract(data, ?)) AS distinct_n FROM \(source) WHERE \(clauses) AND \(present)",
                     arguments: StatementArguments([path]) + withPresent)
                 else { result[column.name] = profile; continue }
                 profile.filled = counts["filled"]
@@ -546,7 +683,7 @@ extension RackyStore {
                     if profile.distinct > 0, profile.distinct <= 30 {
                         profile.topValues = try Row.fetchAll(
                             db, sql: """
-                                SELECT CAST(json_extract(data, ?) AS TEXT) AS value, COUNT(*) AS n FROM dataset_row WHERE \(clauses) AND \(present)
+                                SELECT CAST(json_extract(data, ?) AS TEXT) AS value, COUNT(*) AS n FROM \(source) WHERE \(clauses) AND \(present)
                                 GROUP BY value ORDER BY n DESC, value LIMIT 8
                                 """, arguments: StatementArguments([path]) + withPresent
                         ).map { DatasetValueCount(value: $0["value"], count: $0["n"]) }
@@ -555,7 +692,7 @@ extension RackyStore {
                     var numeric = base
                     numeric += [path]
                     let values = try Double.fetchAll(
-                        db, sql: "SELECT CAST(json_extract(data, ?) AS REAL) FROM dataset_row WHERE \(clauses) AND json_type(data, ?) IN ('integer', 'real')",
+                        db, sql: "SELECT CAST(json_extract(data, ?) AS REAL) FROM \(source) WHERE \(clauses) AND json_type(data, ?) IN ('integer', 'real')",
                         arguments: StatementArguments([path]) + numeric)
                     if let low = values.min(), let high = values.max() {
                         profile.min = low
@@ -576,20 +713,29 @@ extension RackyStore {
     }
 
     /// Números do topo: linhas, inválidas, computadores, preenchimento e duplicadas fundidas (dataset inteiro, sem filtro).
-    public func datasetStats(datasetID: String, columns: [String], recentSince: Date? = nil) async throws -> DatasetStats {
-        try await read { db in
+    ///
+    /// `sample`: num dataset com mais linhas que isso, os números que exigem ler cada linha (preenchimento, duplicadas, requisições,
+    /// sites) saem só das `sample` linhas mais novas, e `sampledRows` diz isso para a tela dizer também. Linhas, inválidas,
+    /// computadores, primeira e última chegada e as recentes continuam exatos (contagens guardadas e índices). Ler os 3 milhões de
+    /// linhas a cada atualização levava segundos.
+    public func datasetStats(datasetID: String, columns: [String], recentSince: Date? = nil, sample: Int? = nil) async throws -> DatasetStats {
+        let counts = try await datasetSummary(id: datasetID).flatMap { _ in datasetCounts[datasetID] }
+        let sampled = sample.flatMap { limit in (counts?.rows ?? 0) > limit ? limit : nil }
+        let source = datasetSource(datasetID, sample: sampled)
+        let recent = RowCodec.ms(recentSince ?? .distantFuture) as Int64
+        var stats = try await readBounded(seconds: datasetReadDeadline) { db in
             var sql = """
                 SELECT COUNT(*) AS rows, COALESCE(SUM(1 - valid), 0) AS invalid, COUNT(DISTINCT computer) AS computers,
                 COALESCE(SUM(seen_count - 1), 0) AS dups, MIN(first_seen) AS first, MAX(first_seen) AS last,
                 COALESCE(SUM(first_seen >= ?), 0) AS recent, COUNT(DISTINCT request_id) AS requests,
                 COUNT(DISTINCT CASE WHEN request_status >= 400 THEN request_id END) AS failed, COUNT(DISTINCT source_host) AS hosts
                 """
-            var arguments: StatementArguments = [RowCodec.ms(recentSince ?? .distantFuture) as Int64]
+            var arguments: StatementArguments = [recent]
             for (index, column) in columns.enumerated() {
                 sql += ", COALESCE(SUM(json_extract(data, ?) IS NOT NULL AND json_extract(data, ?) != ''), 0) AS c\(index)"
                 arguments += [jsonPath(column), jsonPath(column)]
             }
-            sql += " FROM dataset_row WHERE dataset_id = ?"
+            sql += " FROM \(source) WHERE dataset_id = ?"
             arguments += [datasetID]
             guard let row = try Row.fetchOne(db, sql: sql, arguments: arguments) else { return DatasetStats() }
             let rows: Int = row["rows"]
@@ -613,13 +759,13 @@ extension RackyStore {
             // Tempo médio por requisição (cada requisição conta uma vez, não uma por linha).
             let average = try Double.fetchOne(
                 db, sql: """
-                    SELECT AVG(ms) FROM (SELECT MAX(request_ms) AS ms FROM dataset_row
+                    SELECT AVG(ms) FROM (SELECT MAX(request_ms) AS ms FROM \(source)
                     WHERE dataset_id = ? AND request_id IS NOT NULL AND request_ms IS NOT NULL GROUP BY request_id)
                     """, arguments: [datasetID])
             stats.averageRequestMs = average.map { Int($0.rounded()) }
             for status in try Row.fetchAll(
                 db, sql: """
-                    SELECT request_status / 100 AS klass, COUNT(DISTINCT request_id) AS n FROM dataset_row
+                    SELECT request_status / 100 AS klass, COUNT(DISTINCT request_id) AS n FROM \(source)
                     WHERE dataset_id = ? AND request_status IS NOT NULL AND request_id IS NOT NULL GROUP BY klass
                     """, arguments: [datasetID])
             {
@@ -627,20 +773,75 @@ extension RackyStore {
             }
             stats.topHosts = try Row.fetchAll(
                 db, sql: """
-                    SELECT source_host AS host, COUNT(*) AS n FROM dataset_row WHERE dataset_id = ? AND source_host IS NOT NULL
+                    SELECT source_host AS host, COUNT(*) AS n FROM \(source) WHERE dataset_id = ? AND source_host IS NOT NULL
                     GROUP BY source_host ORDER BY n DESC, host LIMIT 5
                     """, arguments: [datasetID]
             ).map { DatasetHostCount(host: $0["host"], rows: $0["n"]) }
             return stats
         }
+        guard let sampled, let counts else { return stats }
+        // Da amostra só fica o que exige ler cada linha; o que tem contagem ou índice é o do dataset inteiro.
+        stats.sampledRows = sampled
+        stats.rows = counts.rows
+        stats.invalid = counts.invalid
+        stats.computers = counts.byComputer.filter { $0.value > 0 }.count
+        let edges = try await readBounded(seconds: datasetReadDeadline) { db -> (Int64?, Int64?, Int)? in
+            try Row.fetchOne(
+                db, sql: """
+                    SELECT (SELECT MIN(first_seen) FROM dataset_row WHERE dataset_id = ?1) AS first,
+                      (SELECT MAX(first_seen) FROM dataset_row WHERE dataset_id = ?1) AS last,
+                      (SELECT COUNT(*) FROM dataset_row WHERE dataset_id = ?1 AND first_seen >= ?2) AS recent
+                    """, arguments: [datasetID, recent]
+            ).map { ($0["first"], $0["last"], $0["recent"]) }
+        }
+        if let edges {
+            stats.firstSeen = RowCodec.date(edges.0)
+            stats.lastSeen = RowCodec.date(edges.1)
+            stats.recent = edges.2
+        }
+        return stats
     }
+
+    // MARK: Prazo
+
+    /// Uma leitura com prazo: o SQLite chama o `progress handler` a cada tantos passos da consulta e, passado o prazo, ela é
+    /// interrompida (`StoreError.timedOut`). Uma busca de texto ou um filtro por coluna lê linha por linha; num dataset de milhões
+    /// de linhas isso prendia uma conexão de leitura por dezenas de segundos, a cada atualização da tela.
+    func readBounded<T: Sendable>(seconds: Double, _ body: @escaping @Sendable (Database) throws -> T) async throws -> T {
+        do {
+            return try await read { db in
+                var deadline = DispatchTime.now().uptimeNanoseconds &+ UInt64(max(seconds, 0) * 1_000_000_000)
+                return try withUnsafeMutablePointer(to: &deadline) { pointer in
+                    sqlite3_progress_handler(
+                        db.sqliteConnection, 4_000,
+                        { context in
+                            guard let context else { return 0 }
+                            return DispatchTime.now().uptimeNanoseconds > context.assumingMemoryBound(to: UInt64.self).pointee ? 1 : 0
+                        }, pointer)
+                    // A conexão volta para o pool sem o prazo desta leitura.
+                    defer { sqlite3_progress_handler(db.sqliteConnection, 0, nil, nil) }
+                    return try body(db)
+                }
+            }
+        } catch let error as DatabaseError where error.resultCode == .SQLITE_INTERRUPT {
+            throw StoreError.timedOut
+        }
+    }
+}
+
+/// De onde as contas de um dataset leem: a tabela, ou só as `sample` linhas mais novas dele (o índice de chegada as entrega sem
+/// ler o resto). O id entra como literal porque a subconsulta fica no meio de consultas com argumentos posicionais.
+private func datasetSource(_ datasetID: String, sample: Int?) -> String {
+    guard let sample else { return "dataset_row" }
+    let id = "'" + datasetID.replacingOccurrences(of: "'", with: "''") + "'"
+    return "(SELECT * FROM dataset_row WHERE dataset_id = \(id) ORDER BY first_seen DESC, rowid DESC LIMIT \(max(sample, 1)))"
 }
 
 /// Caminho JSON de uma coluna (`$."nome"`), sempre passado como argumento da consulta.
 private func jsonPath(_ column: String) -> String { "$.\"" + column.replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
 
 /// Cláusula `WHERE` da consulta; `skipping` deixa uma faceta de fora (para contar os valores dela).
-private func datasetWhere(datasetID: String, query: DatasetQuery, skipping: DatasetFacet?, skippingColumn: String? = nil) -> (String, StatementArguments) {
+func datasetWhere(datasetID: String, query: DatasetQuery, skipping: DatasetFacet?, skippingColumn: String? = nil) -> (String, StatementArguments) {
     var clauses = ["dataset_id = ?"]
     var arguments: StatementArguments = [datasetID]
     func excludedValues(_ facet: DatasetFacet) -> [String] { facet == skipping ? [] : (query.excluded[facet] ?? []).sorted() }

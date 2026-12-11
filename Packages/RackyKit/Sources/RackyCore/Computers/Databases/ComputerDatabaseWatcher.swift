@@ -77,8 +77,16 @@ public actor ComputerDatabaseWatcher {
     private let append: Append?
     private let connect: Connect
     private var live: [String: Live] = [:]
-    /// Linhas já copiadas por tabela (`<id do banco>/<schema>.<tabela>`): só relê quando a contagem muda.
-    private var copied: [String: Int] = [:]
+    /// O que já foi copiado de cada tabela (`<id do banco>/<schema>.<tabela>`): só relê quando a contagem muda, e então continua de
+    /// onde parou em vez de recomeçar do zero.
+    private var copied: [String: Progress] = [:]
+
+    /// Até onde a cópia de uma tabela chegou: a contagem que a tabela tinha, quantas linhas foram lidas e a chave da última.
+    struct Progress: Equatable, Sendable {
+        var count: Int
+        var rows: Int
+        var cursor: [String]?
+    }
     private var observers: [@Sendable ([ComputerDatabase]) -> Void] = []
 
     /// No máximo isto de linhas por tabela vão para o dataset (uma amostra de smoke cabe; um banco grande não enche o Racky).
@@ -156,29 +164,54 @@ public actor ComputerDatabaseWatcher {
         for schema in catalog where !Self.skippedSchemas.contains(schema.name) {
             for table in schema.tables where !table.isView {
                 let key = "\(database.id)/\(schema.name).\(table.name)"
-                guard let count = try? await browser.rowCount(schema: schema.name, table: table.name).value, count > 0, copied[key] != count else { continue }
+                guard let count = try? await browser.rowCount(schema: schema.name, table: table.name).value, count > 0, copied[key]?.count != count else { continue }
                 let name = Self.datasetName(computer: database.computer, schema: schema.name, table: table.name)
-                var offset = 0
-                var ok = true
-                while offset < min(count, Self.maxRowsPerTable) {
-                    guard let page = try? await browser.rows(schema: schema.name, table: table.name, limit: Self.pageSize, offset: offset, orderBy: []),
-                        !page.rows.isEmpty
-                    else { break }
-                    let rows: [[String: JSON]] = page.rows.map { cells in
-                        var row: [String: JSON] = [:]
-                        for (column, cell) in zip(page.columns, cells) { row[column] = cell == "NULL" ? .null : .string(cell) }
-                        return row
-                    }
-                    do { try await append(session, name, rows, database.computer) } catch {
-                        ok = false
-                        break
-                    }
-                    offset += page.rows.count
-                    if page.rows.count < Self.pageSize { break }
+                let computer = database.computer
+                let progress = await Self.copyRows(browser: browser, schema: schema.name, table: table.name, count: count, from: copied[key]) { rows in
+                    try await append(session, name, rows, computer)
                 }
-                if ok { copied[key] = count }
+                if let progress { copied[key] = progress }
             }
         }
+    }
+
+    /// Copia as linhas de uma tabela para `append`, página por página, na ordem da chave dela (a página seguinte é pedida pela chave
+    /// da última linha lida; sem chave, o conector pula linhas). Com `progress` de uma cópia anterior e uma tabela que cresceu,
+    /// continua depois da última linha copiada: antes, cada linha nova fazia a tabela inteira ser lida de novo desde o começo, e
+    /// sem ordem nenhuma (o `OFFSET` podia repetir e pular linhas). Se as linhas novas não estavam todas depois do cursor (chave
+    /// que não cresce, como um UUID), ou a tabela encolheu, lê tudo de novo. `nil` = gravar falhou; a próxima passada tenta outra vez.
+    static func copyRows(
+        browser: any PostgresBrowsing, schema: String, table: String, count: Int, from progress: Progress?,
+        append: ([[String: JSON]]) async throws -> Void
+    ) async -> Progress? {
+        let wanted = min(count, maxRowsPerTable)
+        var rows = 0
+        var cursor: [String]?
+        if let progress, count > progress.count {
+            // O teto já foi copiado: as linhas a mais não entram, e não há por que ler as mesmas de novo.
+            if progress.rows >= maxRowsPerTable { return Progress(count: count, rows: progress.rows, cursor: progress.cursor) }
+            if let last = progress.cursor { (rows, cursor) = (progress.rows, last) }
+        }
+        let resumed = cursor != nil
+        while rows < wanted {
+            let position: TablePosition = cursor.map { .after($0) } ?? .offset
+            guard let page = try? await browser.page(schema: schema, table: table, limit: pageSize, position: position, offset: rows, orderBy: []),
+                !page.rows.isEmpty
+            else { break }
+            let batch: [[String: JSON]] = page.rows.map { cells in
+                var row: [String: JSON] = [:]
+                for (column, cell) in zip(page.columns, cells) { row[column] = cell == "NULL" ? .null : .string(cell) }
+                return row
+            }
+            do { try await append(batch) } catch { return nil }
+            rows += page.rows.count
+            cursor = page.lastKey
+            if !page.truncated { break }
+        }
+        if resumed, rows < wanted {
+            return await copyRows(browser: browser, schema: schema, table: table, count: count, from: nil, append: append)
+        }
+        return Progress(count: count, rows: rows, cursor: cursor)
     }
 
     /// `<computador>-<schema>-<tabela>`, só `a-z 0-9 _ -`, até 64 (o limite de nome de dataset).

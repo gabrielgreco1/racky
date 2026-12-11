@@ -510,6 +510,12 @@ extension A11yID {
     public static let dataTablePagePrev = A11yID(unchecked: "data.table.page.prev")
     /// `data.table.page.next`
     public static let dataTablePageNext = A11yID(unchecked: "data.table.page.next")
+    /// `data.table.page.first`
+    public static let dataTablePageFirst = A11yID(unchecked: "data.table.page.first")
+    /// `data.table.page.last`
+    public static let dataTablePageLast = A11yID(unchecked: "data.table.page.last")
+    /// `data.query.status`
+    public static let dataQueryStatus = A11yID(unchecked: "data.query.status")
     /// `data.moreColumns`
     public static let dataMoreColumns = A11yID(unchecked: "data.moreColumns")
     /// `data.rename.field`
@@ -2839,6 +2845,9 @@ extension A11yID {
         A11yIDSpec(pattern: "data.openInSession", surface: "Páginas"),
         A11yIDSpec(pattern: "data.table.page.prev", surface: "Páginas"),
         A11yIDSpec(pattern: "data.table.page.next", surface: "Páginas"),
+        A11yIDSpec(pattern: "data.table.page.first", surface: "Páginas"),
+        A11yIDSpec(pattern: "data.table.page.last", surface: "Páginas"),
+        A11yIDSpec(pattern: "data.query.status", surface: "Páginas"),
         A11yIDSpec(pattern: "data.moreColumns", surface: "Páginas"),
         A11yIDSpec(pattern: "data.rename.field", surface: "Páginas"),
         A11yIDSpec(pattern: "data.path", surface: "Páginas"),

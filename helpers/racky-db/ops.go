@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -35,6 +36,9 @@ type session struct {
 	tx   *sql.Tx
 	db   *sql.DB
 
+	// O número desta conexão no servidor (MySQL/MariaDB), para mandar parar o comando dela por outra conexão. 0 = não se sabe.
+	id int64
+
 	// O que lexMode leu do servidor, guardado para não perguntar duas vezes.
 	modeRead bool
 	mode     lexMode
@@ -60,6 +64,7 @@ func openSession(ctx context.Context, d dialect, t *target) (*session, error) {
 	opts := &sql.TxOptions{}
 	if d == mysqlDialect {
 		opts.ReadOnly = true // START TRANSACTION READ ONLY
+		_ = conn.QueryRowContext(ctx, "SELECT CONNECTION_ID()").Scan(&s.id)
 	}
 	tx, err := conn.BeginTx(ctx, opts)
 	if err != nil {
@@ -226,6 +231,21 @@ func isASCII(s string) bool {
 	return true
 }
 
+// stopOnServer manda o servidor parar o comando da conexão `id`, por uma conexão nova. O MySQL e o MariaDB só percebem que o
+// cliente foi embora quando vão escrever a resposta: sem isto, uma ordenação ou um join parado pelo usuário continuava
+// rodando no servidor até o teto de 20 s (visto ao vivo no MySQL 8.4). Um usuário pode sempre parar os próprios comandos.
+// Tem menos de um segundo: o app mata o helper um segundo depois do SIGTERM.
+func stopOnServer(t *target, id int64) {
+	db, err := t.open()
+	if err != nil {
+		return
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+	defer cancel()
+	_, _ = db.ExecContext(ctx, "KILL QUERY "+strconv.FormatInt(id, 10))
+}
+
 func (s *session) close() {
 	if s.tx != nil {
 		_ = s.tx.Rollback()
@@ -268,16 +288,22 @@ func Execute(ctx context.Context, s *session, req *Request) Response {
 		return Response{OK: true, RowCount: s.rowCount(ctx, req.Schema, req.Table)}
 	case "rows":
 		p := s.planPage(ctx, req)
-		res, err := collect(ctx, s.tx, d.pageSQL(p), req.Limit)
+		res, err := readPage(ctx, s.tx, d, p)
+		if err != nil && p.keyset() && ctx.Err() == nil {
+			// A leitura pela chave não serviu neste servidor (um tipo que não compara como o helper esperava): a página
+			// sai pelo offset, como antes, e a resposta vem sem keyset.
+			p.seek, p.cursor = "", nil
+			res, err = readPage(ctx, s.tx, d, p)
+		}
 		if err != nil && p.chosen && ctx.Err() == nil {
 			// A ordem que o helper escolheu não serviu para este objeto: lê sem ordem, como antes, e avisa.
 			p.order, p.rowid, p.chosen = nil, false, false
-			res, err = collect(ctx, s.tx, d.pageSQL(p), req.Limit)
+			res, err = readPage(ctx, s.tx, d, p)
 		}
 		if err != nil {
 			return fail(err)
 		}
-		res.OrderedBy, res.UnstableOrder = p.orderedBy(), !p.stable()
+		res.OrderedBy, res.UnstableOrder, res.Keyset = p.orderedBy(), !p.stable(), p.keyset()
 		return Response{OK: true, Result: res}
 	case "query":
 		// O guard confere exatamente o texto que vai para o servidor (já sem o ponto e vírgula do fim).
@@ -370,10 +396,12 @@ func (s *session) planPage(ctx context.Context, req *Request) page {
 		}
 	}
 	if len(p.order) > 0 {
+		p.applySeek(req)
 		return p
 	}
 	if key := s.d.uniqueKey(ctx, s.tx, req.Schema, req.Table); len(key) > 0 {
 		p.order, p.chosen = key, true
+		p.applySeek(req)
 		return p
 	}
 	if s.d == oracleDialect {
@@ -384,8 +412,163 @@ func (s *session) planPage(ctx context.Context, req *Request) page {
 	return p
 }
 
+// applySeek liga a paginação por chave quando o pedido a quer e a ordem é uma chave (a do pedido é a chave primária, a
+// escolhida pelo helper é um índice único sem NULL). Um cursor que não casa com a chave é ignorado: vale o offset.
+func (p *page) applySeek(req *Request) {
+	switch req.Seek {
+	case seekLast:
+		p.seek = seekLast
+	case seekAfter, seekBefore:
+		if cursor, ok := decodeCursor(req.Cursor); ok && len(cursor) == len(p.order) {
+			p.seek, p.cursor = req.Seek, cursor
+		}
+	}
+}
+
+// readPage lê a página descrita por p e anota a chave da primeira e da última linha (quando a ordem é uma chave e os
+// tipos dela servem). Uma leitura de trás para a frente é desvirada: a resposta está sempre na ordem da chave.
+func readPage(ctx context.Context, q querier, d dialect, p page) (*Result, error) {
+	query, args := d.pageSQL(p)
+	var keys *keyCapture
+	if len(p.order) > 0 && !p.rowid {
+		keys = &keyCapture{d: d, columns: p.order}
+	}
+	res, err := collectRows(ctx, q, query, p.limit, keys, args...)
+	if err != nil {
+		return nil, err
+	}
+	if p.backwards() {
+		slices.Reverse(res.Rows)
+		if keys != nil {
+			keys.first, keys.last = keys.last, keys.first
+		}
+	}
+	if keys != nil && keys.first != nil && keys.last != nil {
+		res.FirstKey, res.LastKey = keys.first, keys.last
+	}
+	return res, nil
+}
+
+// keyCapture pede a collectRows a chave da primeira e da última linha lida, já como cursor. first e last ficam nil
+// quando não há linhas, a chave não está entre as colunas ou algum valor dela não serve de cursor (ver encodeKey).
+type keyCapture struct {
+	d           dialect
+	columns     []string
+	first, last []string
+}
+
+// Os cursores são texto com uma letra na frente que diz como o valor volta para o servidor: do jeito que o driver o
+// entregou, para a comparação ser a mesma do índice (um bigint comparado com texto vira ponto flutuante no MySQL e
+// perde precisão; um varchar comparado com nvarchar no SQL Server deixa de usar o índice).
+const (
+	keyInt     = "i:" // inteiro com sinal
+	keyUint    = "u:" // inteiro sem sinal (BIGINT UNSIGNED)
+	keyText    = "s:" // texto
+	keyVarchar = "v:" // texto de coluna char/varchar do SQL Server (vai como varchar, não nvarchar)
+	keyBytes   = "b:" // bytes em hexadecimal
+)
+
+// encodeKey transforma o valor de uma coluna de chave em cursor. Só tipos em que "maior que este valor" no servidor é
+// exatamente a ordem do índice: inteiros, texto, binário e data/hora do MySQL (que chega como texto e o servidor
+// converte de volta para o tipo da coluna). Decimais, ponto flutuante, datas dos outros servidores e o resto ficam de
+// fora: a tabela continua paginada pelo offset, na mesma ordem.
+func (d dialect) encodeKey(v any, typeName string) (string, bool) {
+	t := strings.ToUpper(typeName)
+	integer := d == oracleDialect && t == "NUMBER"
+	switch strings.TrimPrefix(t, "UNSIGNED ") {
+	case "TINYINT", "SMALLINT", "MEDIUMINT", "INT", "INTEGER", "BIGINT":
+		integer = true
+	}
+	char := t == "CHAR" || t == "VARCHAR" || t == "NCHAR" || t == "NVARCHAR" || t == "VARCHAR2" || t == "NVARCHAR2"
+	mysqlTime := d == mysqlDialect && (t == "DATE" || t == "DATETIME" || t == "TIMESTAMP")
+	textKey := func(s string) (string, bool) {
+		switch {
+		case integer:
+			if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+				return keyInt + strconv.FormatInt(n, 10), true
+			}
+			if n, err := strconv.ParseUint(s, 10, 64); err == nil {
+				return keyUint + strconv.FormatUint(n, 10), true
+			}
+		case (char || mysqlTime) && utf8.ValidString(s) && len(s) <= maxCell:
+			if d == sqlServerDialect && (t == "CHAR" || t == "VARCHAR") {
+				return keyVarchar + s, true
+			}
+			return keyText + s, true
+		}
+		return "", false
+	}
+	switch x := v.(type) {
+	case int64:
+		if integer {
+			return keyInt + strconv.FormatInt(x, 10), true
+		}
+	case uint64:
+		if integer {
+			return keyUint + strconv.FormatUint(x, 10), true
+		}
+	case string:
+		return textKey(x)
+	case []byte:
+		switch {
+		case d == sqlServerDialect && t == "UNIQUEIDENTIFIER" && len(x) == 16:
+			var u mssql.UniqueIdentifier
+			if u.Scan(x) == nil {
+				return keyText + u.String(), true
+			}
+		case d == mysqlDialect && (t == "BINARY" || t == "VARBINARY") && len(x) <= maxCell/2:
+			return keyBytes + hex.EncodeToString(x), true
+		default:
+			return textKey(string(x))
+		}
+	}
+	return "", false
+}
+
+// decodeCursor devolve os valores de um cursor como o driver os manda de volta ao servidor.
+func decodeCursor(cursor []string) ([]any, bool) {
+	out := make([]any, 0, len(cursor))
+	for _, c := range cursor {
+		if len(c) < 2 {
+			return nil, false
+		}
+		body := c[2:]
+		switch c[:2] {
+		case keyInt:
+			n, err := strconv.ParseInt(body, 10, 64)
+			if err != nil {
+				return nil, false
+			}
+			out = append(out, n)
+		case keyUint:
+			n, err := strconv.ParseUint(body, 10, 64)
+			if err != nil {
+				return nil, false
+			}
+			out = append(out, n)
+		case keyText:
+			out = append(out, body)
+		case keyVarchar:
+			out = append(out, mssql.VarChar(body))
+		case keyBytes:
+			b, err := hex.DecodeString(body)
+			if err != nil {
+				return nil, false
+			}
+			out = append(out, b)
+		default:
+			return nil, false
+		}
+	}
+	return out, len(out) > 0
+}
+
 // collect reads at most limit rows (one more only marks truncated; the rest is never read).
 func collect(ctx context.Context, q querier, query string, limit int, args ...any) (*Result, error) {
+	return collectRows(ctx, q, query, limit, nil, args...)
+}
+
+func collectRows(ctx context.Context, q querier, query string, limit int, keys *keyCapture, args ...any) (*Result, error) {
 	// Um contexto só desta consulta: ao parar no limite ele é cancelado ANTES de fechar as linhas. Sem isso o Close do
 	// go-sql-driver lê o resto do resultado até o fim (rows.go: skipRows), e um `SELECT * FROM tabela_grande` segura o
 	// pedido e baixa a tabela inteira. Cancelado, o driver do MySQL fecha a conexão, o do SQL Server manda "attention"
@@ -402,11 +585,40 @@ func collect(ctx context.Context, q querier, query string, limit int, args ...an
 		return nil, err
 	}
 	types, _ := rows.ColumnTypes()
+	typeName := func(i int) string {
+		if i < len(types) {
+			return strings.ToUpper(types[i].DatabaseTypeName())
+		}
+		return ""
+	}
 	res := &Result{Columns: cols, Rows: [][]string{}}
+	// Onde está cada coluna da chave no resultado (nil = a chave não está toda lá; sem cursor).
+	var keyIndex []int
+	if keys != nil {
+		keyIndex = columnIndexes(cols, keys.columns)
+	}
+	var lastKey []any
+	cursorOf := func(vals []any) []string {
+		out := make([]string, len(keyIndex))
+		for n, i := range keyIndex {
+			c, ok := keys.d.encodeKey(vals[i], typeName(i))
+			if !ok {
+				return nil
+			}
+			out[n] = c
+		}
+		return out
+	}
+	finish := func() {
+		if keyIndex != nil && lastKey != nil {
+			keys.last = cursorOf(lastKey)
+		}
+	}
 	for rows.Next() {
 		if len(res.Rows) >= limit {
 			res.Truncated = true
 			cancel()
+			finish()
 			// Depois do cancelamento rows.Err() é o próprio cancelamento, não um erro da leitura.
 			return res, nil
 		}
@@ -420,25 +632,71 @@ func collect(ctx context.Context, q querier, query string, limit int, args ...an
 		}
 		cells := make([]string, len(cols))
 		for i, v := range vals {
-			typeName := ""
-			if i < len(types) {
-				typeName = strings.ToUpper(types[i].DatabaseTypeName())
+			var cut bool
+			if cells[i], cut = formatCell(v, typeName(i)); cut {
+				res.CutCells++
 			}
-			cells[i] = formatValue(v, typeName)
+		}
+		if keyIndex != nil {
+			// Os valores são do driver e podem ser reaproveitados por ele na linha seguinte: o cursor guarda cópias.
+			key := make([]any, len(vals))
+			for _, i := range keyIndex {
+				if b, ok := vals[i].([]byte); ok {
+					key[i] = append([]byte(nil), b...)
+				} else {
+					key[i] = vals[i]
+				}
+			}
+			if len(res.Rows) == 0 {
+				keys.first = cursorOf(key)
+			}
+			lastKey = key
 		}
 		res.Rows = append(res.Rows, cells)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	finish()
 	return res, nil
 }
 
+// columnIndexes acha cada coluna da chave no resultado, pelo nome exato ou, se não houver, sem diferenciar maiúsculas
+// (o catálogo e o resultado nem sempre escrevem igual). nil se alguma faltar.
+func columnIndexes(cols, wanted []string) []int {
+	out := make([]int, 0, len(wanted))
+	for _, w := range wanted {
+		found := -1
+		for i, c := range cols {
+			if c == w {
+				found = i
+				break
+			}
+		}
+		for i, c := range cols {
+			if found < 0 && strings.EqualFold(c, w) {
+				found = i
+			}
+		}
+		if found < 0 {
+			return nil
+		}
+		out = append(out, found)
+	}
+	return out
+}
+
 func formatValue(v any, typeName string) string {
+	s, _ := formatCell(v, typeName)
+	return s
+}
+
+// formatCell é o texto de uma célula e se ele foi cortado em maxCell.
+func formatCell(v any, typeName string) (string, bool) {
 	var s string
 	switch x := v.(type) {
 	case nil:
-		return "NULL"
+		return "NULL", false
 	case string:
 		s = x
 	case []byte:
@@ -450,6 +708,13 @@ func formatValue(v any, typeName string) string {
 			} else {
 				s = "0x" + hex.EncodeToString(x)
 			}
+		case typeName == "BIT" && len(x) > 0 && len(x) <= 8:
+			// Um BIT(n) do MySQL chega como bytes: mostrado como o número, não como caracteres de controle.
+			var n uint64
+			for _, b := range x {
+				n = n<<8 | uint64(b)
+			}
+			s = strconv.FormatUint(n, 10)
 		case isBinaryType(typeName) || !utf8.Valid(x):
 			s = "0x" + hex.EncodeToString(x[:min(len(x), maxCell/2)])
 		default:
@@ -467,9 +732,9 @@ func formatValue(v any, typeName string) string {
 		s = fmt.Sprint(x)
 	}
 	if len(s) > maxCell {
-		s = strings.ToValidUTF8(s[:maxCell], "") + "…"
+		return strings.ToValidUTF8(s[:maxCell], "") + "…", true
 	}
-	return s
+	return s, false
 }
 
 func isBinaryType(t string) bool {
