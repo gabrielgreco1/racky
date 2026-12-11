@@ -17,6 +17,7 @@ actor FakeBackend: ComputerBackend {
     var proxyInfoJSON: JSON = ["render_supported": false]
     var jobOutcomes: [String: BackendExecOutcome] = [:]
     var cancelled: [String] = []
+    var forgotten: [String] = []
     private var counter = 0
 
     func setRuntime(_ op: String, _ json: JSON) { runtimeResponses[op] = json }
@@ -55,6 +56,8 @@ actor FakeBackend: ComputerBackend {
         jobOutcomes[jobID] = outcome
         return outcome
     }
+
+    func execForget(jobID: String) async { forgotten.append(jobID) }
 
     func ingest(_ payload: JSON) async throws -> String {
         ingested.append(payload)

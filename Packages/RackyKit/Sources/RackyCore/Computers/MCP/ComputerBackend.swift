@@ -12,18 +12,35 @@ public struct BackendExec: Sendable, Equatable {
     /// Nomes de segredo exportados SÓ neste processo, lidos de `/run/racky/secrets/<NOME>` dentro do container (§3.3).
     public var secretEnv: [String]
 
+    /// Arquivo-base no Mac para o que passar do teto de memória da saída (`ExecCapture`): o backend grava o excedente de cada fluxo em
+    /// `<base>.stdout.part` / `<base>.stderr.part` enquanto chega, e quem escreve o log do comando junta e apaga. `nil` = só o
+    /// começo e o fim ficam.
+    public var spill: URL?
+
     public init(argv: [String]? = nil, shell: String? = nil, cwd: String = "/work", stdin: Data? = nil, env: [String: String] = [:], secretEnv: [String] = []) {
         self.argv = argv; self.shell = shell; self.cwd = cwd; self.stdin = stdin; self.env = env; self.secretEnv = secretEnv
     }
+
+    public static func stdoutSpill(_ base: URL) -> URL { base.appendingPathExtension("stdout.part") }
+    public static func stderrSpill(_ base: URL) -> URL { base.appendingPathExtension("stderr.part") }
 }
 
 public struct BackendExecOutcome: Sendable, Equatable {
     public var running: Bool
     public var exitCode: Int?
+    /// A saída inteira, ou só o começo dela quando passou do teto de memória (aí `stdoutTail` traz o fim e `stdoutTotal` o tamanho real).
     public var stdout: Data
     public var stderr: Data
     public var timedOut: Bool
     public var durationMs: Int
+    /// Fim da saída de um fluxo que passou do teto (`nil` = `stdout`/`stderr` já é tudo).
+    public var stdoutTail: Data?
+    public var stderrTail: Data?
+    /// Bytes que o processo escreveu de fato (`nil` = o tamanho de `stdout`/`stderr`).
+    public var stdoutTotal: Int?
+    public var stderrTotal: Int?
+    public var stdoutBytes: Int { stdoutTotal ?? stdout.count }
+    public var stderrBytes: Int { stderrTotal ?? stderr.count }
 
     public init(running: Bool = false, exitCode: Int? = nil, stdout: Data = Data(), stderr: Data = Data(), timedOut: Bool = false, durationMs: Int = 0) {
         self.running = running; self.exitCode = exitCode; self.stdout = stdout; self.stderr = stderr; self.timedOut = timedOut; self.durationMs = durationMs
@@ -40,6 +57,8 @@ public protocol ComputerBackend: Sendable {
     func execStart(_ request: BackendExec) async throws -> String
     func execPoll(jobID: String, wait: Duration) async throws -> BackendExecOutcome
     func execCancel(jobID: String) async throws -> BackendExecOutcome
+    /// O resultado final do job já foi lido e registrado: o backend pode soltar a saída que guardava.
+    func execForget(jobID: String) async
     /// Entrega um registro `observed` ao egress (que redige, encadeia e devolve o id).
     func ingest(_ payload: JSON) async throws -> String
     /// Troca o proxy (reescreve `egress.json`, recarrega o egress e derruba os túneis antigos). Devolve quantos fechou.
@@ -64,6 +83,7 @@ public struct AdminTunnelTarget: Sendable {
 
 extension ComputerBackend {
     public func adminTunnel(port: Int) async throws -> AdminTunnelTarget { throw ToolError(.notSupported, "this computer has no admin tunnel") }
+    public func execForget(jobID: String) async {}
 
     /// `http_request`: roda `abx-http` (curl_cffi) no `work`, saindo pelo egress. Devolve o JSON do script.
     func httpRun(_ spec: JSON, timeout: Duration) async throws -> JSON {

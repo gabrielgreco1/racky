@@ -22,6 +22,7 @@ public final class LazyComputerBackend: ComputerBackend, Sendable {
     public func execStart(_ request: BackendExec) async throws -> String { try await current().execStart(request) }
     public func execPoll(jobID: String, wait: Duration) async throws -> BackendExecOutcome { try await current().execPoll(jobID: jobID, wait: wait) }
     public func execCancel(jobID: String) async throws -> BackendExecOutcome { try await current().execCancel(jobID: jobID) }
+    public func execForget(jobID: String) async { await (try? current())?.execForget(jobID: jobID) }
     public func ingest(_ payload: JSON) async throws -> String { try await current().ingest(payload) }
     public func switchProxy(to proxy: String, country: String?) async throws -> Int { try await current().switchProxy(to: proxy, country: country) }
     public func proxyInfo() async throws -> JSON { try await current().proxyInfo() }

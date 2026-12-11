@@ -58,6 +58,8 @@ public actor ComputerToolService {
         var request: BackendExec
         var started: Date
         var logged = false
+        /// Resultado final já entregue e registrado: as consultas seguintes respondem daqui (o backend já soltou a saída do job).
+        var final: [String: JSON]?
     }
 
     public init(hub: ComputerHub, orchestrator: (any ParentOrchestrating)? = nil, gate: (any ReserveGating)? = nil, datasets: DatasetBackend? = nil) {

@@ -126,7 +126,7 @@ public struct DockerComputerBackend: ComputerBackend {
             try await session.writeInput(stdin)
             await session.closeInput()
         }
-        return await jobs.add(session)
+        return await jobs.add(session, spill: request.spill)
     }
 
     public func execRun(_ request: BackendExec, timeout: Duration) async throws -> BackendExecOutcome {
@@ -152,6 +152,8 @@ public struct DockerComputerBackend: ComputerBackend {
         guard await jobs.contains(jobID) else { throw ToolError(.notFound, "no job \(jobID)") }
         return await jobs.cancel(jobID, grace: .seconds(5))
     }
+
+    public func execForget(jobID: String) async { await jobs.forget(jobID) }
 
     // MARK: Egress
 
@@ -206,12 +208,71 @@ public struct DockerComputerBackend: ComputerBackend {
     }
 }
 
-/// Jobs de exec em andamento: consome a saída de cada `ExecSession` e guarda stdout, stderr e código de saída.
+/// A saída de um fluxo (stdout ou stderr) de um exec, com teto de memória: o começo inteiro até `headLimit` e, depois disso, só o fim
+/// (`tailLimit`). O que passa do começo vai sendo gravado em disco quando o pedido traz um arquivo de transbordo (`BackendExec.spill`),
+/// na hora em que chega. Antes cada frame era acrescentado a um `Data` sem limite pela vida do computador: um `yes`, um `find /` ou
+/// um servidor falante fazia o processo do app (que hospeda todas as VMs) crescer até cair.
+struct ExecCapture {
+    /// Cabe com folga a maior resposta do `abx-http` (8 MiB de corpo em base64), que é lida inteira do stdout.
+    static let headLimit = 16 << 20
+    static let tailLimit = 256 << 10
+    /// Teto do arquivo de transbordo por fluxo: o disco também não enche por causa de um comando.
+    static let spillLimit = 512 << 20
+
+    var headLimit = ExecCapture.headLimit
+    var tailLimit = ExecCapture.tailLimit
+    var spillLimit = ExecCapture.spillLimit
+    private(set) var head = Data()
+    private var recent = Data()
+    private(set) var total = 0
+    private(set) var spilled = 0
+    private var handle: FileHandle?
+    private var spillFailed = false
+
+    /// Fim da saída quando ela passou do começo guardado; `nil` enquanto `head` é tudo.
+    var tail: Data? { total > head.count ? Data(recent.suffix(tailLimit)) : nil }
+
+    mutating func append(_ data: Data, spill: URL?) {
+        total += data.count
+        var rest = data[...]
+        if head.count < headLimit {
+            let take = min(headLimit - head.count, rest.count)
+            head.append(rest.prefix(take))
+            rest = rest.dropFirst(take)
+        }
+        guard !rest.isEmpty else { return }
+        if let spill, !spillFailed, spilled < spillLimit {
+            let chunk = rest.prefix(spillLimit - spilled)
+            do {
+                if handle == nil {
+                    try FileManager.default.createDirectory(at: spill.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    FileManager.default.createFile(atPath: spill.path, contents: nil, attributes: [.posixPermissions: 0o600])
+                    handle = try FileHandle(forWritingTo: spill)
+                }
+                try handle?.write(contentsOf: chunk)
+                spilled += chunk.count
+            } catch {
+                spillFailed = true  // disco cheio ou pasta removida: segue só com o começo e o fim em memória
+            }
+        }
+        recent.append(rest)
+        // Apara só ao dobrar o teto: uma cópia de `tailLimit` a cada `tailLimit` bytes, não a cada frame.
+        if recent.count > tailLimit * 2 { recent = Data(recent.suffix(tailLimit)) }
+    }
+
+    mutating func close() {
+        try? handle?.close()
+        handle = nil
+    }
+}
+
+/// Jobs de exec em andamento: consome a saída de cada `ExecSession` e guarda stdout, stderr (com teto: `ExecCapture`) e código de saída.
 actor ExecJobs {
     private struct Job {
         var session: any ComputerExecSession
-        var stdout = Data()
-        var stderr = Data()
+        var spill: URL?
+        var stdout = ExecCapture()
+        var stderr = ExecCapture()
         var exitCode: Int?
         var finished = false
         var started = ContinuousClock.now
@@ -219,13 +280,30 @@ actor ExecJobs {
     }
 
     private var jobs: [String: Job] = [:]
+    /// Trocado nos testes para não precisar de dezenas de MiB.
+    var limits: (head: Int, tail: Int, spill: Int) = (ExecCapture.headLimit, ExecCapture.tailLimit, ExecCapture.spillLimit)
+    func setLimits(head: Int, tail: Int, spill: Int) { limits = (head, tail, spill) }
 
     func contains(_ id: String) -> Bool { jobs[id] != nil }
-    func forget(_ id: String) { jobs[id] = nil }
+    var count: Int { jobs.count }
 
-    func add(_ session: any ComputerExecSession) -> String {
+    /// Esquece o job (a saída em memória sai junto). Um job ainda rodando continua sendo consumido, só não é mais guardado.
+    func forget(_ id: String) {
+        jobs[id]?.stdout.close()
+        jobs[id]?.stderr.close()
+        jobs[id] = nil
+    }
+
+    /// `spill`: arquivo-base do transbordo (`BackendExec.spill`); cada fluxo grava em `<base>.stdout.part` / `<base>.stderr.part`.
+    func add(_ session: any ComputerExecSession, spill: URL? = nil) -> String {
         let id = ULID.generate()
-        jobs[id] = Job(session: session)
+        var job = Job(session: session, spill: spill)
+        for keyPath in [\Job.stdout, \Job.stderr] {
+            job[keyPath: keyPath].headLimit = limits.head
+            job[keyPath: keyPath].tailLimit = limits.tail
+            job[keyPath: keyPath].spillLimit = limits.spill
+        }
+        jobs[id] = job
         Task { [weak self] in await self?.consume(id, session) }
         return id
     }
@@ -233,12 +311,19 @@ actor ExecJobs {
     private func consume(_ id: String, _ session: any ComputerExecSession) async {
         do {
             for try await frame in session.frames {
-                if frame.kind == .stderr { jobs[id]?.stderr.append(frame.data) } else { jobs[id]?.stdout.append(frame.data) }
+                guard let spill = jobs[id].map(\.spill) else { continue }  // esquecido: drena sem guardar
+                if frame.kind == .stderr {
+                    jobs[id]?.stderr.append(frame.data, spill: spill.map(BackendExec.stderrSpill))
+                } else {
+                    jobs[id]?.stdout.append(frame.data, spill: spill.map(BackendExec.stdoutSpill))
+                }
             }
             jobs[id]?.exitCode = try? await session.finalExitCode()
         } catch {
             jobs[id]?.exitCode = nil
         }
+        jobs[id]?.stdout.close()
+        jobs[id]?.stderr.close()
         jobs[id]?.finished = true
         if let started = jobs[id]?.started { jobs[id]?.duration = started.duration(to: .now) }
     }
@@ -247,7 +332,12 @@ actor ExecJobs {
         guard let job = jobs[id] else { return BackendExecOutcome() }
         let elapsed = job.finished ? job.duration : job.started.duration(to: .now)
         let ms = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
-        return BackendExecOutcome(running: !job.finished, exitCode: job.exitCode, stdout: job.stdout, stderr: job.stderr, durationMs: ms)
+        var outcome = BackendExecOutcome(running: !job.finished, exitCode: job.exitCode, stdout: job.stdout.head, stderr: job.stderr.head, durationMs: ms)
+        outcome.stdoutTail = job.stdout.tail
+        outcome.stderrTail = job.stderr.tail
+        outcome.stdoutTotal = job.stdout.total
+        outcome.stderrTotal = job.stderr.total
+        return outcome
     }
 
     func poll(_ id: String, wait: Duration) async -> BackendExecOutcome {
