@@ -57,9 +57,7 @@ final class SidebarModel {
             + snapshot.sessions.filter { $0.archivedAt == nil && $0.lifecycle != .archived }.map(\.folderPath))
         folderCheck?.cancel()
         folderCheck = Task { [weak self] in
-            let missing = await Task.detached(priority: .utility) {
-                Set(paths.filter { !$0.isEmpty && !FileManager.default.fileExists(atPath: $0) })
-            }.value
+            let missing = await SessionFolderProbe.missing(among: paths)
             guard !Task.isCancelled, let self, missing != self.missingFolders else { return }
             self.missingFolders = missing
         }
