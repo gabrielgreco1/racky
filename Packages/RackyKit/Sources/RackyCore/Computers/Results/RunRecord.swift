@@ -86,6 +86,15 @@ extension RunFolder {
         if let data = try? Self.metadataEncoder.encode(metadata) { try? data.write(to: metadataFile, options: .atomic) }
     }
 
+    /// Último sinal de vida do run: a modificação mais recente entre o `box.json` e os arquivos de `logs/` (requests, diário, comandos).
+    /// É a melhor estimativa de quando um run interrompido parou. `nil` sem nenhum arquivo.
+    public var lastActivity: Date? {
+        let fm = FileManager.default
+        var files = [metadataFile]
+        files += (try? fm.contentsOfDirectory(at: logs, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        return files.compactMap { (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate }.max()
+    }
+
     /// Há algum arquivo (não só as pastas vazias do layout) no run? Decide se um nome repetido precisa arquivar o run anterior.
     public var hasContent: Bool {
         guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey]) else { return false }

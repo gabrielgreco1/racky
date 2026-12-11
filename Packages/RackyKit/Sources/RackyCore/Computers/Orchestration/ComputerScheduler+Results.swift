@@ -45,6 +45,49 @@ extension ComputerScheduler {
         meta.endedAt = now()
         meta.outcome = outcome
         run.writeMetadata(meta)
+        Self.scrubBodies(of: run)
+    }
+
+    /// Fim do run: os corpos de requisição gravados por um runtime antigo perdem os valores sensíveis também no disco (as ferramentas
+    /// e a tela já os redigem ao ler; o agente do Mac alcança a pasta do run pelo caminho do `work/`).
+    nonisolated static func scrubBodies(of run: RunFolder) {
+        let logs = run.logs
+        // DETACHED: um run pode ter milhares de corpos pequenos; a releitura não segura o actor do scheduler nem herda a prioridade dele.
+        Task.detached(priority: .utility) {
+            try? await Task.sleep(for: .seconds(3))  // o runtime termina de gravar o último corpo antes de alguém reescrevê-lo
+            SensitiveBody.scrubRequestBodies(logs: logs)
+        }
+    }
+
+    /// App reaberto: runs que ficaram `running` no disco sem computador por trás (o app saiu ou caiu com a VM de pé; o Virtualization
+    /// não deixa a VM sobreviver ao processo) são fechados como `stopped`, com a hora do último sinal de vida. Sem isto o run nunca
+    /// entrava em "Left on this Mac" e o prazo de limpeza do `work/` nunca começava a contar. Só fecha com a lista de computadores
+    /// vivos em mãos (`nil` = Docker inalcançável: um container pode estar de pé e ser adotado na próxima abertura) e nunca um run
+    /// de computador que o scheduler tem ou que o Docker ainda mostra. Devolve as pastas fechadas.
+    @discardableResult
+    public func closeInterruptedRuns(runsRoot: URL) async -> [URL] {
+        guard let live = await liveComputerIDs() else { return [] }
+        return closeInterruptedRuns(runsRoot: runsRoot, liveComputerIDs: live)
+    }
+
+    /// Sem `await`: nenhuma reserva nova entra entre ler as entradas do scheduler e carimbar os `box.json`.
+    func closeInterruptedRuns(runsRoot: URL, liveComputerIDs: Set<String>) -> [URL] {
+        let owned = activeRunRoots()
+        let moment = now()
+        var closed: [URL] = []
+        for run in RunLeftovers.runFolders(runsRoot: runsRoot) where !owned.contains(run.root.standardizedFileURL.path) {
+            guard var meta = run.readMetadata(), meta.outcome == .running else { continue }
+            if let id = meta.computerID?.lowercased(), liveComputerIDs.contains(id) { continue }
+            let requests = (try? ReqlogIntegrity.verify(file: run.requestsFile))?.message ?? "Log integrity: OK"
+            let journal = (try? ReqlogIntegrity.verify(file: run.file("journal.jsonl")))?.message ?? "Log integrity: OK"
+            try? (["requests": .string(requests), "journal": .string(journal)] as JSON).data(pretty: true).write(to: run.integrityFile)
+            meta.endedAt = min(max(run.lastActivity ?? moment, meta.startedAt), moment)
+            meta.outcome = .stopped
+            run.writeMetadata(meta)
+            Self.scrubBodies(of: run)
+            closed.append(run.root)
+        }
+        return closed
     }
 
     /// SubagentStop (AC-422): o computador do filho para, o perfil e o run folder ficam. Se o filho já liberou, não há mais nada a fazer.

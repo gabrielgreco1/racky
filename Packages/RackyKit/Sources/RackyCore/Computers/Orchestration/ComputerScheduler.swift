@@ -252,6 +252,11 @@ public actor ComputerScheduler: ComputerLifecycle, ParentOrchestrating {
     /// A escolha que um computador novo deste pai receberia (o card de aprovação mostra isto). Sem app: Keep, nada sai sozinho.
     public func leftovers(parent: String) async -> LeftoversPolicy { await leftoversPolicy?(parent) ?? .keep }
     /// Pastas de run ainda ligadas a um computador do scheduler (a limpeza não toca nelas).
+    /// Ids dos computadores que o runtime ainda mostra (`nil` = não deu para saber: Docker fora do ar ou computadores na nuvem).
+    func liveComputerIDs() async -> Set<String>? {
+        (await provisioning.liveComputers()).map { Set($0.map { $0.computerID.lowercased() }) }
+    }
+
     public func activeRunRoots() -> Set<String> { Set(entries.values.map { $0.spec.run.root.standardizedFileURL.path }) }
 
     public init(
@@ -527,7 +532,9 @@ public actor ComputerScheduler: ComputerLifecycle, ParentOrchestrating {
         guard var entry = entries[computer.name] else { return }
         await closeRun(entry, outcome: .released)
         await workerReleased(childID: entry.childID, run: entry.spec.run)
-        if keep24h || entry.keepUntil == .distantFuture {
+        // Keep só guarda o que existe: um computador que ainda está subindo não tem nada para estacionar (o `park` não o pegava e a VM
+        // terminava de subir sem dono, ligada pelas 24 h do keep). Sai como um release comum; o `create` desmonta o que subir.
+        if (keep24h || entry.keepUntil == .distantFuture), entry.phase == .active {
             entry.keepUntil = now().addingTimeInterval(Self.keepDuration)
             entries[computer.name] = entry
             try? await store?.updateOrchestrationChild(id: entry.childID, state: .released, at: now())
@@ -560,6 +567,9 @@ public actor ComputerScheduler: ComputerLifecycle, ParentOrchestrating {
     private func unpark(_ name: String) async {
         guard var entry = entries[name], entry.parked else { return }
         entry.parked = false
+        // O prazo de 24 h era do período estacionado. De volta ao uso, o computador segue marcado como "keep" e a data nasce de novo no
+        // próximo release (antes o prazo antigo seguia valendo e o `sweep` desmontava a VM com o worker trabalhando nela).
+        entry.keepUntil = .distantFuture
         entries[name] = entry
         await entry.computer.setState(.queued)
         queue.append(name)
@@ -594,6 +604,10 @@ public actor ComputerScheduler: ComputerLifecycle, ParentOrchestrating {
         for name in entries.keys.sorted() {
             guard var entry = entries[name] else { continue }
             if let keepUntil = entry.keepUntil, keepUntil != .distantFuture, moment >= keepUntil {
+                // O keep só expira o que está parado: estacionado, ou de pé sem dono (readotado depois de um release com keep). Um
+                // computador reivindicado ou subindo nunca é desmontado por um prazo antigo.
+                let idle = entry.phase == .active ? await entry.computer.owner == nil : false
+                guard entry.parked || idle else { continue }
                 await discard(name, childState: .released)
                 released.append(name)
                 continue
