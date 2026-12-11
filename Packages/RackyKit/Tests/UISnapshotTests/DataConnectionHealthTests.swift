@@ -3,6 +3,7 @@ import RackyPlatform
 import RackyProtocol
 import RackyStore
 import Foundation
+import Synchronization
 import Testing
 
 @testable import RackyUI
@@ -73,14 +74,17 @@ import Testing
     }
 
     @Test func deadlineReturnsEvenWhenTheWorkIgnoresCancellation() async throws {
-        let started = Date()
+        // O trabalho ignora o cancelamento e dura ~10 s; o prazo volta antes de ele acabar. "Antes do fim do trabalho" é lido de um
+        // marcador, não do relógio: com a suíte em paralelo, "em menos de 2 s" falhava (2,57 s) sem nada errado no prazo.
+        let workFinished = Mutex(false)
         await #expect(throws: PostgresConnector.Failure.timeout) {
             try await PostgresConnector.withDeadline(0.3) { () async throws -> Int in
-                for _ in 0..<40 { usleep(50_000); await Task.yield() }
+                for _ in 0..<200 { usleep(50_000); await Task.yield() }
+                workFinished.withLock { $0 = true }
                 return 0
             }
         }
-        #expect(Date().timeIntervalSince(started) < 2)
+        #expect(!workFinished.withLock { $0 }, "the deadline returned only after the work ended")
     }
 
     @Test func deadlinePassesTheResultThrough() async throws {

@@ -75,7 +75,8 @@ struct NotebookPaneLayoutTests {
     private func watcher() throws -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", "sleep 20; true", "racky-jupyter"]
+        // Como o vigia real, leva o filho junto ao receber SIGTERM (sem `sleep` órfão depois do teste).
+        process.arguments = ["-c", "trap 'kill $! 2>/dev/null; exit 143' TERM; sleep 600 & wait", "racky-jupyter"]
         try process.run()
         return process
     }
@@ -95,11 +96,12 @@ struct NotebookPaneLayoutTests {
         let owner = file()
         defer { shell.terminate(); try? FileManager.default.removeItem(at: owner) }
         JupyterServer.writeOwner(shell.processIdentifier, to: owner, appPID: try deadPID())
-        let started = Date()
         await JupyterServer.killStale(ownerFile: owner, ownPID: getpid())
-        shell.waitUntilExit()
+        // Morreu pelo SIGTERM, não pelo fim do `sleep 600`: o status 143 (o trap do TERM) prova o kill sem medir o relógio (com a
+        // suíte em paralelo, "em menos de 10 s" falhava sem bug). O prazo só evita travar o teste se o kill não vier.
+        for _ in 0 ..< 3000 where shell.isRunning { try await Task.sleep(for: .milliseconds(20)) }
         #expect(!shell.isRunning)
-        #expect(Date().timeIntervalSince(started) < 10)  // morreu pelo kill, não esperando o sleep acabar
+        if !shell.isRunning { #expect(shell.terminationStatus == 143) }
         #expect(!FileManager.default.fileExists(atPath: owner.path))
     }
 
