@@ -29,6 +29,10 @@ public actor ContainerizationBackend: VZBackend {
         // linhas no bootlog. `warning` mantém erros e as mensagens do kernel (o OOM de 02/11 foi achado por elas).
         var commandLine = Kernel.CommandLine(debug: false, panic: 0)
         commandLine.setAgentLogLevel(level: .warning)
+        // O swap só entra quando precisa (cache de arquivo sai antes da memória dos programas). Tem de ser pela linha de comando do
+        // kernel: dentro do computador o /proc/sys é montado só leitura, e o `echo 30 > /proc/sys/vm/swappiness` que o `VZSwap` fazia
+        // nunca valeu (medido em 12/2026: a VM ficava em 60).
+        commandLine.kernelArgs.append("sysctl.vm.swappiness=30")
         let kernel = Kernel(path: assets.kernel, platform: .linuxArm, commandline: commandLine)
         let initfs = Mount.block(format: "ext4", source: assets.initfs.path, destination: "/", options: ["ro"])
         let network = try VmnetNetwork()

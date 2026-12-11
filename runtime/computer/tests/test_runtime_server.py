@@ -1,6 +1,7 @@
 """Servidor de controle do runtime: autenticação, roteamento, lock de escrita, ingestão ao egress e contrato de erros.
 Sem Chromium: o navegador é um dublê. O comportamento com o Chromium real é coberto pelo teste vivo (CoreTests/LiveComputerTests)."""
 import asyncio
+import os
 import json
 import sys
 import unittest
@@ -19,12 +20,28 @@ TOKEN = "runtime-token-0123456789abcdef"
 
 class FakeBrowser:
     ready = True
+    suspended = None
+    resumed = None
 
     def __init__(self):
         self.write_lock = asyncio.Lock()
         self.calls = []
         self.concurrent_writes = 0
         self.max_concurrent_writes = 0
+        self.blockers = []
+        self.marked_human = 0
+
+    def mark_human(self):
+        self.marked_human += 1
+
+    def idle_blockers(self):
+        return list(self.blockers)
+
+    async def restore(self, skip_active=False):
+        self.calls.append(("restore", skip_active))
+        if self.suspended is not None:
+            self.suspended = None
+            self.resumed = {"reason": "idle", "note": "reloaded"}
 
     async def open(self, a):
         self.concurrent_writes += 1
@@ -234,8 +251,6 @@ class UlidTests(unittest.TestCase):
         self.assertEqual(new_ulid(0, b"\x00" * 10), "0" * 26)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class LazyBrowser(FakeBrowser):
@@ -316,3 +331,226 @@ class LazyBrowserTests(unittest.TestCase):
             self.assertEqual((status, browser.starts), (200, 1))
 
         self.run_lazy(fn, saved_cookies=True)
+
+
+class IdleBrowser(LazyBrowser):
+    """Navegador ligado que sabe fechar parado: `suspend` guarda o que `restore` devolve."""
+    ready = True
+
+    def __init__(self):
+        super().__init__()
+        self.suspends = 0
+
+    async def suspend(self, idle_s=0):
+        if self.blockers:
+            return False
+        await asyncio.sleep(0.05)
+        self.suspends += 1
+        self.ready = False
+        self.suspended = {"cookies": [{"name": "sid", "value": "s1", "domain": ".x.test"}, {"name": "o", "value": "1", "domain": "other.test"}],
+                          "tabs": [{"url": "https://x.test/a", "title": "A", "active": False, "session": {}},
+                                   {"url": "https://x.test/b", "title": "B", "active": True, "session": {"k": "v"}}],
+                          "frame": {"jpeg_b64": "anBn", "bytes": 3, "url": "https://x.test/b", "title": "B"}, "idle_s": round(idle_s)}
+        return True
+
+    def suspended_tabs(self):
+        return [{"index": i, "url": t["url"], "title": t["title"], "active": t["active"]} for i, t in enumerate(self.suspended["tabs"])]
+
+    async def frame(self, a):
+        return {"jpeg_b64": "bGl2ZQ==", "url": "https://x.test/b"}
+
+
+class IdleCloseTests(unittest.TestCase):
+    """Backlog 21: Chromium parado é fechado e volta sob demanda, sem perder o que o agente deixou e sem acordar por consulta de fundo."""
+
+    def run_idle(self, fn, idle_close_s=600):
+        async def body():
+            now = [1000.0]
+            browser, display = IdleBrowser(), FakeDisplay()
+            server = RuntimeServer(browser, TOKEN, display, idle_close_s=idle_close_s, clock=lambda: now[0])
+            listener = await asyncio.start_server(server.handle, "127.0.0.1", 0)
+            try:
+                await fn(listener.sockets[0].getsockname()[1], server, browser, now)
+            finally:
+                listener.close()
+
+        asyncio.run(body())
+
+    def test_closes_only_after_the_idle_period(self):
+        async def fn(port, server, browser, now):
+            await call(port, "POST", "/v1/open", payload={"url": "http://x/"})
+            now[0] += 599
+            self.assertFalse(await server.close_if_idle())
+            now[0] += 2
+            self.assertTrue(await server.close_if_idle())
+            self.assertEqual((browser.suspends, browser.ready, server.browser_state), (1, False, "off"))
+            self.assertFalse(await server.close_if_idle())  # já está fechado
+
+        self.run_idle(fn)
+
+    def test_background_polls_do_not_count_as_use_but_agent_calls_do(self):
+        async def fn(port, server, browser, now):
+            now[0] += 400
+            for op in ("frame", "status", "selection"):
+                await call(port, "POST", f"/v1/{op}", payload={})
+            await call(port, "POST", "/v1/lease", payload={"action": "status"})
+            now[0] += 250
+            self.assertTrue(await server.close_if_idle())  # 650 s sem uso de verdade
+            browser.ready, browser.suspended = True, None
+            await call(port, "POST", "/v1/read", payload={"what": "text"})
+            now[0] += 400
+            self.assertFalse(await server.close_if_idle())
+
+        self.run_idle(fn)
+
+    def test_kept_while_a_human_watches_or_controls(self):
+        async def fn(port, server, browser, now):
+            now[0] += 700
+            server.bridge.active.add(object())  # viewer ligado
+            self.assertFalse(await server.close_if_idle())
+            server.bridge.active.clear()
+            self.assertFalse(await server.close_if_idle())  # o tempo parado recomeça quando o viewer sai
+            now[0] += 601
+            await call(port, "POST", "/v1/lease", payload={"action": "force_take"})
+            self.assertGreaterEqual(browser.marked_human, 1)  # revoking e human: as páginas abertas passam a ser dele
+            now[0] += 700
+            self.assertFalse(await server.close_if_idle())
+            await call(port, "POST", "/v1/lease", payload={"action": "give"})
+            now[0] += 599
+            self.assertFalse(await server.close_if_idle())
+            now[0] += 2
+            self.assertTrue(await server.close_if_idle())
+
+        self.run_idle(fn)
+
+    def test_kept_while_a_page_holds_state_or_a_call_is_running(self):
+        async def fn(port, server, browser, now):
+            now[0] += 700
+            browser.blockers = ["agent input on x.test"]
+            self.assertFalse(await server.close_if_idle())
+            self.assertTrue(browser.ready)
+            browser.blockers = []
+            running = asyncio.ensure_future(call(port, "POST", "/v1/open", payload={"url": "http://x/"}))
+            await asyncio.sleep(0.05)
+            now[0] += 700
+            self.assertFalse(await server.close_if_idle())
+            await running
+
+        self.run_idle(fn)
+
+    def test_zero_disables_it(self):
+        if "RACKY_BROWSER_IDLE_S" not in os.environ:
+            from racky_runtime import server as module
+            self.assertEqual(module.IDLE_CLOSE_S, 0)  # desligado por padrão: só fecha quem pedir pelo ambiente
+
+        async def fn(port, server, browser, now):
+            now[0] += 100000
+            self.assertFalse(await server.close_if_idle())
+            await asyncio.wait_for(server.idle_watch(), 1)  # sem laço: volta na hora
+
+        self.run_idle(fn, idle_close_s=0)
+
+    def test_closed_browser_answers_the_app_from_what_it_kept(self):
+        async def fn(port, server, browser, now):
+            now[0] += 700
+            await server.close_if_idle()
+            _, _, status = await call(port, "POST", "/v1/status", payload={})
+            self.assertEqual((status["ready"], status["suspended"], status["url"], status["tabs"], status["lease"]),
+                             (False, True, "https://x.test/b", 2, "agent"))
+            _, _, tabs = await call(port, "POST", "/v1/tabs", payload={"action": "list"})
+            self.assertEqual([(t["url"], t["active"]) for t in tabs["tabs"]], [("https://x.test/a", False), ("https://x.test/b", True)])
+            _, _, cookies = await call(port, "POST", "/v1/cookies", payload={"action": "get", "domain": "x.test"})
+            self.assertEqual([c["name"] for c in cookies["cookies"]], ["sid"])
+            _, _, frame = await call(port, "POST", "/v1/frame", payload={"quality": 40})
+            self.assertEqual((frame["jpeg_b64"], frame["suspended"]), ("anBn", True))  # a miniatura segue com a última tela
+            _, _, health = await call(port, "GET", "/v1/health", token=None)
+            self.assertEqual((health["ready"], health["browser"]), (True, "off"))
+            self.assertEqual(browser.starts, 0)
+
+        self.run_idle(fn)
+
+    def test_next_agent_call_reopens_once_and_is_told(self):
+        async def fn(port, server, browser, now):
+            now[0] += 700
+            await server.close_if_idle()
+            results = await asyncio.gather(*[call(port, "POST", "/v1/read", payload={"what": "text"}) for _ in range(3)])
+            self.assertTrue(all(r[0] == 200 for r in results))
+            self.assertEqual(browser.starts, 1)
+            self.assertIn(("restore", False), browser.calls)
+            notes = [r[2].get("browser_resumed") for r in results]
+            self.assertEqual(len([n for n in notes if n]), 1)  # uma vez só, na primeira chamada que devolve o resultado inteiro
+            _, _, again = await call(port, "POST", "/v1/read", payload={"what": "text"})
+            self.assertNotIn("browser_resumed", again)
+
+        self.run_idle(fn)
+
+    def test_the_note_waits_for_a_call_that_reaches_the_agent(self):
+        async def fn(port, server, browser, now):
+            now[0] += 700
+            await server.close_if_idle()
+            await call(port, "POST", "/v1/vnc_ticket", payload={})  # o humano abriu a tela: acorda, mas o aviso é do agente
+            self.assertEqual(browser.starts, 1)
+            for op, args in (("screenshot", {}), ("frame", {}), ("tabs", {"action": "list"}), ("cookies", {"action": "get"})):
+                _, _, payload = await call(port, "POST", f"/v1/{op}", payload=args)
+                self.assertNotIn("browser_resumed", payload, op)
+            _, _, payload = await call(port, "POST", "/v1/open", payload={"url": "http://x/"})
+            self.assertEqual(payload["browser_resumed"]["reason"], "idle")
+
+        self.run_idle(fn)
+
+    def test_an_open_wakes_it_without_reloading_the_page_it_replaces(self):
+        async def fn(port, server, browser, now):
+            now[0] += 700
+            await server.close_if_idle()
+            status, _, payload = await call(port, "POST", "/v1/open", payload={"url": "http://x/new"})
+            self.assertEqual(status, 200)
+            self.assertIn(("restore", True), browser.calls)
+            self.assertIn("browser_resumed", payload)
+
+        self.run_idle(fn)
+
+    def test_a_background_poll_arriving_while_it_closes_does_not_reopen_it(self):
+        """A miniatura do app chega a cada segundo e o fechamento leva mais que isso numa VM: a consulta que cai no meio espera e
+        é respondida do que foi guardado (visto na VM real: sem isso o navegador fechava e reabria em seguida)."""
+        async def fn(port, server, browser, now):
+            now[0] += 700
+            closing = asyncio.ensure_future(server.close_if_idle())
+            await asyncio.sleep(0.01)  # o fechamento está no meio
+            polls = await asyncio.gather(call(port, "POST", "/v1/frame", payload={"quality": 40}), call(port, "POST", "/v1/status", payload={}),
+                                         call(port, "POST", "/v1/tabs", payload={"action": "list"}), call(port, "POST", "/v1/cookies", payload={"action": "get"}),
+                                         call(port, "POST", "/v1/selection", payload={}))
+            self.assertTrue(await closing)
+            self.assertTrue(all(status == 200 for status, _, _ in polls))
+            self.assertEqual((polls[0][2]["jpeg_b64"], polls[1][2]["suspended"], len(polls[2][2]["tabs"])), ("anBn", True, 2))
+            self.assertEqual((browser.starts, browser.ready, server.browser_state), (0, False, "off"))
+
+        self.run_idle(fn)
+
+    def test_a_browser_that_just_started_gets_a_full_idle_period(self):
+        async def fn(port, server, browser, now):
+            now[0] += 700
+            await server.close_if_idle()
+            now[0] += 5000
+            await call(port, "POST", "/v1/vnc_ticket", payload={})  # reaberto por alguém que não é chamada de agente
+            server.bridge.active.clear()
+            now[0] += 599
+            self.assertFalse(await server.close_if_idle())
+            now[0] += 2
+            self.assertTrue(await server.close_if_idle())
+
+        self.run_idle(fn)
+
+    def test_a_call_arriving_while_it_closes_waits_and_reopens(self):
+        async def fn(port, server, browser, now):
+            now[0] += 700
+            closing = asyncio.ensure_future(server.close_if_idle())
+            await asyncio.sleep(0.01)  # o fechamento está no meio
+            status, _, payload = await call(port, "POST", "/v1/read", payload={"what": "text"})
+            self.assertTrue(await closing)
+            self.assertEqual((status, payload["content"], browser.starts), (200, "text", 1))
+
+        self.run_idle(fn)
+
+
+if __name__ == "__main__":
+    unittest.main()
