@@ -91,9 +91,12 @@ final class PTYSession: @unchecked Sendable {
             readSource = source
             source.resume()
             let process = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
-            process.setEventHandler { [self] in processExited() }
+            process.setEventHandler { [self] in processExited(afterExitEvent: true) }
             processSource = process
             process.resume()
+            // Um comando curto pode sair antes de a fonte existir (ela nasce nesta fila, depois do spawn): o kqueue não avisa da
+            // saída de um processo que já saiu, e a sessão ficava "running" para sempre com o filho zumbi. Confere uma vez agora.
+            processExited(afterExitEvent: false)
         }
     }
 
@@ -344,11 +347,18 @@ final class PTYSession: @unchecked Sendable {
 
     // MARK: Término do processo
 
-    private func processExited() {
+    /// `afterExitEvent`: veio do aviso de saída do kqueue. O aviso pode chegar um instante antes de o filho poder ser recolhido;
+    /// aí tenta de novo em seguida em vez de perder a saída (sem nova tentativa a sessão ficava "running" para sempre).
+    private func processExited(afterExitEvent: Bool, attempt: Int = 0) {
         guard state == .running else { return }
         var status: Int32 = 0
         let reaped = waitpid(pid, &status, WNOHANG)
-        guard reaped == pid else { return }
+        guard reaped == pid else {
+            if afterExitEvent, reaped == 0, attempt < 500 {
+                queue.asyncAfter(deadline: .now() + .milliseconds(10)) { [self] in processExited(afterExitEvent: true, attempt: attempt + 1) }
+            }
+            return
+        }
         // Drena o que o filho escreveu antes de sair.
         var buffer = [UInt8](repeating: 0, count: 65536)
         while master >= 0 {
