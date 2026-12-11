@@ -157,6 +157,33 @@ import Testing
         #expect(rig.copied == ["claude --resume \(Self.claudeID)", "codex resume \(Self.codexID)", Self.claudeID])
     }
 
+    /// Bug real: dois cliques seguidos em "Resume Agents…" abriam dois painéis empilhados (o segundo passava pelo `isOpen` enquanto o
+    /// primeiro ainda lia os transcripts).
+    @Test func aDoubleClickOnResumeAgentsOpensOnePanel() async throws {
+        let rig = try Rig()
+        defer { rig.remove() }
+        let session = Session(kind: .folder, folderPath: "/tmp/twice", title: "twice")
+        let tabID = UUID()
+        let terminal = Terminal(
+            tabID: tabID, provider: .claude, title: "Claude Code", cwd: "/tmp", launchSpec: LaunchSpec(provider: .claude),
+            nativeConversationID: UUID().uuidString, state: .interrupted, endedAt: Self.now)
+        let tab = RackyProtocol.Tab(id: tabID, sessionID: session.id, title: "t", layout: .leaf(Pane(content: .terminal(terminal.id))))
+        rig.env.workspace.ingest(StoreSnapshot(sessions: [session], tabs: [tab], terminals: [terminal]))
+        rig.env.workspace.setSession(session.id)
+        let registry = rig.env.registry
+        let first = Task { try await registry.perform(.sessionResumeAgents, .press) }
+        let second = Task { try await registry.perform(.sessionResumeAgents, .press) }
+        _ = try await first.value
+        _ = try await second.value
+        #expect(rig.env.overlays.live.count == 1, "um painel, não dois empilhados")
+        #expect(rig.resume.isOpen)
+        // Fechado, abre de novo normalmente.
+        _ = try await registry.perform(.dialogResumeAgentsCancel, nil)
+        #expect(rig.env.overlays.live.isEmpty)
+        _ = try await registry.perform(.sessionResumeAgents, .press)
+        #expect(rig.env.overlays.live.count == 1)
+    }
+
     /// Porta para segurar a primeira leitura das conversas vivas (o fim de uma varredura) até o teste soltar.
     actor ScanGate {
         private(set) var calls = 0

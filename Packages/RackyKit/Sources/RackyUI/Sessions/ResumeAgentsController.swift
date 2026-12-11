@@ -19,6 +19,7 @@ final class ResumeAgentsController {
     var history = ConversationHistory.standard()
     var stagger: Duration = .milliseconds(300)
     private(set) var model: ResumeAgentsModel?
+    private var opening = false
 
     init(
         workspace: WorkspaceModel, sessionTitle: @escaping (UUID) -> String?, selectedSession: @escaping () -> UUID?, overlays: OverlayRouter,
@@ -43,9 +44,13 @@ final class ResumeAgentsController {
     // MARK: Abrir
 
     func open(session sid: UUID, from origin: A11yID?) async -> Bool {
-        if isOpen { return true }
+        // `opening` cobre os awaits abaixo (conversas vivas, custo de cada transcript): um segundo clique nesse intervalo abria outro
+        // painel por cima do primeiro.
+        if isOpen || opening { return true }
         let terminals = workspace.resumableAgents(in: sid)
         guard !terminals.isEmpty else { return false }
+        opening = true
+        defer { opening = false }
         let title = sessionTitle(sid) ?? workspace.session?.title ?? ""
         let live = await workspace.liveConversations()
         let costs = await Self.costs(of: terminals, history: history)
