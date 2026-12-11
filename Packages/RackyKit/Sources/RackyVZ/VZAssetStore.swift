@@ -214,6 +214,27 @@ public actor VZAssetStore {
         return image
     }
 
+    /// Tira do ImageStore (`vz/store`) as imagens de versões antigas do runtime e os blobs que ficaram sem dono: cada atualização do
+    /// runtime carrega uma imagem nova (~0,5 GB) e a antiga ficava lá para sempre. Fica só a imagem do conjunto atual. A do vminit
+    /// também sai: depois de virar `initfs-<sha>.ext4` ninguém mais a lê.
+    ///
+    /// Não mexe em nada enquanto houver uma VM registrada por um processo vivo (outra instância do app pode estar rodando, ou prestes a
+    /// subir, um computador a partir da imagem antiga), nem quando a imagem atual não está no ImageStore (sem saber o que é atual, não
+    /// apaga). Devolve os bytes liberados.
+    @discardableResult
+    public func removeOldImages(
+        keeping ready: VZReadyAssets, registry: VZRegistry, isAlive: @Sendable (Int32) -> Bool = VZRegistry.processIsAlive
+    ) async -> UInt64 {
+        guard await !registry.entries.contains(where: { isAlive($0.hostPID) }) else { return 0 }
+        guard let store = try? ImageStore(path: paths.store), let images = try? await store.list(),
+              images.contains(where: { $0.reference == ready.imageReference }) else { return 0 }
+        for image in images where image.reference != ready.imageReference {
+            try? await store.delete(reference: image.reference)
+        }
+        // Os blobs só saem aqui, e só os que nenhuma imagem restante referencia; se a leitura de alguma falhar, nada é apagado.
+        return (try? await store.cleanUpOrphanedBlobs().freed) ?? 0
+    }
+
     /// Apaga templates e downloads de versões antigas (só o que não é o conjunto atual).
     private func collectGarbage(keeping ready: VZReadyAssets) {
         let fm = FileManager.default

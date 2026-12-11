@@ -21,6 +21,7 @@ import Testing
 
     struct Rig {
         let controller: DiagnosticsController
+        let settings: SettingsModel
         let registry: ActionRegistry
         let toasts: ToastCenter
         let paths: StorePaths
@@ -55,7 +56,7 @@ import Testing
         let registry = ActionRegistry(flags: flags, surface: FakeSurface())
         try settings.registerActions(in: registry)
         try controller.registerActions(in: registry)
-        return Rig(controller: controller, registry: registry, toasts: toasts, paths: paths, copied: copied, revealed: revealed, ghCalls: ghCalls, root: root)
+        return Rig(controller: controller, settings: settings, registry: registry, toasts: toasts, paths: paths, copied: copied, revealed: revealed, ghCalls: ghCalls, root: root)
     }
 
     @Test func previousCrashIsSurfacedOnceWithCopyDetails() async throws {
@@ -114,6 +115,17 @@ import Testing
         let path = try #require(try await r.registry.perform(.diagnosticsSaveExport, .press).message)
         #expect(path.hasSuffix("\(export.name).zip") && FileManager.default.fileExists(atPath: path))
         #expect(r.revealed.all == ["\(export.name).zip"] && r.controller.export == nil)
+    }
+
+    /// O resumo de ajustes do pacote não leva o nome, o host nem a porta de um proxy: só que existe, o esquema e se tem credencial.
+    @Test func theExportedSettingsSummaryLeavesOutProxyNamesAndHosts() async throws {
+        let r = try rig(); defer { r.cleanup() }
+        r.settings.proxies = [ProxyProfile(name: "Acme client proxy", scheme: .http, host: "gw.acme-internal.example", port: 8443, username: "acme-user", secretID: "s1", isDefault: true)]
+        _ = try await r.registry.perform(.helpExportDiagnostics, .press)
+        let export = try #require(r.controller.export)
+        let text = try String(contentsOf: r.paths.diagnosticsDirectory.appendingPathComponent(".staging/\(export.name)/settings.json"), encoding: .utf8)
+        for leak in ["Acme", "acme-internal", "8443", "acme-user"] { #expect(!text.contains(leak), "\(leak)") }
+        #expect(text.contains(#""hasCredential":"true""#) && text.contains(#""scheme":"http""#) && text.contains(#""default":"true""#))
     }
 
     @Test func cancelDiscardsTheStagingFolder() async throws {

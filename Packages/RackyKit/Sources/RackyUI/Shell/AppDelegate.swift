@@ -37,7 +37,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         // Com a automação ligada o app abre sem tirar o foco de quem o lançou (`open -g`).
         controller.present(activate: !env.automationEnabled && !env.headless)
         bootPerf.end()  // do início do `applicationDidFinishLaunching` até a janela estar na tela (AR-605)
-        Task { await env.start() }
+        Task {
+            await env.start()
+            // Sem isto os agentes só eram sondados com o onboarding ou o Settings abertos: num segundo lançamento a tela inicial
+            // não sabia quem estava instalado.
+            await env.settings.refreshMissingAgents()
+        }
         let signals = ExternalTerminationSignals { [weak self] number in
             self?.log.info("received signal \(number): leaving the agents running")
             self?.env.lifecycle.externalTerminationRequested()
@@ -50,6 +55,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     static func acquireInstanceLock(environment: [String: String]) -> pid_t? {
         guard Bundle.main.bundleURL.pathExtension == "app", environment["RACKY_SCREEN"] == nil else { return nil }
         return InstanceLock.acquire(runDirectory: StorePaths.default(environment: environment).root.appendingPathComponent("run", isDirectory: true))
+    }
+
+    /// Voltar ao app depois de instalar um CLI no Terminal ou no navegador (o `Install…` só abre a página): refaz a detecção dos
+    /// agentes que constam como ausentes. Com todos instalados não roda nada.
+    public func applicationDidBecomeActive(_ notification: Notification) {
+        Task { await env.settings.refreshMissingAgents() }
     }
 
     /// ⌘Q (T1-24): a política decide entre sair, manter os agentes em segundo plano ou perguntar no overlay da janela.

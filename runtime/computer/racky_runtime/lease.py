@@ -5,10 +5,24 @@ from __future__ import annotations
 import asyncio
 import time
 
+import os
+from pathlib import Path
+
 from .browser import OpError
 
 AGENT, REVOKING, HUMAN = "agent", "revoking", "human"
 RETRY_AFTER_S = 5
+
+
+def publish(state: str, directory: Path) -> None:
+    """Grava o lease em `<directory>/lease` (o /run/racky, 0700 do `egress`) para o proxy do egress, que é outro processo e
+    também grava corpos (HTTP sem TLS): com o humano no controle ele não grava nenhum. Troca atômica; falhar não muda o lease."""
+    try:
+        temp = directory / f".lease.{os.getpid()}.tmp"
+        temp.write_text(state)
+        os.replace(temp, directory / "lease")
+    except OSError:
+        pass
 
 
 class Lease:

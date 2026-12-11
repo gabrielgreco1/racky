@@ -80,6 +80,52 @@ class IngestTests(Harness):
 
         self.run_admin(fn)
 
+    def test_browser_login_bodies_are_redacted_by_key(self):
+        """O gravador do navegador manda o corpo do POST de login: JSON, formulário (senha no primeiro campo) e multipart."""
+        async def fn(port, proxy, admin, tmp):
+            multipart = ("------B\r\nContent-Disposition: form-data; name=\"password\"\r\n\r\nhunter2\r\n"
+                         "------B\r\nContent-Disposition: form-data; name=\"user\"\r\n\r\nana\r\n------B--\r\n")
+            bodies = ['{"email":"ana@x.test","password":"hunter2","profile":{"PIN":4321}}', "password=hunter2&email=ana%40x.test", multipart]
+            for sent in bodies:
+                status, body = await http(port, "POST", "/v1/reqlog/ingest", payload={
+                    "record": {"source": "browser", "method": "POST", "url": "https://x.test/api/login", "status": 200},
+                    "request_body": sent, "response_body": '{"ok":true,"session":{"access_token":"tok-abcdef","user":"ana"}}'})
+                self.assertEqual(status, 200, body)
+                rec = proxy.reqlog.read()[-1]
+                stored = (tmp / rec["request_body_file"]).read_bytes().decode()
+                self.assertNotIn("hunter2", stored, sent)
+                self.assertNotIn("4321", stored, sent)
+                self.assertIn("ana", stored, sent)
+                self.assertIn(rl.REDACTED, stored, sent)
+                # A resposta fica como veio (a regra das chaves é do corpo da requisição, como no app).
+                self.assertEqual((tmp / rec["response_body_file"]).read_text(), '{"ok":true,"session":{"access_token":"tok-abcdef","user":"ana"}}')
+                # O que a ferramenta do agente (`reqlog_get`) lê pela admin API é o mesmo arquivo.
+                status, served = await http(port, "GET", f"/v1/reqlog/{rec['id']}/body?kind=request")
+                self.assertEqual((status, served.decode()), (200, stored))
+
+        self.run_admin(fn)
+
+    def test_bodies_withheld_under_the_human_lease_are_never_stored(self):
+        async def fn(port, proxy, admin, tmp):
+            status, body = await http(port, "POST", "/v1/reqlog/ingest", payload={
+                "record": {"source": "browser", "method": "POST", "url": "https://x.test/api/login", "status": 200, "human": True,
+                           "request_body_withheld": "human_lease", "request_body_withheld_bytes": 41,
+                           "response_body_withheld": "human_lease", "response_body_withheld_bytes": 512},
+                # Um remetente com defeito que mandasse o corpo junto: a marca vence e nada vai para o disco.
+                "request_body": '{"note":"typed by the human"}', "response_body": '{"session":"abc"}'})
+            self.assertEqual(status, 200, body)
+            rec = proxy.reqlog.read()[-1]
+            self.assertEqual((rec["human"], rec["request_body_withheld"], rec["request_body_withheld_bytes"]), (True, "human_lease", 41))
+            self.assertEqual((rec["response_body_withheld"], rec["response_body_withheld_bytes"]), ("human_lease", 512))
+            self.assertNotIn("request_body_file", rec)
+            self.assertNotIn("response_body_file", rec)
+            self.assertEqual(list((tmp / "bodies").iterdir()), [])
+            status, _ = await http(port, "GET", f"/v1/reqlog/{rec['id']}/body?kind=request")
+            self.assertEqual(status, 404)
+            self.assertEqual(rl.verify_chain(tmp / "requests.jsonl"), (True, None))
+
+        self.run_admin(fn)
+
     def test_rejects_bad_source_and_bad_id(self):
         async def fn(port, proxy, admin, tmp):
             for record in ({"source": "egress"}, {"source": "browser", "id": "not-a-ulid"}, {"source": "../x"}):

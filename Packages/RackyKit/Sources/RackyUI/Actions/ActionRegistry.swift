@@ -65,15 +65,18 @@ public final class ActionRegistry: ActionDispatching {
     /// acontecia nada" (o "+" da linha do projeto mandava a ação sem o projeto e falhava em silêncio).
     public var onUIFailure: ((ActionID, String) -> Void)?
 
-    /// Execução vinda de um controle (botão, menu, campo): uma falha vira aviso visível, nunca silêncio. Desabilitada ou de outra
-    /// fatia não avisa (o controle já mostra o motivo).
-    public func performFromUI(_ id: ActionID, _ arg: ActionArgument) async {
+    /// Execução vinda de um controle (botão, menu, campo): uma falha vira aviso visível, nunca silêncio. De outra fatia não avisa.
+    /// Desabilitada: o controle já mostra o motivo, então o padrão é não avisar (um campo de texto dispara a cada tecla); um clique
+    /// ou atalho que mesmo assim chegou aqui passa `explainingRefusal` e o usuário lê por que nada aconteceu.
+    public func performFromUI(_ id: ActionID, _ arg: ActionArgument, explainingRefusal: Bool = false) async {
         do {
             _ = try await performOnMain(id, arg)
         } catch ActionError.failed(_, let message) {
             onUIFailure?(id, message)
         } catch ActionError.notRegistered {
             onUIFailure?(id, "This action isn't available right now.")
+        } catch ActionError.disabled(_, let reason) where explainingRefusal {
+            onUIFailure?(id, reason)
         } catch {
             return
         }

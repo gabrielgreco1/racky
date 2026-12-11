@@ -97,7 +97,7 @@ struct LandingView: View {
                             ForEach(Self.agents, id: \.self) { provider in
                                 LandingAgentTile(
                                     provider: provider, installed: settings.agent(provider)?.installedState != false,
-                                    isDefault: settings.settings.agents.defaultAgent == provider)
+                                    isDefault: settings.effectiveDefaultAgent == provider)
                             }
                         }
                     }
@@ -220,7 +220,8 @@ private struct LandingLink: View {
 }
 
 /// Card de agente da landing: clique = sessão limpa nova com esse agente já rodando (`session.newClean` com o provider).
-/// Logo grande no centro, o nome embaixo e o atalho do agente padrão no canto.
+/// Logo grande no centro, o nome embaixo e o atalho do agente padrão no canto. Agente ausente: o card continua clicável e abre a
+/// página de instalação (antes ficava morto, sem saída para quem fechou o onboarding).
 private struct LandingAgentTile: View {
     let provider: TerminalProvider
     let installed: Bool
@@ -230,13 +231,16 @@ private struct LandingAgentTile: View {
     private var request: String { #"{"provider":"\#(provider.rawValue)"}"# }
 
     var body: some View {
-        ActionButton(.sessionNewClean, id: .landingAgent(provider.rawValue), argument: .set(request)) {
+        ActionButton(
+            installed ? .sessionNewClean : .agentInstallHelp, id: .landingAgent(provider.rawValue),
+            argument: installed ? .set(request) : .select(provider.rawValue)
+        ) {
             VStack(spacing: DS.Space.s3) {
                 DSAgentLogo(QuickLaunchModel.kind(provider), size: StartMetrics.agentHeroLogo)
                     .scaleEffect(hovering ? StartMetrics.hoverScale : 1)
                 VStack(spacing: DS.Space.s0_5) {
                     Text(verbatim: ProviderAdapters.name(provider)).dsFont(DS.Font.bodyStrong).foregroundStyle(DS.Color.textPrimary).lineLimit(1)
-                    Text(installed ? String(localized: "Start a session", bundle: .module) : String(localized: "Not installed", bundle: .module))
+                    Text(installed ? String(localized: "Start a session", bundle: .module) : String(localized: "Not installed · Install…", bundle: .module))
                         .dsFont(DS.Font.small).foregroundStyle(DS.Color.textTertiary).lineLimit(1)
                 }
             }
@@ -253,9 +257,8 @@ private struct LandingAgentTile: View {
             .offset(y: hovering ? -2 : 0)
         }
         .buttonStyle(.plain)
-        .disabled(!installed)
-        .opacity(installed ? 1 : 0.5)
-        .onHover { hovering = installed && $0 }
+        .opacity(installed || hovering ? 1 : 0.5)
+        .onHover { hovering = $0 }
         .animation(MotionPolicy.shared.animation(MotionTokens.Springs.snappy), value: hovering)
     }
 }

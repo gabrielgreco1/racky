@@ -25,21 +25,24 @@ public enum CodexRolloutScanner {
     }
 
     public static func find(root: URL, cwd: String, spawnedAt: Date, slack: TimeInterval = 2, now: Date = Date()) -> Match? {
+        candidates(root: root, cwd: cwd, spawnedAt: spawnedAt, slack: slack, now: now).first
+    }
+
+    /// Todos os rollouts do `cwd` criados depois de `spawnedAt − slack`, do mais antigo ao mais novo.
+    public static func candidates(root: URL, cwd: String, spawnedAt: Date, slack: TimeInterval = 2, now: Date = Date()) -> [Match] {
         let fm = FileManager.default
         let wanted = canonical(cwd)
         let threshold = spawnedAt.addingTimeInterval(-slack)
-        var best: Match?
+        var found: [Match] = []
         for directory in dayDirectories(root: root, around: [spawnedAt.addingTimeInterval(-86_400), spawnedAt, now, spawnedAt.addingTimeInterval(86_400)]) {
             guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { continue }
             for name in names where name.hasPrefix("rollout-") && name.hasSuffix(".jsonl") {
                 let file = directory.appendingPathComponent(name)
                 guard let meta = sessionMeta(of: file), meta.timestamp >= threshold, canonical(meta.cwd) == wanted else { continue }
-                if best == nil || meta.timestamp < (best?.timestamp ?? .distantFuture) {
-                    best = Match(id: meta.id, file: file, timestamp: meta.timestamp)
-                }
+                found.append(Match(id: meta.id, file: file, timestamp: meta.timestamp))
             }
         }
-        return best
+        return found.sorted { ($0.timestamp, $0.id) < ($1.timestamp, $1.id) }
     }
 
     struct Meta { var id: String; var cwd: String; var timestamp: Date }
@@ -127,28 +130,75 @@ public enum OpenCodeSessionList {
     }
 }
 
+/// Quem já ficou com qual conversa do Codex neste processo. Dois terminais abertos na mesma pasta com segundos de diferença
+/// enxergam os mesmos rollouts (o corte é `spawn − 2 s`); sem isto os dois ficavam com o mais antigo e, depois de reabrir o
+/// app, retomavam a mesma conversa. Um ID entregue não volta a ser entregue, e quem nasceu antes fica com o rollout mais
+/// antigo mesmo que a varredura de quem nasceu depois rode primeiro.
+public actor CodexCaptureLedger {
+    /// O registro do processo: todo `NativeIDCapturer` usa este, a menos que um teste passe outro.
+    public static let shared = CodexCaptureLedger()
+
+    /// IDs já entregues, por diretório de rollouts (`<root>\n<id>`).
+    private var claimed: Set<String> = []
+    /// Capturas em andamento: diretório de rollouts + pasta do terminal, e quando o processo nasceu.
+    private var waiting: [UUID: (root: String, cwd: String, spawnedAt: Date)] = [:]
+
+    public init() {}
+
+    func begin(_ token: UUID, root: URL, cwd: String, spawnedAt: Date) {
+        waiting[token] = (root.path, CodexRolloutScanner.canonical(cwd), spawnedAt)
+    }
+
+    /// A captura acabou sem ID (prazo, cancelamento): deixa de segurar a vez dos que nasceram depois.
+    func end(_ token: UUID) { waiting[token] = nil }
+
+    /// - Parameter candidates: rollouts do `cwd` depois do corte, do mais antigo ao mais novo.
+    func claim(_ token: UUID, from candidates: [CodexRolloutScanner.Match]) -> CodexRolloutScanner.Match? {
+        guard let mine = waiting[token] else { return nil }
+        let free = candidates.filter { !claimed.contains("\(mine.root)\n\($0.id)") }
+        let ahead = waiting.filter { other in
+            other.key != token && other.value.root == mine.root && other.value.cwd == mine.cwd
+                && (other.value.spawnedAt, other.key.uuidString) < (mine.spawnedAt, token.uuidString)
+        }.count
+        guard free.count > ahead else { return nil }
+        let match = free[ahead]
+        claimed.insert("\(mine.root)\n\(match.id)")
+        waiting[token] = nil
+        return match
+    }
+}
+
 /// Executa a captura (com polling). Tudo injetável para teste; nenhum agente é executado, só `session list`.
 public struct NativeIDCapturer: Sendable {
     public var runner: any CommandRunning
     public var pause: @Sendable (Duration) async -> Void
     public var clock: @Sendable () -> Date
+    public var ledger: CodexCaptureLedger
 
     public init(
         runner: any CommandRunning = SystemCommandRunner(),
         pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
-        clock: @escaping @Sendable () -> Date = { Date() }
+        clock: @escaping @Sendable () -> Date = { Date() },
+        ledger: CodexCaptureLedger = .shared
     ) {
-        self.runner = runner; self.pause = pause; self.clock = clock
+        self.runner = runner; self.pause = pause; self.clock = clock; self.ledger = ledger
     }
 
-    /// Codex: repete a varredura de rollouts até achar ou estourar `timeout` (padrão 10 s, TA-208).
+    /// Codex: repete a varredura de rollouts até achar ou estourar `timeout` (padrão 10 s, TA-208). Nunca devolve um ID que
+    /// outra captura deste processo já levou.
     public func captureCodex(
         root: URL, cwd: String, spawnedAt: Date, timeout: Duration = .seconds(10), interval: Duration = .milliseconds(500)
     ) async -> String? {
         let deadline = clock().addingTimeInterval(timeout.timeInterval)
+        let token = UUID()
+        await ledger.begin(token, root: root, cwd: cwd, spawnedAt: spawnedAt)
         while true {
-            if let match = CodexRolloutScanner.find(root: root, cwd: cwd, spawnedAt: spawnedAt, now: clock()) { return match.id }
-            if clock() >= deadline || Task.isCancelled { return nil }
+            let candidates = CodexRolloutScanner.candidates(root: root, cwd: cwd, spawnedAt: spawnedAt, now: clock())
+            if let match = await ledger.claim(token, from: candidates) { return match.id }
+            if clock() >= deadline || Task.isCancelled {
+                await ledger.end(token)
+                return nil
+            }
             await pause(interval)
         }
     }

@@ -114,6 +114,14 @@ public final class SettingsModel {
     public var catalog: ProfileCatalog { ProfileCatalog(userProfiles: profiles) }
     public func agent(_ provider: TerminalProvider) -> AgentInfo? { agents.first { $0.provider == provider } }
 
+    /// Agente que ⇧⌘N, o `+` e ⌥⌘T usam de fato: o configurado, salvo quando ele comprovadamente não está instalado e outro está
+    /// (um Mac só com o Codex não fica preso ao padrão de fábrica, Claude Code). A configuração gravada não muda.
+    public var effectiveDefaultAgent: TerminalProvider {
+        let configured = settings.agents.defaultAgent
+        guard agent(configured)?.installedState == false else { return configured }
+        return agents.first { $0.isInstalled }?.provider ?? configured
+    }
+
     /// Perfis de um provider: os do usuário primeiro, depois os prontos que ele não sobrescreveu.
     public func profiles(for provider: TerminalProvider) -> [LaunchProfile] { catalog.profiles.filter { $0.provider == provider } }
 
@@ -181,7 +189,7 @@ public final class SettingsModel {
         if let id = try? await store.uiState(Self.sectionStateKey, as: String.self), sections.contains(where: { $0.id == id }) { section = id }
         await reloadProfiles()
         if proxyService == nil {
-            proxyService = ProxyService(store: store, vault: SecretVault(store: store, keyring: VaultKeyring(backend: SystemKeychainBackend.system())))
+            proxyService = ProxyService(store: store, vault: SecretVault(store: store, keyring: .system))
         }
         await reloadProxies()
     }
@@ -314,6 +322,20 @@ public final class SettingsModel {
     func clearError(_ key: String) { fieldErrors[key] = nil }
 
     // MARK: Agentes
+
+    /// O usuário instalou o CLI fora do app (o `Install…` só abre uma página) e voltou: refaz a detecção enquanto algum agente
+    /// ainda não foi sondado ou consta como ausente. Com todos instalados não roda nada.
+    public func refreshMissingAgents() async {
+        let missing = agents.filter { !$0.isInstalled }.map(\.provider)
+        guard !missing.isEmpty, !refreshingMissingAgents else { return }
+        refreshingMissingAgents = true
+        defer { refreshingMissingAgents = false }
+        await withTaskGroup(of: Void.self) { group in
+            for provider in missing { group.addTask { await self.refreshAgents(force: false, only: provider) } }
+        }
+    }
+
+    @ObservationIgnored private var refreshingMissingAgents = false
 
     /// Refaz a detecção (instalação, versão, login) de todos ou de um. Nunca roda `login`.
     public func refreshAgents(force: Bool, only provider: TerminalProvider? = nil) async {

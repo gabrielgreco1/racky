@@ -415,7 +415,7 @@ extension ComposerModel {
         func item(_ provider: TerminalProvider, _ kind: DSAgentKind) -> DSMenuEntry {
             let info = agentInfo(provider)
             let name = AgentInfo.displayName(provider)
-            if info?.isInstalled == false {
+            if info?.installedState == false {
                 return .item(DSMenuItem(provider.rawValue, name, icon: .agent(kind), disabledReason: String(localized: "Not installed", bundle: .module)))
             }
             if info?.isLoggedOut == true {

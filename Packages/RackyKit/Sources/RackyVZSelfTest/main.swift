@@ -376,7 +376,9 @@ if let context = await step("readyContext", { try await runtime.readyContext() }
             let result = try await vm.run(VZExecRequest(command: ["python", "-c", script], user: "agent"))
             emit("     vsock probe: \(result.stdoutString.replacingOccurrences(of: "\n", with: "; "))")
         }
-        await step("stop VM") { await vm.stop() } .map { _ in }
+        // Sem closure depois do `await`: o `.map { _ in }` que havia aqui é isolado ao MainActor e rodava fora da fila principal
+        // (trap do Swift 6, `_dispatch_assert_queue_fail`), derrubando o autoteste antes da metade do computador headless.
+        _ = await step("stop VM") { await vm.stop() }
     }
 
     // 2. Caminho completo do app: provisionamento de um computador headless (browser real) e o backend das ferramentas.

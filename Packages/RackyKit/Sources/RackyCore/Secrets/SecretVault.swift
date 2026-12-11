@@ -36,6 +36,25 @@ public enum SecretError: Error, Equatable, Sendable, CustomStringConvertible {
     }
 }
 
+/// Por que um segredo guardado não pôde ser lido. As telas mostram uma frase para cada caso: um Keychain que negou o acesso não é
+/// "o segredo sumiu" (dizer isso levava o usuário a apagar uma credencial que está intacta).
+public enum SecretReadFailure: Sendable, Equatable {
+    /// O Keychain negou ou falhou ao ler a chave do cofre. Os segredos estão intactos; nada deve ser removido.
+    case keyUnavailable
+    /// A chave lida não decifra este segredo, ou o Keychain não tem mais a chave: o valor guardado não volta.
+    case undecryptable
+    /// O segredo não existe (foi removido) ou expirou.
+    case missing
+
+    public init(_ error: any Error) {
+        switch error as? VaultError {
+        case .keychain?, .masterKeyCorrupt?, .masterKeyExists?: self = .keyUnavailable
+        case .decryptionFailed?, .masterKeyMissing?, .invalidKeyVersion?: self = .undecryptable
+        case nil: self = .missing
+        }
+    }
+}
+
 /// Valor decifrado. Nunca aparece em `print`, interpolação ou dump.
 public struct SecretValue: Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     private let storage: String
@@ -103,6 +122,10 @@ public actor SecretVault {
     static func isValidEnvName(_ name: String) -> Bool {
         name.range(of: "^[A-Za-z_][A-Za-z0-9_]*$", options: .regularExpression) != nil
     }
+
+    /// O que já se sabe da chave do cofre, sem tocar o Keychain. Trabalho de segundo plano (a checagem das conexões) olha isto antes
+    /// de ler um segredo: com `.notRead` a leitura pode abrir o diálogo de senha do macOS, e isso só deve vir de um gesto do usuário.
+    public func keyAccess() async -> VaultKeyring.KeyAccess { await keyring.access }
 
     private func currentKeyVersion() async throws -> Int {
         max(1, try await store.setting(Self.keyVersionSetting, as: Int.self) ?? 1)

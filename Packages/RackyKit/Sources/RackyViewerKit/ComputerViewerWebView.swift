@@ -158,8 +158,12 @@ public final class ComputerViewerWebView: NSView, WKNavigationDelegate, WKUIDele
 
     public func connect(to url: URL) {
         let escaped = url.absoluteString.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
-        command("window.rackyViewer.connect('\(escaped)')")
+        // Com a página ainda carregando só vale o pedido mais novo: cada um leva um ticket de uso único, e os antigos já venceram.
+        if !isReady { pending.removeAll { $0.hasPrefix(Self.connectCall) } }
+        command("\(Self.connectCall)'\(escaped)')")
     }
+
+    private static let connectCall = "window.rackyViewer.connect("
 
     public func disconnect() { command("window.rackyViewer.disconnect()") }
 
@@ -235,10 +239,23 @@ public final class ComputerViewerWebView: NSView, WKNavigationDelegate, WKUIDele
     public func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async -> Bool { false }
     public func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo) async -> String? { nil }
 
+    /// O macOS matou o processo de conteúdo (pressão de memória, com VMs rodando). A página sumiu com ele: sem recarregar, nenhum
+    /// `ready` chegava de novo, todo `connect` ficava na fila e o viewer dizia "Reconnecting…" para sempre. Os comandos na fila
+    /// eram da página morta (tickets de uso único já vencidos): saem. O `ready` da página nova reconecta com um ticket novo.
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        isReady = false
-        deliver(.state("disconnected", detail: "process-terminated"))
+        contentProcessTerminated()
     }
+
+    func contentProcessTerminated() {
+        isReady = false
+        pending = []
+        web.keyboardCaptured = false
+        deliver(.state("disconnected", detail: "process-terminated"))
+        web.load(URLRequest(url: ViewerScheme.pageURL))
+    }
+
+    /// Só para testes: comandos esperando o `ready` da página.
+    var pendingCommandCount: Int { pending.count }
 
     public override func layout() {
         super.layout()

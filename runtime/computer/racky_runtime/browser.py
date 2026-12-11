@@ -6,6 +6,9 @@
 - Observa as requisições (listener passivo, como o antigo `netlog.py`) e envia os registros ao egress, que os grava no
   reqlog `observed` (CS-148a). Ignora image, font, stylesheet e media.
 - Escritas serializadas por um lock; leituras não o disputam (CS-193).
+- Com o HUMANO no controle (Take Over), nenhum corpo vai para o reqlog: nem o da requisição (a senha digitada) nem o da
+  resposta (token, JSON de sessão). O registro continua no log, marcado, com o tamanho do que ficou de fora.
+- Chromium parado é fechado (`suspend`) e volta sob demanda (`restore`) com cookies, abas e sessionStorage (backlog 21).
 """
 from __future__ import annotations
 
@@ -31,7 +34,14 @@ PROXY_SERVER = os.environ.get("RACKY_PROXY_URL", "http://127.0.0.1:3128")
 # P24: o Chromium roda como `agent` (sem privilégio) por este wrapper (setpriv); o servidor de controle roda como `egress`.
 CHROMIUM_WRAPPER = os.environ.get("RACKY_CHROMIUM_WRAPPER", "/opt/racky/bin/abx-chromium")
 MAX_DOWNLOAD_BYTES = 24 * 1024 * 1024
-
+WITHHELD = "human_lease"
+RESTORE_TIMEOUT_S = 25.0
+SESSION_DUMP = """() => { try { const o = {}; for (let i = 0; i < sessionStorage.length; i++) { const k = sessionStorage.key(i);
+    o[k] = sessionStorage.getItem(k); } return o; } catch (e) { return {}; } }"""
+SESSION_LOAD = "o => { try { for (const k of Object.keys(o)) sessionStorage.setItem(k, o[k]); return true; } catch (e) { return false; } }"
+SESSION_HOP = "/.racky-session-restore"
+RESUME_NOTE = ("The browser was closed while idle and has just been reopened: cookies and sessionStorage were restored and each tab "
+               "was reloaded from its URL. Scroll position, history and other in-page state start fresh.")
 
 
 SCREEN = (1440, 900)  # o mesmo `-screen` do Xvfb (__main__.py)
@@ -93,6 +103,13 @@ class BrowserSession:
         self.last_main_request_id: str | None = None
         self.downloads_dir = Path("/tmp/abx-downloads")
         self.display = "headless"
+        self.lease_state = lambda: "agent"  # o servidor de controle troca pelo lease de verdade (lease.py)
+        self.human_requests: set[int] = set()  # requisições que começaram com o humano no controle
+        self.internal_urls: set[str] = set()  # documentos que o próprio runtime responde (volta do sessionStorage): fora do reqlog
+        # Por página (id): método do documento atual, quem mexeu nele desde que carregou e a navegação em curso.
+        self.pages: dict[int, dict[str, Any]] = {}
+        self.suspended: dict[str, Any] | None = None  # o que `suspend` guardou para o `restore`
+        self.resumed: dict[str, Any] | None = None  # aviso para a próxima chamada do agente depois de um `restore`
 
     # ----- ciclo de vida ------------------------------------------------------------------------------------------------
     async def start(self) -> None:
@@ -130,16 +147,22 @@ class BrowserSession:
         self.page = self.ctx.pages[0] if self.ctx.pages else await self.ctx.new_page()
 
     async def stop(self) -> None:
+        ctx, pw = self.ctx, self.pw
+        self.ctx = self.page = self.pw = None  # `ready` cai já: ninguém usa um contexto que está fechando
         try:
-            if self.ctx:
-                await asyncio.wait_for(self.ctx.close(), 10)
+            if ctx:
+                await asyncio.wait_for(ctx.close(), 10)
         except Exception:
             pass
         try:
-            if self.pw:
-                await asyncio.wait_for(self.pw.stop(), 5)
+            if pw:
+                await asyncio.wait_for(pw.stop(), 5)
         except Exception:
             pass
+        self.pages.clear()
+        self.request_ids.clear()
+        self.started.clear()
+        self.human_requests.clear()
 
     def _spawn(self, coroutine) -> None:
         task = asyncio.ensure_future(coroutine)
@@ -156,10 +179,169 @@ class BrowserSession:
     def _on_page(self, page) -> None:
         self.page = page
         page.set_default_timeout(15000)
+        key = id(page)
+        self.pages[key] = {"method": "GET", "touched": "human" if self.human else None, "nav": None}
+        page.on("close", lambda *_: self.pages.pop(key, None))
+        page.on("framenavigated", lambda frame: self._on_navigated(page, frame))
+
+    def _on_navigated(self, page, frame) -> None:
+        """Documento NOVO na aba (navegação com requisição; pushState e âncora não contam): o que foi digitado no anterior já foi
+        enviado ou abandonado. Com o humano no controle a marca fica: ele segue mexendo na página nova."""
+        state = self.pages.get(id(page))
+        if state is None or state["nav"] is None or frame != page.main_frame:
+            return
+        _, state["method"] = state["nav"]
+        state["nav"] = None
+        state["touched"] = "human" if self.human else None
+
+    @property
+    def human(self) -> bool:
+        """O humano manda (ou pediu o controle): `human` e `revoking`."""
+        return self.lease_state() != "agent"
+
+    def mark_human(self) -> None:
+        """Take Over: tudo o que está aberto passa a ter estado que só o humano sabe refazer (login, captcha, formulário)."""
+        for state in self.pages.values():
+            state["touched"] = "human"
+
+    def _touch(self) -> None:
+        """O agente digitou/escolheu algo na página atual: um reload perderia isso."""
+        state = self.pages.get(id(self.page))
+        if state is not None and state["touched"] is None:
+            state["touched"] = "agent"
+
+    def idle_blockers(self) -> list[str]:
+        """Por que o Chromium NÃO pode ser fechado agora mesmo parado: páginas cujo estado um reload pela URL não refaz."""
+        out = []
+        for page in (self.ctx.pages if self.ctx else []):
+            state = self.pages.get(id(page))
+            if state is None:
+                continue
+            if state["touched"]:
+                out.append(f"{state['touched']} input on {urlsplit(page.url).hostname or page.url[:40]}")
+            elif state["method"] != "GET":
+                out.append(f"{state['method']} result on {urlsplit(page.url).hostname or page.url[:40]}")
+        return out
 
     @property
     def ready(self) -> bool:
         return self.ctx is not None and self.page is not None
+
+    # ----- fechar parado e voltar sob demanda (backlog 21) -------------------------------------------------------------------
+    async def suspend(self, idle_s: float = 0) -> bool:
+        """Fecha o Chromium guardando o que o reinício perderia e a URL não refaz: TODOS os cookies (os de sessão não vão para o
+        disco do perfil), as abas (URL, título, qual é a ativa) e o sessionStorage de cada uma. localStorage, IndexedDB e cookies
+        persistentes já ficam no perfil. Não fecha (devolve False) se alguma página tem estado que se perderia (`idle_blockers`)
+        ou se não deu para ler o que guardar: na dúvida o navegador fica."""
+        if not self.ready:
+            return False
+        async with self.write_lock:
+            if not self.ready or self.idle_blockers():
+                return False
+            try:
+                cookies = await asyncio.wait_for(self.ctx.cookies(), 10)
+                tabs = []
+                for page in self.ctx.pages:
+                    url = page.url
+                    session = {}
+                    if url.startswith(("http://", "https://")):
+                        session = await asyncio.wait_for(page.evaluate(SESSION_DUMP), 5) or {}
+                    tabs.append({"url": url, "title": await asyncio.wait_for(page.title(), 5), "active": page == self.page,
+                                 "session": session})
+            except Exception as exc:
+                print(f"runtime: browser parado mas mantido (não deu para guardar o estado: {type(exc).__name__})", flush=True)
+                return False
+            frame = None
+            try:  # a miniatura do app segue mostrando a última tela
+                frame = await asyncio.wait_for(self.frame({"quality": 40}), 6)
+            except Exception:
+                pass
+            await self.settled(2)
+            await self.stop()
+            self.suspended = {"cookies": cookies, "tabs": tabs, "frame": frame, "idle_s": round(idle_s)}
+            return True
+
+    async def restore(self, skip_active: bool = False) -> None:
+        """Depois de `start()`: devolve cookies, abas e sessionStorage guardados por `suspend` e deixa o aviso para o agente.
+        `skip_active`: a chamada que acordou o navegador é um `open`, que vai trocar a página ativa de qualquer jeito."""
+        saved, self.suspended = self.suspended, None
+        if not saved or not self.ready:
+            return
+        lost = 0
+        try:
+            await self.ctx.add_cookies(saved["cookies"])
+        except Exception:
+            for cookie in saved["cookies"]:  # um cookie que o Chromium recusa não pode levar os outros junto
+                try:
+                    await self.ctx.add_cookies([cookie])
+                except Exception:
+                    lost += 1
+        failed: list[str] = []
+        unseeded: list[str] = []
+        jobs = []
+        active = None
+        existing = list(self.ctx.pages)
+        for index, tab in enumerate(saved["tabs"]):
+            page = existing[index] if index < len(existing) else await self.ctx.new_page()
+            if tab["active"]:
+                active = page
+            if not (skip_active and tab["active"]):
+                jobs.append(asyncio.ensure_future(self._restore_tab(page, tab, failed, unseeded)))
+        if jobs:
+            _, pending = await asyncio.wait(jobs, timeout=RESTORE_TIMEOUT_S)
+            for job in pending:
+                job.cancel()
+                failed.append("timeout")
+        if active is not None:
+            self.page = active
+            try:
+                await active.bring_to_front()
+            except Exception:
+                pass
+        self.resumed = {"reason": "idle", "idle_s": saved["idle_s"], "tabs": len(saved["tabs"]), "note": RESUME_NOTE}
+        if failed:
+            self.resumed["tabs_failed"] = failed
+        if lost:
+            self.resumed["cookies_lost"] = lost
+        if unseeded:
+            self.resumed["session_storage_lost"] = unseeded
+        self.internal_urls.clear()
+
+    async def _restore_tab(self, page, tab: dict, failed: list[str], unseeded: list[str]) -> None:
+        url = tab["url"]
+        if not url.startswith(("http://", "https://")):
+            return
+        try:
+            if tab["session"] and not await self._seed_session(page, url, tab["session"]):
+                unseeded.append(urlsplit(url).hostname or url)
+            await page.goto(url, wait_until="domcontentloaded", timeout=20000)
+        except Exception:
+            failed.append(url)
+
+    async def _seed_session(self, page, url: str, session: dict) -> bool:
+        """sessionStorage é por aba e por origem e precisa existir ANTES dos scripts da página: a aba passa por um documento vazio
+        da mesma origem, respondido aqui mesmo (nada vai ao site, nada entra no reqlog), grava, e só então abre a URL."""
+        parts = urlsplit(url)
+        hop = f"{parts.scheme}://{parts.netloc}{SESSION_HOP}"
+
+        async def answer(route):
+            await route.fulfill(status=200, content_type="text/html", body="<!doctype html><title></title>")
+
+        self.internal_urls.add(hop)
+        try:
+            await page.route(hop, answer)
+            try:
+                await page.goto(hop, wait_until="commit", timeout=10000)
+                return bool(await page.evaluate(SESSION_LOAD, session))
+            finally:
+                await page.unroute(hop)
+        except Exception as exc:
+            print(f"runtime: sessionStorage de {parts.netloc} não voltou ({type(exc).__name__}: {str(exc).splitlines()[0][:160] if str(exc) else ''})", flush=True)
+            return False
+
+    def suspended_tabs(self) -> list[dict]:
+        return [{"index": i, "url": t["url"], "title": t["title"], "active": t["active"]}
+                for i, t in enumerate((self.suspended or {}).get("tabs", []))]
 
     def has_saved_cookies(self) -> bool:
         """O perfil persistente já tem cookies (login de uma sessão anterior)? Então ler cookies precisa ligar o navegador."""
@@ -174,22 +356,62 @@ class BrowserSession:
         key = id(request)
         self.request_ids[key] = new_ulid()
         self.started[key] = time.monotonic()
-        if request.is_navigation_request() and request.frame == (self.page.main_frame if self.page else None):
+        if self.human:
+            self.human_requests.add(key)
+        if not request.is_navigation_request():
+            return
+        try:
+            frame = request.frame
+            page = frame.page
+        except Exception:  # service worker: sem frame
+            return
+        if frame == (self.page.main_frame if self.page else None):
             self.last_main_request_id = self.request_ids[key]
+        state = self.pages.get(id(page))
+        if state is not None and frame == page.main_frame:
+            state["nav"] = (key, request.method)  # vira o documento da aba quando a navegação confirmar (`_on_navigated`)
+
+    def _end_navigation(self, request, key: int) -> None:
+        """A navegação terminou sem trocar o documento (download, 204, falha): a página antiga, e o que há nela, continua."""
+        for state in self.pages.values():
+            if state["nav"] is not None and state["nav"][0] == key:
+                state["nav"] = None
+
+    @staticmethod
+    def _post(request) -> tuple[str | None, int]:
+        """Corpo da requisição como texto (ou None) e o tamanho em bytes."""
+        try:
+            post = request.post_data
+        except Exception:  # corpo binário que não é UTF-8
+            post = None
+        if post:
+            return post, len(post.encode("utf-8", "replace"))
+        try:
+            return None, len(request.post_data_buffer or b"")
+        except Exception:
+            return None, 0
 
     def _skip(self, request) -> bool:
-        return request.resource_type in SKIP_TYPES or request.url.startswith(("data:", "blob:", "about:"))
+        return (request.resource_type in SKIP_TYPES or request.url.startswith(("data:", "blob:", "about:"))
+                or request.url in self.internal_urls or request.url.endswith(SESSION_HOP))
 
     async def _on_finished(self, request) -> None:
         key = id(request)
         rid = self.request_ids.pop(key, None) or new_ulid()
         started = self.started.pop(key, time.monotonic())
+        self._end_navigation(request, key)
+        # Humano no controle quando a requisição saiu OU agora: o que ele digitou vai no corpo dela e o que o site respondeu ao
+        # login dele vem na resposta. Nada disso é lido nem enviado; o registro leva só a marca e o tamanho.
+        human = key in self.human_requests or self.human
+        self.human_requests.discard(key)
         if self._skip(request):
             return
         record: dict[str, Any] = {
             "id": rid, "source": "browser", "kind": "http", "method": request.method, "url": request.url,
             "host": urlsplit(request.url).hostname, "type": request.resource_type,
             "duration_ms": round((time.monotonic() - started) * 1000)}
+        if human:
+            record["human"] = True
         response_body = None
         try:
             record["request_headers"] = [[k, v] for k, v in (await request.all_headers()).items()]
@@ -199,7 +421,13 @@ class BrowserSession:
                 ctype = response.headers.get("content-type")
                 record["content_type"] = ctype
                 record["response_headers"] = [[k, v] for k, v in (await response.all_headers()).items()]
-                if _is_textual(ctype):
+                if _is_textual(ctype) and human:
+                    record["response_body_withheld"] = WITHHELD
+                    try:
+                        record["response_body_withheld_bytes"] = int((await request.sizes())["responseBodySize"])
+                    except Exception:
+                        pass  # sem o tamanho, fica só a marca
+                elif _is_textual(ctype):
                     try:
                         raw = await response.body()
                         response_body = raw[:RESPONSE_BODY_LIMIT].decode("utf-8", "replace")
@@ -207,20 +435,32 @@ class BrowserSession:
                         record["body_error"] = "unavailable"  # redirect ou navegação já descartou o corpo
         except Exception as exc:  # observar nunca muda a navegação
             record["observe_error"] = type(exc).__name__
-        post = request.post_data
-        self.ingestor.submit(record, request_body=post[:REQUEST_BODY_LIMIT] if post else None, response_body=response_body)
+        self.ingestor.submit(record, request_body=self._request_body(request, record, human), response_body=response_body)
+
+    def _request_body(self, request, record: dict[str, Any], human: bool) -> str | None:
+        post, size = self._post(request)
+        if human:
+            if size:
+                record["request_body_withheld"] = WITHHELD
+                record["request_body_withheld_bytes"] = size
+            return None
+        return post[:REQUEST_BODY_LIMIT] if post else None
 
     async def _on_failed(self, request) -> None:
         key = id(request)
         rid = self.request_ids.pop(key, None) or new_ulid()
         started = self.started.pop(key, time.monotonic())
+        self._end_navigation(request, key)
+        human = key in self.human_requests or self.human
+        self.human_requests.discard(key)
         if self._skip(request):
             return
         record = {"id": rid, "source": "browser", "kind": "http", "method": request.method, "url": request.url,
                   "host": urlsplit(request.url).hostname, "type": request.resource_type, "error": request.failure or "failed",
                   "duration_ms": round((time.monotonic() - started) * 1000)}
-        post = request.post_data
-        self.ingestor.submit(record, request_body=post[:REQUEST_BODY_LIMIT] if post else None)
+        if human:
+            record["human"] = True
+        self.ingestor.submit(record, request_body=self._request_body(request, record, human))
 
     # ----- helpers ------------------------------------------------------------------------------------------------------
     def _page(self):
@@ -348,6 +588,7 @@ class BrowserSession:
         text = a.get("text")
         if not isinstance(text, str):
             raise OpError("invalid_argument", "text is required")
+        self._touch()
         if a.get("selector"):
             loc = self._locator(a["selector"])
             if a.get("clear", True):
@@ -368,6 +609,7 @@ class BrowserSession:
         keys = a.get("keys")
         if not isinstance(keys, str) or not keys:
             raise OpError("invalid_argument", "keys is required")
+        self._touch()
         await page.keyboard.press(keys)
         return await self._settle(before, 1.0)
 
@@ -375,6 +617,7 @@ class BrowserSession:
         values = a.get("values")
         if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
             raise OpError("invalid_argument", "values must be an array of strings")
+        self._touch()
         selected = await self._locator(a.get("selector")).select_option(values, timeout=15000)
         return {"selected": selected}
 
@@ -520,6 +763,7 @@ class BrowserSession:
         path = folder / name
         path.write_bytes(base64.b64decode(data_b64))
         os.chmod(path, 0o644)
+        self._touch()
         await self._locator(a.get("selector")).set_input_files(str(path), timeout=15000)
         return {"uploaded": True}
 

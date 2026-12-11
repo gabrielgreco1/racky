@@ -57,20 +57,20 @@ private struct QuickLaunchPanelView: View {
         switch resolution {
         case .launch(let request):
             if !request.split, request.profileID == nil, request.prompt == nil {
-                _ = try? await registry.perform(.tabNewWithAgent, .select(request.provider.rawValue))
+                await registry.performFromUI(.tabNewWithAgent, .select(request.provider.rawValue), explainingRefusal: true)
             } else {
-                _ = try? await registry.perform(.tabNewWithPrompt, .set(request.encoded()))
+                await registry.performFromUI(.tabNewWithPrompt, .set(request.encoded()), explainingRefusal: true)
             }
         case .terminal(let split):
             if split {
-                _ = try? await registry.perform(.tabNewWithPrompt, .set(QuickLaunchRequest(provider: .shell, split: true).encoded()))
+                await registry.performFromUI(.tabNewWithPrompt, .set(QuickLaunchRequest(provider: .shell, split: true).encoded()), explainingRefusal: true)
             } else {
-                _ = try? await registry.perform(.tabNewTerminal, .press)
+                await registry.performFromUI(.tabNewTerminal, .press, explainingRefusal: true)
             }
         case .settings(let provider):
-            _ = try? await registry.perform(.agentOpenSettings, .select(provider.rawValue))
+            await registry.performFromUI(.agentOpenSettings, .select(provider.rawValue), explainingRefusal: true)
         case .dataset(let id, let beside):
-            _ = try? await registry.perform(.datasetOpen, .select(beside ? "\(id)|beside" : id))
+            await registry.performFromUI(.datasetOpen, .select(beside ? "\(id)|beside" : id), explainingRefusal: true)
         }
     }
 }
@@ -96,7 +96,7 @@ final class QuickLaunchController {
     /// Modelo atual: agente padrão, instalação detectada e perfis (os prontos e os do usuário).
     func model() -> QuickLaunchModel {
         QuickLaunchModel(
-            defaultAgent: settings.settings.agents.defaultAgent, installed: { [settings] in settings.agent($0)?.installedState },
+            defaultAgent: settings.effectiveDefaultAgent, installed: { [settings] in settings.agent($0)?.installedState },
             profiles: settings.catalog.profiles, datasets: sessionDatasets())
     }
 
@@ -117,7 +117,7 @@ final class QuickLaunchController {
         }
         try registry.register(.tabNewWithPrompt, enablement: ready) { [unowned self] arg in
             guard arg.kind == .set, let raw = arg.value,
-                  let request = QuickLaunchRequest.decode(raw, defaultAgent: settings.settings.agents.defaultAgent)
+                  let request = QuickLaunchRequest.decode(raw, defaultAgent: settings.effectiveDefaultAgent)
             else { throw ActionError.failed(.tabNewWithPrompt, message: "expected set(<json or prompt text>)") }
             return workspace.open(request)?.uuidString
         }

@@ -57,9 +57,7 @@ final class SidebarModel {
             + snapshot.sessions.filter { $0.archivedAt == nil && $0.lifecycle != .archived }.map(\.folderPath))
         folderCheck?.cancel()
         folderCheck = Task { [weak self] in
-            let missing = await Task.detached(priority: .utility) {
-                Set(paths.filter { !$0.isEmpty && !FileManager.default.fileExists(atPath: $0) })
-            }.value
+            let missing = await SessionFolderProbe.missing(among: paths)
             guard !Task.isCancelled, let self, missing != self.missingFolders else { return }
             self.missingFolders = missing
         }
@@ -101,6 +99,8 @@ final class SidebarModel {
     @ObservationIgnored var helpInbox: ComputersModel?
     /// "Subagent computers" (F12): ícone do card, `Restart to apply` e as linhas filhas dos computadores.
     @ObservationIgnored var subagent: SubagentComputersController?
+    /// Aviso de versão nova no rodapé (`sidebar.footer.update`). `nil` em previews e testes da sidebar.
+    @ObservationIgnored var updates: UpdateController?
     var inboxFilter: InboxFilter = .all
     var inboxFilterMenuOpen = false
     /// Sessão em edição inline (03 §2.11): no máximo uma.

@@ -79,7 +79,13 @@ public struct ProjectService: Sendable {
             throw ProjectError.notADirectory(dir.path)
         }
         let repo: GitRepositoryInfo?
-        do { repo = try await git.detectRepository(at: dir) } catch let error as GitError { throw ProjectError.git(error) }
+        do {
+            repo = try await git.detectRepository(at: dir)
+        } catch GitError.gitNotInstalled where !GitProcessRunner.looksLikeRepository(dir) {
+            repo = nil  // sem git instalado uma pasta comum continua entrando; só um repositório de verdade recebe o aviso
+        } catch let error as GitError {
+            throw ProjectError.git(error)
+        }
         guard let repo else {
             return ProjectCandidate(kind: .folder, rootPath: dir.path, name: dir.lastPathComponent, remoteURL: nil,
                                     defaultBranch: nil, branchPrefix: nil)

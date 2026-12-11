@@ -116,6 +116,14 @@ final class SubagentComputersController {
         }
     }
 
+    /// Sessões com um agente vivo que entende computadores (as únicas que podem dever um "Restart to apply").
+    private func sessionsWithLiveAgents() -> Set<UUID> {
+        let tabs = Set(sidebar.snapshot.terminals.filter {
+            $0.provider.supportsSubagentComputers && $0.launchSpec.workerChildID == nil && ($0.state == .running || $0.state == .launching)
+        }.map(\.tabID))
+        return Set(sidebar.snapshot.tabs.filter { tabs.contains($0.id) && $0.closedAt == nil }.map(\.sessionID))
+    }
+
     /// O agente vivo foi lançado com outro modo que o da sessão: precisa de "Restart to apply".
     func restartPending(session id: UUID) -> Bool {
         guard let session = sidebar.session(id) else { return false }
@@ -170,10 +178,11 @@ final class SubagentComputersController {
         try registry.register(
             .sessionRestartToApply,
             enablement: { [unowned self] in
-                guard let id = sidebar.selectedSession, restartPending(session: id) else {
-                    return .disabled(reason: String(localized: "Already applied.", bundle: .module))
-                }
-                return .enabled
+                // O botão do card leva a sessão dele: olhar só a selecionada deixava o "Restart to apply" de qualquer outra sessão
+                // desligado com "Already applied.".
+                if let id = sidebar.selectedSession, restartPending(session: id) { return .enabled }
+                return sessionsWithLiveAgents().contains { restartPending(session: $0) }
+                    ? .enabled : .disabled(reason: String(localized: "Already applied.", bundle: .module))
             }
         ) { [unowned self] arg in
             guard let id = arg.value.flatMap(UUID.init(uuidString:)) ?? sidebar.selectedSession else {

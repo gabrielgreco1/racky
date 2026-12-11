@@ -50,7 +50,11 @@ enum ContextMenuStyle {
             let visible = group.filter { registry?.isOffered($0.action) ?? true }
             guard !visible.isEmpty else { continue }
             if !out.isEmpty { out.append(.separator("g\(out.count)")) }
-            out += visible.map { .item(item($0.action, title: $0.title, argument: $0.argument)) }
+            out += visible.map { entry in
+                var item = item(entry.action, title: entry.title, argument: entry.argument)
+                item.disabledReason = entry.disabledReason
+                return .item(item)
+            }
         }
         return out
     }

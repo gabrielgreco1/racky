@@ -2509,6 +2509,17 @@
         }
       }
     },
+    "Racky couldn't open its data": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Racky couldn't open its data"
+          }
+        }
+      }
+    },
     "Agent Settings…": {
       "extractionState": "manual",
       "localizations": {
@@ -4038,6 +4049,61 @@
         }
       }
     },
+    "%@ didn't confirm the hand back. You still have control and %@ is still waiting. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ didn't confirm the hand back. You still have control and %@ is still waiting. Try again."
+          }
+        }
+      }
+    },
+    "%@ didn't answer the take over. %@ still has control. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ didn't answer the take over. %@ still has control. Try again."
+          }
+        }
+      }
+    },
+    "Handing back…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handing back…"
+          }
+        }
+      }
+    },
+    "%@ isn't answering": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ isn't answering"
+          }
+        }
+      }
+    },
+    "Your control of it was released after 3 minutes without input, but %@ may not be able to continue there. Stop the computer if it stays this way.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your control of it was released after 3 minutes without input, but %@ may not be able to continue there. Stop the computer if it stays this way."
+          }
+        }
+      }
+    },
     "Convert to Project (use this folder as the project root)": {
       "extractionState": "manual",
       "localizations": {
@@ -5079,6 +5145,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Finder"
+          }
+        }
+      }
+    },
+    "Finish logging in to %@ in the terminal.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish logging in to %@ in the terminal."
           }
         }
       }
@@ -6612,6 +6689,17 @@
         }
       }
     },
+    "Not installed · Install…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not installed · Install…"
+          }
+        }
+      }
+    },
     "Not logged in": {
       "extractionState": "manual",
       "localizations": {
@@ -6634,13 +6722,13 @@
         }
       }
     },
-    "Note for Claude Code (optional)": {
+    "Note for %@ (optional)": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Note for Claude Code (optional)"
+            "value": "Note for %@ (optional)"
           }
         }
       }
@@ -7257,6 +7345,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Queued · %lld"
+          }
+        }
+      }
+    },
+    "Quit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit"
           }
         }
       }
@@ -7932,6 +8031,7 @@
         }
       }
     },
+    "The worktree folder is in the Trash.": {},
     "Session name": {
       "extractionState": "manual",
       "localizations": {
@@ -7950,6 +8050,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sessions"
+          }
+        }
+      }
+    },
+    "Sessions and settings live in %@. Nothing can load or be saved until that folder opens; the logs have the details.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sessions and settings live in %@. Nothing can load or be saved until that folder opens; the logs have the details."
           }
         }
       }
@@ -10033,6 +10144,17 @@
         }
       }
     },
+    "Open setup again from Racky › Set Up Racky…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open setup again from Racky › Set Up Racky…"
+          }
+        }
+      }
+    },
     "Block in Racky": {
       "extractionState": "manual",
       "localizations": {
@@ -11294,6 +11416,270 @@
           "stringUnit": {
             "state": "translated",
             "value": "update pending"
+          }
+        }
+      }
+    },
+    "Update available": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update available"
+          }
+        }
+      }
+    },
+    "Racky %@ is available": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Racky %@ is available"
+          }
+        }
+      }
+    },
+    "You have %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You have %@."
+          }
+        }
+      }
+    },
+    "This release has no notes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This release has no notes."
+          }
+        }
+      }
+    },
+    "Update from Terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update from Terminal"
+          }
+        }
+      }
+    },
+    "It downloads the new version, checks its SHA-256, installs it in Applications and opens it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It downloads the new version, checks its SHA-256, installs it in Applications and opens it."
+          }
+        }
+      }
+    },
+    "Skip This Version": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip This Version"
+          }
+        }
+      }
+    },
+    "Open Release Page": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Release Page"
+          }
+        }
+      }
+    },
+    "Agents and terminals keep running in the background during the update and come back when Racky reopens; computers stop when Racky quits.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents and terminals keep running in the background during the update and come back when Racky reopens; computers stop when Racky quits."
+          }
+        }
+      }
+    },
+    "Updating quits Racky, and with \"Keep agents running when you quit\" turned off that stops your agents and terminals; computers stop too.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updating quits Racky, and with \"Keep agents running when you quit\" turned off that stops your agents and terminals; computers stop too."
+          }
+        }
+      }
+    },
+    "1 agent is running: first choose Quit Racky Completely from the Racky icon in the menu bar. A normal quit keeps Racky open in the background and the installer stops with \"Racky is still open\".": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 agent is running: first choose Quit Racky Completely from the Racky icon in the menu bar. A normal quit keeps Racky open in the background and the installer stops with \"Racky is still open\"."
+          }
+        }
+      }
+    },
+    "%lld agents are running: first choose Quit Racky Completely from the Racky icon in the menu bar. A normal quit keeps Racky open in the background and the installer stops with \"Racky is still open\".": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld agents are running: first choose Quit Racky Completely from the Racky icon in the menu bar. A normal quit keeps Racky open in the background and the installer stops with \"Racky is still open\"."
+          }
+        }
+      }
+    },
+    "This build has no version to compare.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This build has no version to compare."
+          }
+        }
+      }
+    },
+    "Already checking for updates.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already checking for updates."
+          }
+        }
+      }
+    },
+    "No update is known.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No update is known."
+          }
+        }
+      }
+    },
+    "Install command copied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install command copied"
+          }
+        }
+      }
+    },
+    "Paste it into Terminal.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste it into Terminal."
+          }
+        }
+      }
+    },
+    "You're up to date": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You're up to date"
+          }
+        }
+      }
+    },
+    "Racky %@ is the newest version.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Racky %@ is the newest version."
+          }
+        }
+      }
+    },
+    "Couldn't check for updates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't check for updates"
+          }
+        }
+      }
+    },
+    "GitHub didn't answer. Try again in a while.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub didn't answer. Try again in a while."
+          }
+        }
+      }
+    },
+    "Updates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updates"
+          }
+        }
+      }
+    },
+    "Check for updates automatically": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for updates automatically"
+          }
+        }
+      }
+    },
+    "Asks api.github.com for Racky's release list when Racky opens and once a day. The request has no identifier, no version and no cookies.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Asks api.github.com for Racky's release list when Racky opens and once a day. The request has no identifier, no version and no cookies."
           }
         }
       }
@@ -13601,6 +13987,9 @@
     "Changes ask you to confirm.": {},
     "1 record": {},
     "The connection string is not in the vault. Remove the connection and add it again.": {},
+    "The saved login of this connection is not in the vault. Remove the connection and add it again.": {},
+    "Racky can't read its vault key from the Keychain, so it can't use this saved credential. Nothing was lost. Quit and reopen Racky, then choose Always Allow when macOS asks for the login keychain password.": {},
+    "The saved credential can't be decrypted with the vault key in this Mac's Keychain. Remove the connection and add it again.": {},
     "The secure vault is not available, so the connection string cannot be stored.": {},
     "The secure vault is not available, so the password cannot be stored. Nothing was saved.": {
       "extractionState": "manual",
@@ -14707,6 +15096,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Log in once with Take over on the agent's computer. Racky keeps the cookies encrypted in the vault and loads them before the agent starts."
+          }
+        }
+      }
+    },
+    "Log in to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Log in to %@"
           }
         }
       }

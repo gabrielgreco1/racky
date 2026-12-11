@@ -20,14 +20,25 @@ actor FakeBackend: ComputerBackend {
     var forgotten: [String] = []
     private var counter = 0
 
+    /// Operações que ficam sem resposta até `release` (runtime travado: quem chamou espera como esperaria o timeout).
+    private var holding: Set<String> = []
+    private var held: [String: [CheckedContinuation<Void, Never>]] = [:]
+
     func setRuntime(_ op: String, _ json: JSON) { runtimeResponses[op] = json }
-    func setRuntimeError(_ op: String, _ error: ToolError) { runtimeErrors[op] = error }
+    func setRuntimeError(_ op: String, _ error: ToolError?) { runtimeErrors[op] = error }
+    func hold(_ op: String) { holding.insert(op) }
+    func release(_ op: String) {
+        holding.remove(op)
+        for waiter in held.removeValue(forKey: op) ?? [] { waiter.resume() }
+    }
+    func heldCount(_ op: String) -> Int { held[op]?.count ?? 0 }
     func setExec(_ handler: @escaping @Sendable (BackendExec) -> BackendExecOutcome) { execHandler = handler }
     func setRender(_ result: Result<JSON, ToolError>) { renderResult = result }
     func setJob(_ id: String, _ outcome: BackendExecOutcome) { jobOutcomes[id] = outcome }
 
     func runtime(_ operation: String, _ args: JSON, timeout: TimeInterval) async throws -> JSON {
         runtimeCalls.append((operation, args))
+        if holding.contains(operation) { await withCheckedContinuation { held[operation, default: []].append($0) } }
         if let error = runtimeErrors[operation] { throw error }
         return runtimeResponses[operation] ?? ["ok": true, "url": "http://fake/", "title": "Fake", "ready": true]
     }

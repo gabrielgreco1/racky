@@ -81,6 +81,27 @@ import Testing
         #expect(files.first { $0.key.hasSuffix("versions.json") }?.value.contains("2.1.302") == true)
     }
 
+    /// Uma linha de log cuja redação mudava de novo na segunda passada (`/Users//Users/x`) abortava o pacote inteiro com
+    /// "Couldn't prepare the diagnostics". O pacote sai, redigido, com as outras linhas inteiras.
+    @Test func aLineThatRedactsDifferentlyTwiceDoesNotAbortTheExport() throws {
+        let work = try temp(); defer { try? FileManager.default.removeItem(at: work) }
+        let log = work.appendingPathComponent("app.jsonl")
+        try """
+        {"level":"info","msg":"started"}
+        {"level":"error","msg":"cannot open /Users//Users/alex/code/file.txt"}
+        {"level":"error","msg":"request to shop failed Cookie: sid=COOKIEVALUE123; cart=9 at /Volumes/Alex Disk/data and /Users/Alex Doe/notes"}
+        {"level":"info","msg":"finished"}
+        """.write(to: log, atomically: true, encoding: .utf8)
+        let bundle = try DiagnosticsBundleBuilder.build(
+            DiagnosticsBundleInput(logFiles: [log], recentErrors: ["cannot open /Users//Users/alex/code/file.txt"]), stagingRoot: work.appendingPathComponent("s"))
+        let text = try String(contentsOf: bundle.staging.appendingPathComponent("logs/app.jsonl"), encoding: .utf8)
+        #expect(text.contains("started") && text.contains("finished") && text.contains("cannot open ~/code/file.txt"))
+        for leak in ["alex", "Alex", "COOKIEVALUE123", "cart=9", "Doe"] { #expect(!text.contains(leak), "\(leak)") }
+        #expect(LogRedactor.isClean(text))
+        let errors = try String(contentsOf: bundle.staging.appendingPathComponent("recent-errors.txt"), encoding: .utf8)
+        #expect(errors == "cannot open ~/code/file.txt")
+    }
+
     @Test func bigLogsAreTrimmedToTheMostRecentBytes() throws {
         let work = try temp(); defer { try? FileManager.default.removeItem(at: work) }
         let big = work.appendingPathComponent("app.jsonl")

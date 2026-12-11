@@ -636,7 +636,7 @@ Verbos canônicos de UI: **`"Take Over"`** e **`"Hand Back"`** (Title Case, R1 K
 | CS-412 | Durante o controle humano, o viewer e a linha do filho mostram a pill `"You're in control"` com `"Hand Back ⇧⌘R"` (02 §2.8, borda branca de 2 pt). Os irmãos continuam (audit/01 O5). As ferramentas de escrita do filho devolvem `human_in_control` com `retry_after_s` | P0 | v1 |
 | CS-413 | `"Hand Back"` abre um campo opcional de nota (`"Signed in, continue from page 3"`). O runtime reconcilia URL, abas, cookies alterados e downloads novos, e o próximo `help_wait`/chamada do filho recebe esse estado e a nota (audit/01 O3, audit/10 R4.9) | P0 devolver / P1 nota | v1 |
 | CS-414 | O humano pode assumir **sem pedido** do agente (`"Take Over"` sempre disponível). O filho é avisado na próxima chamada (`human_in_control`) e, na devolução, recebe a nota da mesma forma | P0 | v1 |
-| CS-415 | Ao reiniciar o app, todo computador com lease `human` continua `human` até alguém clicar em `"Hand Back"`. O agente nunca recebe o controle de volta sozinho (audit/01 O8) | P1 | v1 |
+| CS-415 | Ao reiniciar o app, todo computador com lease `human` continua `human`: o app relê o lease do runtime ao adotar o computador, e a linha do filho volta a mostrar `"You're in control"` e `"Hand Back"`. Reiniciar o app nunca devolve o controle (audit/01 O8). Depois disso vale a regra de sempre do lease esquecido: 3 min sem input do humano, contados a partir da reabertura, devolvem o controle ao agente com o aviso `"Control returned to <Agent>"` | P1 | v1 |
 
 ### 5.3 Teclado e clipboard
 

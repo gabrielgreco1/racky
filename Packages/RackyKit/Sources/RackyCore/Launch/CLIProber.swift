@@ -69,6 +69,7 @@ public actor CLIProber {
     private let timeout: Duration
     private let stamp: @Sendable (String) -> Date?
     private var cache: [CacheKey: CacheEntry] = [:]
+    private var detecting: [CacheKey: Task<CacheEntry, Never>] = [:]
 
     public private(set) var probeRuns = 0
 
@@ -113,6 +114,33 @@ public actor CLIProber {
             provider: adapter.provider, executable: path, version: entry.version, versionText: entry.versionText,
             capabilities: entry.capabilities, login: login, issues: issues
         )
+    }
+
+    /// Capacidades do executável que um lançamento vai usar (caminho já resolvido), pelo mesmo cache de `(caminho, mtime)` do
+    /// `probe`. Lançamentos simultâneos do mesmo CLI esperam uma sonda só.
+    ///
+    /// `nil` = a sonda não disse nada (nem versão legível, nem `--help` utilizável: CLI embrulhado num script, saída inesperada,
+    /// tempo esgotado). Quem lança fica então com a tabela inteira (`CLICapabilities.baseline`) em vez de tirar todas as flags.
+    /// Versão mais nova que qualquer piso da tabela nunca perde flag; o `--help` do binário instalado vence quando é utilizável.
+    public func capabilities(_ adapter: any ProviderAdapter, executable path: String) async -> CLICapabilities? {
+        guard adapter.executableName != nil else { return nil }
+        let key = CacheKey(path: path, stamp: stamp(path))
+        let entry: CacheEntry
+        if let hit = cache[key] {
+            entry = hit
+        } else if let running = detecting[key] {
+            entry = await running.value
+        } else {
+            // A task é registrada antes de qualquer espera: quem chega durante a captura do env já a encontra.
+            let task = Task { await self.detect(adapter, path: path, environment: await self.environment()) }
+            detecting[key] = task
+            entry = await task.value
+            detecting[key] = nil
+            cache[key] = entry
+        }
+        let found = entry.capabilities
+        if found.source == .versionTable, found.version == nil { return nil }
+        return found
     }
 
     private func request(_ path: String, _ arguments: [String], _ env: [String: String]) -> ProcessRequest {

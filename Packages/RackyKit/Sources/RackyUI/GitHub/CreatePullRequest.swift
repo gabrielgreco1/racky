@@ -65,7 +65,11 @@ extension GitHubController {
     @discardableResult
     func openCreatePR(sessionID: UUID?, from origin: A11yID? = nil) async throws -> String {
         let action = ActionID.gitCreatePR
-        if isCreatePROpen { return "open" }
+        // `openingCreatePR` cobre os awaits abaixo (remote, login, status): um segundo clique nesse intervalo abria outro diálogo
+        // por cima do primeiro, e o `createModel` passava a ser o do segundo.
+        if isCreatePROpen || openingCreatePR { return "open" }
+        openingCreatePR = true
+        defer { openingCreatePR = false }
         guard let session = session(sessionID) else {
             throw ActionError.failed(action, message: String(localized: "Select a session first.", bundle: .module))
         }
@@ -78,6 +82,8 @@ extension GitHubController {
         guard let repo = await resolveRepo(session.folderPath) else {
             throw ActionError.failed(action, message: String(localized: "This repository isn't on GitHub.", bundle: .module))
         }
+        // Sem `gh` ou sem login o diálogo só serviria para fazer o push e falhar depois: recusa aqui, com o que fazer.
+        if !(await ensureAuth()), let problem = accessProblem { throw ActionError.failed(action, message: problem) }
         let directory = URL(fileURLWithPath: session.folderPath)
         let status = (try? await git.status(at: directory)) ?? session.status
         let base = (try? await git.defaultBranch(in: directory)) ?? "main"
@@ -117,6 +123,12 @@ extension GitHubController {
             throw ActionError.failed(action, message: String(localized: "Add a title.", bundle: .module))
         }
         model.phase = .running
+        // O plano começa pelo `git push`. Com o `gh` desinstalado ou deslogado depois de aberto o diálogo, a branch subia e o PR
+        // não saía: confere o login agora, antes de enviar qualquer coisa.
+        if !(await ensureAuth(fresh: true)), let problem = accessProblem {
+            model.phase = .failed(problem)
+            throw ActionError.failed(action, message: problem)
+        }
         do {
             let result = try await plan.execute(git: gitRunner, gh: ghRunner)
             if createModel === model, isCreatePROpen { overlays.dismiss(.action) }
@@ -179,6 +191,7 @@ extension GitHubController {
                 if (session.branch ?? "").isEmpty { return .disabled(reason: String(localized: "This session has no branch.", bundle: .module)) }
                 if hasActivePullRequest(session.id) { return .disabled(reason: String(localized: "This branch already has a pull request.", bundle: .module)) }
                 if notOnGitHub.contains(session.folderPath) { return .disabled(reason: String(localized: "This repository isn't on GitHub.", bundle: .module)) }
+                if let accessProblem { return .disabled(reason: accessProblem) }
                 return .enabled
             }
         ) { [unowned self] arg in

@@ -186,7 +186,7 @@ import Testing
             for key in ["gh", "docker", "image", "conflicts"] {
                 #expect(tree.find(.onboardingItem(key)) != nil, "item \(key) da checklist")
             }
-            #expect(tree.find(.onboardingItem("ghFix2")) == nil, "sem terminal, o Log In do gh vira Copy Command, sem botão repetido")
+            #expect(tree.find(.onboardingItem("ghFix")) != nil && tree.find(.onboardingItem("ghFix2")) != nil, "o app abre o terminal do login: Log In e, ao lado, Copy Command")
             let card = overlay.y + overlay.height
             #expect(overlay.y >= 0 && card <= Double(size.height) + 0.5, "o overlay cabe na janela: a lista rola, Skip e Done ficam à vista")
             let done = try #require(tree.find(.onboardingDone)?.frame)

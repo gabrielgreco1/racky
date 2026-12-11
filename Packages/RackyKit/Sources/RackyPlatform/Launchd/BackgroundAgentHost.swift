@@ -29,6 +29,9 @@ public enum FallbackReason: Sendable, Equatable {
     case socketUnavailable
     /// O socket do launchd existe mas o daemon não respondeu (ex.: `spawn failed`).
     case daemonUnreachable
+    /// O LaunchAgent está pronto, mas o daemon filho de uma execução anterior ainda tem terminais vivos: esta execução fica
+    /// nele (trocar de daemon os deixaria órfãos) e a troca acontece numa abertura em que ele já esteja vazio.
+    case childDaemonBusy
 
     /// Texto curto para log e Diagnostics (sem caminhos).
     public var summary: String {
@@ -38,6 +41,7 @@ public enum FallbackReason: Sendable, Equatable {
         case .registrationFailed(let message): "registration failed: \(message)"
         case .socketUnavailable: "launchd did not publish the socket path"
         case .daemonUnreachable: "daemon did not answer on the launchd socket"
+        case .childDaemonBusy: "terminals still running in the child daemon"
         }
     }
 }

@@ -20,11 +20,12 @@ from urllib.parse import urlsplit
 
 from . import github_gateway as gh
 from . import reqlog as rl
-from .config import Config
+from .config import Config, secrets_dir
 from .ssrf import Blocked, SSRFPolicy, noise_host, split_host_port, strip_userinfo
 from .upstream import UpstreamError, connect_to_upstream, open_tunnel, proxy_auth_header
 
 IDLE_TIMEOUT = 300.0
+WITHHELD = "human_lease"
 HOP_BY_HOP = {"proxy-authorization", "proxy-connection", "connection", "keep-alive", "te", "trailer", "upgrade"}
 
 
@@ -78,7 +79,17 @@ class EgressProxy:
         self.open_tunnels: dict[int, Tunnel] = {}
         self._next = 0
         self.dirty = False
+        # Quem controla o navegador, publicado pelo runtime (racky_runtime/lease.py). Sem arquivo (display http, runtime ainda
+        # subindo) ninguém assumiu.
+        self.lease_file = secrets_dir() / "lease"
         self.apply_config(config)
+
+    def human_in_control(self) -> bool:
+        """O humano assumiu o navegador (ou pediu): este proxy também vê corpos (HTTP sem TLS) e não grava nenhum enquanto isso."""
+        try:
+            return self.lease_file.read_text().strip() not in ("", "agent")
+        except OSError:
+            return False
 
     # ----- configuração e troca de proxy (CS-141) ---------------------------------------------------------------------
     def apply_config(self, config: Config) -> int:
@@ -142,7 +153,8 @@ class EgressProxy:
     INGEST_SOURCES = {"browser", "work:python", "work:curl", "work:other", "render-api", "render-api:capture"}
     INGEST_FIELDS = ("id", "source", "kind", "method", "url", "host", "type", "status", "content_type", "request_headers",
                      "response_headers", "duration_ms", "error", "error_detail", "ttfb_ms", "parent", "final_url", "impersonate",
-                     "blocked", "blocked_reason", "captures")
+                     "blocked", "blocked_reason", "captures", "human", "request_body_withheld", "request_body_withheld_bytes",
+                     "response_body_withheld", "response_body_withheld_bytes")
 
     def ingest(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Grava um registro `observed` entregue pelo app (http_request, render) ou pelo runtime (browser). O chamador já
@@ -169,7 +181,18 @@ class EgressProxy:
         for key in ("error", "error_detail", "blocked_reason"):
             if isinstance(record.get(key), str):
                 record[key] = red.text(record[key])
+        if "human" in record:
+            record["human"] = bool(record["human"])
         for kind, limit in (("request", rl.REQUEST_BODY_LIMIT), ("response", rl.RESPONSE_BODY_LIMIT)):
+            withheld = record.get(f"{kind}_body_withheld")
+            if withheld:
+                # Quem enviou diz que o corpo ficou de fora (humano no controle): nunca grava, mesmo que ele venha junto.
+                record[f"{kind}_body_withheld"] = str(withheld)[:40]
+                if not isinstance(record.get(f"{kind}_body_withheld_bytes"), int):
+                    record.pop(f"{kind}_body_withheld_bytes", None)
+                continue
+            record.pop(f"{kind}_body_withheld", None)
+            record.pop(f"{kind}_body_withheld_bytes", None)
             body = payload.get(f"{kind}_body")
             if isinstance(body, str) and body:
                 record.update(self.reqlog.write_body(rid, kind, body.encode("utf-8"), limit))
@@ -421,9 +444,20 @@ class EgressProxy:
         req_capture = bytearray()
         resp_capture = bytearray()
         status_holder: dict[str, Any] = {}
+        human = self.human_in_control()
         try:
             await self._pipe_http(cr, cw, ur, uw, counts, req_capture, resp_capture, status_holder)
         finally:
+            human = human or self.human_in_control()  # no começo OU no fim: o que o humano enviou e o que o site respondeu
+            if human:
+                rec_human = {"human": True}
+                if req_capture:
+                    rec_human.update(request_body_withheld=WITHHELD, request_body_withheld_bytes=counts[0])
+                if resp_capture:
+                    rec_human.update(response_body_withheld=WITHHELD,
+                                     response_body_withheld_bytes=max(0, counts[1] - status_holder.get("head_bytes", 0)))
+                base = {**base, **rec_human}
+                req_capture, resp_capture = bytearray(), bytearray()
             self.open_tunnels.pop(key, None)
             for w in (cw, uw):
                 try:
@@ -552,6 +586,7 @@ class EgressProxy:
                 status_holder["ttfb_ms"] = round((self.clock() - t0) * 1000)
                 cw.write(resp_head)
                 counts[1] += len(resp_head)
+                status_holder["head_bytes"] = len(resp_head)
                 await cw.drain()
                 while True:
                     data = await asyncio.wait_for(ur.read(65536), IDLE_TIMEOUT)

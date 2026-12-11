@@ -46,7 +46,7 @@ extension AppEnvironment {
 
     /// Chamado quando o Store abre: carrega a lista e liga a leitura dos nomes do cofre.
     func attachAgents(store: RackyStore) async {
-        let vault = SecretVault(store: store, keyring: VaultKeyring(backend: SystemKeychainBackend.system()))
+        let vault = SecretVault(store: store, keyring: .system)
         agents.loadSecretNames = { ((try? await vault.list()) ?? []).filter { $0.delivery == SecretDelivery.profileEnv.rawValue }.map(\.name).sorted() }
         agents.captureCookies = { [computers] name, host in
             guard let computer = await computers.hub.computer(named: name) else { throw ActionError.failed(.agentsSaveSite, message: String(localized: "That computer is not running.", bundle: .module)) }

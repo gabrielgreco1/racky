@@ -34,6 +34,7 @@ enum MenuLayout {
                 title: appMenu,
                 entries: [
                     .action(.appAbout, title: "About Racky"),
+                    .action(.appCheckForUpdates, title: "Check for Updates…"),
                     .separator,
                     .action(.appSettings, title: "Settings…"),
                     .action(.appSetup, title: "Set Up Racky…"),

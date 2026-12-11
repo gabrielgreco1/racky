@@ -136,6 +136,48 @@ import Testing
         #expect(await polls.value == 3)
     }
 
+    /// Dois terminais do Codex na mesma pasta com 1 s de diferença: os dois enxergam os dois rollouts (o corte é spawn − 2 s).
+    /// Cada um fica com o seu, mesmo quando a varredura do que nasceu depois roda primeiro; nenhum ID é entregue duas vezes.
+    @Test func twoCodexTerminalsInTheSameFolderNeverCaptureTheSameConversation() async throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let spawnA = Date(), spawnB = spawnA.addingTimeInterval(1)
+        try writeRollout(root: root, day: spawnA, id: "conversation-a", cwd: "/work/repo", timestamp: spawnA.addingTimeInterval(0.8))
+        try writeRollout(root: root, day: spawnA, id: "conversation-b", cwd: "/work/repo", timestamp: spawnB.addingTimeInterval(0.8))
+        // Antes: o mais antigo depois do corte para os dois.
+        #expect(CodexRolloutScanner.find(root: root, cwd: "/work/repo", spawnedAt: spawnA)?.id == "conversation-a")
+        #expect(CodexRolloutScanner.find(root: root, cwd: "/work/repo", spawnedAt: spawnB)?.id == "conversation-a")
+
+        let capturer = NativeIDCapturer(runner: FakeCommandRunner([:]), pause: { _ in await Task.yield() }, ledger: CodexCaptureLedger())
+        // A captura de A já está registrada (nasceu antes) mas a de B chega primeiro à varredura.
+        let ledger = capturer.ledger
+        let tokenA = UUID()
+        await ledger.begin(tokenA, root: root, cwd: "/work/repo", spawnedAt: spawnA)
+        let b = await capturer.captureCodex(root: root, cwd: "/work/repo", spawnedAt: spawnB, timeout: .seconds(60), interval: .milliseconds(1))
+        let a = await ledger.claim(tokenA, from: CodexRolloutScanner.candidates(root: root, cwd: "/work/repo", spawnedAt: spawnA))?.id
+        #expect(a == "conversation-a")
+        #expect(b == "conversation-b")
+
+        // Um terceiro terminal, sem rollout novo, não leva o ID de ninguém: desiste sem ID (o Resume vira "continue last").
+        let clock = ClockBox()
+        let late = NativeIDCapturer(runner: FakeCommandRunner([:]), pause: { _ in clock.advance(4) }, clock: { clock.now }, ledger: ledger)
+        #expect(await late.captureCodex(root: root, cwd: "/work/repo", spawnedAt: spawnB, timeout: .seconds(10)) == nil)
+    }
+
+    /// Uma captura que desistiu (o Codex nem chegou a criar o rollout) não segura a vez de quem nasceu depois.
+    @Test func aCaptureThatGaveUpDoesNotBlockTheNextTerminal() async throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let ledger = CodexCaptureLedger()
+        let spawnA = Date(), spawnB = spawnA.addingTimeInterval(1)
+        let clock = ClockBox()
+        let failed = NativeIDCapturer(runner: FakeCommandRunner([:]), pause: { _ in clock.advance(4) }, clock: { clock.now }, ledger: ledger)
+        #expect(await failed.captureCodex(root: root, cwd: "/work/repo", spawnedAt: clock.now, timeout: .seconds(10)) == nil)
+        try writeRollout(root: root, day: spawnA, id: "only-one", cwd: "/work/repo", timestamp: spawnB.addingTimeInterval(0.5))
+        let next = NativeIDCapturer(runner: FakeCommandRunner([:]), pause: { _ in await Task.yield() }, ledger: ledger)
+        #expect(await next.captureCodex(root: root, cwd: "/work/repo", spawnedAt: spawnB, timeout: .seconds(60), interval: .milliseconds(1)) == "only-one")
+    }
+
     @Test func capturerGivesUpAfterTimeout() async throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
