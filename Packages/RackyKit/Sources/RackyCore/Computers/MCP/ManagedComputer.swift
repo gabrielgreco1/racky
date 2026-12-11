@@ -383,6 +383,8 @@ public actor ManagedComputer {
 
     /// Pedido de ajuda aberto (ou com o humano no controle), para banner, Inbox e miniatura.
     public var openHelp: HelpRequest? { helps.values.filter(\.isOpen).sorted { $0.createdAt < $1.createdAt }.first }
+    /// A VM deste computador não pode parar por ociosidade: humano no controle (ou devolvendo) ou pedido de ajuda esperando o usuário.
+    public var holdsVMAwake: Bool { lease == .human || controlPhase != .agent || helps.values.contains(where: \.isOpen) }
     public var allHelp: [HelpRequest] { helps.values.sorted { $0.createdAt < $1.createdAt } }
 
     /// Miniatura (CS-403): JPEG da página via runtime. `nil` quando o computador não tem tela ou não responde.

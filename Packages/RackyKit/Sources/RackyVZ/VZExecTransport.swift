@@ -88,6 +88,8 @@ public struct VZExecTransport: ComputerExecTransport {
 
     public func rewriteConfig(_ config: EgressConfigFile, proxyCA: String?) async throws {
         try await VZProvisionPayload.deliver(config: config, proxyCA: proxyCA, token: nil, to: vm)
+        // VM compartilhada: a config nova também vale para a próxima subida a frio do computador.
+        if let computer = vm as? VZPodComputer { await computer.remember(config: config, proxyCA: proxyCA) }
     }
 }
 

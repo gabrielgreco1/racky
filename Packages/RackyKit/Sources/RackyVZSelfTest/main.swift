@@ -71,6 +71,8 @@ var manifest: String?
 var hold = false
 var measure = false
 var load = 0
+var podCounts: [Int] = []
+var podParts: Set<String> = []
 var arguments = CommandLine.arguments.dropFirst()
 while let flag = arguments.popFirst() {
     switch flag {
@@ -79,6 +81,12 @@ while let flag = arguments.popFirst() {
     case "--hold": hold = true
     case "--measure": measure = true
     case "--load": load = Int(arguments.popFirst() ?? "") ?? 4
+    case "--pods":
+        // `--pods 1,2,4` (medidas, duas sessões, ociosidade); `--pods 4,idle` só o que está na lista.
+        let parts = (arguments.popFirst() ?? "1,2,4").split(separator: ",").map(String.init)
+        podCounts = parts.compactMap { Int($0) }.filter { $0 > 0 }
+        podParts = Set(parts.filter { Int($0) == nil })
+        if podParts.isEmpty { podParts = ["sessions", "idle"] }
     default:
         emit("usage: racky-vz-selftest --home <dir> --manifest <vz-manifest.json>")
         exit(2)
@@ -112,6 +120,14 @@ _ = await step("ensureReady (download/prepare)") {
     try await runtime.ensureReady { state in
         if let label = state.label, lastProgress.changed(label) { emit("     \(label)") }
     }
+}
+
+// `--pods 1,2,4`: VM compartilhada (PodsSelfTest.swift): medidas e isolamento. Não roda o resto do autoteste.
+if !podCounts.isEmpty || !podParts.isEmpty {
+    await runPodsSelfTest(runtime: runtime, home: home, counts: podCounts, parts: podParts)
+    await runtime.shutdown()
+    emit(outcome.failed ? "RESULT fail" : "RESULT pass")
+    exit(outcome.failed ? 1 : 0)
 }
 
 // `--hold`: sobe UM computador e espera (para matar o processo com SIGKILL e conferir o sweep do próximo início).
@@ -483,6 +499,8 @@ if let context = await step("readyContext", { try await runtime.readyContext() }
             try expect(entries.isEmpty, "registry still has \(entries)")
             let left = (try? FileManager.default.contentsOfDirectory(atPath: runtime.paths.containers.path)) ?? []
             try expect(left.isEmpty, "container dirs left: \(left)")
+            let pods = (try? FileManager.default.contentsOfDirectory(atPath: runtime.paths.pods.path)) ?? []
+            try expect(pods.isEmpty, "shared VM dirs left: \(pods)")
         }
     }
 
@@ -506,13 +524,17 @@ if let context = await step("readyContext", { try await runtime.readyContext() }
                 let text = try String(contentsOf: home.appendingPathComponent("runs/\(name)/work/who.txt"), encoding: .utf8)
                 try expect(text == "twin-\(name == "twin-a" ? 0 : 1)\n", "work of \(name): \(text)")
             }
-            try expect(await runtime.registry.entries.count == 2, "registry should hold both VMs")
+            // Mesma sessão: uma VM compartilhada (duas com RACKY_VZ_ONE_VM_PER_COMPUTER=1).
+            let expected = await runtime.placement == nil ? 2 : 1
+            try expect(await runtime.registry.entries.count == expected, "registry should hold \(expected) VM(s)")
         }
         for handle in pair { await handle.teardown() }
         _ = await step("two computers: teardown leaves nothing behind") {
             try expect(await runtime.registry.entries.isEmpty, "registry not empty")
             let left = (try? FileManager.default.contentsOfDirectory(atPath: runtime.paths.containers.path)) ?? []
             try expect(left.isEmpty, "container dirs left: \(left)")
+            let pods = (try? FileManager.default.contentsOfDirectory(atPath: runtime.paths.pods.path)) ?? []
+            try expect(pods.isEmpty, "shared VM dirs left: \(pods)")
         }
     }
 }
