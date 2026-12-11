@@ -39,14 +39,31 @@ public struct SessionRemovalPreview: Sendable, Equatable {
     /// Há trabalho que só existe neste worktree: o diálogo mostra o aviso `destructive` e não oferece "Don't ask again".
     public var losesData: Bool { hasLocalOnlyFiles || unpublished > 0 }
 
-    /// `3 uncommitted files and 2 unpushed commits will be lost.` (03 §16.5); `nil` sem perda.
+    /// O que acontece com o trabalho que só existe neste worktree (03 §16.5); `nil` sem nada a dizer.
+    ///
+    /// Diz o que o app faz de verdade. Os arquivos saem com a pasta: ela vai para o Lixo (dá para recuperar) e só é apagada pelo
+    /// Git quando não pode ser movida para lá (volume sem Lixo). Os commits não enviados não estão na pasta: continuam no
+    /// repositório, porque a branch fica ou só é apagada com `git branch -d`, que recusa uma branch não mesclada. Só um
+    /// worktree sem branch (HEAD solto) os perde. Antes o texto dizia "will be lost" para tudo.
     public var lossSummary: String? {
-        var parts: [String] = []
-        if uncommittedFiles > 0 { parts.append(uncommittedFiles == 1 ? "1 uncommitted file" : "\(uncommittedFiles) uncommitted files") }
-        if ignoredFiles > 0 { parts.append(ignoredFiles == 1 ? "1 ignored file" : "\(ignoredFiles) ignored files") }
-        if unpublished > 0 { parts.append(unpublished == 1 ? "1 unpushed commit" : "\(unpublished) unpushed commits") }
-        guard let last = parts.popLast() else { return nil }
-        return (parts.isEmpty ? last : parts.joined(separator: ", ") + " and " + last) + " will be lost."
+        var sentences: [String] = []
+        var files: [String] = []
+        if uncommittedFiles > 0 { files.append(uncommittedFiles == 1 ? "1 uncommitted file" : "\(uncommittedFiles) uncommitted files") }
+        if ignoredFiles > 0 { files.append(ignoredFiles == 1 ? "1 ignored file" : "\(ignoredFiles) ignored files") }
+        if let last = files.popLast() {
+            let one = files.isEmpty && localOnlyFiles == 1
+            let list = files.isEmpty ? last : files.joined(separator: ", ") + " and " + last
+            sentences.append(
+                "\(list) \(one ? "goes" : "go") to the Trash with the folder. If the folder can't be moved to the Trash, \(one ? "it is" : "they are") deleted for good.")
+        }
+        if unpublished > 0 {
+            let commits = unpublished == 1 ? "1 unpushed commit" : "\(unpublished) unpushed commits"
+            sentences.append(
+                branch == nil
+                    ? "\(commits) \(unpublished == 1 ? "is" : "are") on no branch and will be lost."
+                    : "\(commits) \(unpublished == 1 ? "stays" : "stay") in the local repository.")
+        }
+        return sentences.isEmpty ? nil : sentences.joined(separator: " ")
     }
 }
 

@@ -65,7 +65,7 @@ import Testing
         let removal = SessionRemovalService(service: sandbox.service)
         let preview = try await removal.preview(repositoryURL: repo, worktreePath: wt.path)
         #expect(preview.losesData && preview.ignoredFiles == 3 && !preview.hasUncommittedChanges, "ignored files exist only in this folder")
-        #expect(preview.lossSummary == "3 ignored files will be lost.")
+        #expect(preview.lossSummary == "3 ignored files go to the Trash with the folder. If the folder can't be moved to the Trash, they are deleted for good.")
         #expect(Set(preview.samplePaths) == [".env", "local.sqlite", "data/"], "caches and dependency folders are left out")
 
         // Arquivar com "apagar worktrees arquivados" não tira a pasta do disco...
@@ -88,7 +88,8 @@ import Testing
         for index in 1...9 { try write("new-\(index).txt", in: wt.path) }
         try write(".env", in: wt.path)
         let preview = try await SessionRemovalService(service: sandbox.service).preview(repositoryURL: repo, worktreePath: wt.path)
-        #expect(preview.lossSummary == "9 uncommitted files and 1 ignored file will be lost.")
+        #expect(preview.lossSummary
+            == "9 uncommitted files and 1 ignored file go to the Trash with the folder. If the folder can't be moved to the Trash, they are deleted for good.")
         #expect(preview.samplePaths.count == 6 && preview.samplePaths.contains(".env"))
         #expect(preview.localOnlyFiles - preview.samplePaths.count == 4, "the dialog's \"and 4 more\"")
     }
@@ -162,10 +163,12 @@ import Testing
     }
 
     @Test func lossSummaryNamesIgnoredFiles() {
-        #expect(SessionRemovalPreview(worktreePath: "/x", branch: nil, ignoredFiles: 1).lossSummary == "1 ignored file will be lost.")
-        #expect(SessionRemovalPreview(worktreePath: "/x", branch: nil, changedFiles: 2, ignoredFiles: 3).lossSummary == "2 uncommitted files and 3 ignored files will be lost.")
-        #expect(SessionRemovalPreview(worktreePath: "/x", branch: nil, untrackedFiles: 1, unpublishedCommits: 2, ignoredFiles: 1).lossSummary
-            == "1 uncommitted file, 1 ignored file and 2 unpushed commits will be lost.")
+        let fate = "to the Trash with the folder. If the folder can't be moved to the Trash,"
+        #expect(SessionRemovalPreview(worktreePath: "/x", branch: nil, ignoredFiles: 1).lossSummary == "1 ignored file goes \(fate) it is deleted for good.")
+        #expect(SessionRemovalPreview(worktreePath: "/x", branch: nil, changedFiles: 2, ignoredFiles: 3).lossSummary
+            == "2 uncommitted files and 3 ignored files go \(fate) they are deleted for good.")
+        #expect(SessionRemovalPreview(worktreePath: "/x", branch: "me/wt", untrackedFiles: 1, unpublishedCommits: 2, ignoredFiles: 1).lossSummary
+            == "1 uncommitted file and 1 ignored file go \(fate) they are deleted for good. 2 unpushed commits stay in the local repository.")
     }
 
     // MARK: Achado 4: submódulos

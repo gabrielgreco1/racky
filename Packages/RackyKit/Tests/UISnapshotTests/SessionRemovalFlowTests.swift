@@ -115,7 +115,8 @@ import Testing
         #expect(rig.env.overlays.top?.spec.name == "confirmDelete")
         let dialog = try #require(rig.env.cleanSessions?.pendingDelete)
         #expect(dialog.isWorktree && dialog.showsKeepBranch)
-        #expect(dialog.preview?.lossSummary == "3 uncommitted files and 1 unpushed commit will be lost.")
+        #expect(dialog.preview?.lossSummary
+            == "3 uncommitted files go to the Trash with the folder. If the folder can't be moved to the Trash, they are deleted for good. 1 unpushed commit stays in the local repository.")
         #expect(Set(dialog.preview?.samplePaths ?? []) == ["README.md", "scratch.txt", "more.txt"])
         #expect(dialog.losesData && !dialog.showsDontAsk, "com perda não há \"Don't ask again\"")
         #expect(dialog.message.contains("deletes the local branch \"\(s.worktree.branch)\""))
@@ -169,7 +170,8 @@ import Testing
         #expect(try await rig.registry.perform(.sessionDelete, .select(s.session.id.uuidString)).message == "confirming")
         let dialog = try #require(rig.env.cleanSessions?.pendingDelete)
         #expect(dialog.losesData && !dialog.showsDontAsk)
-        #expect(dialog.preview?.lossSummary == "1 ignored file will be lost." && dialog.preview?.samplePaths == [".env"])
+        #expect(dialog.preview?.lossSummary == "1 ignored file goes to the Trash with the folder. If the folder can't be moved to the Trash, it is deleted for good.")
+        #expect(dialog.preview?.samplePaths == [".env"])
         #expect(FileManager.default.fileExists(atPath: s.path.appendingPathComponent(".env").path), "nothing moves before the confirmation")
 
         _ = try await rig.registry.perform(.dialogDeleteSessionConfirm, .press)
