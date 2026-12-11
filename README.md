@@ -17,7 +17,7 @@ their own isolated computers (a small Linux virtual machine with a browser), wit
 
 **Steps**
 
-1. Download `Racky.dmg` from the [latest release](https://github.com/me/racky/releases/latest), open it and drag
+1. Download `Racky.dmg` from the [latest release](https://github.com/gabrielgreco1/racky/releases/latest), open it and drag
    **Racky** onto **Applications**.
 2. Open Racky. The first time, macOS says it can't verify the developer: click **Done**, open
    **System Settings > Privacy & Security**, scroll down and click **Open Anyway**, then confirm. Only needed once.
@@ -25,7 +25,7 @@ their own isolated computers (a small Linux virtual machine with a browser), wit
    Rather use Terminal? This installs and opens Racky with no prompt (run it again to update):
 
    ```sh
-   curl -fsSL https://github.com/me/racky/releases/latest/download/install.sh | bash
+   curl -fsSL https://github.com/gabrielgreco1/racky/releases/latest/download/install.sh | bash
    ```
 3. Follow the onboarding checklist: agent CLIs found and signed in, **Login Items** approval for the Racky background agent
    (System Settings > General > Login Items & Extensions, switch Racky on; it keeps your terminals alive when you close the window),
@@ -54,12 +54,12 @@ scripts/vz/fetch-kernel.sh                    # Kata kernel, ~650 MB download ->
 scripts/vz/build-image.sh                     # computer image + vminit -> build/vz-assets
 scripts/vz/stage-release.sh                   # copies to build/release/runtime-<v>/, sha256, rewrites runtime/vz-manifest.json
 # commit runtime/vz-manifest.json, then publish with the command stage-release.sh prints:
-gh release create runtime-<v> ...
+gh release create runtime-<v> --latest=false ...   # "Latest" must stay on the app release: the download links use releases/latest
 
 # 2. The app. Builds Release (arm64), signs, verifies, creates build/release/Racky.dmg + Racky.dmg.sha256.
 scripts/release.sh <version>                  # ad-hoc by default
 RACKY_SIGN_IDENTITY="Developer ID Application: Name (TEAMID)" RACKY_NOTARY_PROFILE=<notarytool profile> scripts/release.sh <version>
-gh release create v<version> build/release/Racky.dmg build/release/Racky.dmg.sha256 ...   # printed by release.sh
+gh release create v<version> build/release/Racky.dmg build/release/Racky.dmg.sha256 site/install.sh --latest ...   # printed by release.sh
 ```
 
 Without `RACKY_NOTARY_PROFILE` the notarization step is skipped (users then need **Open Anyway**, as above).

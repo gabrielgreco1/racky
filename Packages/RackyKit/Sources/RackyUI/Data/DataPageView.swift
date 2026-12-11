@@ -1306,7 +1306,7 @@ struct DataLineageStrip: View {
         if !subs.isEmpty {
             columns.append(Column(edge: String(localized: "subagents", bundle: .module), nodes: subs.map { writer in
                 // Subagente sem CLI próprio no nome: é um subagente do agente principal (o mesmo logo).
-                let kind = (Self.provider(named: writer.name) ?? provider).map(QuickLaunchModel.kind) as DSAgentKind?
+                let kind: DSAgentKind? = QuickLaunchModel.kind(Self.provider(named: writer.name) ?? provider)
                 let terminal = hub.datasets.workerTerminal(computerName(of: writer) ?? "")
                 return Node(
                     id: "sub-\(writer.id)", mark: kind.map { .agent($0) } ?? .people, title: writer.name,

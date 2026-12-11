@@ -100,9 +100,10 @@ cat <<EOF
 # ---------------------------------------------------------------------------------------------------------
 # NADA DISTO FOI EXECUTADO. runtime/vz-manifest.json já foi reescrito: confira o diff e commite antes do DMG.
 #   git diff runtime/vz-manifest.json && git add runtime/vz-manifest.json && git commit -m "Point the runtime manifest at $TAG"
-# Para publicar (você roda):
+# Para publicar (você roda). --latest=false: "Latest" tem de continuar sendo a release do app, porque o site e o install.sh
+# baixam de releases/latest/download/Racky.dmg.
 # ---------------------------------------------------------------------------------------------------------
-gh release create "$TAG" --repo "$REPO" --title "Racky computer runtime $VERSION" --notes-file "$DEST/RELEASE-NOTES.md" \\
+gh release create "$TAG" --repo "$REPO" --latest=false --title "Racky computer runtime $VERSION" --notes-file "$DEST/RELEASE-NOTES.md" \\
   "$DEST/vmlinux" "$DEST/vmlinux.config" "$DEST/KERNEL-SOURCE.txt" "$DEST/vminit.oci.tar" "$DEST/computer.oci.tar" \\
   "$DEST/vz-manifest.json" "$DEST/SHA256SUMS"
 

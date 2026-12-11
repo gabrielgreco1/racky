@@ -38,7 +38,7 @@ jobs:
           key: tools-${{ hashFiles('scripts/tool-versions.txt') }}
 
       - name: Bootstrap
-        run: scripts/bootstrap.sh
+        run: scripts/bootstrap.sh --fonts   # sem a Geist os testes de fonte falham e o app sairia com a fonte do sistema
 
       - name: Lint (self-test + Swift 6 strict build + prohibitions)
         run: |
