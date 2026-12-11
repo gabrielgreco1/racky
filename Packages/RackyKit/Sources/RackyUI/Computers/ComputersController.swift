@@ -41,6 +41,36 @@ public struct PendingViewerExit: Equatable, Sendable {
     public var target: CenterPage
 }
 
+/// Argumento dos botões do viewer que agem sobre um computador: `<verbo>:<computador>`. O verbo vem de um conjunto fechado e o
+/// nome é todo o resto do texto, então nada no nome (`:`, `|`, espaço) muda a leitura. Sem nome (atalho de teclado, menu,
+/// `ctl ui action` antigo) vale o viewer ativo; o texto sem verbo é o nome do computador.
+struct ViewerCommand: Equatable {
+    enum Verb: String, CaseIterable { case show, confirm, cancel, now }
+    var verb: Verb
+    var computer: String?
+
+    static func argument(_ verb: Verb, _ computer: String) -> ActionArgument { .select("\(verb.rawValue):\(computer)") }
+
+    init(verb: Verb, computer: String?) {
+        self.verb = verb
+        self.computer = computer
+    }
+
+    init(_ value: String?) {
+        guard let value, !value.isEmpty else { self.verb = .show; self.computer = nil; return }
+        if let colon = value.firstIndex(of: ":"), let verb = Verb(rawValue: String(value[..<colon])) {
+            self.verb = verb
+            self.computer = String(value[value.index(after: colon)...])
+        } else if value == Verb.confirm.rawValue || value == Verb.cancel.rawValue {
+            self.verb = value == Verb.confirm.rawValue ? .confirm : .cancel
+            self.computer = nil
+        } else {
+            self.verb = .show
+            self.computer = value
+        }
+    }
+}
+
 /// Controlador de computadores da UI (T3-05): registro dos computadores, viewer, página Computers, painel direito,
 /// pedido de ajuda (Inbox, Dock, notificação) e as ações `computer.*` (03 §24.5). O hub é o mesmo que o MCP usa.
 @MainActor
@@ -88,6 +118,20 @@ public final class ComputersController {
     /// "Left on this Mac": o run guarda o título da sessão; isto acha a sessão aberta com esse título (clique leva até ela).
     @ObservationIgnored public var sessionNamed: (String) -> UUID? = { _ in nil }
     @ObservationIgnored public var onControlReturned: (_ computer: String, _ agent: String) -> Void = { _, _ in }
+    /// O retorno por ociosidade desistiu: o computador não respondeu e o controle foi liberado só aqui (o app avisa).
+    @ObservationIgnored public var onControlReleased: (_ computer: String, _ agent: String) -> Void = { _, _ in }
+    /// Computadores com um `Hand Back` direto (linha do subagente) esperando a resposta: o botão mostra `Handing back…`.
+    public private(set) var handingBack: Set<String> = []
+    /// Computadores com a tela numa janela própria (o pane da sessão deixa de mostrá-la).
+    public private(set) var poppedOut: Set<String> = []
+    /// O pane da sessão que mostra a tela de um computador, e como fechá-lo; ligados pelo `AppEnvironment`. Sem isso o controlador
+    /// não distingue tab trocada (o pane continua no layout) de pane fechado.
+    @ObservationIgnored public var sessionPane: (_ computer: String) -> UUID? = { _ in nil }
+    @ObservationIgnored public var closeSessionPane: (_ pane: UUID) -> Void = { _ in }
+    /// O registro de ações, para a janela própria do viewer (sem ele os botões dela não renderizam).
+    @ObservationIgnored private(set) weak var registry: ActionRegistry?
+    /// Viewers em panes de sessão que estão na tela agora, do mais antigo ao mais recente.
+    @ObservationIgnored private var shownPanes: [String] = []
     @ObservationIgnored public var onPageChange: () -> Void = {}
     /// Histórico de navegação: a página do centro mudou (independe do `onPageChange`, que a janela já usa).
     @ObservationIgnored var onNavigate: () -> Void = {}
@@ -164,13 +208,27 @@ public final class ComputersController {
                 await self.model.refresh(withThumbnails: true, thumbnailEvery: visible ? 1 : 15)
                 await self.refreshDetail()
                 await self.refreshBatches()
-                for name in await self.model.returnIdleControl() { self.onControlReturned(name, self.agentName(forComputer: name)) }
+                // Fora do laço: um runtime que não responde segura o `lease give` por 15 s, e isto roda a cada segundo.
+                self.model.startIdleReturns { [weak self] name, outcome in self?.idleControlEnded(name, outcome) }
                 try? await Task.sleep(for: .seconds(1))
             }
         }
     }
 
     public func stopRefreshing() { refresher?.cancel() }
+
+    /// F28: o lease humano ocioso acabou. `returned` = o agente tem o controle de novo; `released` = o computador não respondeu
+    /// e o controle foi liberado só no app, o que o usuário precisa saber (o agente pode não conseguir continuar ali).
+    func idleControlEnded(_ name: String, _ outcome: IdleReturn) {
+        let agent = agentName(forComputer: name)
+        switch outcome {
+        case .returned: onControlReturned(name, agent)
+        case .released:
+            log.error("idle control of \(name) released without the runtime")
+            onControlReleased(name, agent)
+        case .notDue, .failed: break
+        }
+    }
 
     // MARK: Centro
 
@@ -218,22 +276,57 @@ public final class ComputersController {
     }
 
     /// Resposta do overlay: `Hand Back` (padrão) devolve o controle e sai; `Keep control` sai mantendo o lease (volta sozinho depois de
-    /// 3 min sem input); `nil` cancela e continua no viewer.
-    public func resolveExit(handBack: Bool?) async {
-        guard let pending = pendingExit else { return }
-        guard let handBack else { pendingExit = nil; return }
-        if handBack { await viewers[pending.computer]?.handBack() }
+    /// 3 min sem input); `nil` cancela e continua no viewer. `false` = o computador não confirmou a devolução: o diálogo fecha, o
+    /// viewer continua aberto com a nota e o erro, e o controle segue com o humano (antes saía assim mesmo, o viewer e a nota eram
+    /// descartados e o agente ficava esperando sem aviso).
+    @discardableResult
+    public func resolveExit(handBack: Bool?) async -> Bool {
+        guard let pending = pendingExit else { return true }
+        guard let handBack else { pendingExit = nil; return true }
+        if handBack, let viewer = viewers[pending.computer] {
+            guard !viewer.model.handingBack else { return true }  // segundo clique: o primeiro decide se sai
+            let returned = await viewer.handBack()
+            guard pendingExit == pending else { return returned }  // o computador saiu ou o usuário já respondeu de outro jeito
+            if !returned, viewer.model.control != .agent {
+                pendingExit = nil
+                return false
+            }
+        }
         forceShow(pending.target)
+        return true
     }
 
-    /// F28: `Hand Back` sem abrir o viewer (linha do subagente, card da sessão).
-    public func handBackNow(_ name: String) async {
+    /// F28: `Hand Back` sem abrir o viewer (linha do subagente, card da sessão). Lança quando o computador não confirma.
+    public func handBackNow(_ name: String) async throws {
+        guard !handingBack.contains(name) else { return }
+        handingBack.insert(name)
+        defer { handingBack.remove(name) }
         if let viewer = viewers[name] ?? popOuts[name]?.controller {
-            await viewer.handBack()
-        } else {
-            try? await model.computer(named: name)?.handBack(note: nil)
+            guard await viewer.handBack() else { throw handBackFailure(name) }
+        } else if let computer = model.computer(named: name) {
+            do { try await computer.handBack(note: nil) } catch {
+                log.error("hand back of \(name) failed: \(error)")
+                await model.refresh()
+                throw handBackFailure(name)
+            }
             await model.refresh()
         }
+    }
+
+    func handBackFailure(_ name: String) -> ActionError {
+        .failed(.computerHandBack, message: Self.handBackFailureText(computer: name, agent: agentName(forComputer: name)))
+    }
+
+    func takeOverFailure(_ name: String) -> ActionError {
+        .failed(.computerTakeOver, message: Self.takeOverFailureText(computer: name, agent: agentName(forComputer: name)))
+    }
+
+    static func handBackFailureText(computer: String, agent: String) -> String {
+        String(localized: "\(computer) didn't confirm the hand back. You still have control and \(agent) is still waiting. Try again.", bundle: .module)
+    }
+
+    static func takeOverFailureText(computer: String, agent: String) -> String {
+        String(localized: "\(computer) didn't answer the take over. \(agent) still has control. Try again.", bundle: .module)
     }
 
     public func closePage() {
@@ -241,14 +334,20 @@ public final class ComputersController {
         show(.workspace)
     }
 
+    /// Um viewer por computador: o da página, o do pane da sessão ou o da janela própria. Quem pede de novo recebe o mesmo.
     @discardableResult
     func ensureViewer(_ name: String) -> ComputerViewerController? {
-        if let existing = viewers[name] { return existing }
+        if let existing = viewers[name] ?? popOuts[name]?.controller { return existing }
+        guard let controller = makeViewer(name) else { return nil }
+        viewers[name] = controller
+        return controller
+    }
+
+    private func makeViewer(_ name: String) -> ComputerViewerController? {
         guard let computer = model.computer(named: name) else { return nil }
         let controller = ComputerViewerController(computer: computer)
         controller.model.agentName = agentName(forComputer: name)
         controller.onClose = { [weak self] in self?.closePage() }
-        viewers[name] = controller
         return controller
     }
 
@@ -256,6 +355,30 @@ public final class ComputersController {
         // Fechar o viewer não para o computador, não resolve o pedido e não muda o lease (CS-405).
         viewers[name]?.stop()
         viewers[name] = nil
+        shownPanes.removeAll { $0 == name }
+        if lastPaneViewer == name { lastPaneViewer = nil }
+    }
+
+    /// O pane de sessão com este viewer entrou na tela.
+    func paneAppeared(_ controller: ComputerViewerController) {
+        let name = controller.name
+        // Um pane que voltou depois de o viewer sair do registro (a sessão foi recarregada com a view guardada) entra de novo.
+        if viewers[name] == nil, popOuts[name] == nil, model.computer(named: name) != nil { viewers[name] = controller }
+        guard viewers[name] === controller else { return }
+        shownPanes.removeAll { $0 == name }
+        shownPanes.append(name)
+    }
+
+    /// O pane de sessão com este viewer saiu da tela. Tab trocada: o stream para e o viewer fica guardado para a volta. Pane
+    /// fechado: o viewer sai do registro (antes ficava para sempre, e com dois guardados os botões sem nome não achavam nenhum
+    /// ou agiam no computador errado). A janela própria que ficou com o viewer segue transmitindo.
+    func paneDisappeared(_ controller: ComputerViewerController) {
+        let name = controller.name
+        guard popOuts[name]?.controller !== controller else { return }
+        controller.stop()
+        guard viewers[name] === controller else { return }
+        shownPanes.removeAll { $0 == name }
+        if sessionPane(name) == nil, page != .viewer(name) { closeViewer(name) }
     }
 
     /// Abre a tela de um computador como tab da sessão dona dele; ligado pelo `AppEnvironment`. `false` = sem sessão (vai para a página).
@@ -263,6 +386,12 @@ public final class ComputersController {
 
     public func openViewer(_ name: String) {
         guard model.computer(named: name) != nil else { return }
+        // Já numa janela própria: ela vem para a frente (um segundo viewer do mesmo computador dividiria os botões entre os dois).
+        if let popOut = popOuts[name] {
+            popOut.focus()
+            model.markReadForComputer(name)
+            return
+        }
         // Computador de um subagente: abre como tab da sessão (mesmo nível do agente e das tabelas), não numa página à parte.
         if let sid = model.sessionIDs[name], openInSession(name, sid) {
             closePage()
@@ -273,22 +402,38 @@ public final class ComputersController {
         model.markReadForComputer(name)
     }
 
-    /// O viewer no centro, ou o da janela própria.
+    /// O viewer das ações sem nome de computador (⇧⌘R, ⌘V, ⌘C, itens de menu): o da página; a janela própria em foco; o pane de
+    /// sessão à vista (o último usado, ou o único); o último usado; ou o único aberto. Os botões do viewer sempre mandam o nome.
     public var activeViewer: ComputerViewerController? {
         if case .viewer(let name) = page { return viewers[name] }
-        if let popOut = popOuts.values.first?.controller { return popOut }
-        // Viewer como pane da sessão: não é página nem janela, então vale o último em que se pegou o controle (ou o único aberto).
-        // Sem isso o Take Over/Hand Back de um computador ao lado do agente falhava com "no viewer is open".
-        if let name = lastPaneViewer, let controller = viewers[name] { return controller }
-        return viewers.count == 1 ? viewers.values.first : nil
+        if let focused = popOuts.values.first(where: { $0.isKey })?.controller { return focused }
+        let shown = shownPanes.filter { viewers[$0] != nil }
+        if let name = lastPaneViewer, shown.contains(name) { return viewers[name] }
+        if shown.count == 1, let name = shown.first { return viewers[name] }
+        if shown.isEmpty, let name = lastPaneViewer, let controller = viewers[name] ?? popOuts[name]?.controller { return controller }
+        let all = Array(viewers.values) + popOuts.values.map(\.controller)
+        return all.count == 1 ? all.first : nil
     }
 
     /// Último viewer usado por nome (Take Over de um pane da sessão): o alvo do ⇧⌘R e do Hand Back sem argumento.
     @ObservationIgnored private var lastPaneViewer: String?
 
-    func viewer(for argument: ActionArgument) -> ComputerViewerController? {
-        if let name = argument.value, !name.isEmpty, let controller = viewers[name] ?? popOuts[name]?.controller { return controller }
-        return activeViewer
+    /// O viewer de uma ação: o do computador nomeado (nunca outro, mesmo que esse não esteja aberto) ou, sem nome, o ativo.
+    func viewer(named name: String?) -> ComputerViewerController? {
+        guard let name, !name.isEmpty else { return activeViewer }
+        return viewers[name] ?? popOuts[name]?.controller
+    }
+
+    func viewer(for argument: ActionArgument) -> ComputerViewerController? { viewer(named: argument.value) }
+
+    /// Algum viewer aberto (página, pane ou janela).
+    private var anyViewerOpen: Bool { !viewers.isEmpty || !popOuts.isEmpty }
+
+    private func openViewerRequired(_ id: ActionID, _ name: String?) throws -> ComputerViewerController {
+        guard let controller = viewer(named: name) else {
+            throw ActionError.failed(id, message: String(localized: "Open a computer first.", bundle: .module))
+        }
+        return controller
     }
 
     // MARK: Painel direito
@@ -303,15 +448,23 @@ public final class ComputersController {
 
     // MARK: Janela própria (03 §11)
 
+    /// A tela vai para uma janela com um viewer próprio; o da página ou do pane fecha. Antes a janela levava o mesmo viewer do pane
+    /// da sessão: o pane ficava em branco e, ao trocar de tab ou fechá-lo, parava o stream da janela (que seguia dizendo "ao vivo").
     public func popOut(_ name: String) {
-        guard popOuts[name] == nil, let controller = viewers[name] else { return }
-        let popOut = ViewerPopOut(controller: controller, computers: self) { [weak self] in
+        if let open = popOuts[name] { return open.focus() }
+        guard let old = viewers[name], let controller = makeViewer(name) else { return }
+        controller.model.handBackNote = old.model.handBackNote
+        let popOut = ViewerPopOut(controller: controller, computers: self, registry: registry) { [weak self] in
             self?.popOuts[name] = nil
+            self?.poppedOut.remove(name)
             controller.stop()
         }
         popOuts[name] = popOut
-        viewers[name] = nil
+        poppedOut.insert(name)
+        closeViewer(name)
+        if let pane = sessionPane(name) { closeSessionPane(pane) }
         if page == .viewer(name) {
+            pendingExit = nil
             page = .workspace
             onPageChange()
             onNavigate()
@@ -322,11 +475,15 @@ public final class ComputersController {
     // MARK: Ações
 
     public func register(in registry: ActionRegistry) throws {
+        self.registry = registry
         let hasComputer: ActionRegistry.Enablement = { [unowned self] in
-            model.rows.isEmpty && viewers.isEmpty ? .disabled(reason: String(localized: "No computers yet.", bundle: .module)) : .enabled
+            model.rows.isEmpty && !anyViewerOpen ? .disabled(reason: String(localized: "No computers yet.", bundle: .module)) : .enabled
         }
+        // Habilitado com qualquer viewer aberto: o botão manda o nome do computador dele. Antes dependia de haver um viewer "ativo",
+        // e com duas telas abertas (dois subagentes pedindo ajuda) não havia nenhum até o primeiro Take Over: Reconnect, Decline…,
+        // Open in New Window e Copy Selection ficavam desabilitados.
         let viewerOpen: ActionRegistry.Enablement = { [unowned self] in
-            activeViewer == nil ? .disabled(reason: String(localized: "Open a computer first.", bundle: .module)) : .enabled
+            anyViewerOpen ? .enabled : .disabled(reason: String(localized: "Open a computer first.", bundle: .module))
         }
         // Clicar de novo no item da página aberta não volta para a sessão (era um vai-e-volta confuso): fica onde está.
         try registry.register(.pageComputers) { [unowned self] _ in
@@ -347,7 +504,7 @@ public final class ComputersController {
             return name
         }
         try registry.register(.computerPopOut, enablement: viewerOpen) { [unowned self] arg in
-            guard let controller = viewer(for: arg) else { return nil }
+            let controller = try openViewerRequired(.computerPopOut, arg.value)
             popOut(controller.name)
             return controller.name
         }
@@ -359,53 +516,63 @@ public final class ComputersController {
                 // achava viewer nenhum (Take Over do "Needs You" na sidebar não fazia nada).
                 _ = ensureViewer(name)
             }
-            guard let controller = viewer(for: arg) ?? activeViewer else { throw ActionError.failed(.computerTakeOver, message: "no viewer is open") }
+            let controller = try openViewerRequired(.computerTakeOver, arg.value)
             lastPaneViewer = controller.name
-            await controller.toggleControl()
+            let wasHuman = controller.model.control == .human
+            guard await controller.toggleControl() else { throw wasHuman ? handBackFailure(controller.name) : takeOverFailure(controller.name) }
             return controller.model.control.rawValue
         }
         let handBackEnabled: ActionRegistry.Enablement = { [unowned self] in
-            activeViewer != nil || model.rows.contains { $0.snapshot.control == .human }
+            anyViewerOpen || model.rows.contains { $0.snapshot.control == .human }
                 ? .enabled : .disabled(reason: String(localized: "Open a computer first.", bundle: .module))
         }
         try registry.register(.computerHandBack, enablement: handBackEnabled) { [unowned self] arg in
-            // F28: `select("now:<computer>")` devolve já, sem viewer; `exit-handback`/`exit-keep`/`exit-stay` respondem ao overlay de saída.
-            if let value = arg.value, value.hasPrefix("now:") {
-                let name = String(value.dropFirst(4))
-                await handBackNow(name)
-                return model.computer(named: name) == nil ? nil : "agent"
-            }
+            // `exit-handback`/`exit-keep`/`exit-stay` respondem ao overlay de saída (F28).
             switch arg.value {
-            case "exit-handback": await resolveExit(handBack: true); return page.isViewer ? "stayed" : "left"
+            case "exit-handback":
+                let computer = pendingExit?.computer
+                guard await resolveExit(handBack: true) else { throw handBackFailure(computer ?? "") }
+                return page.isViewer ? "stayed" : "left"
             case "exit-keep": await resolveExit(handBack: false); return page.isViewer ? "stayed" : "left"
             case "exit-stay": await resolveExit(handBack: nil); return "stayed"
             default: break
             }
-            guard let controller = viewer(for: arg) else { return nil }
-            if arg.kind == .set, controller.model.control == .human {  // `ctl ui action computer.handBack set "<nota>"`
+            if arg.kind == .set {  // `ctl ui action computer.handBack set "<nota>"`
+                let controller = try openViewerRequired(.computerHandBack, nil)
+                guard controller.model.control == .human else { return controller.model.control.rawValue }
                 controller.model.handBackNote = arg.value ?? ""
-                await controller.handBack()
+                guard await controller.handBack() else { throw handBackFailure(controller.name) }
                 return controller.model.control.rawValue
             }
-            switch arg.value {
-            case "confirm": await controller.handBack()
-            case "cancel": controller.model.cancelHandBackNote()
-            default:
+            // Os botões mandam `<verbo>:<computador>`: `now` devolve já, sem viewer (linha do subagente); `show` abre o campo de nota;
+            // `confirm` devolve com a nota; `cancel` fecha o campo.
+            let command = ViewerCommand(arg.value)
+            if command.verb == .now, let name = command.computer {
+                try await handBackNow(name)
+                return model.computer(named: name) == nil ? nil : "agent"
+            }
+            let controller = try openViewerRequired(.computerHandBack, command.computer)
+            lastPaneViewer = controller.name
+            switch command.verb {
+            case .confirm: guard await controller.handBack() else { throw handBackFailure(controller.name) }
+            case .cancel: controller.model.cancelHandBackNote()
+            case .show, .now:
                 if controller.model.control == .human { controller.model.showHandBackNote() }
             }
             return controller.model.control.rawValue
         }
         try registry.register(.computerForceTakeOver, enablement: viewerOpen) { [unowned self] arg in
-            guard let controller = viewer(for: arg) else { return nil }
-            await controller.takeOver(force: true)
+            let controller = try openViewerRequired(.computerForceTakeOver, arg.value)
+            guard await controller.takeOver(force: true) || controller.model.controlFailure == nil else { throw takeOverFailure(controller.name) }
             return controller.model.control.rawValue
         }
         try registry.register(.computerDeclineHelp, enablement: viewerOpen) { [unowned self] arg in
-            guard let controller = viewer(for: arg) else { return nil }
-            switch arg.value {
-            case "confirm": await controller.model.confirmDecline()
-            case "cancel": controller.model.cancelDecline()
-            default: controller.model.showDecline()
+            let command = ViewerCommand(arg.value)
+            let controller = try openViewerRequired(.computerDeclineHelp, command.computer)
+            switch command.verb {
+            case .confirm: await controller.model.confirmDecline()
+            case .cancel: controller.model.cancelDecline()
+            case .show, .now: controller.model.showDecline()
             }
             return nil
         }
@@ -417,18 +584,20 @@ public final class ComputersController {
             return nil
         }
         try registry.register(.computerReconnect, enablement: viewerOpen) { [unowned self] arg in
-            viewer(for: arg)?.reconnectNow()
+            try openViewerRequired(.computerReconnect, arg.value).reconnectNow()
             return nil
         }
+        // Com nome (botão do header) vale o viewer do botão; o header só mostra o botão habilitado com o humano no controle dele.
         let humanOnly: ActionRegistry.Enablement = { [unowned self] in
-            activeViewer?.model.control == .human ? .enabled : .disabled(reason: String(localized: "Take over first.", bundle: .module))
+            let held = viewers.values.contains { $0.model.control == .human } || popOuts.values.contains { $0.controller.model.control == .human }
+            return held ? .enabled : .disabled(reason: String(localized: "Take over first.", bundle: .module))
         }
-        try registry.register(.computerPaste, enablement: humanOnly) { [unowned self] _ in
-            let count = await activeViewer?.pasteFromClipboard() ?? 0
+        try registry.register(.computerPaste, enablement: humanOnly) { [unowned self] arg in
+            let count = await viewer(for: arg)?.pasteFromClipboard() ?? 0
             return "\(count)"
         }
-        try registry.register(.computerCopySelection, enablement: viewerOpen) { [unowned self] _ in
-            await activeViewer?.copySelection() == true ? "copied" : "empty"
+        try registry.register(.computerCopySelection, enablement: viewerOpen) { [unowned self] arg in
+            await viewer(for: arg)?.copySelection() == true ? "copied" : "empty"
         }
         // F12, modo Ask: o card de aprovação, o item do Inbox e a notificação disparam estas ações.
         let waiting: ActionRegistry.Enablement = { [unowned self] in

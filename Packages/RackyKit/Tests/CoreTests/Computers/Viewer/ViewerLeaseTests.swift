@@ -145,8 +145,17 @@ actor FakeViewerComputer: ViewerComputer {
         return acked
     }
 
+    var handBackError: ToolError?
+    var holdHandBack = false
+    var handBackGate: CheckedContinuation<Void, Never>?
+    func setHandBackError(_ value: ToolError?) { handBackError = value }
+    func setHoldHandBack(_ value: Bool) { holdHandBack = value }
+    func openHandBack() { handBackGate?.resume(); handBackGate = nil }
+
     func handBack(note: String?) async throws {
         calls.append("handBack")
+        if holdHandBack { await withCheckedContinuation { handBackGate = $0 } }
+        if let handBackError { throw handBackError }
         handBackNotes.append(note)
         snap.control = .agent
     }
@@ -239,6 +248,62 @@ struct ViewerModelTests {
         model.streamState("live")
         #expect(await model.takeOver() == false)
         #expect(model.control == .agent && model.lastError != nil)
+        #expect(model.controlFailure == .takeOver("gone"), "o viewer diz que o Take Over não passou, em vez de só voltar ao botão")
+        // A tentativa seguinte que passa apaga o aviso.
+        await fake.setResults([.success(true)])
+        #expect(await model.takeOver())
+        #expect(model.control == .human && model.controlFailure == nil)
+    }
+
+    /// Bug real: o runtime não respondia ao `lease give`, o modelo guardava o erro num campo que nenhuma view lia e fechava o campo
+    /// da nota; a tela seguia como se nada tivesse acontecido e o agente continuava esperando.
+    @Test func failedHandBackKeepsControlAndTheNoteAndSaysSo() async {
+        let fake = FakeViewerComputer()
+        let model = ComputerViewerModel(computer: fake)
+        model.streamState("live")
+        _ = await model.takeOver()
+        model.showHandBackNote()
+        model.handBackNote = "Signed in, continue from page 3"
+        await fake.setHandBackError(ToolError(.timeout, "the runtime did not answer in 15 s"))
+        #expect(await model.handBack() == false)
+        #expect(model.control == .human && model.canHandBack, "o controle continua com o humano")
+        #expect(model.controlFailure == .handBack("the runtime did not answer in 15 s"))
+        #expect(model.handBackNote == "Signed in, continue from page 3" && model.handBackNoteVisible, "a nota digitada não se perde")
+        #expect(!model.handingBack)
+        // O runtime voltou: a mesma nota segue e o aviso some.
+        await fake.setHandBackError(nil)
+        #expect(await model.handBack())
+        #expect(model.control == .agent && model.controlFailure == nil && model.handBackNote.isEmpty)
+        #expect(await fake.handBackNotes == ["Signed in, continue from page 3"])
+    }
+
+    @Test func handBackShowsProgressAndASecondClickSendsNothing() async throws {
+        let fake = FakeViewerComputer()
+        let model = ComputerViewerModel(computer: fake)
+        model.streamState("live")
+        _ = await model.takeOver()
+        await fake.setHoldHandBack(true)
+        let first = Task { @MainActor in await model.handBack() }
+        for _ in 0..<100 where !model.handingBack { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.handingBack && model.control == .human)
+        #expect(await model.handBack(), "o segundo clique não falha nem manda outro pedido")
+        await fake.openHandBack()
+        #expect(await first.value)
+        #expect(!model.handingBack && model.control == .agent)
+        #expect(await fake.calls.filter { $0 == "handBack" }.count == 1)
+    }
+
+    /// Um aviso de Hand Back que falhou deixa de valer quando o controle volta ao agente por outro caminho (retorno por ociosidade).
+    @Test func aHandBackFailureClearsWhenControlReturnsAnotherWay() async {
+        let fake = FakeViewerComputer()
+        let model = ComputerViewerModel(computer: fake)
+        model.streamState("live")
+        _ = await model.takeOver()
+        await fake.setHandBackError(ToolError(.boxRestarted, "gone"))
+        #expect(await model.handBack() == false && model.controlFailure != nil)
+        await fake.setSnapshot(ViewerSnapshot(name: "phoenix-az", state: .inUse, display: "headless", control: .agent, proxy: "direct"))
+        await model.refresh()
+        #expect(model.control == .agent && model.controlFailure == nil)
     }
 
     @Test func handBackWithNoteReleasesKeyboardAndClearsTheField() async {
@@ -368,6 +433,120 @@ struct ViewerModelTests {
         #expect(await rig.call("box_status").json["human_handback"]?["note"]?.string?.contains("3 min") == true)
         // com o agente no controle nada acontece
         #expect(await rig.computer.returnIdleControl(now: start.addingTimeInterval(9999)) == false)
+    }
+
+    /// Bug real: com o runtime sem responder, cada passada do laço de 1 Hz esperava os 15 s do `lease give`, para sempre, e o lease
+    /// ficava `human`: a UI dizia "You have control" de um computador morto e o agente seguia recusado.
+    @Test func idleReturnAgainstADeadRuntimeBacksOffThenReleasesTheLeaseHere() async throws {
+        let rig = try await Rig.make()
+        defer { rig.cleanup() }
+        await rig.claim()
+        await rig.backend.setRuntime("lease", ["lease": "human", "ack": true])
+        _ = try await rig.computer.requestTakeOver()
+        let start = Date()
+        await rig.computer.noteHumanActivity(at: start)
+        await rig.backend.setRuntimeError("lease", ToolError(.timeout, "the runtime did not answer in 15 s"))
+        func gives() async -> Int { await rig.backend.runtimeCalls.filter { $0.op == "lease" && $0.args["action"] == "give" }.count }
+
+        #expect(await rig.computer.attemptIdleReturn(now: start.addingTimeInterval(180)) == .failed)
+        #expect(await ctl(rig.computer) == (.human, .human), "uma falha não solta o controle")
+        // Dentro do recuo nada vai ao runtime (antes, uma chamada de 15 s por passada).
+        #expect(await rig.computer.attemptIdleReturn(now: start.addingTimeInterval(181)) == .notDue)
+        #expect(await rig.computer.attemptIdleReturn(now: start.addingTimeInterval(209)) == .notDue)
+        #expect(await gives() == 1)
+        #expect(await rig.computer.attemptIdleReturn(now: start.addingTimeInterval(210)) == .failed)
+        #expect(await rig.computer.attemptIdleReturn(now: start.addingTimeInterval(269)) == .notDue)
+        #expect(await gives() == 2)
+        // Terceira falha: o espelho é liberado aqui e quem chama avisa o usuário.
+        #expect(await rig.computer.attemptIdleReturn(now: start.addingTimeInterval(270)) == .released)
+        #expect(await ctl(rig.computer) == (.agent, .agent))
+        #expect(await rig.computer.giveOwed)
+        #expect(await rig.computer.viewerSnapshot().control == .agent, "a linha do subagente deixa de dizer You have control")
+        // O agente não é mais recusado pelo espelho, e recebe a nota do que houve.
+        let next = await rig.call("box_status")
+        #expect(next.json["human_handback"]?["note"]?.string?.contains("not answering") == true)
+        // O runtime pode voltar ainda com o lease `human`: o `give` devido é repetido em segundo plano, no máximo a cada 60 s.
+        #expect(await rig.computer.attemptIdleReturn(now: start.addingTimeInterval(271)) == .notDue)
+        #expect(await gives() == 3)
+        #expect(await rig.computer.attemptIdleReturn(now: start.addingTimeInterval(330)) == .notDue)
+        #expect(await gives() == 4)
+        #expect(await rig.computer.giveOwed)
+        await rig.backend.setRuntimeError("lease", nil)
+        #expect(await rig.computer.attemptIdleReturn(now: start.addingTimeInterval(390)) == .notDue)
+        #expect(await gives() == 5)
+        #expect(await rig.computer.giveOwed == false)
+        #expect(await rig.computer.attemptIdleReturn(now: start.addingTimeInterval(9999)) == .notDue)
+        #expect(await gives() == 5)
+    }
+
+    @Test func idleReturnNeverRunsTwiceAtOnceForTheSameComputer() async throws {
+        let rig = try await Rig.make()
+        defer { rig.cleanup() }
+        await rig.claim()
+        await rig.backend.setRuntime("lease", ["lease": "human", "ack": true])
+        _ = try await rig.computer.requestTakeOver()
+        let start = Date()
+        await rig.computer.noteHumanActivity(at: start)
+        await rig.backend.hold("lease")  // o runtime travou: o `give` fica sem resposta
+        let computer = rig.computer
+        let first = Task { await computer.attemptIdleReturn(now: start.addingTimeInterval(180)) }
+        var waited = 0
+        while await rig.backend.heldCount("lease") == 0, waited < 300 { try await Task.sleep(for: .milliseconds(10)); waited += 1 }
+        #expect(await rig.backend.heldCount("lease") == 1)
+        // As passadas seguintes voltam na hora, sem outra chamada, e o resto do computador segue respondendo.
+        for second in 181...185 { #expect(await rig.computer.attemptIdleReturn(now: start.addingTimeInterval(Double(second))) == .notDue) }
+        #expect(await rig.backend.heldCount("lease") == 1)
+        #expect(await rig.computer.viewerSnapshot().control == .human)
+        await rig.backend.release("lease")
+        #expect(await first.value == .returned)
+        #expect(await ctl(rig.computer) == (.agent, .agent))
+    }
+
+    @Test func aStoppedComputerGivesTheLeaseBackWithoutTheRuntimeAndClosesTheHelpRequest() async throws {
+        let rig = try await Rig.make()
+        defer { rig.cleanup() }
+        await rig.claim()
+        let id = try #require(await rig.call("help_request", ["kind": "captcha", "reason": "hCaptcha", "url": "http://aca.example/search"]).json["request_id"]?.string)
+        await rig.backend.setRuntime("lease", ["lease": "human", "ack": true])
+        _ = try await rig.computer.requestTakeOver()
+        let start = Date()
+        await rig.computer.noteHumanActivity(at: start)
+        await rig.computer.setState(.stopped)
+        let calls = await rig.backend.runtimeCalls.count
+        #expect(await rig.computer.attemptIdleReturn(now: start.addingTimeInterval(179)) == .notDue)
+        #expect(await rig.computer.attemptIdleReturn(now: start.addingTimeInterval(180)) == .returned)
+        #expect(await ctl(rig.computer) == (.agent, .agent))
+        #expect(await rig.backend.runtimeCalls.count == calls, "parado não tem runtime a quem perguntar")
+        #expect(await rig.computer.giveOwed == false)
+        // O pedido que o humano tinha assumido fecha com a nota: o `help_wait` do filho não fica preso.
+        #expect(await rig.computer.help(id)?.status == .resolved)
+        #expect(await rig.computer.help(id)?.humanNote?.contains("not running") == true)
+    }
+
+    /// CS-415: o lease vive no runtime e sobrevive ao app; o espelho novo relê o runtime e o prazo de ociosidade conta dali.
+    @Test func syncLeaseRestoresAHumanLeaseAndTheIdleClockStartsThen() async throws {
+        let rig = try await Rig.make()
+        defer { rig.cleanup() }
+        await rig.claim()
+        await rig.backend.setRuntime("lease", ["lease": "human", "ack": true])
+        #expect(await ctl(rig.computer) == (.agent, .agent))
+        await rig.computer.syncLease()
+        #expect(await ctl(rig.computer) == (.human, .human))
+        #expect(errorCode(await rig.call("browser_click", ["x": 1, "y": 2])) == "human_in_control")
+        let synced = try #require(await rig.computer.humanActivityAt)
+        #expect(await rig.computer.attemptIdleReturn(now: synced.addingTimeInterval(179)) == .notDue)
+        #expect(await rig.computer.attemptIdleReturn(now: synced.addingTimeInterval(180)) == .returned)
+    }
+
+    /// Um Take Over que o app antigo pediu e não viu terminar deixa o runtime em `revoking`, que recusa as escritas do agente.
+    @Test func syncLeaseCancelsATakeOverNobodyIsWaitingFor() async throws {
+        let rig = try await Rig.make()
+        defer { rig.cleanup() }
+        await rig.backend.setRuntime("lease", ["lease": "revoking", "ack": false])
+        await rig.computer.syncLease()
+        #expect(await ctl(rig.computer) == (.agent, .agent))
+        let actions = await rig.backend.runtimeCalls.filter { $0.op == "lease" }.compactMap { $0.args["action"]?.string }
+        #expect(actions == ["status", "give"])
     }
 
     @Test func humanInControlErrorTellsTheAgentToWaitNotToAskForHelp() async throws {

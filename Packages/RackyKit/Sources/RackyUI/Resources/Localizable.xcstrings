@@ -4038,6 +4038,61 @@
         }
       }
     },
+    "%@ didn't confirm the hand back. You still have control and %@ is still waiting. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ didn't confirm the hand back. You still have control and %@ is still waiting. Try again."
+          }
+        }
+      }
+    },
+    "%@ didn't answer the take over. %@ still has control. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ didn't answer the take over. %@ still has control. Try again."
+          }
+        }
+      }
+    },
+    "Handing back…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handing back…"
+          }
+        }
+      }
+    },
+    "%@ isn't answering": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ isn't answering"
+          }
+        }
+      }
+    },
+    "Your control of it was released after 3 minutes without input, but %@ may not be able to continue there. Stop the computer if it stays this way.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your control of it was released after 3 minutes without input, but %@ may not be able to continue there. Stop the computer if it stays this way."
+          }
+        }
+      }
+    },
     "Convert to Project (use this folder as the project root)": {
       "extractionState": "manual",
       "localizations": {

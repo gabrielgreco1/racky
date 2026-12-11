@@ -150,10 +150,13 @@ final class ViewerPopOut: NSObject, NSWindowDelegate {
     private let window: NSWindow
     private let onClose: () -> Void
 
-    init(controller: ComputerViewerController, computers: ComputersController, onClose: @escaping () -> Void) {
+    /// `registry`: os botões do viewer só renderizam com o registro de ações no ambiente (sem ele a janela não tinha Take Over,
+    /// Hand Back nem Reconnect: só o atalho ⇧⌘R funcionava).
+    init(controller: ComputerViewerController, computers: ComputersController, registry: ActionRegistry?, onClose: @escaping () -> Void) {
         self.controller = controller
         self.onClose = onClose
-        let content = ChromeHostingView(content: ComputerViewerView(controller: controller, computers: computers))
+        let content = ChromeHostingView(
+            content: ComputerViewerView(controller: controller, computers: computers).environment(\.actionRegistry, registry))
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 960, height: 640), styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false)
@@ -166,10 +169,19 @@ final class ViewerPopOut: NSObject, NSWindowDelegate {
         window.delegate = self
     }
 
+    /// Os testes desligam: nenhuma janela vai para a tela de quem roda a suíte.
+    static var orderingEnabled = true
+
     func show() {
+        guard Self.orderingEnabled else { return }
         window.center()
         window.makeKeyAndOrderFront(nil)
     }
+
+    /// Traz a janela para a frente (o computador já está nela).
+    func focus() { if Self.orderingEnabled { window.makeKeyAndOrderFront(nil) } }
+
+    var isKey: Bool { window.isKeyWindow }
 
     /// O computador sumiu: fecha a janela (o `windowWillClose` esquece o pop-out e para o viewer).
     func close() { window.close() }

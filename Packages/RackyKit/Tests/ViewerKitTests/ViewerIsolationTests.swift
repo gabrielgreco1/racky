@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import WebKit
 
 @testable import RackyViewerKit
 
@@ -70,5 +71,37 @@ struct ViewerIsolationTests {
         #expect(events.contains { if case .blockedNavigation = $0 { true } else { false } })
         let stillHere = await view.evaluateForTesting("return location.href")
         #expect((stillHere as? String)?.hasPrefix("racky-viewer://app/") == true)
+    }
+
+    /// Bug real: o macOS mata o processo de conteúdo do WebKit (pressão de memória, com VMs rodando). A view dizia "disconnected" e
+    /// ninguém recarregava a página: nenhum `ready` chegava de novo, cada reconexão entrava numa fila que nunca andava e o viewer
+    /// ficava em "Reconnecting…" para sempre, com o botão Reconnect sem efeito.
+    @Test func aDeadContentProcessReloadsThePageAndAnnouncesReadyAgain() async throws {
+        let view = ComputerViewerWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
+        var events: [ViewerEvent] = []
+        view.onEvent = { events.append($0) }
+        await view.load()
+        for _ in 0..<100 where !view.isReady { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(view.isReady)
+        _ = await view.evaluateForTesting("window.rackyMarker = 'old page'; return 1")
+
+        view.webViewWebContentProcessDidTerminate(WKWebView())
+        #expect(!view.isReady)
+        #expect(events.last == .state("disconnected", detail: "process-terminated"))
+        // Reconexões pedidas com a página ainda carregando: só a mais nova fica (cada uma leva um ticket de uso único).
+        view.connect(to: URL(string: "ws://127.0.0.1:1/vnc?ticket=first")!)
+        view.setInputEnabled(false)
+        view.connect(to: URL(string: "ws://127.0.0.1:1/vnc?ticket=second")!)
+        #expect(view.pendingCommandCount == 2)
+
+        let readyBefore = events.filter { $0 == .ready }.count
+        for _ in 0..<100 where !view.isReady { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(view.isReady, "the reloaded page did not announce ready: \(events.suffix(5))")
+        #expect(events.filter { $0 == .ready }.count == readyBefore + 1)
+        #expect(view.pendingCommandCount == 0, "a fila anda com o ready da página nova")
+        let marker = await view.evaluateForTesting("return typeof window.rackyMarker")
+        #expect(marker as? String == "undefined", "é uma página nova, não a antiga")
+        let api = await view.evaluateForTesting("return typeof window.rackyViewer.connect")
+        #expect(api as? String == "function")
     }
 }

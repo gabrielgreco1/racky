@@ -49,6 +49,8 @@ public final class ComputerViewerController {
     @ObservationIgnored public var onRequestPopOut: () -> Void = {}
 
     public var name: String { computer.name }
+    /// Entre `start()` e `stop()`: o ticker corre e o stream pode conectar.
+    public var isStarted: Bool { started }
 
     public init(computer: ManagedComputer) {
         self.computer = computer
@@ -203,25 +205,36 @@ public final class ComputerViewerController {
 
     // MARK: Ações
 
-    public func takeOver(force: Bool = false) async {
+    /// `false` = o computador não confirmou e o controle não mudou de mão (`model.controlFailure` diz por quê).
+    @discardableResult
+    public func takeOver(force: Bool = false) async -> Bool {
         _ = await model.takeOver(force: force)
         syncInput()
         if model.control == .human { web.focusCanvas() }
+        if let failure = model.controlFailure { log.error("take over of \(name) failed: \(failure.detail)") }
+        return model.controlFailure == nil
     }
 
-    public func toggleControl() async {
+    @discardableResult
+    public func toggleControl() async -> Bool {
         switch model.control {
-        case .agent: await takeOver()
+        case .agent: return await takeOver()
         case .human:
-            if model.handBackNoteVisible { await handBack() } else { model.showHandBackNote() }
-        case .revoking: break
+            if model.handBackNoteVisible { return await handBack() }
+            model.showHandBackNote()
+            return true
+        case .revoking: return true
         }
     }
 
-    public func handBack() async {
-        await model.handBack()
+    /// `false` = o computador não confirmou: o humano continua com o controle e a nota fica no campo.
+    @discardableResult
+    public func handBack() async -> Bool {
+        let returned = await model.handBack()
         web.releaseKeyboard()
         syncInput()
+        if !returned, let failure = model.controlFailure { log.error("hand back of \(name) failed: \(failure.detail)") }
+        return returned
     }
 
     public func releaseKeyboard() {

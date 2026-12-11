@@ -489,6 +489,11 @@ public final class AppEnvironment {
             guard workspace.currentSessionID == sid else { return false }
             return workspace.openComputer(name) != nil
         }
+        // O pane da sessão com a tela de um computador: o viewer sai do registro quando o pane fecha, e "Open in New Window" o fecha.
+        computers.sessionPane = { [workspace, weak model = computers.model] name in
+            model?.sessionIDs[name].flatMap { workspace.computerPane(name, in: $0)?.pane.id }
+        }
+        computers.closeSessionPane = { [workspace] pane in workspace.closePane(id: pane) }
         datasets.isShownInSession = { [workspace] id, sid in workspace.datasetPane(id, in: sid) != nil }
         workspace.datasetTitle = { [datasets] id in datasets.name(of: id) }
         workspace.renameDataset = { [datasets] id, name in Task { await datasets.rename(id, to: name) } }
@@ -584,6 +589,11 @@ public final class AppEnvironment {
         }
         computers.onControlReturned = { [toasts] computer, agent in
             toasts.show(kind: .info, title: String(localized: "Control returned to \(agent)", bundle: .module), detail: computer)
+        }
+        computers.onControlReleased = { [toasts] computer, agent in
+            toasts.show(
+                kind: .error, title: String(localized: "\(computer) isn't answering", bundle: .module),
+                detail: String(localized: "Your control of it was released after 3 minutes without input, but \(agent) may not be able to continue there. Stop the computer if it stays this way.", bundle: .module))
         }
         if !automationEnabled && !headless {
             let system = SystemHelpNotifier(open: { [computers, registry] name, takeOver in

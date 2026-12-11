@@ -56,8 +56,19 @@ struct ComputerViewerView: View {
 
     private var model: ComputerViewerModel { controller.model }
     private var id: String { controller.name }
+    /// Este pane da sessão mostra um computador cuja tela foi para a janela própria: o pane fecha, sem montar o WebView (que é da
+    /// janela; montá-lo aqui o tiraria de lá).
+    private var movedToWindow: Bool { pane != nil && computers.poppedOut.contains(id) }
 
     var body: some View {
+        if movedToWindow {
+            DS.Color.canvas.task { pane?.close() }
+        } else {
+            viewer
+        }
+    }
+
+    private var viewer: some View {
         VStack(spacing: 0) {
             if showsHeader { ViewerHeader(controller: controller, backTitle: backTitle, pane: pane) }
             if showsStrip { ViewerStrip(computers: computers, current: id) }
@@ -69,15 +80,19 @@ struct ComputerViewerView: View {
                 keyboardBadge
                 if model.handBackNoteVisible { handBackCard.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(DS.Space.s3) }
                 if model.blockedClickAt != nil { blockedTip }
+                if let failure = model.controlFailure { controlFailureCard(failure) }
             }
             .background(DS.Color.canvas)
         }
         .background(DS.Color.canvas)
         .overlay { if computers.pendingExit?.computer == id { exitOverlay } }
         .a11y(.viewer(id), kind: "container", label: id)
-        .task { await controller.start() }
+        .task {
+            if pane != nil { computers.paneAppeared(controller) }
+            await controller.start()
+        }
         // Num pane da sessão, fora da tela (tab trocada ou pane fechado) a tela do computador para de transmitir; volta ao reaparecer.
-        .onDisappear { if pane != nil { controller.stop() } }
+        .onDisappear { if pane != nil { computers.paneDisappeared(controller) } }
         .onChange(of: model.keyboardCaptured) { _, captured in
             guard captured else { badgeVisible = false; return }
             badgeVisible = true
@@ -124,7 +139,7 @@ struct ComputerViewerView: View {
             card {
                 VStack(spacing: DS.Space.s3) {
                     Text(verbatim: String(localized: "Disconnected from \(id).", bundle: .module)).dsFont(DS.Font.label).foregroundStyle(DS.Color.textPrimary)
-                    DSButton(.computerReconnect, "Reconnect", variant: .outline, size: .xs)
+                    DSButton(.computerReconnect, "Reconnect", variant: .outline, size: .xs, argument: .select(id))
                 }
             }
             .a11y(.viewerDisconnected(id), kind: "status", label: "Disconnected")
@@ -153,7 +168,7 @@ struct ComputerViewerView: View {
         HStack(spacing: DS.Space.s2) {
             DSSpinner(kind: .neutral, size: DS.Space.s3)
             Text(verbatim: text).dsFont(DS.Font.label).foregroundStyle(DS.Color.textPrimary)
-            DSButton(.computerReconnect, "Reconnect", variant: .ghost, size: .xs)
+            DSButton(.computerReconnect, "Reconnect", variant: .ghost, size: .xs, argument: .select(id))
         }
         .padding(.horizontal, DS.Space.s3)
         .frame(height: ViewerMetrics.pill)
@@ -210,7 +225,7 @@ struct ComputerViewerView: View {
                 if model.control == .agent {
                     DSButton(.computerTakeOver, "Take Over", variant: .primary, size: .xs, symbol: "cursorarrow.click", argument: .select(controller.name))
                 }
-                DSButton(.computerDeclineHelp, id: .viewerHelpBannerDecline(id), "Decline…", variant: .ghost, size: .xs)
+                DSButton(.computerDeclineHelp, id: .viewerHelpBannerDecline(id), "Decline…", variant: .ghost, size: .xs, argument: ViewerCommand.argument(.show, id))
             }
             .padding(.horizontal, DS.Space.s3)
             .frame(height: ViewerMetrics.banner)
@@ -234,8 +249,8 @@ struct ComputerViewerView: View {
             }
             .dsFieldChrome()
             Text("The agent will be told you declined.", bundle: .module).dsFont(DS.Font.small).foregroundStyle(DS.Color.textTertiary)
-            DSButton(.computerDeclineHelp, "Cancel", variant: .ghost, size: .xs, argument: .select("cancel"))
-            DSButton(.computerDeclineHelp, "Decline", variant: .outline, size: .xs, argument: .select("confirm"))
+            DSButton(.computerDeclineHelp, "Cancel", variant: .ghost, size: .xs, argument: ViewerCommand.argument(.cancel, id))
+            DSButton(.computerDeclineHelp, "Decline", variant: .outline, size: .xs, argument: ViewerCommand.argument(.confirm, id))
         }
         .padding(.horizontal, DS.Space.s3)
         .padding(.bottom, DS.Space.s2)
@@ -256,8 +271,12 @@ struct ComputerViewerView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: DS.Space.s2) {
                     Spacer(minLength: 0)
+                    // Enquanto a devolução espera o computador, sair mantendo o controle descartaria o viewer e o resultado dela.
                     DSButton(.computerHandBack, id: .viewerExitKeep(id), "Keep control", variant: .outline, size: .sm, argument: .select("exit-keep"))
-                    DSButton(.computerHandBack, id: .viewerExitHandBack(id), "Hand Back", variant: .primary, size: .sm, argument: .select("exit-handback"))
+                        .disabled(model.handingBack)
+                    DSButton(
+                        .computerHandBack, id: .viewerExitHandBack(id), "Hand Back", variant: .primary, size: .sm,
+                        loading: model.handingBack ? "Handing back…" : nil, argument: .select("exit-handback"))
                         .keyboardShortcut(.defaultAction)
                 }
             }
@@ -268,6 +287,46 @@ struct ComputerViewerView: View {
             .a11y(.viewerExit(id), kind: "dialog", label: String(localized: "Hand back to \(agent)?", bundle: .module))
         }
         .onExitCommand { Task { await computers.resolveExit(handBack: nil) } }
+    }
+
+    // MARK: Take Over ou Hand Back que o computador não confirmou
+
+    /// Fica na tela até dar certo ou o usuário fechar: o controle não mudou de mão, e o agente pode estar esperando.
+    private func controlFailureCard(_ failure: ControlFailure) -> some View {
+        let agent = computers.agentName(forComputer: id)
+        let text: String
+        let retry: ActionArgument
+        let action: ActionID
+        switch failure {
+        case .handBack:
+            text = ComputersController.handBackFailureText(computer: id, agent: agent)
+            (action, retry) = (.computerHandBack, ViewerCommand.argument(.confirm, id))
+        case .takeOver:
+            text = ComputersController.takeOverFailureText(computer: id, agent: agent)
+            (action, retry) = (.computerTakeOver, .select(id))
+        }
+        return HStack(alignment: .top, spacing: DS.Space.s2) {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(DS.Color.destructive)
+            Text(verbatim: text)
+                .dsFont(DS.Font.label)
+                .foregroundStyle(DS.Color.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .help(failure.detail)
+            Spacer(minLength: DS.Space.s2)
+            DSButton(action, "Try Again", variant: .outline, size: .xs, argument: retry)
+            // lint-ui: allow buttons só esconde o aviso local deste viewer (sem efeito de domínio)
+            Button { model.dismissControlFailure() } label: { Image(systemName: "xmark") }
+                .buttonStyle(DSIconButtonStyle(.header))
+                .dsTooltip(String(localized: "Dismiss", bundle: .module), shortcut: nil)
+        }
+        .padding(DS.Space.s3)
+        .frame(width: ViewerMetrics.cardWidth)
+        .background(RoundedRectangle(cornerRadius: DS.Radius.card).fill(DS.Color.overlayCard))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.card).strokeBorder(DS.Color.destructiveBorder))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .padding(.bottom, DS.Space.s6)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: text))
     }
 
     // MARK: Hand Back (03 §11.5)
@@ -290,8 +349,8 @@ struct ComputerViewerView: View {
             .a11y(.viewerHandBackNote(id), kind: "textfield", value: model.handBackNote)
             HStack(spacing: DS.Space.s2) {
                 Spacer(minLength: 0)
-                DSButton(.computerHandBack, "Cancel", variant: .ghost, size: .xs, argument: .select("cancel"))
-                DSButton(.computerHandBack, id: .viewerHandBackConfirm(id), "Hand Back", variant: .primary, size: .xs, keycap: "⌘↵", argument: .select("confirm"))
+                DSButton(.computerHandBack, "Cancel", variant: .ghost, size: .xs, argument: ViewerCommand.argument(.cancel, id))
+                DSButton(.computerHandBack, id: .viewerHandBackConfirm(id), "Hand Back", variant: .primary, size: .xs, keycap: "⌘↵", argument: ViewerCommand.argument(.confirm, id))
             }
         }
         .padding(DS.Space.s3)
@@ -406,11 +465,13 @@ struct ViewerHeader: View {
             Spacer(minLength: DS.Space.s2)
             ControlPill(model: model, id: id, agent: model.agentName)
             controls
-            ActionButton(.computerPaste, tooltip: String(localized: "Paste to Computer", bundle: .module)) { Image(systemName: "doc.on.clipboard") }
+            // Cada botão manda o nome do computador deste header: com duas telas abertas, "o viewer ativo" podia ser a outra.
+            ActionButton(.computerPaste, argument: .select(id), tooltip: String(localized: "Paste to Computer", bundle: .module)) { Image(systemName: "doc.on.clipboard") }
                 .buttonStyle(DSIconButtonStyle(.header))
-            ActionButton(.computerCopySelection, tooltip: String(localized: "Copy Selection from Computer", bundle: .module)) { Image(systemName: "doc.on.doc") }
+                .disabled(model.control != .human)
+            ActionButton(.computerCopySelection, argument: .select(id), tooltip: String(localized: "Copy Selection from Computer", bundle: .module)) { Image(systemName: "doc.on.doc") }
                 .buttonStyle(DSIconButtonStyle(.header))
-            ActionButton(.computerPopOut, id: .viewerPopOut(id), tooltip: String(localized: "Open in New Window", bundle: .module)) {
+            ActionButton(.computerPopOut, id: .viewerPopOut(id), argument: .select(id), tooltip: String(localized: "Open in New Window", bundle: .module)) {
                 Image(systemName: "arrow.up.right.square")
             }
             .buttonStyle(DSIconButtonStyle(.header))
@@ -436,7 +497,9 @@ struct ViewerHeader: View {
                 DSButton(.computerForceTakeOver, id: .viewerForceTakeOver(id), "Force Take Over", variant: .destructive, size: .xs, argument: .select(controller.name))
             }
         case .human:
-            DSButton(.computerHandBack, id: .viewerHandBack(id), "Hand Back", variant: .primary, size: .xs, symbol: "hand.raised", keycap: "⇧⌘R")
+            DSButton(
+                .computerHandBack, id: .viewerHandBack(id), "Hand Back", variant: .primary, size: .xs, symbol: "hand.raised", keycap: "⇧⌘R",
+                loading: model.handingBack ? "Handing back…" : nil, argument: ViewerCommand.argument(.show, id))
         }
     }
 }
