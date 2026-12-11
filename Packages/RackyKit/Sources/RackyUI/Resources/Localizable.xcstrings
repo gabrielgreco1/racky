@@ -16188,6 +16188,39 @@
           }
         }
       }
+    },
+    "facets, column values and fill are based on the newest %@ rows": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "facets, column values and fill are based on the newest %@ rows"
+          }
+        }
+      }
+    },
+    "this search took more than %lld seconds and was stopped, so the rows are from before it": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "this search took more than %lld seconds and was stopped, so the rows are from before it"
+          }
+        }
+      }
+    },
+    "based on the newest %@ rows": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "based on the newest %@ rows"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

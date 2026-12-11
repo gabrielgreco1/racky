@@ -530,6 +530,12 @@ struct FacetsPanel: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.Space.s1) {
+                // Num dataset grande as contagens daqui saem das linhas mais novas: está dito antes da primeira delas.
+                if let sample = DatasetNotes.sample(snapshot.stats) {
+                    Text(verbatim: sample.prefix(1).uppercased() + sample.dropFirst()).dsFont(DS.Font.small).foregroundStyle(DS.Color.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, DS.Space.s1)
+                }
                 ForEach(DatasetFacet.allCases, id: \.self) { facet in
                     let values = snapshot.facets[facet] ?? []
                     if !values.isEmpty { group(facet, values) }
