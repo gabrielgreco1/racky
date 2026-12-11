@@ -108,11 +108,11 @@ h2 { font-size: 48px; line-height: 1.06; font-weight: 600; letter-spacing: -.03e
 /* features: 1/3 text, 2/3 product (cursor.com) */
 .features { padding: 160px 0 0; }
 .feat {
-  display: grid; grid-template-columns: 4fr 8fr; margin-top: 64px; min-height: 600px;
+  display: grid; grid-template-columns: 4fr 8fr; margin-top: 64px; min-height: 520px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden;
 }
 .feat + .feat { margin-top: 24px; }
-.feat-text { display: flex; flex-direction: column; justify-content: flex-end; padding: 40px; }
+.feat-text { display: flex; flex-direction: column; justify-content: center; padding: 40px 40px 40px 44px; }
 .feat-text h3 { font-size: 22px; line-height: 1.3; font-weight: 500; letter-spacing: -.012em; }
 .feat-text p { margin-top: 6px; font-size: 22px; line-height: 1.36; color: var(--fg-3); letter-spacing: -.012em; }
 .feat-text .needs { color: var(--blue); }
@@ -190,6 +190,7 @@ h2 { font-size: 48px; line-height: 1.06; font-weight: 600; letter-spacing: -.03e
   .feat, .feat-flip { grid-template-columns: 5fr 7fr; }
   .feat-flip { grid-template-columns: 7fr 5fr; }
   .feat-text { padding: 32px; }
+  .feat { min-height: 460px; }
   .feat-text h3, .feat-text p { font-size: 20px; }
   .hero { padding-top: 72px; }
   h1 { font-size: 64px; }
