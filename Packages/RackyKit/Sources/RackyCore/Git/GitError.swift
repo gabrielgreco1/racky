@@ -55,6 +55,14 @@ public struct WorktreeRemovalReport: Sendable, Equatable {
     public let conflictedFiles: Int
     /// Commits que não existem no upstream (sem upstream: nil, desconhecido).
     public let unpublishedCommits: Int?
+    /// Arquivos e pastas que o Git ignora e que só existem neste checkout (`.env`, um banco local, dados baixados), também dentro
+    /// dos submódulos, sem o que se refaz (dependências, caches, saídas de build: `GitIgnoredFiles`). O Git considera limpo um
+    /// worktree que só tem isto e `git worktree remove` apaga tudo sem avisar: aqui contam como trabalho a perder.
+    public var ignoredPaths: [String] = []
 
+    /// Mudanças em arquivos rastreados, arquivos novos e conflitos. Um submódulo com arquivo alterado, arquivo novo ou outro commit
+    /// conta como arquivo alterado (a leitura usa `--ignore-submodules=none`, valha o que valer a configuração do usuário).
     public var hasUncommittedChanges: Bool { changedFiles + untrackedFiles + conflictedFiles > 0 }
+    /// Há algo que só existe nesta pasta (não commitado ou ignorado): remover exige a confirmação explícita (`force`).
+    public var hasLocalOnlyFiles: Bool { hasUncommittedChanges || !ignoredPaths.isEmpty }
 }

@@ -94,8 +94,8 @@ struct DeleteSessionLossView: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
-                    if preview.uncommittedFiles > preview.samplePaths.count {
-                        Text(verbatim: String(localized: "and \(preview.uncommittedFiles - preview.samplePaths.count) more", bundle: .module))
+                    if preview.localOnlyFiles > preview.samplePaths.count {
+                        Text(verbatim: String(localized: "and \(preview.localOnlyFiles - preview.samplePaths.count) more", bundle: .module))
                             .dsFont(DS.Font.monoMicro)
                             .foregroundStyle(DS.Color.textTertiary)
                     }

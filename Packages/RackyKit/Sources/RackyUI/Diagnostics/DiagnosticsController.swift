@@ -192,8 +192,9 @@ public final class DiagnosticsController {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         let general = (try? encoder.encode(settings.settings)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        // Do proxy só entra o que não identifica ninguém: o nome que o usuário deu, o host e a porta dizem de quem ele é cliente.
         let proxies = settings.proxies.map { p in
-            ["name": p.name, "scheme": "\(p.scheme)", "host": p.host, "port": "\(p.port)", "hasCredential": "\(p.secretID != nil)", "default": "\(p.isDefault)"]
+            ["scheme": "\(p.scheme)", "hasCredential": "\(p.secretID != nil)", "default": "\(p.isDefault)"]
         }
         let extra = (try? JSONSerialization.data(withJSONObject: ["proxies": proxies], options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         return "{\"app\": \(general), \"computers\": \(extra)}"

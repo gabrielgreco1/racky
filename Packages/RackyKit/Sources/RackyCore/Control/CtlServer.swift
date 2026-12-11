@@ -90,7 +90,7 @@ actor CtlSession {
         }
         guard isEnabled() else {
             return reply(
-                .init(ok: false, error: CtlError(code: "ctl_disabled", message: "automation channel is off (enable it in Settings > Advanced or launch with RACKY_AUTOMATION=1)")),
+                .init(ok: false, error: CtlError(code: "ctl_disabled", message: "automation channel is off: quit Racky and start it with RACKY_AUTOMATION=1 in its environment (there is no setting for it)")),
                 close: true)
         }
         greeted = true

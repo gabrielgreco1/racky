@@ -88,7 +88,9 @@ public enum DiagnosticsBundleBuilder {
 
         var entries: [DiagnosticsBundle.Entry] = []
         func put(_ path: String, _ text: String) throws {
-            let clean = LogRedactor.redact(text)
+            // Sempre redigido e estável: uma linha que a redação ainda mudaria é redigida de novo ou sai sozinha, em vez de a
+            // exportação inteira falhar (era o caso de `/Users//Users/x`). `leakDetected` fica como última barreira.
+            let clean = LogRedactor.redactStable(text)
             guard LogRedactor.isClean(clean) else { throw DiagnosticsBundleError.leakDetected(path) }
             let url = root.appendingPathComponent(path)
             try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

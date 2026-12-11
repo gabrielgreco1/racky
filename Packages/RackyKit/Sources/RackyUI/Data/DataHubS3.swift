@@ -84,13 +84,18 @@ extension DataHubController {
         switch settings.mode {
         case .keys:
             var found = keys
-            if found == nil, let keyID = settings.accessKeyID, let secretID, let vault, let value = try? await vault.reveal(id: secretID),
-               let json = try? JSONSerialization.jsonObject(with: Data(value.text.utf8)) as? [String: String], let secret = json["secret"] {
-                found = AWSCredentials(accessKeyID: keyID, secretAccessKey: secret, sessionToken: json["token"])
+            let missing = String(localized: "The saved keys are missing from this Mac's secure vault. Remove the connection and add it again.", bundle: .module)
+            if found == nil, let keyID = settings.accessKeyID, let secretID, let vault {
+                let value: SecretValue
+                // O Keychain negar a chave do cofre não é "as chaves sumiram": a frase diz qual dos dois foi.
+                do { value = try await vault.reveal(id: secretID) } catch {
+                    throw S3Client.Failure.credentials(Self.vaultMessage(error, missing: missing))
+                }
+                if let json = try? JSONSerialization.jsonObject(with: Data(value.text.utf8)) as? [String: String], let secret = json["secret"] {
+                    found = AWSCredentials(accessKeyID: keyID, secretAccessKey: secret, sessionToken: json["token"])
+                }
             }
-            guard let credentials = found else {
-                throw S3Client.Failure.credentials(String(localized: "The saved keys are missing from this Mac's secure vault. Remove the connection and add it again.", bundle: .module))
-            }
+            guard let credentials = found else { throw S3Client.Failure.credentials(missing) }
             return S3Client(region: settings.region, credentials: { credentials }, transport: s3Transport)
         case .profile:
             let provider = AWSProfileCredentials(profile: settings.profile ?? "", runner: s3Runner)

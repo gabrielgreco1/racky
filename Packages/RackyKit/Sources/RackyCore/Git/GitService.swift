@@ -6,6 +6,33 @@ public struct GitWorktreeRemovalResult: Sendable, Equatable {
     public let branchDeleted: Bool
     /// `git branch -d` recusou por não estar mesclado; `-D` exige segunda confirmação (06 §5.2).
     public let branchNotMerged: Bool
+    /// A pasta foi para o Lixo (recuperável) em vez de ser apagada pelo Git.
+    public var movedToTrash = false
+}
+
+/// O que, entre os arquivos ignorados pelo Git, se refaz com um comando e não é trabalho de ninguém: pastas de dependência, caches e
+/// saídas de build. Todo o resto que o Git ignora (`.env`, bancos locais, dados baixados, logs, saídas com nome livre) conta como dado
+/// do usuário. Na dúvida fica de fora desta lista: o pior que acontece é o diálogo de apagar mencionar um arquivo a mais.
+enum GitIgnoredFiles {
+    static let disposableFolders: Set<String> = [
+        "node_modules", "bower_components", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".nox",
+        ".eggs", ".ipynb_checkpoints", ".gradle", ".build", "build", "dist", "target", "DerivedData", ".next", ".nuxt", ".svelte-kit",
+        ".turbo", ".parcel-cache", ".cache", ".swiftpm", "Pods", "Carthage", ".terraform", ".dart_tool", ".angular", "coverage",
+        ".nyc_output", ".idea", "xcuserdata",
+    ]
+    static let disposableNames: Set<String> = [".DS_Store", "Thumbs.db", ".eslintcache", ".stylelintcache", ".coverage"]
+    static let disposableSuffixes = [".pyc", ".pyo", ".o", ".class", ".swp", ".swo", ".egg-info", ".tsbuildinfo", ".xcuserstate"]
+    /// Estado local que as CLIs de agente criam em cada pasta e mandam o Git ignorar (permissões já aprovadas): não é trabalho.
+    static let disposablePaths: Set<String> = [".claude/settings.local.json"]
+
+    static func isDisposable(_ path: String) -> Bool {
+        let trimmed = path.hasSuffix("/") ? String(path.dropLast()) : path
+        if disposablePaths.contains(trimmed) { return true }
+        let parts = trimmed.split(separator: "/").map(String.init)
+        if parts.contains(where: { disposableFolders.contains($0) }) { return true }
+        guard let name = parts.last else { return true }
+        return disposableNames.contains(name) || disposableSuffixes.contains { name.hasSuffix($0) }
+    }
 }
 
 /// Git mínimo da Fatia 1 (T1-18, 06 §5): detecção, status, ahead/behind, worktrees.
@@ -57,9 +84,54 @@ public struct GitService: Sendable {
 
     /// Estado local do checkout (branch, upstream, ahead/behind, contagens). `GIT_OPTIONAL_LOCKS=0`.
     public func status(at checkoutURL: URL) async throws -> GitStatus {
-        let out = try await checked(["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"],
+        try await status(at: checkoutURL, extra: [])
+    }
+
+    private func status(at checkoutURL: URL, extra: [String]) async throws -> GitStatus {
+        let out = try await checked(["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"] + extra,
                                     in: checkoutURL, kind: .read, timeout: timeouts.read, notRepository: true)
         return GitParsers.parseStatus(out)
+    }
+
+    /// Arquivos e pastas ignorados pelo Git que existem no checkout e não se refazem (`GitIgnoredFiles`), inclusive dentro dos
+    /// submódulos inicializados (com o caminho do submódulo na frente). `--ignored=matching`: uma pasta ignorada vem como uma
+    /// entrada só (`data/`), sem o Git entrar nela.
+    /// Um submódulo que não dá para ler (pasta danificada) entra ele mesmo na lista: o que não se consegue conferir conta como algo a
+    /// perder, nunca como limpo, e também não impede a remoção confirmada.
+    public func ignoredPaths(at checkoutURL: URL) async throws -> [String] {
+        var found = try await ignoredEntries(at: checkoutURL, prefix: "")
+        for submodule in try await initialisedSubmodules(at: checkoutURL) {
+            let url = checkoutURL.appendingPathComponent(submodule, isDirectory: true)
+            do { found += try await ignoredEntries(at: url, prefix: submodule + "/") } catch { found.append(submodule + "/") }
+        }
+        return found
+    }
+
+    private func ignoredEntries(at checkoutURL: URL, prefix: String) async throws -> [String] {
+        let out = try await checked(["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignored=matching"],
+                                    in: checkoutURL, kind: .read, timeout: timeouts.read, notRepository: true)
+        var paths: [String] = []
+        for record in out.split(separator: "\0", omittingEmptySubsequences: true) where record.hasPrefix("!! ") {
+            let path = String(record.dropFirst(3))
+            if !GitIgnoredFiles.isDisposable(path) { paths.append(prefix + path) }
+        }
+        return paths
+    }
+
+    /// Caminhos (relativos ao checkout) dos submódulos inicializados, aninhados incluídos. `git submodule status` marca com `-` o
+    /// que não foi inicializado. Repositório sem submódulos devolve vazio.
+    private func initialisedSubmodules(at checkoutURL: URL) async throws -> [String] {
+        guard let out = try await readOutput(["submodule", "status", "--recursive"], in: checkoutURL) else { return [] }
+        var paths: [String] = []
+        for line in out.split(whereSeparator: \.isNewline) where !line.hasPrefix("-") {
+            // `<marca><sha> <caminho> (<describe>)`: a marca é um espaço, `+` (outro commit) ou `U` (conflito).
+            let fields = line.dropFirst().split(separator: " ", maxSplits: 1)
+            guard fields.count == 2 else { continue }
+            var path = String(fields[1])
+            if path.hasSuffix(")"), let open = path.range(of: " (", options: .backwards) { path = String(path[..<open.lowerBound]) }
+            if !path.isEmpty { paths.append(path) }
+        }
+        return paths
     }
 
     /// Remove do Git as referências de worktrees que já não existem no disco.
@@ -255,19 +327,37 @@ public struct GitService: Sendable {
         return try await removalReport(for: entry, repositoryURL: repositoryURL)
     }
 
-    /// Remove o worktree. Sem `force`, recusa quando há mudanças não commitadas (`worktreeHasChanges`).
+    /// Remove o worktree. Sem `force`, recusa quando há algo que só existe na pasta: mudanças não commitadas (as de dentro dos
+    /// submódulos incluídas) ou arquivos ignorados que não se refazem (`worktreeHasChanges`).
     /// Depois roda `worktree prune`; com `deleteBranch`, tenta `branch -d` (nunca `-D`).
-    public func removeWorktree(repositoryURL: URL, worktreePath: URL,
-                               options: GitWorktreeRemovalOptions = .init()) async throws -> GitWorktreeRemovalResult {
+    ///
+    /// `trash`: se dado, a pasta é movida por ele (para o Lixo: recuperável) em vez de apagada pelo Git; o `prune` tira o registro.
+    /// Se ele falhar ou deixar a pasta no lugar (volume sem Lixo), a remoção segue pelo Git.
+    public func removeWorktree(repositoryURL: URL, worktreePath: URL, options: GitWorktreeRemovalOptions = .init(),
+                               trash: (@Sendable (URL) async throws -> Void)? = nil) async throws -> GitWorktreeRemovalResult {
         let (repo, entry) = try await locate(worktreePath, in: repositoryURL)
         if entry.isMain { throw GitError.cannotRemoveMainWorktree }
         if entry.isLocked { throw GitError.worktreeLocked(entry.path) }
         let report = try await removalReport(for: entry, repositoryURL: repo)
-        if report.hasUncommittedChanges && !options.force { throw GitError.worktreeHasChanges(report) }
-        var args = ["worktree", "remove"]
-        if options.force { args.append("--force") }
-        args += ["--", entry.path]
-        _ = try await checked(args, in: repo, kind: .write, timeout: timeouts.write)
+        if report.hasLocalOnlyFiles && !options.force { throw GitError.worktreeHasChanges(report) }
+        var movedToTrash = false
+        if let trash {
+            try? await trash(URL(fileURLWithPath: entry.path, isDirectory: true))
+            movedToTrash = !FileManager.default.fileExists(atPath: entry.path)
+        }
+        if !movedToTrash {
+            var result = try await runner.run(["worktree", "remove"] + (options.force ? ["--force"] : []) + ["--", entry.path],
+                                              in: repo, kind: .write, timeout: timeouts.write)
+            // O Git recusa remover, sem `--force`, qualquer worktree com submódulo inicializado, mesmo limpo. A leitura acima já
+            // garantiu que nada se perde (ela olha dentro dos submódulos): o `--force` aqui só passa por essa regra do Git.
+            if !result.succeeded, !options.force, result.stderr.contains("submodules cannot be moved or removed") {
+                result = try await runner.run(["worktree", "remove", "--force", "--", entry.path], in: repo, kind: .write,
+                                              timeout: timeouts.write)
+            }
+            guard result.succeeded else {
+                throw GitError.commandFailed(operation: "worktree", exitCode: result.exitCode, stderr: result.stderr.trimmed)
+            }
+        }
         _ = try await runner.run(["worktree", "prune"], in: repo, kind: .write, timeout: timeouts.write)
         var deleted = false, notMerged = false
         if options.deleteBranch, let branch = entry.branch {
@@ -280,7 +370,7 @@ public struct GitService: Sendable {
             }
         }
         return GitWorktreeRemovalResult(removedPath: entry.path, branch: entry.branch, branchDeleted: deleted,
-                                        branchNotMerged: notMerged)
+                                        branchNotMerged: notMerged, movedToTrash: movedToTrash)
     }
 
     // MARK: - Internos
@@ -460,16 +550,20 @@ public struct GitService: Sendable {
         let url = URL(fileURLWithPath: entry.path, isDirectory: true)
         var changed = 0, untracked = 0, conflicted = 0
         var unpublished: Int?
+        var ignored: [String] = []
         if FileManager.default.fileExists(atPath: url.path) {
-            let status = try await status(at: url)
+            // `--ignore-submodules=none`: um submódulo com arquivo alterado, arquivo novo ou outro commit conta como alterado, mesmo
+            // que a configuração do usuário (`diff.ignoreSubmodules`, `submodule.<nome>.ignore`) esconda isso do `git status`.
+            let status = try await status(at: url, extra: ["--ignore-submodules=none"])
             changed = status.changedFiles
             untracked = status.untrackedFiles
             conflicted = status.conflictedFiles
             unpublished = try await unpublishedCommits(at: url, hasUpstream: status.upstream != nil)
+            ignored = try await ignoredPaths(at: url)
         }
         return WorktreeRemovalReport(path: entry.path, branch: entry.branch, changedFiles: changed,
                                      untrackedFiles: untracked, conflictedFiles: conflicted,
-                                     unpublishedCommits: unpublished)
+                                     unpublishedCommits: unpublished, ignoredPaths: ignored)
     }
 
     /// `@{u}..HEAD`; sem upstream, commits à frente de `origin/<default>` (nil se não houver base).

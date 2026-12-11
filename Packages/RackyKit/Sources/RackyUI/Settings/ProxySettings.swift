@@ -1,4 +1,5 @@
 import RackyCore
+import RackyPlatform
 import RackyProtocol
 import Foundation
 
@@ -162,8 +163,16 @@ extension SettingsModel {
         } catch let error as SettingsError {
             if case .invalid(let message) = error { setProxyError(message) }
             throw error
+        } catch let error as VaultError {
+            // O cofre não guardou a credencial (o Keychain negou a chave, por exemplo): diz isso, em vez de um erro sem texto.
+            let message = SecretReadFailure(error) == .keyUnavailable ? Self.vaultKeyMessage : "Couldn't save the proxy."
+            setProxyError(message)
+            throw SettingsError.invalid(message)
         }
     }
+
+    static let vaultKeyMessage =
+        "Racky can't read its vault key from the Keychain, so it can't use the saved proxy credential. Nothing was lost. Quit and reopen Racky, then choose Always Allow when macOS asks for the login keychain password."
 
     // MARK: Lista
 
@@ -224,9 +233,18 @@ extension SettingsModel {
         return result
     }
 
+    /// A credencial salva do proxy. Se o cofre não a entrega o teste não roda: sem ela o pedido sairia sem login e o "407" do proxy
+    /// pareceria senha errada. O motivo aparece no lugar do resultado do teste.
     private func savedSecret(of profile: ProxyProfile) async throws -> String? {
         guard let service = proxyService, let raw = profile.secretID, let secretID = UUID(uuidString: raw) else { return nil }
-        return try? await service.vault.reveal(id: secretID).text
+        do {
+            return try await service.vault.reveal(id: secretID).text
+        } catch {
+            let message = SecretReadFailure(error) == .keyUnavailable
+                ? Self.vaultKeyMessage : "The saved credential of this proxy can't be read. Enter the password again and save."
+            proxyTest = .result(ProxyTestResult(ok: false, summary: message))
+            throw SettingsError.invalid(message)
+        }
     }
 
     // MARK: Importar do CLI

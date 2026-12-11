@@ -94,19 +94,21 @@ extension DataHubController {
         PostgresStarter.query(for: saved.first { $0.id == connection }?.kind)
     }
 
-    /// O conector de uma conexão salva: lê a string do cofre. `nil` + erro se o cofre não a tem.
+    /// O conector de uma conexão salva: lê a string do cofre. O erro diz se ela não existe, se não decifra ou se foi o Keychain que
+    /// negou a chave do cofre (aí nada se perdeu e não há o que remover).
     func postgresBrowser(for connection: String) async throws -> any PostgresBrowsing {
         if let database = computerDatabase(connection) {
             do { return postgresFactory(try PostgresConnectionInfo(parsing: database.connectionString)) } catch {
                 throw PostgresConnector.Failure.invalidConnectionString(error.description)
             }
         }
+        let missing = String(localized: "The connection string is not in the vault. Remove the connection and add it again.", bundle: .module)
         guard let entry = saved.first(where: { $0.id == connection }), let secretID = entry.secretID, let vault else {
-            throw PostgresConnector.Failure.invalidConnectionString(String(localized: "The connection string is not in the vault. Remove the connection and add it again.", bundle: .module))
+            throw PostgresConnector.Failure.invalidConnectionString(missing)
         }
         let text: String
         do { text = try await vault.reveal(id: secretID).text } catch {
-            throw PostgresConnector.Failure.invalidConnectionString(String(localized: "The connection string is not in the vault. Remove the connection and add it again.", bundle: .module))
+            throw PostgresConnector.Failure.invalidConnectionString(Self.vaultMessage(error, missing: missing))
         }
         if let engine = entry.kind.helperEngine { return sqlHelperFactory(engine, text) }
         do {

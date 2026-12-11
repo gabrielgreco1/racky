@@ -57,7 +57,6 @@ import Testing
     struct BrokenKeychain: MasterKeyBackend {
         func loadMasterKey() async throws -> Data? { throw VaultError.keychain(status: -25308) }
         func storeMasterKey(_ key: Data) async throws { throw VaultError.keychain(status: -25308) }
-        func deleteMasterKey() async throws {}
     }
 
     struct Rig {

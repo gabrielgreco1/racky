@@ -151,6 +151,56 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: s.path.path))
     }
 
+    /// Um worktree só com arquivos que o Git ignora (`.env`): mesmo com "Confirm before deleting" desligado o diálogo aparece e os
+    /// lista pelo nome; confirmado, a pasta vai para o Lixo (com o `.env` dentro) e o aviso diz isso.
+    @Test func ignoredFilesAreListedEvenWithTheSettingOffAndTheFolderGoesToTheTrash() async throws {
+        let rig = try await make()
+        defer { Task { await cleanup(rig) } }
+        _ = try await rig.registry.perform(.settingsGeneralConfirmDeleteSession, .set("off"))
+        let s = try await seed(rig)
+        try ".env\nnode_modules/\n".write(to: s.repo.appendingPathComponent(".git/info/exclude"), atomically: true, encoding: .utf8)
+        try "TOKEN=abc\n".write(to: s.path.appendingPathComponent(".env"), atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(at: s.path.appendingPathComponent("node_modules/left-pad"), withIntermediateDirectories: true)
+        try "x\n".write(to: s.path.appendingPathComponent("node_modules/left-pad/index.js"), atomically: true, encoding: .utf8)
+        let bin = rig.root.appendingPathComponent("trash", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        rig.env.cleanSessions?.trashItem = { try FileManager.default.moveItem(at: $0, to: bin.appendingPathComponent($0.lastPathComponent)) }
+
+        #expect(try await rig.registry.perform(.sessionDelete, .select(s.session.id.uuidString)).message == "confirming")
+        let dialog = try #require(rig.env.cleanSessions?.pendingDelete)
+        #expect(dialog.losesData && !dialog.showsDontAsk)
+        #expect(dialog.preview?.lossSummary == "1 ignored file will be lost." && dialog.preview?.samplePaths == [".env"])
+        #expect(FileManager.default.fileExists(atPath: s.path.appendingPathComponent(".env").path), "nothing moves before the confirmation")
+
+        _ = try await rig.registry.perform(.dialogDeleteSessionConfirm, .press)
+        #expect(!FileManager.default.fileExists(atPath: s.path.path))
+        #expect(try String(contentsOf: bin.appendingPathComponent("\(s.path.lastPathComponent)/.env"), encoding: .utf8) == "TOKEN=abc\n")
+        #expect(try await rig.store.session(id: s.session.id) == nil)
+        #expect(try await rig.service.listWorktrees(in: s.repo).count == 1)
+        #expect(rig.env.toasts.items.contains { $0.title == "Session deleted." && $0.detail?.contains("in the Trash") == true })
+    }
+
+    /// "Worktrees of archived sessions: Delete" não tira do disco uma pasta que guarda arquivos ignorados.
+    @Test func archivingWithDeleteWorktreesKeepsAFolderThatHoldsIgnoredFiles() async throws {
+        let rig = try await make()
+        defer { Task { await cleanup(rig) } }
+        _ = try await rig.registry.perform(.settingsGeneralArchivedWorktrees, .select("delete"))
+        let s = try await seed(rig)
+        try ".env\n".write(to: s.repo.appendingPathComponent(".git/info/exclude"), atomically: true, encoding: .utf8)
+        try "TOKEN=abc\n".write(to: s.path.appendingPathComponent(".env"), atomically: true, encoding: .utf8)
+        _ = try await rig.registry.perform(.sessionArchive, .select(s.session.id.uuidString))
+        _ = try await rig.registry.perform(.dialogArchiveConfirm, .press)
+        try await waitFor { !rig.env.sidebar.projection.sessionOrder.contains(s.session.id) }
+        try await Task.sleep(for: .milliseconds(600))  // a limpeza roda numa tarefa solta depois de arquivar
+        #expect(try String(contentsOf: s.path.appendingPathComponent(".env"), encoding: .utf8) == "TOKEN=abc\n")
+
+        // Sem o arquivo, a mesma limpeza tira a pasta (a branch fica para o Restore).
+        try FileManager.default.removeItem(at: s.path.appendingPathComponent(".env"))
+        #expect(await rig.env.cleanSessions?.removeArchivedWorktrees() != nil)
+        #expect(!FileManager.default.fileExists(atPath: s.path.path))
+        #expect(try await branchExists(rig, s))
+    }
+
     @Test func workAddedAfterTheDialogOpenedIsNeverForceDeleted() async throws {
         let rig = try await make()
         defer { Task { await cleanup(rig) } }

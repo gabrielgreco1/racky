@@ -161,4 +161,24 @@ import Testing
         #expect(!rig.model.zyteImportAvailable)
         #expect(rig.registry.availability(of: .proxyImportFromCLI) == .disabled(reason: "No Zyte key found in the racky CLI settings."))
     }
+
+    /// O Keychain negou a chave do cofre: o proxy salvo com credencial não é testado sem ela (sairia sem login e o "407" pareceria
+    /// senha errada), e o motivo aparece no lugar do resultado.
+    @Test func aSavedProxyIsNotTestedWithoutItsCredentialWhenTheVaultKeyIsDenied() async throws {
+        struct DeniedKeychain: MasterKeyBackend {
+            func loadMasterKey() async throws -> Data? { throw VaultError.keychain(status: -128) }
+            func storeMasterKey(_ key: Data) async throws { throw VaultError.keychain(status: -128) }
+        }
+        let log = TestLog()
+        let rig = try await rig(log: log)
+        defer { Task { await cleanup(rig) } }
+        let saved = try await ProxyService(store: rig.store, vault: rig.vault).save(
+            ProxyProfile(name: "corp", scheme: .http, host: "proxy.example.com", port: 8080, username: "bob"), secret: "pw-123456")
+        rig.model.proxyService = ProxyService(store: rig.store, vault: SecretVault(store: rig.store, keyring: VaultKeyring(backend: DeniedKeychain())))
+        await rig.model.reloadProxies()
+        await #expect(throws: ActionError.self) { _ = try await rig.registry.perform(.proxyTest, .select(saved.id.uuidString)) }
+        #expect(log.calls.isEmpty, "no test request without the saved credential")
+        guard case .result(let result) = rig.model.proxyTest else { Issue.record("expected a result"); return }
+        #expect(!result.ok && result.summary.contains("can't read its vault key") && result.summary.contains("Always Allow"))
+    }
 }
