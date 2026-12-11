@@ -98,7 +98,9 @@ struct SchedulerRig {
     func states(_ result: JSON) -> [String] { (result["boxes"]?.array ?? []).compactMap { $0["state"]?.string } }
 
     /// Espera o estado de um computador (o provisionamento falso roda em tarefa própria).
-    func wait(_ name: String, _ state: BoxState, timeout: Duration = .seconds(5)) async -> Bool {
+    /// Volta assim que o computador chega ao estado; o prazo só evita travar (nenhum teste espera que ele *não* chegue). Com 5 s a
+    /// suíte em paralelo às vezes passava do prazo antes de o provisionamento falso terminar.
+    func wait(_ name: String, _ state: BoxState, timeout: Duration = .seconds(30)) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
             if let c = await hub.computer(named: name) {
@@ -181,7 +183,7 @@ struct SchedulerRig {
         // limite de tempo acima garante que a resposta não esperou as criações.
         #expect(rig.states(reply.json).allSatisfy { $0 == "provisioning" || $0 == "ready" })
         #expect(rig.states(reply.json).contains("provisioning"))
-        for n in names { #expect(await rig.wait(n, .ready, timeout: .seconds(10))) }
+        for n in names { #expect(await rig.wait(n, .ready)) }
         let peak = await rig.provisioning.peak
         #expect(peak > 1 && peak <= 4, "peak simultaneous creations: \(peak)")
     }
