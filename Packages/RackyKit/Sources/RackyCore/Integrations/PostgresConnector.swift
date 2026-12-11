@@ -1,5 +1,6 @@
 import Foundation
 import PostgresNIO
+import Synchronization
 
 /// O que a área Data precisa de um Postgres (PostgreSQL, RDS, Supabase): validar, listar schemas, tabelas e colunas, ler linhas e
 /// rodar SQL só de leitura. Um protocolo para os testes trocarem o servidor por um falso.
@@ -59,8 +60,10 @@ public struct PostgresResult: Sendable, Equatable {
     public var rows: [[String]]
     /// Havia mais linhas que o limite pedido.
     public var truncated: Bool
-    public init(columns: [String], rows: [[String]], truncated: Bool = false) {
-        self.columns = columns; self.rows = rows; self.truncated = truncated
+    /// Células cortadas em `PostgresSQL.maxCellCharacters` (terminam em "…"): a tela avisa que o valor inteiro não está ali.
+    public var cutCells: Int
+    public init(columns: [String], rows: [[String]], truncated: Bool = false, cutCells: Int = 0) {
+        self.columns = columns; self.rows = rows; self.truncated = truncated; self.cutCells = cutCells
     }
 }
 
@@ -149,10 +152,12 @@ public struct PostgresConnector: PostgresBrowsing {
     static let countExactBelow = 100_000
 
     public func rows(schema: String, table: String, limit: Int, offset: Int, orderBy: [String]) async throws -> PostgresResult {
-        try await readOnly { connection in
+        try await readOnly(rollBack: { !$0.truncated }) { connection in
             let columns = try await columnList(connection, schema: schema, table: table)
             guard !columns.isEmpty else { throw Failure.sql("\(schema).\(table) does not exist or has no readable columns.") }
-            let sql = PostgresSQL.selectPage(schema: schema, table: table, columns: columns.map(\.name), limit: limit, offset: offset, orderBy: orderBy)
+            // Uma linha a mais que a página: se ela vier, há mais linhas (`truncated`), qualquer que seja a estimativa do total.
+            let sql = PostgresSQL.selectPage(
+                schema: schema, table: table, columns: columns.map(\.name), limit: limit + 1, offset: offset, orderBy: orderBy)
             return try await collect(connection, sql, limit: limit)
         }
     }
@@ -160,7 +165,7 @@ public struct PostgresConnector: PostgresBrowsing {
     public func query(sql: String, limit: Int) async throws -> PostgresResult {
         let text = PostgresSQL.clean(sql)
         guard !text.isEmpty else { throw Failure.sql("Write a query first.") }
-        return try await readOnly { connection in try await collect(connection, text, limit: limit) }
+        return try await readOnly(rollBack: { !$0.truncated }) { connection in try await collect(connection, text, limit: limit) }
     }
 
     // MARK: Conexão
@@ -198,7 +203,14 @@ public struct PostgresConnector: PostgresBrowsing {
     }
 
     /// Abre, roda dentro de uma transação só de leitura, desfaz e fecha. Falhas viram `Failure`.
-    private func readOnly<T: Sendable>(_ body: @escaping @Sendable (PostgresConnection) async throws -> T) async throws -> T {
+    ///
+    /// `rollBack` diz se o `ROLLBACK` é mandado antes de fechar. Quando a leitura parou no meio do resultado (`truncated`), não: o
+    /// PostgresNIO, ao abandonar um resultado, não cancela a consulta no servidor, só lê e descarta o que falta, e o `ROLLBACK` ficaria
+    /// na fila atrás da tabela inteira (o "Running…" durava até o limite de 15 s do servidor). Fechar a conexão desfaz a transação e
+    /// o servidor para de mandar linhas.
+    private func readOnly<T: Sendable>(
+        rollBack: @escaping @Sendable (T) -> Bool = { _ in true }, _ body: @escaping @Sendable (PostgresConnection) async throws -> T
+    ) async throws -> T {
         let configuration = try configuration()
         let logger = makeLogger()
         return try await Self.withDeadline(Self.operationDeadline) {
@@ -212,7 +224,9 @@ public struct PostgresConnector: PostgresBrowsing {
                 let script = PostgresSQL.readOnlyScript([])
                 for statement in script.dropLast(1) { _ = try await connection.query(PostgresQuery(unsafeSQL: statement), logger: logger).collect() }
                 let value = try await body(connection)
-                _ = try? await connection.query(PostgresQuery(unsafeSQL: script[script.count - 1]), logger: logger).collect()
+                if rollBack(value) {
+                    _ = try? await connection.query(PostgresQuery(unsafeSQL: script[script.count - 1]), logger: logger).collect()
+                }
                 try? await connection.close()
                 return value
             } catch {
@@ -331,28 +345,49 @@ public struct PostgresConnector: PostgresBrowsing {
         }
     }
 
-    /// Lê no máximo `limit` linhas (o que passar disso só marca `truncated`; o resto não é lido).
+    /// Lê no máximo `limit` linhas (o que passar disso só marca `truncated`; o resto não é lido). Cada célula fica com até
+    /// `maxCellCharacters` e o resultado inteiro com até `maxResultBytes`: uma coluna de documentos não enche a memória do app.
     private func collect(_ connection: PostgresConnection, _ sql: String, limit: Int) async throws -> PostgresResult {
         let sequence = try await connection.query(PostgresQuery(unsafeSQL: sql), logger: makeLogger())
         var columns: [String] = []
         var out: [[String]] = []
         var truncated = false
+        var cut = 0
+        var bytes = 0
         for try await row in sequence {
-            if out.count >= limit { truncated = true; break }
+            if out.count >= limit || bytes >= PostgresSQL.maxResultBytes { truncated = true; break }
             var cells: [String] = []
             for cell in row {
                 if out.isEmpty { columns.append(cell.columnName) }
-                cells.append(PostgresCellText.string(cell))
+                let (text, wasCut) = PostgresCellText.capped(PostgresCellText.string(cell))
+                if wasCut { cut += 1 }
+                bytes += text.utf8.count
+                cells.append(text)
             }
             out.append(cells)
         }
-        return PostgresResult(columns: columns, rows: out, truncated: truncated)
+        return PostgresResult(columns: columns, rows: out, truncated: truncated, cutCells: cut)
     }
 }
 
 /// Uma célula do PostgresNIO como texto para a grade. As consultas de tabela já pedem `col::text`; as do usuário voltam em binário,
 /// então os tipos comuns são decodificados aqui e o resto aparece como o que dá para ler.
 public enum PostgresCellText {
+    /// Marca de célula cortada (a mesma do helper `racky-db`).
+    public static let cutMark = "…"
+
+    /// O texto com até `limit` caracteres; cortado, termina em "…".
+    public static func capped(_ text: String, limit: Int = PostgresSQL.maxCellCharacters) -> (text: String, cut: Bool) {
+        // Caminho rápido: caracteres nunca passam dos bytes.
+        guard text.utf8.count > limit, text.count > limit else { return (text, false) }
+        return (String(text.prefix(limit)) + cutMark, true)
+    }
+
+    /// Célula que chegou já cortada (o helper corta do lado dele e marca com "…").
+    public static func looksCut(_ text: String, limit: Int = PostgresSQL.maxCellCharacters) -> Bool {
+        text.utf8.count > limit && text.hasSuffix(cutMark)
+    }
+
     public static func string(_ cell: PostgresCell) -> String {
         guard cell.bytes != nil else { return "NULL" }
         let type = cell.dataType
@@ -414,42 +449,47 @@ public enum PostgresCellText {
 }
 
 /// Resolve a continuação uma vez só, de quem chegar primeiro (a operação, o prazo ou o cancelamento).
-final class DeadlineGate<T: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<T, Error>?
-    private var early: Result<T, Error>?
-    private var done = false
-    private var cleanup: (() -> Void)?
-
-    func install(_ continuation: CheckedContinuation<T, Error>) {
-        lock.lock()
-        if let early {
-            lock.unlock()
-            continuation.resume(with: early)
-            return
-        }
-        self.continuation = continuation
-        lock.unlock()
+final class DeadlineGate<T: Sendable>: Sendable {
+    private struct State {
+        var continuation: CheckedContinuation<T, Error>?
+        var early: Result<T, Error>?
+        var done = false
+        var cleanup: (@Sendable () -> Void)?
     }
 
-    func onFinish(_ body: @escaping () -> Void) {
-        lock.lock()
-        if done { lock.unlock(); body(); return }
-        cleanup = body
-        lock.unlock()
+    private let state = Mutex(State())
+
+    func install(_ continuation: CheckedContinuation<T, Error>) {
+        let early = state.withLock { state -> Result<T, Error>? in
+            if let early = state.early { return early }
+            state.continuation = continuation
+            return nil
+        }
+        if let early { continuation.resume(with: early) }
+    }
+
+    func onFinish(_ body: @escaping @Sendable () -> Void) {
+        let alreadyDone = state.withLock { state -> Bool in
+            if state.done { return true }
+            state.cleanup = body
+            return false
+        }
+        if alreadyDone { body() }
     }
 
     func finish(_ result: Result<T, Error>) {
-        lock.lock()
-        guard !done else { lock.unlock(); return }
-        done = true
-        let continuation = self.continuation
-        self.continuation = nil
-        if continuation == nil { early = result }
-        let cleanup = self.cleanup
-        self.cleanup = nil
-        lock.unlock()
-        continuation?.resume(with: result)
-        cleanup?()
+        let pending = state.withLock { state -> (continuation: CheckedContinuation<T, Error>?, cleanup: (@Sendable () -> Void)?)? in
+            guard !state.done else { return nil }
+            state.done = true
+            let continuation = state.continuation
+            state.continuation = nil
+            if continuation == nil { state.early = result }
+            let cleanup = state.cleanup
+            state.cleanup = nil
+            return (continuation, cleanup)
+        }
+        guard let pending else { return }
+        pending.continuation?.resume(with: result)
+        pending.cleanup?()
     }
 }

@@ -150,9 +150,17 @@ public enum PostgresSQL {
         return text
     }
 
-    /// Uma página da tabela com todas as colunas como texto (`col::text`), na ordem pedida (a chave primária; sem ela, `ctid`).
+    /// Quanto de uma célula chega ao app (o mesmo teto do helper `racky-db`): o resto fica no servidor.
+    public static let maxCellCharacters = 20_000
+    /// Quanto um resultado inteiro ocupa no máximo; passou disso, a leitura para e o resultado sai marcado como cortado.
+    public static let maxResultBytes = 32 * 1024 * 1024
+
+    /// Uma página da tabela com todas as colunas como texto (`col::text`), na ordem pedida (a chave primária; sem ela, `ctid`). Cada
+    /// coluna vem com um caractere além do teto: é por ele que o app sabe que cortou (um jsonb de megabytes não atravessa a rede).
     public static func selectPage(schema: String, table: String, columns: [String], limit: Int, offset: Int, orderBy: [String]) -> String {
-        let list = columns.isEmpty ? "*" : columns.map { "t.\(quoteIdentifier($0))::text AS \(quoteIdentifier($0))" }.joined(separator: ", ")
+        let list = columns.isEmpty ? "*" : columns.map {
+            "left(t.\(quoteIdentifier($0))::text, \(maxCellCharacters + 1)) AS \(quoteIdentifier($0))"
+        }.joined(separator: ", ")
         var sql = "SELECT \(list) FROM \(quoteIdentifier(schema)).\(quoteIdentifier(table)) AS t"
         // `t.` ordena pela coluna original: sem ele o ORDER BY pegava o apelido em texto e o id 101 vinha depois do 19.
         if !orderBy.isEmpty { sql += " ORDER BY " + orderBy.map { "t." + quoteIdentifier($0) }.joined(separator: ", ") }
