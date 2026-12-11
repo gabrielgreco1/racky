@@ -16,7 +16,19 @@ extension AppEnvironment {
         agents.closePage = { [computers] in computers.closePage() }
         agents.pickFile = { extensions in await AgentFilePicker.pick(extensions: extensions) }
         agents.openCreate = { [weak self] kind, mode in self?.showAgentCreate(kind: kind, mode: mode) }
+        // "New Session with Agent": o composer de sessão nova, já com o agente ligado (liga na sessão ao criar).
+        agents.startSession = { [weak self] name in
+            guard let self, let composer, composer.open(from: .agentsNewSession) else { return }
+            // Último provedor usado foi o Terminal: num shell o agente não tem para onde ir, então a sessão nasce no agente padrão.
+            if let model = composer.model, !model.draft.provider.isAgent {
+                let preferred = settings.settings.agents.defaultAgent
+                model.setProvider(preferred.isAgent ? preferred : .claude)
+            }
+            composer.toggleAgent(name)
+        }
         agents.attachables = { [weak self] in self?.attachableItems() ?? [] }
+        // "Create with Claude" roda o `claude` com o env do shell de login, como as sessões (aberto pelo Finder o app não tem o PATH do usuário).
+        agentCreate.runner = ClaudeCLIAuthoringRunner(loginEnvironment: workspace.runtime.configuration.loginEnvironment)
         library.rackyAgents = { [agents, agentCreate] in agents.libraryEntries + agents.libraryEntries(skills: agentCreate!.skills) }
         agents.addToSession = { [weak self] name, session in try await self?.addAgent(name, toSession: session) }
         sidebar.agents = agents

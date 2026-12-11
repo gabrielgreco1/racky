@@ -3,6 +3,53 @@ import RackyProtocol
 import AppKit
 import Foundation
 
+/// Argumento de `agents.setField`: `<campo>=<valor>` (o agente aberto) ou `<campo>@<agente>=<valor>`. Os campos que gravam com
+/// atraso levam o agente no argumento: a gravação pendente dispara depois de o usuário já ter aberto outro agente (ou uma sessão) e,
+/// sem o nome, iria parar no agente errado.
+enum AgentFieldEdit {
+    static func argument(_ field: String, agent: String, _ value: String) -> (ActionID, ActionArgument) {
+        (.agentsSetField, .set("\(field)@\(agent)=\(value)"))
+    }
+
+    /// Nomes de campo e de agente não têm `@` nem `=`: o primeiro `=` separa o valor e o `@` antes dele, o agente.
+    static func parse(_ raw: String) -> (field: String, agent: String?, value: String)? {
+        guard let eq = raw.firstIndex(of: "=") else { return nil }
+        let target = raw[..<eq], value = String(raw[raw.index(after: eq)...])
+        guard let at = target.firstIndex(of: "@") else { return (String(target), nil, value) }
+        return (String(target[..<at]), String(target[target.index(after: at)...]), value)
+    }
+}
+
+/// Argumento de `agents.memoryAdd` e `agents.memoryEdit`: JSON (`{"agent":…,"id":…,"title":…,"body":…}`), para o título e o texto
+/// poderem ter qualquer caractere e a edição levar o agente dono da entrada (os ids se repetem entre agentes). A forma antiga
+/// `<título>|<texto>` / `<id>|<título>|<texto>` ainda é lida e vale para o agente aberto.
+struct AgentMemoryEdit: Codable, Equatable {
+    var agent: String?
+    var id: Int64?
+    var title: String
+    var body: String
+
+    var argument: ActionArgument {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return .set((try? encoder.encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "")
+    }
+
+    init(agent: String?, id: Int64? = nil, title: String, body: String) { self.agent = agent; self.id = id; self.title = title; self.body = body }
+
+    /// `expectsID`: a forma antiga de `memoryEdit` começa pelo id.
+    init?(_ raw: String, expectsID: Bool) {
+        if raw.hasPrefix("{"), let decoded = try? JSONDecoder().decode(AgentMemoryEdit.self, from: Data(raw.utf8)) { self = decoded; return }
+        let parts = raw.split(separator: "|", maxSplits: expectsID ? 2 : 1, omittingEmptySubsequences: false).map(String.init)
+        if expectsID {
+            guard parts.count == 3, let id = Int64(parts[0]) else { return nil }
+            self.init(agent: nil, id: id, title: parts[1], body: parts[2])
+        } else {
+            self.init(agent: nil, title: parts.first ?? "", body: parts.count > 1 ? parts[1] : "")
+        }
+    }
+}
+
 extension AgentsController {
     /// `select(<nome>)` ou, sem argumento, o agente aberto.
     private func target(_ arg: ActionArgument, _ id: ActionID) throws -> String {
@@ -37,11 +84,18 @@ extension AgentsController {
             openCreate(.skill, mode)
             return mode.rawValue
         }
-        try registry.register(.agentsSetField, enablement: needsAgent) { [unowned self] arg in
+        // Sem `needsAgent`: a gravação com atraso de um campo chega com o agente no argumento, às vezes depois de a página fechar
+        // (ação desabilitada some em silêncio e a edição se perdia). Sem agente no argumento e sem agente aberto, o handler recusa.
+        try registry.register(.agentsSetField) { [unowned self] arg in
             let raw = try text(arg, .agentsSetField)
-            guard let eq = raw.firstIndex(of: "=") else { throw ActionError.failed(.agentsSetField, message: "expected set(<field>=<value>)") }
-            let name = try target(.press, .agentsSetField)
-            try setField(name, field: String(raw[..<eq]), value: String(raw[raw.index(after: eq)...]))
+            guard let edit = AgentFieldEdit.parse(raw) else { throw ActionError.failed(.agentsSetField, message: "expected set(<field>=<value>)") }
+            if let named = edit.agent {
+                // O agente pode ter sido apagado com a gravação ainda pendente: não há mais onde gravar, e não é erro do usuário.
+                guard agent(named) != nil else { return "gone" }
+                try setField(named, field: edit.field, value: edit.value)
+            } else {
+                try setField(try target(.press, .agentsSetField), field: edit.field, value: edit.value)
+            }
             return raw
         }
         try registry.register(.agentsDelete, enablement: needsAgent) { [unowned self] arg in
@@ -126,15 +180,24 @@ extension AgentsController {
             return host
         }
         try registry.register(.agentsMemoryAdd, enablement: needsAgent) { [unowned self] arg in
-            let parts = try text(arg, .agentsMemoryAdd).split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-            try await addMemory(title: parts.first ?? "", body: parts.count > 1 ? parts[1] : "")
+            guard let edit = AgentMemoryEdit(try text(arg, .agentsMemoryAdd), expectsID: false) else {
+                throw ActionError.failed(.agentsMemoryAdd, message: "expected set({\"title\": …, \"body\": …})")
+            }
+            try await addMemory(try edit.agent ?? target(.press, .agentsMemoryAdd), title: edit.title, body: edit.body)
             return "\(memoryEntries.count)"
         }
-        try registry.register(.agentsMemoryEdit, enablement: needsAgent) { [unowned self] arg in
-            let parts = try text(arg, .agentsMemoryEdit).split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
-            guard parts.count == 3, let id = Int64(parts[0]) else { throw ActionError.failed(.agentsMemoryEdit, message: "expected set(<id>|<title>|<text>)") }
-            try await editMemory(id: id, title: parts[1], body: parts[2])
-            return parts[0]
+        // Sem `needsAgent`, pelo mesmo motivo de `agents.setField`: a edição com atraso leva o agente dono da entrada.
+        try registry.register(.agentsMemoryEdit) { [unowned self] arg in
+            guard let edit = AgentMemoryEdit(try text(arg, .agentsMemoryEdit), expectsID: true), let id = edit.id else {
+                throw ActionError.failed(.agentsMemoryEdit, message: "expected set({\"agent\": …, \"id\": …, \"title\": …, \"body\": …})")
+            }
+            if let named = edit.agent {
+                guard agent(named) != nil else { return "gone" }
+                try await editMemory(named, id: id, title: edit.title, body: edit.body)
+            } else {
+                try await editMemory(try target(.press, .agentsMemoryEdit), id: id, title: edit.title, body: edit.body)
+            }
+            return "\(id)"
         }
         try registry.register(.agentsMemoryDelete, enablement: needsAgent) { [unowned self] arg in
             guard arg.kind == .select, let raw = arg.value, let id = Int64(raw) else { throw ActionError.failed(.agentsMemoryDelete, message: "expected select(<id>)") }

@@ -51,7 +51,7 @@ struct ComposerView: View {
                     subagentComputers
                     if model.draft.subagentComputers.isOn { subagentHarness }
                 }
-                if model.draft.provider == .claude, !model.agentChoices().isEmpty { agentsField }
+                if model.draft.provider.isAgent, !model.agentChoices().isEmpty { agentsField }
                 if model.draft.provider != .shell { dataDestination }
                 advanced
                 if let issue = model.boxIssue { errorBox(issue) }

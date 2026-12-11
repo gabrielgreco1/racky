@@ -16,6 +16,8 @@ final class AgentsController {
     private(set) var selectedName: String?
     private(set) var attachments = AgentAttachmentManifest()
     private(set) var memoryEntries: [AgentMemoryEntry] = []
+    /// De qual agente são `memoryEntries` (os ids são números pequenos que se repetem de um agente para outro).
+    private(set) var memoryOwner: String?
     private(set) var memoryHits: [AgentMemoryHit]?
     private(set) var memoryQuery = ""
     private(set) var secretNames: [String] = []
@@ -50,7 +52,7 @@ final class AgentsController {
     @ObservationIgnored var agentsInSession: @MainActor (_ session: UUID) async -> [String] = { _ in [] }
     @ObservationIgnored var openCreate: @MainActor (_ kind: AgentCreateKind, _ mode: AgentCreateMode) -> Void = { _, _ in }
 
-    init(home: URL = FileManager.default.homeDirectoryForCurrentUser, root: URL? = nil) {
+    init(home: URL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true), root: URL? = nil) {
         self.home = home
         store = AgentStore(root: root ?? AgentStore.defaultRoot(home: home))
     }
@@ -91,6 +93,8 @@ final class AgentsController {
         memoryHits = nil
         confirmingDelete = nil
         memory = (try? store.memoryURL(for: name)).flatMap { try? AgentMemoryStore(path: $0) }
+        memoryOwner = name
+        memoryEntries = []
         await refreshMemory()
         secretNames = await loadSecretNames()
     }
@@ -238,25 +242,40 @@ final class AgentsController {
 
     func refreshMemory() async {
         guard let memory else { memoryEntries = []; return }
-        memoryEntries = (try? await memory.all()) ?? []
+        let entries = (try? await memory.all()) ?? []
+        // Outro agente foi aberto enquanto esta leitura esperava: o resultado é do agente antigo e não entra na lista do novo.
+        guard self.memory === memory else { return }
+        memoryEntries = entries
         if !memoryQuery.isEmpty { await search(memoryQuery) }
     }
 
     func search(_ text: String) async {
         memoryQuery = text
         guard let memory, !text.trimmingCharacters(in: .whitespaces).isEmpty else { memoryHits = nil; return }
-        memoryHits = (try? await memory.search(text, limit: 30)) ?? []
+        let hits = (try? await memory.search(text, limit: 30)) ?? []
+        guard self.memory === memory else { return }
+        memoryHits = hits
     }
 
-    func addMemory(title: String, body: String) async throws {
-        guard let memory else { return }
-        try await memory.add(title: title, body: body)
-        await refreshMemory()
+    /// A memória de `name`: a que está aberta na página ou, para uma gravação que chega depois de o usuário trocar de agente, a do
+    /// arquivo daquele agente. `nil` = o agente não existe mais.
+    private func memoryStore(for name: String) -> AgentMemoryStore? {
+        if name == memoryOwner, let memory { return memory }
+        guard agent(name) != nil else { return nil }
+        return (try? store.memoryURL(for: name)).flatMap { try? AgentMemoryStore(path: $0) }
     }
 
-    func editMemory(id: Int64, title: String, body: String) async throws {
-        try await memory?.update(id: id, title: title, body: body)
-        await refreshMemory()
+    func addMemory(_ name: String, title: String, body: String) async throws {
+        guard let target = memoryStore(for: name) else { throw AgentStoreError.notFound(name) }
+        try await target.add(title: title, body: body)
+        if name == memoryOwner { await refreshMemory() }
+    }
+
+    /// Edita a entrada `id` da memória DE `name`, mesmo que outro agente esteja aberto agora.
+    func editMemory(_ name: String, id: Int64, title: String, body: String) async throws {
+        guard let target = memoryStore(for: name) else { throw AgentStoreError.notFound(name) }
+        try await target.update(id: id, title: title, body: body)
+        if name == memoryOwner { await refreshMemory() }
     }
 
     func deleteMemory(id: Int64) async throws {
@@ -312,6 +331,12 @@ struct AgentAttachable: Equatable {
 }
 
 extension AgentsController {
+    /// Itens do combobox "Vault secret…": o `id` é `<ENV>=<segredo>`, o que `agents.setVariable` lê (escolher o segredo já adiciona a
+    /// variável com o nome digitado ao lado).
+    func secretEntries(envName: String) -> [DSMenuEntry] {
+        secretNames.map { .item(DSMenuItem("\(envName.trimmingCharacters(in: .whitespaces))=\($0)", $0)) }
+    }
+
     /// Itens do combobox "Add session, computer or dataset…": o `id` é `<tipo>|<título>|<referência>`, o que `agents.addAttachment` lê.
     func attachableEntries() -> [DSMenuEntry] {
         attachables().map { item in

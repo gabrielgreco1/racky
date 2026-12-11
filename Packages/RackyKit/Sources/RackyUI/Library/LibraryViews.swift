@@ -119,7 +119,7 @@ struct LibraryListView: View {
     /// A pasta de topo (`~/.codex`) quando outro item da lista tem o mesmo nome; senão nada.
     private func duplicateFolder(_ item: LibraryEntry) -> String? {
         guard controller.visibleItems.contains(where: { $0.name == item.name && $0.id != item.id }) else { return nil }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let home = NSHomeDirectory()
         let path = item.path.hasPrefix(home) ? "~" + item.path.dropFirst(home.count) : item.path
         return path.split(separator: "/").prefix(2).joined(separator: "/")
     }

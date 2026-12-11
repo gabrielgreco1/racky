@@ -4,6 +4,51 @@ import RackyDesignSystem
 import RackyProtocol
 import SwiftUI
 
+/// Gravação com pausa de um campo que grava sozinho: cada edição adia a anterior, e o que estiver pendente quando o campo some da
+/// tela (outro agente, uma sessão, a página fechada) é gravado na hora. O trabalho já vem amarrado ao agente em que o texto foi
+/// digitado (o nome vai no argumento da ação), então nunca cai no agente que estiver aberto quando a pausa termina.
+@MainActor
+final class AgentAutosave {
+    private let delay: Duration
+    private var job: (@MainActor () async -> Void)?
+    private var timer: Task<Void, Never>?
+
+    init(delay: Duration) { self.delay = delay }
+
+    var hasPending: Bool { job != nil }
+
+    func schedule(_ job: @escaping @MainActor () async -> Void) {
+        timer?.cancel()
+        self.job = job
+        timer = Task { [weak self, delay] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            await self?.run()
+        }
+    }
+
+    /// Grava agora o que estava esperando a pausa (nada pendente, nada acontece).
+    func flush() {
+        timer?.cancel()
+        guard job != nil else { return }
+        Task { await run() }
+    }
+
+    /// O texto voltou a ser o que já está gravado: não há mais o que gravar.
+    func cancel() {
+        timer?.cancel()
+        timer = nil
+        job = nil
+    }
+
+    private func run() async {
+        guard let job else { return }
+        self.job = nil
+        timer = nil
+        await job()
+    }
+}
+
 /// Campo de texto que grava sozinho: espera uma pausa na digitação e manda `agents.setField` (ou a ação dada).
 struct AgentFieldEditor: View {
     let placeholder: LocalizedStringKey
@@ -15,22 +60,19 @@ struct AgentFieldEditor: View {
     let send: (String) -> (ActionID, ActionArgument)
     @State private var text = ""
     @State private var loaded = false
-    @State private var pending: Task<Void, Never>?
+    @State private var autosave = AgentAutosave(delay: .milliseconds(600))
     @Environment(\.actionRegistry) private var registry
 
     var body: some View {
         DSTextField(placeholder, text: $text, id: id, multiline: multiline, compact: compact, mono: mono)
             .onAppear { if !loaded { text = initial; loaded = true } }
             .onChange(of: text) { _, new in
-                guard loaded, new != initial else { return }
-                pending?.cancel()
-                pending = Task {
-                    try? await Task.sleep(for: .milliseconds(600))
-                    guard !Task.isCancelled, let registry else { return }
-                    let (action, argument) = send(new)
-                    await registry.performFromUI(action, argument)
-                }
+                guard loaded else { return }
+                guard new != initial else { autosave.cancel(); return }
+                let (action, argument) = send(new)
+                autosave.schedule { [registry] in await registry?.performFromUI(action, argument) }
             }
+            .onDisappear { autosave.flush() }
     }
 }
 
@@ -76,8 +118,12 @@ struct AgentPageView: View {
                             }
                             .frame(minWidth: AgentMetrics.columnMin, maxWidth: .infinity, alignment: .topLeading)
                             VStack(alignment: .leading, spacing: DS.Space.s6) {
-                                computer(agent)
-                                variables(agent)
+                                // O computador pronto e as variáveis do cofre ainda não chegam a computador nenhum: os blocos só
+                                // aparecem quando chegarem (`AgentCLIGenerator.variablesReachComputers`).
+                                if AgentCLIGenerator.variablesReachComputers {
+                                    computer(agent)
+                                    variables(agent)
+                                }
                                 sites(agent)
                             }
                             .frame(minWidth: AgentMetrics.columnMin, maxWidth: .infinity, alignment: .topLeading)
@@ -112,10 +158,10 @@ struct AgentPageView: View {
             VStack(alignment: .leading, spacing: DS.Space.s3) {
                 Text(verbatim: agent.name).dsFont(DS.Font.pageTitle).foregroundStyle(DS.Color.textPrimary).a11y(.agentsName, kind: "text", label: agent.name)
                 AgentBlock(title: "Description") {
-                    AgentFieldEditor(placeholder: "What this agent does", initial: agent.description, id: .agentsDescription, compact: true) { (.agentsSetField, .set("description=\($0)")) }
+                    AgentFieldEditor(placeholder: "What this agent does", initial: agent.description, id: .agentsDescription, compact: true) { AgentFieldEdit.argument("description", agent: agent.name, $0) }
                 }
                 AgentBlock(title: "How it talks") {
-                    AgentFieldEditor(placeholder: "Short and direct. Two sentences, always with the number and the file.", initial: agent.tone, id: .agentsTone, multiline: true, compact: true) { (.agentsSetField, .set("tone=\($0)")) }
+                    AgentFieldEditor(placeholder: "Short and direct. Two sentences, always with the number and the file.", initial: agent.tone, id: .agentsTone, multiline: true, compact: true) { AgentFieldEdit.argument("tone", agent: agent.name, $0) }
                     Text("Used in its summaries and in the diary.", bundle: .module).dsFont(DS.Font.small).foregroundStyle(DS.Color.textTertiary)
                 }
             }
@@ -127,13 +173,13 @@ struct AgentPageView: View {
 
     private func instructions(_ agent: AgentDefinition) -> some View {
         AgentBlock(title: "Instructions") {
-            AgentFieldEditor(placeholder: "What the agent should do and how", initial: agent.instructions, id: .agentsInstructions, multiline: true, mono: true) { (.agentsSetField, .set("instructions=\($0)")) }
+            AgentFieldEditor(placeholder: "What the agent should do and how", initial: agent.instructions, id: .agentsInstructions, multiline: true, mono: true) { AgentFieldEdit.argument("instructions", agent: agent.name, $0) }
         }
     }
 
     private func skills(_ agent: AgentDefinition) -> some View {
         AgentBlock(title: "Skills") {
-            AgentFieldEditor(placeholder: "tdd, qa, diagnosing-bugs", initial: agent.skills.joined(separator: ", "), id: .agentsSkills, mono: true, compact: true) { (.agentsSetField, .set("skills=\($0)")) }
+            AgentFieldEditor(placeholder: "tdd, qa, diagnosing-bugs", initial: agent.skills.joined(separator: ", "), id: .agentsSkills, mono: true, compact: true) { AgentFieldEdit.argument("skills", agent: agent.name, $0) }
             if !agent.skills.isEmpty {
                 ChipFlow { ForEach(agent.skills, id: \.self) { DSBadge($0, variant: .mono) } }
             }
@@ -177,7 +223,7 @@ struct AgentPageView: View {
     }
 
     private func memory(_ agent: AgentDefinition) -> some View {
-        AgentMemoryBlock(controller: controller)
+        AgentMemoryBlock(controller: controller, agent: agent.name)
     }
 
     // MARK: Coluna direita
@@ -197,8 +243,8 @@ struct AgentPageView: View {
                     DSSegmented(
                         [.init("computer.memory=1024", "1 GB"), .init("computer.memory=2048", "2 GB"), .init("computer.memory=4096", "4 GB"), .init("computer.memory=8192", "8 GB")],
                         selection: "computer.memory=\(memoryMB)", action: .agentsSetField, id: .agentsComputerMemory)
-                    AgentFieldEditor(placeholder: "Proxy country (US, BR…)", initial: preset.proxyCountry ?? "", id: .agentsComputerCountry, compact: true) { (.agentsSetField, .set("computer.country=\($0)")) }
-                    AgentFieldEditor(placeholder: "Packages (pytest, playwright…)", initial: preset.packages.joined(separator: ", "), id: .agentsComputerPackages, mono: true, compact: true) { (.agentsSetField, .set("computer.packages=\($0)")) }
+                    AgentFieldEditor(placeholder: "Proxy country (US, BR…)", initial: preset.proxyCountry ?? "", id: .agentsComputerCountry, compact: true) { AgentFieldEdit.argument("computer.country", agent: agent.name, $0) }
+                    AgentFieldEditor(placeholder: "Packages (pytest, playwright…)", initial: preset.packages.joined(separator: ", "), id: .agentsComputerPackages, mono: true, compact: true) { AgentFieldEdit.argument("computer.packages", agent: agent.name, $0) }
                 } else {
                     Text("The agent works in the session folder, without its own computer.", bundle: .module).dsFont(DS.Font.small).foregroundStyle(DS.Color.textTertiary)
                 }
@@ -263,19 +309,15 @@ struct AgentPageView: View {
 private struct AgentVariableAdder: View {
     let controller: AgentsController
     @State private var env = ""
-    @State private var secret = ""
 
     var body: some View {
         HStack(spacing: DS.Space.s2) {
             DSTextField("ENV_NAME", text: $env, id: .agentsVariableEnvName, compact: true, mono: true)
+            // Escolher o segredo já adiciona a variável: o item leva `<ENV>=<segredo>`, que é o que `agents.setVariable` lê.
             DSCombobox(
-                id: .agentsVariableSecret, selection: secret, entries: controller.secretNames.map { .item(DSMenuItem($0, $0)) }, action: .agentsSetVariable,
+                id: .agentsVariableSecret, selection: "", entries: controller.secretEntries(envName: env), action: .agentsSetVariable,
                 placeholder: String(localized: "Vault secret…", bundle: .module))
-            ActionButton(.agentsSetVariable, id: .agentsVariableAdd, argument: .set("\(env)=\(secret)")) {
-                Text("Add", bundle: .module)
-            }
-            .buttonStyle(DSButtonStyle(.outline, .sm, hasIcon: false))
-            .disabled(env.isEmpty || secret.isEmpty)
+            .disabled(env.trimmingCharacters(in: .whitespaces).isEmpty)
         }
     }
 }
@@ -295,6 +337,8 @@ private struct AgentSiteAdder: View {
 
 private struct AgentMemoryBlock: View {
     let controller: AgentsController
+    /// O agente desta página. As linhas só aparecem quando a memória carregada é a dele.
+    let agent: String
     @State private var search = ""
     @State private var title = ""
     @State private var note = ""
@@ -303,19 +347,20 @@ private struct AgentMemoryBlock: View {
         AgentBlock(title: "Memory") {
             VStack(alignment: .leading, spacing: DS.Space.s2) {
                 DSTextField("Search the memory", text: $search, id: .agentsMemorySearch, action: .agentsMemorySearch, compact: true)
-                if controller.visibleMemory.isEmpty {
+                let entries = controller.memoryOwner == agent ? controller.visibleMemory : []
+                if entries.isEmpty {
                     Text(verbatim: controller.memoryQuery.isEmpty
                         ? String(localized: "After each task the agent saves a short entry here. You can read and edit all of it.", bundle: .module)
                         : String(localized: "Nothing matches.", bundle: .module))
                         .dsFont(DS.Font.small).foregroundStyle(DS.Color.textTertiary)
                 }
-                ForEach(controller.visibleMemory) { entry in
-                    AgentMemoryRow(controller: controller, entry: entry)
+                ForEach(entries) { entry in
+                    AgentMemoryRow(agent: agent, entry: entry)
                 }
                 HStack(spacing: DS.Space.s2) {
                     DSTextField("Title", text: $title, id: .agentsMemoryAdd, compact: true)
                     DSTextField("What to remember", text: $note, id: .agentsMemoryAddBody, compact: true)
-                    ActionButton(.agentsMemoryAdd, argument: .set("\(title)|\(note)")) { Text("Add", bundle: .module) }
+                    ActionButton(.agentsMemoryAdd, argument: AgentMemoryEdit(agent: agent, title: title, body: note).argument) { Text("Add", bundle: .module) }
                         .buttonStyle(DSButtonStyle(.outline, .sm, hasIcon: false))
                         .disabled(title.isEmpty && note.isEmpty)
                 }
@@ -326,12 +371,13 @@ private struct AgentMemoryBlock: View {
 }
 
 private struct AgentMemoryRow: View {
-    let controller: AgentsController
+    /// O agente dono da entrada (vai no argumento da edição: os ids se repetem entre agentes).
+    let agent: String
     let entry: AgentMemoryEntry
     @State private var title = ""
     @State private var body_ = ""
     @State private var loaded = false
-    @State private var pending: Task<Void, Never>?
+    @State private var autosave = AgentAutosave(delay: .milliseconds(700))
     @Environment(\.actionRegistry) private var registry
 
     var body: some View {
@@ -346,16 +392,13 @@ private struct AgentMemoryRow: View {
         .onAppear { if !loaded { title = entry.title; body_ = entry.body; loaded = true } }
         .onChange(of: title) { _, _ in save() }
         .onChange(of: body_) { _, _ in save() }
+        .onDisappear { autosave.flush() }
     }
 
     private func save() {
-        guard loaded, title != entry.title || body_ != entry.body else { return }
-        pending?.cancel()
-        let id = entry.id, t = title, b = body_
-        pending = Task {
-            try? await Task.sleep(for: .milliseconds(700))
-            guard !Task.isCancelled, let registry else { return }
-            await registry.performFromUI(.agentsMemoryEdit, .set("\(id)|\(t)|\(b)"))
-        }
+        guard loaded else { return }
+        guard title != entry.title || body_ != entry.body else { autosave.cancel(); return }
+        let argument = AgentMemoryEdit(agent: agent, id: entry.id, title: title, body: body_).argument
+        autosave.schedule { [registry] in await registry?.performFromUI(.agentsMemoryEdit, argument) }
     }
 }
