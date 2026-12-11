@@ -589,6 +589,17 @@ struct AgentSitesTests {
         await f.controller.seedSites(computer: "c1", session: session)
         #expect(restored.count == 1 && restored[0] == ("c1", ["g"]))
         #expect(f.controller.needsLogin == ["qa-engineer"], "o login do hubspot venceu: o agente pede você")
+        let expired = AgentExpiredLogin(agent: "qa-engineer", host: "app.hubspot.com")
+        #expect(f.controller.expiredLogins == [expired], "e o Inbox ganha um aviso por login vencido")
+        let sidebar = SidebarModel()
+        sidebar.agents = f.controller
+        #expect(sidebar.expiredLogins == [expired])
+        sidebar.inboxFilter = .unread
+        #expect(sidebar.expiredLogins.isEmpty)
+        f.render(AgentExpiredLoginRowView(item: expired).padding(DS.Space.s2).background(DS.Color.sidebar), size: CGSize(width: 300, height: 84), name: "expiredLoginRow")
+        // O aviso abre o agente (a linha dispara `agents.open` com o nome).
+        _ = try await f.registry.perform(.agentsOpen, .select(expired.agent))
+        #expect(f.pages.last == .agent("qa-engineer"))
         #expect(try f.controller.store.load("qa-engineer").sites.first { $0.host == "never.com" }?.expiresAt == nil, "site nunca logado não é 'vencido'")
     }
 }

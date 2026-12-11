@@ -201,6 +201,10 @@ final class SidebarModel {
     /// Pedidos de computador esperando você no modo Ask (F12): primeiro em `Needs You`.
     var approvalItems: [ComputerApprovalRequest] { helpInbox?.approvals ?? [] }
 
+    /// Logins de site vencidos dos agentes do Racky: em `Needs You` do mesmo Inbox. Clicar abre o agente. Não têm lido/não lido:
+    /// ficam até o login ser salvo de novo, então o filtro `Unread` não os mostra.
+    var expiredLogins: [AgentExpiredLogin] { inboxFilter == .unread ? [] : (agents?.expiredLogins ?? []) }
+
     /// "Lote concluído" (07 CS-326, AC-429): um item por lote, em `Done` do mesmo Inbox. Clicar abre o painel `Batch`.
     var batchItems: [AttentionItem] { (attention?.center.batchItems ?? []).sorted { $0.createdAt > $1.createdAt } }
 

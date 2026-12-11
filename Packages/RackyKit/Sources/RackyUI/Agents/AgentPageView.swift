@@ -402,3 +402,34 @@ private struct AgentMemoryRow: View {
         autosave.schedule { [registry] in await registry?.performFromUI(.agentsMemoryEdit, argument) }
     }
 }
+
+/// Linha do Inbox (Needs You) de um login de site que venceu: abre o agente, onde o login é salvo de novo.
+struct AgentExpiredLoginRowView: View {
+    let item: AgentExpiredLogin
+    @State private var hovering = false
+
+    var body: some View {
+        let message = String(localized: "The login to \(item.host) expired. Log in on a computer and save it again.", bundle: .module)
+        ActionButton(.agentsOpen, id: .inboxItem(item.id), argument: .select(item.agent), tooltip: message) {
+            VStack(alignment: .leading, spacing: DS.Space.s0_5) {
+                HStack(spacing: DS.Space.s1_5) {
+                    DSAgentIndicator(.needsInput, size: .sm)
+                    Text(verbatim: item.agent).dsFont(DS.Font.body).fontWeight(.semibold).foregroundStyle(DS.Color.textPrimary).lineLimit(1)
+                    Spacer(minLength: DS.Space.s1)
+                }
+                // Duas linhas: na largura da sidebar a frase inteira (o que fazer) não cabe em uma.
+                Text(verbatim: message).dsFont(DS.Font.small).foregroundStyle(DS.Color.textSecondary).lineLimit(2).truncationMode(.tail)
+                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, DSIndicatorSize.sm.box + DS.Space.s1_5)
+            }
+            .padding(.horizontal, DS.Space.s2_5)
+            .padding(.vertical, DS.Space.s2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minHeight: InboxMetrics.rowHeight)
+            .background(RoundedRectangle(cornerRadius: DS.Radius.card).fill(hovering ? DS.Color.fg8 : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}

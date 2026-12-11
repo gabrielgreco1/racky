@@ -29,7 +29,12 @@ final class AgentsController {
     @ObservationIgnored var attachables: @MainActor () -> [AgentAttachable] = { [] }
     private(set) var loaded = false
     /// Agentes com site cuja sessão venceu: pedem você (ponto azul na sidebar).
-    var needsLogin: Set<String> { Set(agents.filter { $0.sites.contains { $0.isExpired(at: Date()) } }.map(\.name)) }
+    var needsLogin: Set<String> { Set(expiredLogins.map(\.agent)) }
+    /// Um aviso por login vencido (Inbox › Needs You), até o usuário salvar o login de novo ou tirar o site do agente.
+    var expiredLogins: [AgentExpiredLogin] {
+        let now = Date()
+        return agents.flatMap { a in a.sites.filter { $0.isExpired(at: now) }.map { AgentExpiredLogin(agent: a.name, host: $0.host) } }
+    }
 
     @ObservationIgnored let store: AgentStore
     @ObservationIgnored let home: URL
@@ -319,6 +324,13 @@ final class AgentsController {
     static let dragPrefix = "racky-agent:"
     static func dragPayload(_ name: String) -> String { dragPrefix + name }
     static func agentName(fromDrag text: String) -> String? { text.hasPrefix(dragPrefix) ? String(text.dropFirst(dragPrefix.count)) : nil }
+}
+
+/// Login de site vencido de um agente: o item do Inbox que pede para entrar de novo.
+struct AgentExpiredLogin: Identifiable, Equatable {
+    var agent: String
+    var host: String
+    var id: String { "login.\(agent).\(host)" }
 }
 
 enum AgentCreateKind: String, Sendable { case agent, skill }

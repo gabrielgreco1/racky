@@ -14239,6 +14239,17 @@
         }
       }
     },
+    "The login to %@ expired. Log in on a computer and save it again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The login to %@ expired. Log in on a computer and save it again."
+          }
+        }
+      }
+    },
     "Add File…": {
       "extractionState": "manual",
       "localizations": {
