@@ -38,6 +38,10 @@ public actor CloudHostSupervisor {
     private let heartbeatInterval: Duration
     private let reaperInterval: Duration
     private let pool: ComputerHostPool?
+    /// O que fazer com os computadores e as vagas quando o teto estoura, e a varredura dos hosts ociosos. No app são da colocação
+    /// por região (`RegionalHostPlacement`, vários pools); `pool` cobre o caso de um pool só.
+    private let closePlacements: (@Sendable () async -> Void)?
+    private let sweepPlacements: (@Sendable () async -> Void)?
     private let pause: @Sendable (Duration) async throws -> Void
     private var heartbeatTask: Task<Void, Never>?
     private var reaperTask: Task<Void, Never>?
@@ -54,10 +58,12 @@ public actor CloudHostSupervisor {
     public init(
         manager: CloudHostManager, sender: any HeartbeatSending, regions: [String], heartbeatInterval: Duration = DeadManPolicy().heartbeatInterval,
         reaperInterval: Duration = CloudHostSupervisor.defaultReaperInterval, pool: ComputerHostPool? = nil,
+        closePlacements: (@Sendable () async -> Void)? = nil, sweepPlacements: (@Sendable () async -> Void)? = nil,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.manager = manager; self.sender = sender; self.regions = regions
         self.heartbeatInterval = heartbeatInterval; self.reaperInterval = reaperInterval; self.pool = pool; self.pause = sleep
+        self.closePlacements = closePlacements; self.sweepPlacements = sweepPlacements
     }
 
     /// Reabre: readota os hosts do dono por tag, varre uma vez e liga os laços. Idempotente.
@@ -86,10 +92,20 @@ public actor CloudHostSupervisor {
         for task in tasks { await task.value }
     }
 
-    /// Um ciclo: heartbeat a todos os hosts vivos (falha de um não impede os outros), teto de gasto e hosts ociosos.
+    /// Um ciclo: nova tentativa nos encerramentos que falharam, teto de gasto, hosts ociosos e, só então, heartbeat aos hosts que
+    /// seguem em serviço (falha de um não impede os outros). Nessa ordem um host que o app já decidiu encerrar nunca recebe sinal de
+    /// vida: se o `terminate` falha (credenciais vencidas), a chave morta do próprio host o apaga, sem depender da AWS.
     public func heartbeatTick() async {
         heartbeatTicks += 1
-        for host in await manager.activeHosts {
+        await manager.retryFailedStops()
+        if await manager.enforceCaps() != nil {  // teto estourado: o gerente encerrou (ou marcou) os hosts; as vagas e os computadores saem
+            await pool?.closeAll()
+            await closePlacements?()
+        }
+        if let pool { await pool.sweepIdle() }
+        await sweepPlacements?()
+        let inService = await manager.hostsInService
+        for host in inService {
             do {
                 try await sender.sendHeartbeat(hostID: host.id)
                 heartbeatFailures[host.id] = nil
@@ -97,8 +113,8 @@ public actor CloudHostSupervisor {
                 heartbeatFailures[host.id] = "\(error)"
             }
         }
-        if await manager.enforceCaps() != nil { await pool?.closeAll() }  // teto estourado: o gerente já encerrou os hosts
-        if let pool { await pool.sweepIdle() }
+        let live = Set(inService.map(\.id))
+        heartbeatFailures = heartbeatFailures.filter { live.contains($0.key) }
     }
 
     public func reapNow() async {

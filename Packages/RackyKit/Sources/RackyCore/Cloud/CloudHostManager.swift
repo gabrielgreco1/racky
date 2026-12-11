@@ -26,6 +26,8 @@ public actor CloudHostManager {
     private let clock: @Sendable () -> Date
     private let acceptedAUP: @Sendable (CloudProviderID, String) async -> Bool
     private var hosts: [String: CloudHost] = [:]
+    /// Reservas no livro-caixa de hosts que ainda estão sendo criados (chave provisória, antes do id do provedor).
+    private var reserving: Set<String> = []
     private let ledgerStore: (any SpendLedgerStore)?
     /// Registro encerrado há mais que isto sai do arquivo (a janela mensal é de 31 dias).
     static let ledgerRetention: TimeInterval = 62 * 86_400
@@ -47,6 +49,32 @@ public actor CloudHostManager {
     public var activeHosts: [CloudHost] { hosts.values.filter { $0.state.isLive }.sorted { $0.id < $1.id } }
     public func updateCaps(_ caps: SpendCaps) { settings.caps = caps }
 
+    /// Hosts que o app mandou encerrar e o provedor não encerrou (credenciais vencidas, API fora): id -> último erro. Seguem em
+    /// `activeHosts` (a tela os mostra, o gasto segue contando), mas não recebem mais sinal de vida (a chave morta os apaga em minutos,
+    /// sem depender da AWS), não recebem computador novo e o supervisor tenta encerrar de novo a cada ciclo.
+    public private(set) var stopFailures: [String: String] = [:]
+    /// Hosts que seguem em serviço: vivos e sem encerramento pendente. É a estes que o heartbeat vai e é destes que o pool reaproveita.
+    public var hostsInService: [CloudHost] { activeHosts.filter { stopFailures[$0.id] == nil } }
+
+    /// Fim do app: encerra todos os hosts vivos AO MESMO TEMPO. Cada `terminate` é uma chamada de alguns segundos ao provedor; em
+    /// fila, dois ou três hosts não cabiam no prazo da saída. Devolve os que não deu para encerrar.
+    @discardableResult
+    public func releaseAll() async -> [String] {
+        let ids = activeHosts.map(\.id)
+        await withTaskGroup(of: Void.self) { group in
+            for id in ids { group.addTask { try? await self.releaseHost(id: id) } }
+        }
+        return activeHosts.map(\.id)
+    }
+
+    /// Tenta de novo os encerramentos que falharam. Devolve os ids encerrados agora.
+    @discardableResult
+    public func retryFailedStops() async -> [String] {
+        var done: [String] = []
+        for id in stopFailures.keys.sorted() where (try? await releaseHost(id: id)) != nil { done.append(id) }
+        return done
+    }
+
     /// Cria um host. Falha ANTES de criar qualquer coisa se: o AUP não foi aceito, falta cota ou o teto de gasto estouraria.
     public func acquireHost(region: String, shape: HostShape, runID: String? = nil, access: Access) async throws -> CloudHost {
         let now = clock()
@@ -65,6 +93,8 @@ public actor CloudHostManager {
             throw CloudError.spendCapExceeded(denial)
         }
         ledger.open(candidate)
+        reserving.insert(hostID)
+        defer { reserving.remove(hostID) }
         let tags = RackyTags(owner: settings.owner, host: hostID, run: runID, created: now, expires: expires, provider: provider.id)
         let userData = CloudInit.userData(policy: settings.policy, authorizedKey: access.authorizedKey, hostKey: access.hostKey)
         let host: CloudHost
@@ -88,7 +118,16 @@ public actor CloudHostManager {
 
     public func releaseHost(id: String) async throws {
         guard let host = hosts[id] else { throw CloudError.notFound(id) }
-        try await provider.terminateHost(id: id, region: host.region)
+        guard host.state.isLive else { stopFailures[id] = nil; return }  // já encerrado: nada a pedir ao provedor
+        do {
+            try await provider.terminateHost(id: id, region: host.region)
+        } catch {
+            // O host segue cobrando: fica marcado (sem heartbeat, com o erro na tela) até uma nova tentativa dar certo ou o provedor
+            // deixar de listá-lo. Antes a falha era engolida e o próximo ciclo voltava a mantê-lo vivo.
+            if hosts[id]?.state.isLive == true { stopFailures[id] = (error as? LocalizedError)?.errorDescription ?? "\(error)" }
+            throw error
+        }
+        stopFailures[id] = nil
         ledger.close(hostID: id, at: clock())
         persistLedger()
         hosts[id]?.state = .terminated
@@ -129,6 +168,8 @@ public actor CloudHostManager {
     public struct CapEnforcement: Sendable, Equatable {
         public var denial: SpendDenial
         public var terminated: [String]
+        /// Hosts que o provedor não encerrou (seguem marcados em `stopFailures`).
+        public var failed: [String] = []
     }
 
     /// Durante o uso: se o ACUMULADO passou de um teto, encerra TODOS os hosts. Devolve o motivo e os ids.
@@ -137,10 +178,11 @@ public actor CloudHostManager {
         let now = clock()
         guard let denial = SpendGuard(caps: settings.caps, calendar: settings.calendar).breach(ledger: ledger, now: now) else { return nil }
         var done: [String] = []
-        for host in activeHosts {
+        // Os que já falharam ficam com `retryFailedStops` (uma tentativa por ciclo, não duas).
+        for host in hostsInService {
             if (try? await releaseHost(id: host.id)) != nil { done.append(host.id) }
         }
-        return CapEnforcement(denial: denial, terminated: done)
+        return CapEnforcement(denial: denial, terminated: done, failed: stopFailures.keys.sorted())
     }
 
     /// Reaper por tag em `regions`; fecha no livro-caixa o que foi encerrado.
@@ -152,6 +194,7 @@ public actor CloudHostManager {
         for id in report.terminated {
             ledger.close(hostID: id, at: now)
             hosts[id]?.state = .terminated
+            stopFailures[id] = nil
             changed = true
         }
         // Host que o provedor não lista mais como vivo (a VM se apagou pela chave morta, parou ou foi encerrada fora do app): sai do
@@ -160,6 +203,16 @@ public actor CloudHostManager {
         for host in activeHosts where report.scannedRegions.contains(host.region) && !report.liveIDs.contains(host.id)
             && now.timeIntervalSince(host.launchedAt) > Self.goneGrace {
             markGone(host.id, at: now)
+            changed = true
+        }
+        // Registro aberto de um host que o gerente nem conhece: o app saiu sem conseguir encerrá-lo (saída cortada, crash, credenciais
+        // vencidas) e a VM se apagou depois, então não havia o que readotar. Sem fechar, seguia contando no teto e na tela até a
+        // vida máxima. Mesma cautela de cima: região listada com sucesso (registro antigo sem região: todas) e mais de 2 min de vida.
+        let managed = Set(activeHosts.map(\.id))
+        for record in ledger.records where record.endedAt == nil && !managed.contains(record.hostID) && !reserving.contains(record.hostID)
+            && !report.liveIDs.contains(record.hostID) && now.timeIntervalSince(record.startedAt) > Self.goneGrace {
+            guard record.region.map({ report.scannedRegions.contains($0) }) ?? report.regionErrors.isEmpty else { continue }
+            ledger.close(hostID: record.hostID, at: now)
             changed = true
         }
         if changed { persistLedger() }
@@ -172,5 +225,6 @@ public actor CloudHostManager {
     func markGone(_ id: String, at date: Date) {
         ledger.close(hostID: id, at: date)
         hosts[id]?.state = .terminated
+        stopFailures[id] = nil
     }
 }

@@ -276,6 +276,77 @@ struct CloudSupervisorTests {
         #expect(await supervisor.heartbeatTicks == 2)
     }
 
+    /// Credenciais da AWS vencidas no meio do uso: o teto estoura, o `terminate-instances` falha. O app para de mandar o sinal de vida
+    /// a esse host (a chave morta o apaga em minutos, sem depender da AWS) e tenta encerrar de novo a cada ciclo.
+    @Test func aHostThatCannotBeTerminatedAfterACapBreachStopsGettingHeartbeatsAndIsRetried() async throws {
+        let clock = CloudTestClock(CloudFixture.noon)
+        let provider = FakeCloudProvider(clock: clock.reader)
+        let manager = CloudFixture.manager(provider: provider, clock: clock, caps: SpendCaps(dailyUSD: 5))
+        let host = try await manager.acquireHost(region: "us-east-1", shape: CloudFixture.small, access: CloudFixture.access)
+        clock.advance(3 * 3600)
+        await manager.updateCaps(SpendCaps(dailyUSD: 0.2))
+        await provider.setFailTerminate([host.id])
+        let sender = RecordingSender()
+        let (supervisor, _) = supervisor(manager, sender)
+        await supervisor.heartbeatTick()
+        await supervisor.heartbeatTick()
+        #expect(await sender.beats.isEmpty, "a host over the cap is never kept alive by the app")
+        #expect(await manager.activeHosts.map(\.id) == [host.id], "it stays listed until it is really gone")
+        #expect(await manager.stopFailures[host.id] != nil, "the reason is kept for the Computers screen")
+        #expect(await manager.hostsInService.isEmpty, "and gets no new computer")
+        #expect(await provider.calls.filter { $0 == "terminate:\(host.id)" }.count == 2, "every cycle tries again")
+        // As credenciais voltam: o próximo ciclo encerra.
+        await provider.setFailTerminate([])
+        await supervisor.heartbeatTick()
+        #expect(await provider.liveHostIDs.isEmpty)
+        #expect(await manager.activeHosts.isEmpty)
+        #expect(await manager.stopFailures.isEmpty)
+        #expect(await sender.beats.isEmpty)
+    }
+
+    /// No app os pools são da colocação por região, não do supervisor: o teto estourado precisa chegar a eles (soltar as vagas e
+    /// derrubar os computadores na hora) e a varredura dos ociosos precisa rodar a cada ciclo.
+    @Test func aCapBreachReachesThePlacementsTheAppWiredIn() async throws {
+        let clock = CloudTestClock(CloudFixture.noon)
+        let provider = FakeCloudProvider(clock: clock.reader)
+        let manager = CloudFixture.manager(provider: provider, clock: clock, caps: SpendCaps(dailyUSD: 5))
+        _ = try await manager.acquireHost(region: "us-east-1", shape: CloudFixture.small, access: CloudFixture.access)
+        let log = ClosedLog()
+        let supervisor = CloudHostSupervisor(
+            manager: manager, sender: RecordingSender(), regions: ["us-east-1"],
+            closePlacements: { await log.add("close") }, sweepPlacements: { await log.add("sweep") })
+        await supervisor.heartbeatTick()
+        #expect(await log.ids == ["sweep"], "under the cap only the idle sweep runs")
+        clock.advance(3 * 3600)
+        await manager.updateCaps(SpendCaps(dailyUSD: 0.2))
+        await supervisor.heartbeatTick()
+        #expect(await log.ids == ["sweep", "close", "sweep"])
+        #expect(await provider.liveHostIDs.isEmpty)
+    }
+
+    /// Host ocioso cujo encerramento falha: sai do pool, mas não fica vivo às custas do heartbeat; o supervisor insiste até encerrar.
+    @Test func anIdleHostThatFailsToTerminateIsNotKeptAliveAndIsRetried() async throws {
+        let clock = CloudTestClock(CloudFixture.noon)
+        let provider = FakeCloudProvider(clock: clock.reader)
+        let manager = CloudFixture.manager(provider: provider, clock: clock)
+        let pool = ComputerHostPool(
+            manager: manager, region: "us-east-1", shape: CloudFixture.large, access: CloudFixture.access, maxComputers: 4, idleGrace: .seconds(900),
+            clock: clock.reader, sleep: { _ in try await Task.sleep(for: .seconds(3600)) })
+        let placed = try await pool.acquire(computerID: "c1")
+        await pool.release(computerID: "c1")
+        clock.advance(901)
+        await provider.setFailTerminate([placed.id])
+        #expect(await pool.sweepIdle().isEmpty)
+        let sender = RecordingSender()
+        let (supervisor, _) = supervisor(manager, sender)
+        await supervisor.heartbeatTick()
+        #expect(await sender.beats.isEmpty, "a host the app already tried to stop gets no heartbeat")
+        await provider.setFailTerminate([])
+        await supervisor.heartbeatTick()
+        #expect(await provider.liveHostIDs.isEmpty)
+        #expect(await manager.activeHosts.isEmpty)
+    }
+
     @Test func heartbeatLoopTicksOnTheIntervalAndStopsWhenTheSleeperEnds() async throws {
         let provider = FakeCloudProvider(clock: { CloudFixture.noon })
         let manager = CloudFixture.manager(provider: provider, clock: CloudTestClock(CloudFixture.noon))
@@ -384,6 +455,55 @@ struct CloudSupervisorTests {
         // Projeção de 8 h de um host pequeno (~US$ 0,64) + o que já foi gasto não passa de 1,20, mas um grande passa.
         await #expect(throws: (any Error).self) { try await second.acquireHost(region: "us-east-1", shape: CloudFixture.large, access: CloudFixture.access) }
         #expect(await provider.provisionCalls == 1)
+    }
+
+    /// O app saiu sem conseguir encerrar o host (saída cortada, crash, credenciais vencidas) e a VM se apagou sozinha depois. Na
+    /// abertura seguinte ela não está viva para ser readotada, mas o livro-caixa ainda a tem aberta: sem fechar, seguia contando no
+    /// teto e na tela até a vida máxima (8 h).
+    @Test func anOpenLedgerRecordForAHostTheProviderNoLongerListsIsClosedOnTheNextLaunch() async throws {
+        let url = tempURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let clock = CloudTestClock(CloudFixture.noon)
+        let provider = FakeCloudProvider(clock: clock.reader)
+        func make() -> CloudHostManager {
+            CloudHostManager(
+                provider: provider, settings: .init(owner: "install-1", calendar: CloudFixture.utc), clock: clock.reader,
+                ledgerStore: FileSpendLedgerStore(url: url), acceptedAUP: { _, _ in true })
+        }
+        let first = make()
+        let gone = try await first.acquireHost(region: "us-east-1", shape: CloudFixture.small, access: CloudFixture.access)
+        let alive = try await first.acquireHost(region: "us-east-1", shape: CloudFixture.small, access: CloudFixture.access)
+        let elsewhere = try await first.acquireHost(region: "sa-east-1", shape: CloudFixture.small, access: CloudFixture.access)
+        clock.advance(600)
+        try await provider.terminateHost(id: gone.id, region: "us-east-1")  // a chave morta agiu com o app fechado
+        try await provider.terminateHost(id: elsewhere.id, region: "sa-east-1")
+
+        let second = make()  // o app reabre
+        await provider.setFailListRegions(["sa-east-1"])  // esta região não responde: nada se conclui sobre ela
+        try await second.adoptExisting(regions: ["us-east-1", "sa-east-1"])
+        #expect(await second.activeHosts.map(\.id) == [alive.id])
+        _ = try await second.reap(regions: ["us-east-1", "sa-east-1"])
+        func ended(_ id: String) async -> Date? { await second.ledger.records.first { $0.hostID == id }?.endedAt }
+        #expect(await ended(gone.id) == clock.now, "the provider no longer lists it: its meter stops")
+        #expect(await ended(alive.id) == nil)
+        #expect(await ended(elsewhere.id) == nil, "its region could not be listed, so nothing is concluded")
+        #expect(try FileSpendLedgerStore(url: url).load().records.first { $0.hostID == gone.id }?.endedAt != nil)
+        // A região volta a responder: o outro também fecha.
+        await provider.setFailListRegions([])
+        _ = try await second.reap(regions: ["us-east-1", "sa-east-1"])
+        #expect(await ended(elsewhere.id) != nil)
+    }
+
+    @Test func quittingTerminatesEveryHostAtTheSameTime() async throws {
+        let clock = CloudTestClock(CloudFixture.noon)
+        let provider = FakeCloudProvider(clock: clock.reader)
+        let manager = CloudFixture.manager(provider: provider, clock: clock)
+        for _ in 0..<3 { _ = try await manager.acquireHost(region: "us-east-1", shape: CloudFixture.small, access: CloudFixture.access) }
+        await provider.setTerminateDelay(.milliseconds(300))
+        #expect(await manager.releaseAll().isEmpty)
+        #expect(await provider.liveHostIDs.isEmpty)
+        #expect(await provider.peakConcurrentTerminates == 3, "one slow call after another would not fit in the quit deadline")
+        #expect(await manager.ledger.records.allSatisfy { $0.endedAt != nil })
     }
 
     @Test func pruneDropsOnlyOldEndedRecords() {

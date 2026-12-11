@@ -191,6 +191,8 @@ public struct CloudSnapshot: Sendable, Equatable {
         public var startedAt: Date
         public var hourlyUSD: Double
         public var computers: Int
+        /// O app mandou encerrar e o provedor recusou (o texto do erro): o host segue cobrando até uma nova tentativa dar certo.
+        public var stopError: String?
     }
     public var hosts: [Host] = []
     public var records: [SpendRecord] = []
@@ -249,8 +251,12 @@ public actor CloudStack {
         starting = true
         defer { starting = false }
         let connector = connector
+        let placement = placement
+        // Teto estourado: os pools soltam as vagas e avisam o provisionador (os computadores nesses hosts caem na hora, não no próximo
+        // pedido). Sem isto o supervisor nascia sem pool e o aviso nunca saía.
         let supervisor = CloudHostSupervisor(
-            manager: manager, sender: TunnelHeartbeatSender(tunnel: { id in await connector.tunnel(id) }), regions: await regions())
+            manager: manager, sender: TunnelHeartbeatSender(tunnel: { id in await connector.tunnel(id) }), regions: await regions(),
+            closePlacements: { await placement.closeAll() }, sweepPlacements: { await placement.sweepIdle() })
         self.supervisor = supervisor
         await supervisor.start()
     }
@@ -259,9 +265,11 @@ public actor CloudStack {
 
     /// Fim do app: encerra TODOS os hosts (não ficam cobrando à espera da chave morta) e para os laços.
     public func shutdown() async {
+        // Primeiro o que custa dinheiro, e todos de uma vez. Antes vinham os laços (que podiam estar no meio de uma listagem de todas
+        // as regiões) e as vagas, e só então um host por vez: a saída do app acabava antes do primeiro `terminate`.
+        await manager.releaseAll()
         await supervisor?.stop()
         await placement.closeAll()
-        for host in await manager.activeHosts { try? await manager.releaseHost(id: host.id) }
     }
 
     /// Encerra um host pela tela (os computadores nele param).
@@ -274,9 +282,11 @@ public actor CloudStack {
         var snapshot = CloudSnapshot()
         let ledger = await manager.ledger
         snapshot.records = ledger.records.sorted { $0.startedAt > $1.startedAt }
+        let failures = await manager.stopFailures
         for host in await manager.activeHosts {
             snapshot.hosts.append(CloudSnapshot.Host(
-                id: host.id, region: host.region, shape: host.shape.id, startedAt: host.launchedAt, hourlyUSD: host.hourlyUSD, computers: 0))
+                id: host.id, region: host.region, shape: host.shape.id, startedAt: host.launchedAt, hourlyUSD: host.hourlyUSD, computers: 0,
+                stopError: failures[host.id]))
         }
         if let day = calendar.dateInterval(of: .day, for: now) { snapshot.todayUSD = ledger.accrued(in: day, now: now) }
         if let month = calendar.dateInterval(of: .month, for: now) { snapshot.monthUSD = ledger.accrued(in: month, now: now) }

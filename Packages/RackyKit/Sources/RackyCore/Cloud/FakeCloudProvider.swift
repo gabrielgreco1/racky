@@ -15,6 +15,10 @@ public actor FakeCloudProvider: CloudProvider {
     public var failTerminate: Set<String> = []
     /// Regiões cuja listagem falha (SCP negando, throttling).
     public var failListRegions: Set<String> = []
+    /// Quanto cada `terminateHost` demora, e quantos chegaram a rodar ao mesmo tempo (a saída do app encerra em paralelo).
+    public var terminateDelay: Duration = .zero
+    public private(set) var peakConcurrentTerminates = 0
+    private var terminating = 0
     public private(set) var calls: [String] = []
     private var hosts: [String: CloudHost] = [:]
     private var counter = 0
@@ -32,6 +36,7 @@ public actor FakeCloudProvider: CloudProvider {
     public func setClock(_ clock: @escaping @Sendable () -> Date) { self.clock = clock }
     public func setFailProvision(_ error: CloudError?) { failProvision = error }
     public func setFailTerminate(_ ids: Set<String>) { failTerminate = ids }
+    public func setTerminateDelay(_ delay: Duration) { terminateDelay = delay }
     public func setFailListRegions(_ regions: Set<String>) { failListRegions = regions }
 
     public func acceptableUsePolicy() async throws -> AcceptableUsePolicy {
@@ -82,6 +87,10 @@ public actor FakeCloudProvider: CloudProvider {
 
     public func terminateHost(id: String, region: String) async throws {
         calls.append("terminate:\(id)")
+        terminating += 1
+        peakConcurrentTerminates = max(peakConcurrentTerminates, terminating)
+        defer { terminating -= 1 }
+        if terminateDelay > .zero { try? await Task.sleep(for: terminateDelay) }
         if failTerminate.contains(id) { throw CloudError.provider("terminate recusado") }
         guard var host = hosts[id], host.region == region else { throw CloudError.notFound(id) }
         host.state = .terminated

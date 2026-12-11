@@ -363,8 +363,8 @@ struct CloudSpendView: View {
                 }
                 ForEach(snapshot.hosts) { host in
                     row(live: true, shape: host.shape, region: host.region, started: host.startedAt, seconds: now.timeIntervalSince(host.startedAt),
-                        cost: host.hourlyUSD * now.timeIntervalSince(host.startedAt) / 3600, hostID: host.id)
-                        .a11y(.computersCloudHost(host.id), kind: "row", label: host.id, value: host.shape)
+                        cost: host.hourlyUSD * now.timeIntervalSince(host.startedAt) / 3600, hostID: host.id, stopError: host.stopError)
+                        .a11y(.computersCloudHost(host.id), kind: "row", label: host.id, value: host.stopError == nil ? host.shape : "stop-failed")
                 }
                 ForEach(Array(finished), id: \.hostID) { record in
                     row(live: false, shape: record.shape ?? "VM", region: record.region ?? "", started: record.startedAt,
@@ -431,12 +431,33 @@ struct CloudSpendView: View {
         .overlay(alignment: .bottom) { DS.Color.border.frame(height: DSMetrics.hairline) }
     }
 
-    private func row(live: Bool, shape: String, region: String, started: Date, seconds: TimeInterval, cost: Double, hostID: String) -> some View {
+    /// `stopError`: o app mandou encerrar e a AWS recusou (credenciais vencidas, por exemplo). A linha segue viva, com o motivo embaixo.
+    private func row(
+        live: Bool, shape: String, region: String, started: Date, seconds: TimeInterval, cost: Double, hostID: String, stopError: String? = nil
+    ) -> some View {
+        let tone = stopError != nil ? DS.Color.warning : live ? DS.Color.dataValid : DS.Color.textTertiary
+        return VStack(alignment: .leading, spacing: DS.Space.s1) {
+            rowLine(live: live, shape: shape, region: region, started: started, seconds: seconds, cost: cost, hostID: hostID, tone: tone)
+            if let stopError {
+                Text(verbatim: String(
+                    localized: "AWS didn't stop this machine. Racky keeps trying, and without Racky's signal the machine shuts itself down within \(Int(DeadManPolicy().leaseTimeout.components.seconds / 60)) minutes. \(stopError)",
+                    bundle: .module))
+                    .dsFont(DS.Font.micro).foregroundStyle(DS.Color.warning).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, DS.Space.s3).padding(.vertical, DS.Space.s2)
+        .overlay(alignment: .top) { DS.Color.border.opacity(0.6).frame(height: DSMetrics.hairline) }
+    }
+
+    private func rowLine(
+        live: Bool, shape: String, region: String, started: Date, seconds: TimeInterval, cost: Double, hostID: String, tone: Color
+    ) -> some View {
         HStack(spacing: DS.Space.s2) {
             Text(live ? "On" : "Ended", bundle: .module)
-                .dsFont(DS.Font.micro).foregroundStyle(live ? DS.Color.dataValid : DS.Color.textTertiary)
+                .dsFont(DS.Font.micro).foregroundStyle(tone)
                 .padding(.horizontal, DS.Space.s1_5).padding(.vertical, DS.Space.s0_5)
-                .background(RoundedRectangle(cornerRadius: DS.Radius.xs + 1).fill(live ? DS.Color.dataValid.opacity(0.12) : DS.Color.secondary))
+                .background(RoundedRectangle(cornerRadius: DS.Radius.xs + 1).fill(live ? tone.opacity(0.12) : DS.Color.secondary))
                 .frame(width: CloudMetrics.colState, alignment: .leading)
             HStack(spacing: DS.Space.s1) {
                 Text(verbatim: shape).dsFont(DS.Font.body).foregroundStyle(DS.Color.textPrimary)
@@ -459,8 +480,6 @@ struct CloudSpendView: View {
             }
             .frame(width: CloudMetrics.colAction, alignment: .trailing)
         }
-        .padding(.horizontal, DS.Space.s3).padding(.vertical, DS.Space.s2)
-        .overlay(alignment: .top) { DS.Color.border.opacity(0.6).frame(height: DSMetrics.hairline) }
     }
 
     static func money(_ value: Double) -> String {

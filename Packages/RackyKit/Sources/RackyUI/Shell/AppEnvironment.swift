@@ -917,7 +917,9 @@ public final class AppEnvironment {
             promptShownBefore: { [weak self] in await self?.quitPromptShown() ?? false },
             markPromptShown: { [weak self] in self?.recordQuitPromptShown() },
             stopAll: { [weak self] in await self?.stopAllProcesses() },
-            markCleanExit: { [weak self] in await self?.markCleanExit() })
+            markCleanExit: { [weak self] in await self?.markCleanExit() },
+            teardown: { [weak self] in await self?.tearDownComputers() },
+            teardownNotice: { [weak self] in self?.showTeardownNotice() })
         settings.openLoginItems = { [workspace] in workspace.runtime.openLoginItemsSettings() }
         workspace.runtime.onHostModeChange = { [settings] mode in
             settings.backgroundNeedsApproval = mode.fallbackReason == .requiresApproval
@@ -1203,12 +1205,32 @@ public final class AppEnvironment {
 
     /// Saída limpa (T1-23): a próxima abertura distingue "parou com o app fechado" de "parou sem aviso".
     public func markCleanExit() async {
-        // As VMs do runtime sem Docker morrem com este processo de qualquer jeito: para-as antes, para as pastas não sobrarem.
-        await orchestratorHolder.value?.provisioning.shutdownNative()
-        // VMs na nuvem: encerradas agora (não ficam cobrando até a chave morta agir).
-        await settings.cloudShutdown?()
-        await diagnostics.stop()
+        // A marca no banco vem primeiro: é o que a próxima abertura lê, e o coordenador só lhe dá 1,5 s. Parar VMs e encerrar
+        // máquinas na nuvem ficava na frente dela e comia esse prazo; agora é `tearDownComputers`, com prazo próprio.
         if let store { await SessionReconciler.markCleanExit(store: store) }
+        await diagnostics.stop()
+    }
+
+    /// O que não pode ficar para trás na saída, tudo ao mesmo tempo: as VMs do runtime sem Docker (morrem com este processo de
+    /// qualquer jeito; paradas antes, as pastas não sobram) e as máquinas na nuvem (encerradas agora, não ficam cobrando até a
+    /// chave morta agir). Sem nenhuma das duas, volta na hora.
+    public func tearDownComputers() async {
+        let provisioning = orchestratorHolder.value?.provisioning
+        let cloud = settings.cloudShutdown
+        await withTaskGroup(of: Void.self) { group in
+            if let provisioning { group.addTask { await provisioning.shutdownNative() } }
+            if let cloud { group.addTask { await cloud() } }
+        }
+    }
+
+    /// O desligamento passou de um instante: a janela diz o que o app está esperando antes de fechar.
+    func showTeardownNotice() {
+        let machines = settings.cloudSnapshot.hosts.count
+        toasts.show(
+            kind: .progress, title: String(localized: "Turning off computers before quitting…", bundle: .module),
+            detail: machines == 0 ? nil
+                : machines == 1 ? String(localized: "Stopping 1 AWS machine so it stops billing.", bundle: .module)
+                : String(localized: "Stopping \(machines) AWS machines so they stop billing.", bundle: .module))
     }
 
     public func stop() async {

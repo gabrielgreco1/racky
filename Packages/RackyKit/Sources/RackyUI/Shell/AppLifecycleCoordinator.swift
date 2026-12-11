@@ -3,6 +3,7 @@ import RackyPlatform
 import RackyProtocol
 import AppKit
 import Foundation
+import Synchronization
 
 /// ⌘Q com agentes vivos, modo accessory e item da barra de menus (T1-24, 06 §1.9, 03 §16.10 e §17).
 ///
@@ -21,6 +22,12 @@ public final class AppLifecycleCoordinator {
         public var markPromptShown: () -> Void
         public var stopAll: () async -> Void
         public var markCleanExit: () async -> Void
+        /// O que não pode ficar para trás quando o processo sai: VMs locais (para as pastas delas não sobrarem) e máquinas na nuvem
+        /// (para não seguirem cobrando). Roda DEPOIS da marca de saída limpa e com prazo próprio (`teardownTimeout`); sem nada para
+        /// desligar, volta na hora.
+        public var teardown: () async -> Void
+        /// Chamado se o desligamento ainda corre depois de `teardownNoticeDelay`: diz ao usuário por que o app ainda não fechou.
+        public var teardownNotice: () -> Void
         public var showWindow: () -> Void
         public var hideWindow: () -> Void
         public var terminate: () -> Void
@@ -35,6 +42,8 @@ public final class AppLifecycleCoordinator {
             markPromptShown: @escaping () -> Void = {},
             stopAll: @escaping () async -> Void = {},
             markCleanExit: @escaping () async -> Void = {},
+            teardown: @escaping () async -> Void = {},
+            teardownNotice: @escaping () -> Void = {},
             showWindow: @escaping () -> Void = {},
             hideWindow: @escaping () -> Void = {},
             terminate: @escaping () -> Void = { AppLifecycleCoordinator.requestTermination() },
@@ -47,6 +56,8 @@ public final class AppLifecycleCoordinator {
             self.markPromptShown = markPromptShown
             self.stopAll = stopAll
             self.markCleanExit = markCleanExit
+            self.teardown = teardown
+            self.teardownNotice = teardownNotice
             self.showWindow = showWindow
             self.hideWindow = hideWindow
             self.terminate = terminate
@@ -71,6 +82,13 @@ public final class AppLifecycleCoordinator {
     var cleanExitTimeout: Duration = .milliseconds(1500)
     /// Depois deste prazo sem o processo sair, um encerramento por sinal força `exit`.
     var forcedExitDelay: Duration = .seconds(3)
+    /// Prazo do desligamento de VMs e máquinas na nuvem. É separado do da marca: encerrar uma máquina na AWS leva alguns segundos e,
+    /// dividindo 1,5 s com a parada das VMs e a gravação no banco, nunca terminava (a máquina seguia cobrando até a chave morta agir).
+    var teardownTimeout: Duration = .seconds(20)
+    /// Um desligamento mais longo que isto ganha um aviso na janela; mais curto, a saída segue parecendo imediata.
+    var teardownNoticeDelay: Duration = .milliseconds(400)
+    /// Até quando o desligamento em curso pode ir (`nil` = nenhum em curso). Lido fora do main actor pela saída forçada do sinal.
+    private let teardownHold = TeardownHold()
     private var cleanExitMarked = false
     /// Aplica a política de activation do AppKit; trocado nos testes (não mexer na política do processo de teste).
     var applyActivationPolicy: (NSApplication.ActivationPolicy) -> Void = { NSApp.setActivationPolicy($0) }
@@ -144,9 +162,7 @@ public final class AppLifecycleCoordinator {
         // Fila global, não o main actor: o ponto é sair mesmo com a fila principal presa.
         // SAFETY: o closure só é chamado uma vez, na fila global, e o padrão (`exit(0)`) não toca em estado do app.
         nonisolated(unsafe) let forceExit = dependencies.forceExit
-        let parts = forcedExitDelay.components
-        let seconds = Double(parts.seconds) + Double(parts.attoseconds) / 1e18
-        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { forceExit() }
+        Self.armForcedExit(after: forcedExitDelay, hold: teardownHold) { forceExit() }
         Task { @MainActor in
             await markCleanExitBounded()
             if let waiting = pending {
@@ -159,36 +175,83 @@ public final class AppLifecycleCoordinator {
         }
     }
 
-    /// `markCleanExit` com teto: a saída não espera um banco ocupado além de `cleanExitTimeout`. Só grava uma vez por encerramento.
+    /// A saída forçada de um encerramento por sinal. Se nesse momento o app está desligando VMs e máquinas na nuvem, espera o prazo
+    /// desse desligamento (uma vez só) em vez de cortá-lo: a marca de saída limpa já foi gravada antes dele.
+    private nonisolated static func armForcedExit(after delay: Duration, hold: TeardownHold, _ fire: @escaping @Sendable () -> Void) {
+        let parts = delay.components
+        let seconds = Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
+            if let until = hold.take() {
+                armForcedExit(after: max(.zero, until - ContinuousClock.now) + delay, hold: hold, fire)
+            } else {
+                fire()
+            }
+        }
+    }
+
+    /// Saída limpa em duas partes, cada uma com o seu teto, e só uma vez por encerramento. Primeiro a marca (banco, métricas): é
+    /// rápida e é o que a próxima abertura lê; a saída não espera um banco ocupado além de `cleanExitTimeout`. Depois o desligamento
+    /// de VMs e máquinas na nuvem, que pode levar segundos e por isso não divide o prazo com ela.
     func markCleanExitBounded() async {
         guard !cleanExitMarked else { return }
         cleanExitMarked = true
+        if await !finishes(dependencies.markCleanExit, within: cleanExitTimeout) {
+            log.error("clean-exit mark timed out after \(cleanExitTimeout): leaving anyway")
+        }
+        await tearDownBounded()
+    }
+
+    private func tearDownBounded() async {
+        let timeout = teardownTimeout
+        teardownHold.set(ContinuousClock.now + timeout)
+        defer { teardownHold.set(nil) }
+        let delay = teardownNoticeDelay
+        let notice = Task { @MainActor in
+            try? await Task.sleep(for: delay)
+            if !Task.isCancelled { dependencies.teardownNotice() }
+        }
+        let done = await finishes(dependencies.teardown, within: timeout)
+        notice.cancel()
+        if !done { log.error("computer teardown timed out after \(timeout): leaving anyway") }
+    }
+
+    /// Roda `work` e volta quando ele acaba ou quando o prazo vence, o que vier primeiro. `false` = o prazo venceu.
+    private func finishes(_ work: @escaping () async -> Void, within timeout: Duration) async -> Bool {
         let race = CleanExitRace()
-        let work = dependencies.markCleanExit
-        let timeout = cleanExitTimeout
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             race.continuation = continuation
             Task { @MainActor in
                 await work()
-                race.finish()
+                race.finish(completed: true)
             }
             Task { @MainActor in
                 try? await Task.sleep(for: timeout)
-                if !race.finished { log.error("clean-exit mark timed out after \(timeout): leaving anyway") }
-                race.finish()
+                race.finish(completed: false)
             }
         }
+        return race.completed
     }
 
     @MainActor private final class CleanExitRace {
         var continuation: CheckedContinuation<Void, Never>?
         var finished = false
-        func finish() {
+        var completed = false
+        func finish(completed: Bool) {
             guard !finished else { return }
             finished = true
+            self.completed = completed
             continuation?.resume()
             continuation = nil
         }
+    }
+
+    /// Prazo do desligamento em curso, compartilhado com a fila global da saída forçada.
+    private final class TeardownHold: Sendable {
+        private nonisolated let until = Mutex<ContinuousClock.Instant?>(nil)
+        nonisolated init() {}
+        nonisolated func set(_ instant: ContinuousClock.Instant?) { until.withLock { $0 = instant } }
+        /// Lê e zera: a saída forçada espera o desligamento uma vez só.
+        nonisolated func take() -> ContinuousClock.Instant? { until.withLock { let value = $0; $0 = nil; return value } }
     }
 
     /// `Stop All Agents…` da barra de menus: abre a janela com a segunda confirmação.

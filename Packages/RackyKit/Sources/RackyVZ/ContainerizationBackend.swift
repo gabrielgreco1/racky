@@ -111,7 +111,11 @@ public actor ContainerizationBackend: VZBackend {
 
     /// Para todas as VMs (fim do app).
     public func stopAll() async {
-        for vm in Array(live.values) { await vm.stop() }
+        // Todas ao mesmo tempo: cada parada educada pode levar até 30 s, e em fila a saída do app só alcançava a primeira.
+        let vms = Array(live.values)
+        await withTaskGroup(of: Void.self) { group in
+            for vm in vms { group.addTask { await vm.stop() } }
+        }
     }
 
     // MARK: Utilitários

@@ -276,6 +276,17 @@
         }
       }
     },
+    "AWS didn't stop this machine. Racky keeps trying, and without Racky's signal the machine shuts itself down within %lld minutes. %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AWS didn't stop this machine. Racky keeps trying, and without Racky's signal the machine shuts itself down within %lld minutes. %@"
+          }
+        }
+      }
+    },
     "%@ in %lld finished runs": {
       "extractionState": "manual",
       "localizations": {
@@ -481,6 +492,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "Starting a computer in AWS…"
+          }
+        }
+      }
+    },
+    "Turning off computers before quitting…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turning off computers before quitting…"
+          }
+        }
+      }
+    },
+    "Stopping 1 AWS machine so it stops billing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopping 1 AWS machine so it stops billing."
+          }
+        }
+      }
+    },
+    "Stopping %lld AWS machines so they stop billing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopping %lld AWS machines so they stop billing."
           }
         }
       }
