@@ -59,12 +59,25 @@ public struct SQLHelperConnector: PostgresBrowsing {
     public func rowCount(schema: String, table: String) async throws -> PostgresRowCount {
         let response = try await send(Request(op: "rowCount", schema: schema, table: table))
         guard let count = response.rowCount else { throw Failure.unreachable("the database helper answered without a count") }
-        return PostgresRowCount(value: Int(count.value), exact: count.exact)
+        return PostgresRowCount(value: Int(count.value), exact: count.exact, atLeast: count.atLeast ?? false, unknown: count.unknown ?? false)
     }
 
     public func rows(schema: String, table: String, limit: Int, offset: Int, orderBy: [String]) async throws -> PostgresResult {
         let response = try await send(Request(op: "rows", schema: schema, table: table, limit: limit, offset: offset, orderBy: orderBy))
         return try result(response)
+    }
+
+    /// A ordem quem escolhe é o helper (a chave primária ou um índice único, na ordem do índice), e é ele que diz se dá para ir
+    /// pela chave: por isso o pedido vai sem `orderBy`. `offset` segue junto para as tabelas em que não dá.
+    public func page(schema: String, table: String, limit: Int, position: TablePosition, offset: Int, orderBy: [String]) async throws -> PostgresResult {
+        var request = Request(op: "rows", schema: schema, table: table, limit: limit, offset: offset)
+        switch position {
+        case .offset: break
+        case .after(let cursor): request.seek = "after"; request.cursor = cursor
+        case .before(let cursor): request.seek = "before"; request.cursor = cursor
+        case .last: request.seek = "last"
+        }
+        return try result(try await send(request))
     }
 
     public func query(sql: String, limit: Int) async throws -> PostgresResult {
@@ -74,9 +87,14 @@ public struct SQLHelperConnector: PostgresBrowsing {
 
     private func result(_ response: Response) throws -> PostgresResult {
         guard let result = response.result else { throw Failure.unreachable("the database helper answered without rows") }
-        // O helper corta as células do lado dele e marca com "…"; o protocolo ainda não diz quantas foram.
-        let cut = result.rows.reduce(0) { $0 + $1.count(where: { PostgresCellText.looksCut($0) }) }
-        return PostgresResult(columns: result.columns, rows: result.rows, truncated: result.truncated, cutCells: cut)
+        // O helper corta as células do lado dele, marca com "…" e conta (`cutCells`); um helper antigo não conta, e aí vale a marca.
+        let cut = result.cutCells ?? result.rows.reduce(0) { $0 + $1.count(where: { PostgresCellText.looksCut($0) }) }
+        var page = PostgresResult(columns: result.columns, rows: result.rows, truncated: result.truncated, cutCells: cut)
+        page.orderedBy = result.orderedBy ?? []
+        page.unstableOrder = result.unstableOrder ?? false
+        page.keyset = result.keyset ?? false
+        if let first = result.firstKey, let last = result.lastKey, !first.isEmpty, !last.isEmpty { page.firstKey = first; page.lastKey = last }
+        return page
     }
 
     // MARK: Protocolo (o mesmo JSON de helpers/racky-db/protocol.go)
@@ -92,6 +110,9 @@ public struct SQLHelperConnector: PostgresBrowsing {
         var orderBy: [String]?
         var sql: String?
         var timeoutSeconds: Double?
+        /// Página pela chave: `after`, `before` ou `last`, com o cursor (`firstKey`/`lastKey`) de uma resposta anterior.
+        var seek: String?
+        var cursor: [String]?
     }
 
     struct Response: Decodable, Sendable {
@@ -99,8 +120,17 @@ public struct SQLHelperConnector: PostgresBrowsing {
         struct Table: Decodable, Sendable { var name: String; var isView: Bool; var estimatedRows: Int64? }
         struct Schema: Decodable, Sendable { var name: String; var tables: [Table] }
         struct Column: Decodable, Sendable { var name: String; var type: String; var nullable: Bool; var isKey: Bool }
-        struct Count: Decodable, Sendable { var value: Int64; var exact: Bool }
-        struct Result: Decodable, Sendable { var columns: [String]; var rows: [[String]]; var truncated: Bool }
+        // Os campos opcionais são os que o helper só manda quando têm o que dizer (e que um helper antigo nem conhece).
+        struct Count: Decodable, Sendable { var value: Int64; var exact: Bool; var unknown: Bool?; var atLeast: Bool? }
+        struct Result: Decodable, Sendable {
+            var columns: [String]; var rows: [[String]]; var truncated: Bool
+            var cutCells: Int?
+            var orderedBy: [String]?
+            var unstableOrder: Bool?
+            var keyset: Bool?
+            var firstKey: [String]?
+            var lastKey: [String]?
+        }
         var ok: Bool
         var error: ErrorBody?
         var schemas: [Schema]?
@@ -111,6 +141,12 @@ public struct SQLHelperConnector: PostgresBrowsing {
 
     /// O helper recebe um prazo um pouco menor que o do app, para ele mesmo responder "timeout" antes de o app desistir.
     static let helperDeadline = PostgresConnector.operationDeadline - 3
+
+    /// Quantos segundos uma consulta roda antes de ser encerrada: no MySQL/MariaDB o próprio servidor a interrompe (os 20 s de
+    /// `sessionSetup` em helpers/racky-db/ops.go); no SQL Server e no Oracle, o prazo do helper.
+    public static func queryDeadlineSeconds(_ engine: SQLHelperEngine) -> Int {
+        engine == .mysql ? 20 : Int(helperDeadline)
+    }
 
     private func send(_ request: Request) async throws -> Response {
         guard let helper = helperOverride ?? Self.locateHelper() else {

@@ -138,4 +138,54 @@ struct PostgresConnectorTests {
             try await PostgresConnector.withDeadline(5) { () async throws -> Int in throw PostgresConnector.Failure.sql("boom") }
         }
     }
+
+    // MARK: Paginação pela chave
+
+    /// A página vizinha é pedida pela chave, sem `OFFSET`: `>` para a frente, `<` de trás para a frente, e a chave composta numa
+    /// comparação de linha só, que o índice resolve direto.
+    @Test func aKeyPageSeeksInsteadOfSkipping() {
+        let one = PostgresSQL.selectKeyPage(schema: "public", table: "orders", columns: ["id", "note"], key: ["id"], position: .after(["100"]), limit: 101)
+        #expect(one.hasSuffix(#" FROM "public"."orders" AS t WHERE t."id" > E'100' ORDER BY t."id" LIMIT 101"#), "\(one)")
+        #expect(!one.contains("OFFSET"))
+        let back = PostgresSQL.selectKeyPage(schema: "s", table: "t", columns: ["a"], key: ["seq", "tenant"], position: .before(["7", "x'y"]), limit: 51)
+        #expect(back.hasSuffix(#" WHERE (t."seq", t."tenant") < (E'7', E'x''y') ORDER BY t."seq" DESC, t."tenant" DESC LIMIT 51"#), "\(back)")
+        let last = PostgresSQL.selectKeyPage(schema: "s", table: "t", columns: ["a"], key: ["id"], position: .last, limit: 101)
+        #expect(last.hasSuffix(#" AS t ORDER BY t."id" DESC LIMIT 101"#) && !last.contains("WHERE"))
+        // A primeira página e um cursor que não casa com a chave: pelo offset, na ordem da chave.
+        let first = PostgresSQL.selectKeyPage(schema: "s", table: "t", columns: ["a"], key: ["id"], position: .offset, limit: 101, offset: 0)
+        #expect(first.hasSuffix(#" AS t ORDER BY t."id" LIMIT 101 OFFSET 0"#))
+        let mismatched = PostgresSQL.selectKeyPage(schema: "s", table: "t", columns: ["a"], key: ["a", "b"], position: .after(["1"]), limit: 11, offset: 40)
+        #expect(mismatched.hasSuffix(#" ORDER BY t."a", t."b" LIMIT 11 OFFSET 40"#) && !mismatched.contains("WHERE"))
+    }
+
+    /// O cursor é texto que veio do servidor e volta para o SQL: aspas e barras são dobradas dentro de `E'…'`, que o servidor lê
+    /// do mesmo jeito com qualquer `standard_conforming_strings`.
+    @Test func aCursorIsQuotedAsALiteral() {
+        #expect(PostgresSQL.literal("abc") == "E'abc'")
+        #expect(PostgresSQL.literal("it's") == "E'it''s'")
+        #expect(PostgresSQL.literal(#"a\'; drop table x; --"#) == #"E'a\\''; drop table x; --'"#)
+        #expect(PostgresSQL.literal("") == "E''")
+    }
+
+    /// Sem chave primária o cursor é o `ctid`, e a leitura é cercada por um trecho de blocos.
+    @Test func aCtidPageReadsOneWindowOfBlocks() {
+        let open = PostgresSQL.selectCtidPage(schema: "public", table: "log", columns: ["a"], from: 0, until: 64, limit: 101)
+        #expect(open.hasSuffix(#"t.ctid::text AS "racky_ctid" FROM "public"."log" AS t WHERE t.ctid >= '(0,0)'::tid AND t.ctid < '(64,0)'::tid ORDER BY t.ctid LIMIT 101"#), "\(open)")
+        let next = PostgresSQL.selectCtidPage(schema: "s", table: "t", columns: ["a"], after: PostgresTID(block: 12, offset: 34), until: 76, limit: 101)
+        #expect(next.hasSuffix(#" WHERE t.ctid > '(12,34)'::tid AND t.ctid < '(76,0)'::tid ORDER BY t.ctid LIMIT 101"#))
+        let back = PostgresSQL.selectCtidPage(schema: "s", table: "t", columns: ["a"], from: 9, before: PostgresTID(block: 12, offset: 1), descending: true, limit: 101)
+        #expect(back.hasSuffix(#" WHERE t.ctid >= '(9,0)'::tid AND t.ctid < '(12,1)'::tid ORDER BY t.ctid DESC LIMIT 101"#))
+    }
+
+    /// Um `ctid` só é aceito com dígitos: o texto do cursor entra no SQL.
+    @Test func aTIDIsDigitsOnly() {
+        #expect(PostgresTID("(12,34)") == PostgresTID(block: 12, offset: 34) && PostgresTID("(0,1)")?.text == "(0,1)")
+        for bad in ["", "12,34", "(12,34", "(12;34)", "(1,2,3)", "(-1,2)", "(1, 2)", "(1,2)'::tid or true --", "(١,2)", "(,1)", "(1234567890123,1)"] {
+            #expect(PostgresTID(bad) == nil, "\(bad)")
+        }
+    }
+
+    @Test func aCappedCountStopsAtTheCap() {
+        #expect(PostgresSQL.cappedCount(schema: "public", table: "big", cap: 100_001) == #"SELECT count(*)::bigint FROM (SELECT 1 FROM "public"."big" LIMIT 100001) AS racky_count"#)
+    }
 }
