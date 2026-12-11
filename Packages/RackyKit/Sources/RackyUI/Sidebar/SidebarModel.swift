@@ -99,6 +99,8 @@ final class SidebarModel {
     @ObservationIgnored var helpInbox: ComputersModel?
     /// "Subagent computers" (F12): ícone do card, `Restart to apply` e as linhas filhas dos computadores.
     @ObservationIgnored var subagent: SubagentComputersController?
+    /// Aviso de versão nova no rodapé (`sidebar.footer.update`). `nil` em previews e testes da sidebar.
+    @ObservationIgnored var updates: UpdateController?
     var inboxFilter: InboxFilter = .all
     var inboxFilterMenuOpen = false
     /// Sessão em edição inline (03 §2.11): no máximo uma.

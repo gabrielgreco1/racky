@@ -84,6 +84,8 @@ public final class AppEnvironment {
     private var catalogWatch: Task<Void, Never>?
     /// Status bar (03 §5): lê o Insights e os computadores; nada de polling próprio.
     let statusBar: StatusBarController
+    /// Aviso de versão nova: rodapé da sidebar, sheet e `Check for Updates…` (`UpdatesWiring.swift`).
+    let updates: UpdateController
     /// "Subagent computers" por sessão (F12): ícone, menu, `Restart to apply`.
     private(set) var subagentComputers: SubagentComputersController!
     /// Hover card do computador de um subagente (pré-visualização ao vivo).
@@ -228,6 +230,7 @@ public final class AppEnvironment {
         let limits: ClaudeLimitsClient = Bundle.main.bundleURL.pathExtension == "app" ? ClaudeLimitsClient() : .offline
         insights = InsightsModel(service: InsightsService(config: .standard(supportDirectory: storeRoot), limitsClient: limits))
         statusBar = StatusBarController(insights: insights, computers: computers, overlays: overlays, elements: elements, flags: flags)
+        updates = Self.makeUpdates(environment: environment, storeRoot: storeRoot, overlays: overlays, toasts: toasts)
         // Ícone real na barra de menus só no produto (`.app`): testes e execuções fora do bundle usam o item de mentira.
         let menuBarItem: any StatusBarProviding = Bundle.main.bundleURL.pathExtension == "app" ? SystemStatusBar() : InMemoryStatusBar()
         subagentComputers = SubagentComputersController(sidebar: sidebar, workspace: workspace, overlays: overlays, elements: elements)
@@ -252,6 +255,7 @@ public final class AppEnvironment {
         wireAgents()
         wireRightPanel()
         wireStatusBar()
+        wireUpdates()
         wireGitHub(slice2: slice2, environment: environment)
     }
 
@@ -1223,6 +1227,7 @@ public final class AppEnvironment {
         computers.startRefreshing()
         datasets.startRefreshing()
         computers.startDemo(environment: environmentVariables)
+        updates.start()
         // Fatia 2: `app.sock` é de um hub só (ctl + hook); os hooks chegam mesmo com a automação desligada.
         if let activity, hub == nil {
             let enabled = automationEnabled
@@ -1291,6 +1296,7 @@ public final class AppEnvironment {
         computerSweeper?.cancel()
         catalogWatch?.cancel()
         statusBar.stop()
+        updates.stop()
         await dataHub?.notebooks.stop()
         await ctl?.stop()
         ctl = nil

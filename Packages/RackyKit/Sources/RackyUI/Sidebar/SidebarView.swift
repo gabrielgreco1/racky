@@ -338,6 +338,7 @@ struct SidebarView: View {
             if let registry, registry.isOffered(.appSettings) {
                 DSIconButton(.appSettings, id: .sidebarFooterSettings, symbol: "gearshape", name: String(localized: "Settings", bundle: .module), variant: .row)
             }
+            if let updates = model.updates { UpdateNoticeButton(controller: updates) }
             Spacer()
             DSIconButton(.sidebarRevealCurrent, id: .sidebarFooterReveal, symbol: "scope", name: String(localized: "Reveal Current Session", bundle: .module), variant: .row)
         }
