@@ -57,6 +57,10 @@ actor FocusFlowBackend: ComputerBackend {
         MainWindowController.invisibleForTests = true
         let harness = try DaemonHarness()
         try await harness.start()
+        // O cliente do teste conecta já: o daemon do harness sai sozinho depois de 5 s sem cliente nem sessão, e numa máquina
+        // carregada montar o app e a janela passa disso (o teste então falhava com "connection refused").
+        let client = harness.makeClient()
+        try await client.start()
         let env = AppEnvironment(environment: [
             "RACKY_HOME": harness.home.path, "RACKY_DAEMON": rackydBinary().path, "RACKY_SCREEN": AppEnvironment.workspaceDemoFixture,
             "RACKY_SKIP_ONBOARDING": "1", "RACKY_TEST_HEADLESS": "1", "RACKY_LAUNCHD": "0",
@@ -67,7 +71,6 @@ actor FocusFlowBackend: ComputerBackend {
         controller.orderingEnabled = false
         controller.present(activate: false)
         window.contentView?.layoutSubtreeIfNeeded()
-        let client = harness.makeClient()
         let rig = Rig(env: env, controller: controller, window: window, harness: harness, client: client)
         func teardown() async {
             window.close()
@@ -78,7 +81,6 @@ actor FocusFlowBackend: ComputerBackend {
         }
         do {
             await env.start()
-            try await client.start()
             window.makeKey()
             try await eventually("terminal running", timeout: .seconds(20)) {
                 guard let id = rig.terminalID else { return false }

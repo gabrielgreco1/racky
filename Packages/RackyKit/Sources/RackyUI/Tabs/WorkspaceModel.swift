@@ -151,7 +151,10 @@ final class WorkspaceModel {
     /// relançado: quem decide é o usuário (Resume, Start Fresh, Close). Chamar antes de `attach(store:)`.
     func restoreSessions(store: RackyStore) async -> ReconcileReport? {
         let running = ((try? await store.terminals(in: .running)) ?? []) + ((try? await store.terminals(in: .launching)) ?? [])
-        let daemonSessions = running.isEmpty ? nil : await runtime.probeDaemon()
+        // Também com terminais dados como perdidos que guardam a sessão do daemon: se ela continua viva, a reconciliação os
+        // devolve a `running`. Sem isso, depois de uma abertura que não alcançou o daemon, eles ficavam vivos e invisíveis.
+        let lost = ((try? await store.terminals(in: .interrupted)) ?? []) + ((try? await store.terminals(in: .failedToStart)) ?? [])
+        let daemonSessions = running.isEmpty && !lost.contains { $0.ptySessionID != nil } ? nil : await runtime.probeDaemon()
         do {
             return try await SessionReconciler.reconcile(store: store, daemonSessions: daemonSessions)
         } catch {

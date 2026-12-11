@@ -48,9 +48,10 @@ import Testing
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
         }
 
-        func launch(_ argv: [String], provider: TerminalProvider = .custom) -> UUID {
+        func launch(_ argv: [String], provider: TerminalProvider = .custom, effort: String? = nil) -> UUID {
             let tabID = UUID.v7(), termID = UUID.v7()
-            let spec = LaunchSpec(provider: provider, customArgv: provider == .custom ? argv : nil, initialPrompt: provider == .custom ? nil : "hi")
+            let spec = LaunchSpec(
+                provider: provider, effort: effort, customArgv: provider == .custom ? argv : nil, initialPrompt: provider == .custom ? nil : "hi")
             let terminal = Terminal(id: termID, tabID: tabID, provider: provider, title: "t", cwd: NSTemporaryDirectory(), launchSpec: spec)
             let tab = Tab(id: tabID, sessionID: session.id, title: "t", layout: .leaf(Pane(content: .terminal(termID))), focusedTerminalID: termID)
             model.ingest(StoreSnapshot(sessions: [session], tabs: [tab], terminals: [terminal]))
@@ -88,6 +89,36 @@ import Testing
         try await eventually("exited", timeout: .seconds(15)) { if case .exited(0, nil) = rig.model.paneState(id) { true } else { false } }
         #expect(rig.model.terminal(id)?.nativeConversationID != nil, "o UUID de --session-id fica no terminal")
         #expect(rig.model.terminal(id)?.state == .exited)
+        await rig.finish()
+    }
+
+    /// Um Claude Code anterior à 2.1.302 não conhece `--effort`: com a flag ele sai com "unknown option" antes de imprimir
+    /// qualquer coisa, e todo terminal desse CLI morria na largada. O lançamento sonda o binário (`--version`, `--help`) e não
+    /// passa o que ele não aceita.
+    @Test func cliOlderThanAFlagIsLaunchedWithoutIt() async throws {
+        let rig = try await Rig()
+        try rig.installFakeCLI(
+            "claude",
+            script: """
+                case "$1" in
+                  --version) echo "2.0.14 (Claude Code)"; exit 0;;
+                  --help) echo "Usage: claude [options] [prompt]"; exit 0;;
+                esac
+                for arg in "$@"; do
+                  if [ "$arg" = "--effort" ]; then echo "error: unknown option '--effort'" >&2; exit 1; fi
+                done
+                echo "STARTED:$*"; exec cat
+                """)
+        let id = rig.launch([], provider: .claude, effort: "high")
+        try await eventually("launch settled", timeout: .seconds(30)) {
+            switch rig.model.paneState(id) {
+            case .running, .exited, .failed: true
+            default: false
+            }
+        }
+        #expect(rig.model.paneState(id) == .running, "o CLI antigo recebeu uma flag que não conhece e saiu")
+        let screen = rig.runtime.existingEntry(for: id).map { String(decoding: $0.host.surface.getBufferAsData(kind: .active), as: UTF8.self) } ?? ""
+        #expect(screen.contains("STARTED:") && screen.contains("--session-id") && !screen.contains("--effort"))
         await rig.finish()
     }
 

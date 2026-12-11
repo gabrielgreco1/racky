@@ -16,11 +16,19 @@ public final class UDSListener: @unchecked Sendable {
     private let queue = DispatchQueue(label: "app.racky.uds.listener")
     private let source: any DispatchSourceRead
     private let continuation: AsyncStream<UDSConnection>.Continuation
+    private let acceptCall: @Sendable (Int32) -> Int32
     private var closed = false
+    /// Fonte suspensa à espera de descritores livres (só na fila `queue`).
+    private var backingOff = false
 
-    private init(listenFD: Int32, path: String?) {
+    /// Espera depois de um `accept` sem descritores (`EMFILE`/`ENFILE`) ou sem memória.
+    static let exhaustionBackoff: DispatchTimeInterval = .milliseconds(200)
+
+    /// - Parameter acceptCall: o `accept` (os testes simulam a falta de descritores).
+    private init(listenFD: Int32, path: String?, acceptCall: @escaping @Sendable (Int32) -> Int32 = { Darwin.accept($0, nil, nil) }) {
         self.listenFD = listenFD
         self.path = path
+        self.acceptCall = acceptCall
         (connections, continuation) = AsyncStream<UDSConnection>.makeStream(bufferingPolicy: .unbounded)
         source = DispatchSource.makeReadSource(fileDescriptor: listenFD, queue: queue)
         source.setEventHandler { [self] in acceptPending() }
@@ -34,6 +42,12 @@ public final class UDSListener: @unchecked Sendable {
 
     /// Cria o socket em `path` e passa a aceitar conexões.
     public static func listen(path: String, requirePrivateDirectory: Bool = true, backlog: Int32 = 128) async throws -> UDSListener {
+        try await listen(path: path, requirePrivateDirectory: requirePrivateDirectory, backlog: backlog) { Darwin.accept($0, nil, nil) }
+    }
+
+    static func listen(
+        path: String, requirePrivateDirectory: Bool, backlog: Int32, acceptCall: @escaping @Sendable (Int32) -> Int32
+    ) async throws -> UDSListener {
         try await UDSSupport.offPool {
             try prepare(path: path, requirePrivateDirectory: requirePrivateDirectory)
             let fd = try UDSSupport.makeSocket()
@@ -49,7 +63,7 @@ public final class UDSListener: @unchecked Sendable {
                 unlink(path)
                 throw error
             }
-            return UDSListener(listenFD: fd, path: path)
+            return UDSListener(listenFD: fd, path: path, acceptCall: acceptCall)
         }
     }
 
@@ -66,14 +80,24 @@ public final class UDSListener: @unchecked Sendable {
             closed = true
             continuation.finish()
             source.cancel()
+            // Uma fonte suspensa não roda o cancel handler (que fecha o fd e apaga o socket): retoma para ele rodar.
+            if backingOff {
+                backingOff = false
+                source.resume()
+            }
         }
     }
 
     private func acceptPending() {
         guard !closed else { return }
         while true {
-            let fd = accept(listenFD, nil, nil)
-            if fd < 0 { return }  // EAGAIN (esgotou) ou erro transitório: o GCD avisa de novo
+            let fd = acceptCall(listenFD)
+            if fd < 0 {
+                // Sem descritores o socket continua "pronto" e o GCD dispararia de novo na hora: 100% de CPU sem aceitar
+                // ninguém. Suspende a fonte e tenta de novo daqui a pouco (alguma sessão pode ter fechado).
+                if [EMFILE, ENFILE, ENOBUFS, ENOMEM].contains(errno) { backOff() }
+                return  // EAGAIN (esgotou) ou erro transitório: o GCD avisa de novo
+            }
             do {
                 try UDSSupport.configure(fd, nonBlocking: true)
             } catch {
@@ -81,6 +105,17 @@ public final class UDSListener: @unchecked Sendable {
                 continue
             }
             continuation.yield(UDSConnection(adopting: fd, peer: PeerCredentials.read(from: fd)))
+        }
+    }
+
+    private func backOff() {
+        guard !backingOff else { return }
+        backingOff = true
+        source.suspend()
+        queue.asyncAfter(deadline: .now() + Self.exhaustionBackoff) { [self] in
+            guard backingOff else { return }  // `close()` já retomou
+            backingOff = false
+            source.resume()
         }
     }
 

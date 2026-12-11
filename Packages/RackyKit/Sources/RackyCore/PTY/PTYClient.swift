@@ -95,6 +95,8 @@ public actor PTYClient {
     private var readerTask: Task<Void, Never>?
     private var senderTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
+    /// `establish()` em andamento; quem chega enquanto isso espera o mesmo resultado.
+    private var establishing: Task<Void, any Error>?
     private var stopped = false
     private var stateContinuations: [UUID: AsyncStream<PTYConnectionState>.Continuation] = [:]
     private var currentState = PTYConnectionState.disconnected
@@ -134,10 +136,22 @@ public actor PTYClient {
 
     // MARK: Ciclo de vida
 
-    /// Conecta e faz o handshake (uma vez). Depois disso, quedas são tratadas por reconexão automática.
+    /// Conecta e faz o handshake (uma vez). Depois disso, quedas são tratadas por reconexão automática. Já conectado: não faz
+    /// nada. Com uma conexão em andamento (a reconexão automática, outro `start()`): espera por ela em vez de abrir outra.
     public func start() async throws {
         stopped = false
-        try await establish()
+        try await establishOnce()
+    }
+
+    /// Uma conexão por vez. Duas chamadas simultâneas a `establish()` passavam as duas no handshake e a segunda trocava
+    /// `framed`, `sender` e as tasks sem fechar os da primeira: um socket e duas tasks vazados e um cliente fantasma no daemon.
+    private func establishOnce() async throws {
+        if framed != nil { return }
+        if let establishing { return try await establishing.value }
+        let task = Task { try await self.establish() }
+        establishing = task
+        defer { establishing = nil }
+        try await task.value
     }
 
     public func stop() {
@@ -166,6 +180,12 @@ public actor PTYClient {
             await opened?.close()
             publish(.disconnected)
             throw PTYClientError.handshake("\(error)")
+        }
+        if stopped {
+            // `stop()` chegou no meio do handshake: não instala uma conexão que ninguém mais vai fechar.
+            await framed.close()
+            publish(.disconnected)
+            throw PTYClientError.disconnected
         }
         generation += 1
         let current = generation
@@ -228,7 +248,7 @@ public actor PTYClient {
         while !Task.isCancelled, !stopped {
             attempts += 1
             do {
-                try await establish()
+                try await establishOnce()
                 reconnectTask = nil
                 await reattachRoutes()
                 return
@@ -255,6 +275,17 @@ public actor PTYClient {
                 }
             } catch {}
         }
+    }
+
+    /// O que o daemon de `socketPath` mantém, sem subir nenhum: conecta, lista e desconecta. `nil` = ninguém atende ali
+    /// (o `connect` num socket sem servidor falha na hora; um daemon travado custa o prazo do handshake).
+    public static func sessions(atSocket socketPath: String, build: String) async -> [SessionSummary]? {
+        let probe = PTYClient(
+            configuration: PTYClientConfiguration(socketPath: socketPath, build: build, requestTimeout: .seconds(3), reconnectMaxAttempts: 1))
+        guard (try? await probe.start()) != nil else { return nil }
+        let sessions = try? await probe.list()
+        await probe.stop()
+        return sessions
     }
 
     /// Fecha o socket do nosso lado para exercitar a reconexão (testes).
