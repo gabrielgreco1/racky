@@ -161,6 +161,42 @@ private final class Progress: Sendable {
         #expect(try Data(contentsOf: destination) == data)
     }
 
+    /// O app caiu depois do último byte e antes de conferir e renomear: o `.part` já é o arquivo inteiro. Confere e usa, sem pedir
+    /// nada ao servidor (antes pedia `Range: bytes=<tamanho>-`, levava 416, apagava e baixava os 499 MB de novo).
+    @Test func aCompletePartialIsVerifiedWithoutDownloadingAgain() async throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let data = sample(200_000)
+        let server = try TestHTTPServer(files: ["/f": data])
+        let base = try await server.start()
+        defer { server.stop() }
+        let destination = dir.appendingPathComponent("f.bin")
+        try data.write(to: destination.appendingPathExtension("part"))
+        let spec = VZAssetSpec(url: base.appendingPathComponent("f").absoluteString, sha256: sha(data), size: Int64(data.count))
+        let progress = Progress()
+        try await AssetDownloader().fetch(spec, to: destination) { progress.record($0, $1) }
+        #expect(try Data(contentsOf: destination) == data)
+        #expect(server.seenRequests.isEmpty, "nothing is fetched when the partial file is already complete")
+        #expect(progress.all.last?.0 == Int64(data.count))
+        #expect(!FileManager.default.fileExists(atPath: destination.appendingPathExtension("part").path))
+    }
+
+    /// Um `.part` do tamanho certo mas corrompido não trava o preparo: sai e o arquivo baixa do zero na mesma chamada.
+    @Test func aCompleteButCorruptPartialIsDownloadedFresh() async throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let data = sample(120_000)
+        let server = try TestHTTPServer(files: ["/f": data])
+        let base = try await server.start()
+        defer { server.stop() }
+        let destination = dir.appendingPathComponent("f.bin")
+        try Data(repeating: 7, count: data.count).write(to: destination.appendingPathExtension("part"))
+        let spec = VZAssetSpec(url: base.appendingPathComponent("f").absoluteString, sha256: sha(data), size: Int64(data.count))
+        try await AssetDownloader().fetch(spec, to: destination) { _, _ in }
+        #expect(try Data(contentsOf: destination) == data)
+        #expect(server.seenRequests.count == 1 && server.seenRequests.first?.range == nil)
+    }
+
     @Test func httpErrorsSurface() async throws {
         let dir = try scratch()
         defer { try? FileManager.default.removeItem(at: dir) }

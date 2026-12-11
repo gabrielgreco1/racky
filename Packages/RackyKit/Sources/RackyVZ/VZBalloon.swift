@@ -100,7 +100,10 @@ enum VZBalloonPolicy {
 
     /// Próximo tamanho de memória da VM, dado o atual (`current`, com o balão ocupando `configured - current`).
     /// Com o balão cheio, as páginas dele aparecem como usadas no `MemAvailable`; o uso real desconta o balão.
-    static func next(current: UInt64, configured: UInt64, info: MemInfo) -> UInt64 {
+    /// `info == nil`: a leitura do `/proc/meminfo` falhou ou estourou o prazo. Sem saber o uso, a VM recebe a memória toda de volta
+    /// (uma VM sem memória é justamente a que não consegue responder à leitura; manter o balão cheio a deixava presa assim).
+    static func next(current: UInt64, configured: UInt64, info: MemInfo?) -> UInt64 {
+        guard let info else { return configured }
         let balloon = configured > current ? configured - current : 0
         let usedWithBalloon = info.total > info.available ? info.total - info.available : 0
         let used = (usedWithBalloon > balloon ? usedWithBalloon - balloon : 0) + info.swapUsed

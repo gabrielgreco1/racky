@@ -32,6 +32,15 @@ import Testing
         #expect(steps >= 4)
     }
 
+    /// A leitura da memória falhou (VM sem resposta, exec que estourou o prazo): o balão esvazia de uma vez em vez de ficar onde estava.
+    @Test func aFailedProbeGivesTheVMItsWholeMemoryBack() {
+        #expect(VZBalloonPolicy.next(current: 800 * mib, configured: configured, info: nil) == configured)
+        #expect(VZBalloonPolicy.next(current: configured, configured: configured, info: nil) == configured)
+        // A leitura voltou: o ajuste recomeça dali, aos poucos.
+        let resumed = VZBalloonPolicy.next(current: configured, configured: configured, info: info(availableMiB: 2900))
+        #expect(resumed == configured - VZBalloonPolicy.maxInflateStep)
+    }
+
     @Test func aSpikeDeflatesAtOnce() {
         let current: UInt64 = 1024 * mib
         // Balão com 2176 MiB; a VM ficou com só 100 MiB livres: o uso real subiu para ~780 MiB.

@@ -79,18 +79,25 @@ public actor VZRegistry {
     /// Sweep de início (antes de qualquer VM subir): remove entradas de processos que já não existem (a VM morreu com eles) e apaga
     /// a pasta da VM (rootfs clonado, bootlog), mais pastas órfãs sem registro. Entradas do PRÓPRIO processo viram VMs paradas por
     /// `stopOwn`. Nunca toca em VM de outro processo vivo.
+    ///
+    /// "Vivo" não é só `kill(pid, 0)`: depois de uma queda e de um reinício do Mac o PID do app antigo pode ser de qualquer processo, e a
+    /// pasta (rootfs clonado e até 2 GiB de swap) ficava para sempre. O dono de uma VM já existia quando a registrou, então um processo
+    /// que nasceu DEPOIS de `createdAt` não é o dono: a entrada conta como morta. Vale também para as entradas já gravadas (não precisa
+    /// de campo novo no arquivo). Sem conseguir ler a hora de início (`startTime` devolve `nil`), fica como antes: vivo.
     @discardableResult
     public func sweep(
         containersDirectory: URL, currentPID: Int32 = getpid(), isAlive: (Int32) -> Bool = VZRegistry.processIsAlive,
-        stopOwn: (VZRegistryEntry) async -> Void = { _ in }
+        startTime: (Int32) -> Date? = VZRegistry.processStartTime, stopOwn: (VZRegistryEntry) async -> Void = { _ in }
     ) async -> VZSweepReport {
         var report = VZSweepReport()
         let fm = FileManager.default
         var keep: [VZRegistryEntry] = []
         for entry in file.entries {
-            if entry.hostPID == currentPID {
+            // Folga para o relógio: a entrada é gravada logo depois do boot da VM, sempre bem depois de o app nascer.
+            let reused = startTime(entry.hostPID).map { $0 > entry.createdAt.addingTimeInterval(Self.startSlack) } ?? false
+            if entry.hostPID == currentPID, !reused {
                 await stopOwn(entry)
-            } else if isAlive(entry.hostPID) {
+            } else if !reused, isAlive(entry.hostPID) {
                 keep.append(entry)
                 report.keptForLiveHosts.append(entry.vmID)
                 continue
@@ -106,6 +113,21 @@ public actor VZRegistry {
         }
         try? save()
         return report
+    }
+
+    static let startSlack: TimeInterval = 5
+
+    /// Quando o processo `pid` começou (`sysctl kern.proc.pid`, que responde também para processos de outro usuário). `nil` se não
+    /// existe ou não deu para ler.
+    public static func processStartTime(_ pid: Int32) -> Date? {
+        guard pid > 0 else { return nil }
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0, size >= MemoryLayout<kinfo_proc>.stride, info.kp_proc.p_pid == pid else { return nil }
+        let started = info.kp_proc.p_starttime
+        guard started.tv_sec > 0 else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(started.tv_sec) + TimeInterval(started.tv_usec) / 1_000_000)
     }
 
     /// `kill(pid, 0)`: existe (ou existe mas é de outro usuário, `EPERM`).

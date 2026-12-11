@@ -230,9 +230,10 @@ final class ContainerizationVM: RunningVM {
 
     /// Um passo do ajuste; devolve o tamanho em vigor depois dele.
     func adjustBalloon(current: UInt64) async -> UInt64 {
-        guard balloon.isAttached,
-              let out = try? await run(VZExecRequest(command: ["cat", "/proc/meminfo"], user: "root"), timeout: .seconds(10)),
-              let info = VZBalloonPolicy.parse(out.stdoutString) else { return current }
+        guard balloon.isAttached else { return current }
+        // Leitura que falha ou não volta em 10 s conta como "não sei": o balão esvazia e a próxima volta tenta de novo.
+        let out = try? await run(VZExecRequest(command: ["cat", "/proc/meminfo"], user: "root"), timeout: .seconds(10))
+        let info = out.flatMap { VZBalloonPolicy.parse($0.stdoutString) }
         let next = VZBalloonPolicy.next(current: current, configured: memoryBytes, info: info)
         if next != current {
             await balloon.setTarget(bytes: next)
