@@ -85,12 +85,28 @@ final class ConversationsController {
     func isLive(_ c: ConversationSummary) -> Bool { live.contains(c.nativeID) }
     func conversation(_ id: String) -> ConversationSummary? { scan.conversations.first { $0.nativeID == id } }
 
+    /// Relê a lista do escopo atual. Dois pedidos para o mesmo escopo e sessão ao mesmo tempo viram uma varredura só (o clique no
+    /// seletor chama isto e a view recarrega pelo `reloadKey`: eram duas varreduras por clique).
     func reload() async {
+        let key = reloadKey
+        if let loading, loading.key == key { return await loading.task.value }
+        let task = Task { await load(key) }
+        loading = (key, task)
+        await task.value
+        if loading?.task == task { loading = nil }
+    }
+
+    @ObservationIgnored private var loading: (key: String, task: Task<Void, Never>)?
+
+    private func load(_ key: String) async {
         isLoading = true
         let folders = scopeFolders
         let history = history
         let result = await history.scanAsync(cwds: folders)
         let liveNow = await liveConversations()
+        // O escopo ou a sessão mudou enquanto esta varredura corria: o resultado é de outra lista. Sem isto, "All" (lenta) terminava
+        // depois de "Session" (rápida) e a lista mostrava tudo com o seletor em Session. Quem pediu a lista nova cuida do resto.
+        guard key == reloadKey else { return }
         scan = result
         live = liveNow
         isLoading = false

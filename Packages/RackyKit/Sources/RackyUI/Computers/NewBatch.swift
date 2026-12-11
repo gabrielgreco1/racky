@@ -154,6 +154,7 @@ struct NewBatchView: View {
                     Spacer(minLength: DS.Space.s2)
                     DSButton(.dialogNewBatchCancel, id: .overlayNewBatchCancel, "Cancel", variant: .outline)
                     DSButton(.dialogNewBatchConfirm, id: .overlayNewBatchSubmit, "Start Batch", variant: .primary, keycap: "⌘↵")
+                        .keyboardShortcut(.return, modifiers: .command)  // o botão mostra ⌘↵ e a tecla não fazia nada
                         .disabled(model.issue != nil)
                 }
             }
@@ -187,6 +188,8 @@ final class NewBatchController {
     private weak var registry: ActionRegistry?
     private(set) var model: NewBatchModel?
     private let automationEnabled: Bool
+    private var opening = false
+    private var starting = false
 
     init(
         sidebar: SidebarModel, workspace: WorkspaceModel, settings: SettingsModel, overlays: OverlayRouter, computers: ComputersController,
@@ -207,7 +210,10 @@ final class NewBatchController {
 
     @discardableResult
     func open(from origin: A11yID? = nil) async -> Bool {
-        if isOpen { return true }
+        // `opening` cobre o await dos proxies: um segundo clique nesse intervalo abria outro overlay por cima do primeiro.
+        if isOpen || opening { return true }
+        opening = true
+        defer { opening = false }
         let model = NewBatchModel()
         model.proxyNames = (await computers.proxyNames()).sorted()
         model.currentSessionAvailable = currentSessionAgent() != nil
@@ -225,6 +231,11 @@ final class NewBatchController {
     func start() async throws -> String {
         guard let model, isOpen else { throw ActionError.failed(.dialogNewBatchConfirm, message: "New Batch isn't open") }
         if let issue = model.issue { throw ActionError.failed(.dialogNewBatchConfirm, message: issue) }
+        // O overlay só fecha depois de o terminal abrir: um segundo `Start Batch` nesse intervalo abria outro terminal pai com o mesmo
+        // lote (os mesmos alvos trabalhados duas vezes).
+        guard !starting else { return model.name }
+        starting = true
+        defer { starting = false }
         let request = model.request
         let prompt = NewBatchPrompt.prompt(for: request)
         switch model.session {

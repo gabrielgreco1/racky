@@ -60,6 +60,18 @@ public struct HelpSummary: Sendable, Equatable, Identifiable {
     }
 }
 
+/// Take Over ou Hand Back que o computador não confirmou. O viewer mostra enquanto vale: o controle não mudou de mão, e sem isso
+/// a tela voltava ao estado anterior sem dizer nada (o agente seguia esperando com o app dizendo que estava tudo certo).
+public enum ControlFailure: Sendable, Equatable {
+    case takeOver(String)
+    case handBack(String)
+
+    /// O motivo dado pelo computador (mensagem do runtime ou do transporte).
+    public var detail: String {
+        switch self { case .takeOver(let detail), .handBack(let detail): detail }
+    }
+}
+
 /// Estados do stream (07 CS-404). Stream caído suspende o input humano e nunca resolve pedido nem devolve controle.
 public enum ViewerConnection: Sendable, Equatable {
     case connecting
@@ -109,6 +121,10 @@ public final class ComputerViewerModel {
     public var declineVisible = false
     public var declineReason = ""
     public private(set) var lastError: String?
+    /// O último Take Over ou Hand Back falhou e o controle continua com quem estava.
+    public private(set) var controlFailure: ControlFailure?
+    /// `"Hand Back"` pedido e ainda sem resposta do computador (o botão mostra `Handing back…`).
+    public private(set) var handingBack = false
     /// Tooltip do clique bloqueado: `Claude is using this computer. Take over to interact.`
     public private(set) var blockedClickAt: Date?
     public private(set) var lastFrameAt: Date?
@@ -140,6 +156,11 @@ public final class ComputerViewerModel {
         // O runtime é a fonte da verdade do lease: mudanças externas (Inbox, outra janela) aparecem aqui.
         if !takeOverInFlight { control = snapshot.control }
         if snapshot.control == .human { forceAvailable = false }
+        // A falha mostrada deixa de valer quando o controle chega aonde ela dizia que não chegou (outro caminho devolveu ou assumiu).
+        switch controlFailure {
+        case .handBack where control == .agent, .takeOver where control == .human: controlFailure = nil
+        default: break
+        }
     }
 
     public func refresh() async { apply(snapshot: await computer.viewerSnapshot()) }
@@ -224,6 +245,7 @@ public final class ComputerViewerModel {
         control = .revoking
         forceAvailable = force ? false : forceAvailable
         lastError = nil
+        controlFailure = nil
         let id = UUID()
         revokeToken = id
         takeOverInFlight = true  // enquanto pede, o snapshot não sobrescreve o estado local
@@ -246,34 +268,54 @@ public final class ComputerViewerModel {
             control = .agent
             revokingSince = nil
             lastError = "\(error)"
+            controlFailure = .takeOver(Self.detail(of: error))
             return false
         }
     }
+
+    /// Texto do erro para o usuário: a mensagem do runtime quando há, senão a descrição do erro.
+    static func detail(of error: Error) -> String {
+        (error as? ToolError)?.message ?? error.localizedDescription
+    }
+
+    public func dismissControlFailure() { controlFailure = nil }
 
     private var revokeToken: UUID?
 
     public func showHandBackNote() { if control == .human { handBackNoteVisible = true } }
     public func cancelHandBackNote() { handBackNoteVisible = false }
 
-    /// `"Hand Back"` com a nota opcional (CS-413). O teclado é solto.
-    public func handBack() async {
-        guard control == .human || control == .revoking else { return }
+    /// `"Hand Back"` com a nota opcional (CS-413). O teclado é solto. `false` = o computador não confirmou: o controle continua
+    /// com o humano, a nota digitada fica no campo e `controlFailure` diz o que houve.
+    @discardableResult
+    public func handBack() async -> Bool {
+        guard control == .human || control == .revoking else { return true }
+        guard !handingBack else { return true }  // um segundo clique enquanto o primeiro espera não manda outro `give`; o primeiro responde
         let note = handBackNote.trimmingCharacters(in: .whitespacesAndNewlines)
         handBackNoteVisible = false
         keyboardCaptured = false
         revokeToken = nil
         takeOverInFlight = false
+        controlFailure = nil
+        handingBack = true
+        defer { handingBack = false }
         do {
             try await computer.handBack(note: note.isEmpty ? nil : note)
-            control = .agent
-            handBackNote = ""
-            forceAvailable = false
-            revokingSince = nil
-            lastError = nil
         } catch {
             lastError = "\(error)"
+            await refresh()
+            guard control != .agent else { return true }  // voltou por outro caminho enquanto este esperava
+            controlFailure = .handBack(Self.detail(of: error))
+            handBackNoteVisible = !note.isEmpty  // a nota não se perde: o campo reabre com ela
+            return false
         }
+        control = .agent
+        handBackNote = ""
+        forceAvailable = false
+        revokingSince = nil
+        lastError = nil
         await refresh()
+        return true
     }
 
     /// ⇧⌘R: alterna entre Take Over e Hand Back (o Hand Back abre o campo de nota).

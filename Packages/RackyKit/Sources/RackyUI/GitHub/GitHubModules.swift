@@ -439,7 +439,7 @@ private struct CheckRow: View {
     @State private var hovering = false
 
     var body: some View {
-        ActionButton(.gitOpenCheck, id: .rightPanelChecksRow(item.name), argument: .select(item.name), tooltip: item.name) {
+        ActionButton(.gitOpenCheck, id: .rightPanelChecksRow(item.name), argument: .select(item.id), tooltip: item.name) {
             HStack(spacing: DS.Space.s2) {
                 ChecksGlyph(outcome: item.outcome.summaryState)
                     .frame(width: GitHubMetrics.checksIcon)

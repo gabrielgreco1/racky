@@ -29,7 +29,11 @@ struct PaletteView: View {
                     .focused($focused)
                     .onKeyPress(.upArrow) { model.move(-1); return .handled }
                     .onKeyPress(.downArrow) { model.move(1); return .handled }
-                    .onKeyPress(.return) { openHighlighted(); return .handled }
+                    // ⌘↵ é `New Session` (o rodapé promete isso); antes caía aqui como um ↵ comum e abria a linha destacada.
+                    .onKeyPress(keys: [.return]) { press in
+                        if press.modifiers.contains(.command), !model.insertMode { newSession() } else { openHighlighted() }
+                        return .handled
+                    }
                     .a11y(.overlayPaletteInput, kind: "textfield", value: model.query)
             }
             .padding(.horizontal, DS.Space.s4)
@@ -53,25 +57,39 @@ struct PaletteView: View {
         Task { await registry.performFromUI(.paletteOpenRow, .press) }
     }
 
+    private func newSession() {
+        guard let registry else { return }
+        Task { _ = try? await registry.perform(.paletteNewSessionWithText, .press) }
+    }
+
     @ViewBuilder private var list: some View {
         let rows = model.rows
         if rows.isEmpty {
             Text(verbatim: model.query.isEmpty ? " " : String(localized: "No results for \"\(model.query)\".", bundle: .module))
                 .dsFont(DS.Font.small).foregroundStyle(DS.Color.textTertiary).padding(DS.Space.s4).frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                        if index == 0 || rows[index - 1].group != row.group {
-                            Text(verbatim: row.group).dsFont(DS.Font.small).foregroundStyle(DS.Color.textSecondary)
-                                .padding(.horizontal, DS.Space.s4).frame(height: PaletteMetrics.rowHeight, alignment: .leading)
+            // ↑↓ levam a lista junto: sem isto o destaque saía da área visível e o ↵ abria uma linha que ninguém estava vendo.
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                            // Um bloco por linha (com o título do grupo, na primeira dele): é o alvo do `scrollTo`.
+                            VStack(alignment: .leading, spacing: 0) {
+                                if index == 0 || rows[index - 1].group != row.group {
+                                    Text(verbatim: row.group).dsFont(DS.Font.small).foregroundStyle(DS.Color.textSecondary)
+                                        .padding(.horizontal, DS.Space.s4).frame(height: PaletteMetrics.rowHeight, alignment: .leading)
+                                }
+                                rowView(row)
+                            }
                         }
-                        rowView(row)
                     }
+                    .padding(.bottom, DS.Space.s1)
                 }
-                .padding(.bottom, DS.Space.s1)
+                .frame(maxHeight: PaletteMetrics.maxList)
+                .onChange(of: model.highlighted) { _, id in
+                    if let id { proxy.scrollTo(id) }
+                }
             }
-            .frame(maxHeight: PaletteMetrics.maxList)
         }
     }
 

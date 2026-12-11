@@ -122,6 +122,23 @@ actor AdoptingProvisioning: ComputerProvisioning {
         await life.close()
     }
 
+    /// CS-415: o humano tinha o controle quando o app fechou. O lease vive no runtime; o computador adotado nascia com o espelho em
+    /// `agent`, então a UI dizia que o agente usava o computador enquanto o runtime recusava tudo o que ele mandava, sem Hand Back à vista.
+    @Test func aHumanLeaseHeldBeforeTheRestartIsStillHumanAfterAdoption() async throws {
+        let life = try await FirstLife.make()
+        let (hub, scheduler, parents, docker) = await secondLife(store: life.store, live: await life.liveContainers(), root: life.rig.root)
+        await docker.backend.setRuntime("lease", ["lease": "human", "since": 1, "inflight_writes": 0])
+        await ComputerOrchestrator.restoreIdentities(store: life.store, hub: hub, parents: parents)
+        #expect(await scheduler.adoptRunning() == ["a", "b"])
+        let a = try #require(await hub.computer(named: "a"))
+        var waited = 0
+        while await a.lease != .human, waited < 300 { try await Task.sleep(for: .milliseconds(10)); waited += 1 }
+        #expect(await ctl(a) == (.human, .human))
+        #expect(await a.viewerSnapshot().control == .human, "a linha do subagente mostra You have control e o Hand Back")
+        #expect(await a.humanActivityAt != nil, "o prazo de 3 min sem input conta a partir da reabertura")
+        await life.close()
+    }
+
     @Test func aGoneContainerEndsItsRecordAndNeverBlocksTheRest() async throws {
         let life = try await FirstLife.make()
         let (hub, scheduler, parents, _) = await secondLife(store: life.store, live: await life.liveContainers(), root: life.rig.root)

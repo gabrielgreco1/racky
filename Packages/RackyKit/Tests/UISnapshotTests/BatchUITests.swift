@@ -197,6 +197,27 @@ struct NewBatchFlowTests {
         #expect(env.overlays.top == nil && env.newBatch?.model == nil)
     }
 
+    /// Bug real: dois cliques seguidos em "New Batch…" abriam dois overlays empilhados (o segundo passava pelo `isOpen` enquanto o
+    /// primeiro ainda lia os proxies salvos).
+    @Test func aDoubleClickOnNewBatchOpensOneOverlay() async throws {
+        let env = app()
+        let gate = HoldFirst()
+        env.computers.proxyNames = { await gate.pass(); return ["zyte-us"] }
+        let registry = env.registry
+        let first = Task { try await registry.perform(.batchNew, nil) }
+        var waited = 0
+        while await !gate.isHolding, waited < 300 { try await Task.sleep(for: .milliseconds(10)); waited += 1 }
+        #expect(await gate.isHolding)
+        _ = try await registry.perform(.batchNew, nil)
+        await gate.open()
+        _ = try await first.value
+        #expect(env.overlays.live.map(\.spec.name) == ["newBatch"], "um overlay, não dois empilhados")
+        #expect(env.newBatch?.model?.proxyNames == ["zyte-us"])
+        _ = try await registry.perform(.dialogNewBatchCancel, nil)
+        _ = try await registry.perform(.batchNew, nil)
+        #expect(env.overlays.live.map(\.spec.name) == ["newBatch"], "fechado, abre de novo")
+    }
+
     @Test func importCSVReadsAFileOnlyWithAutomationAndRejectsGarbage() async throws {
         let env = app()
         _ = try await env.registry.perform(.batchNew, nil)

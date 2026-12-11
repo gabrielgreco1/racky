@@ -681,6 +681,10 @@ public actor ComputerScheduler: ComputerLifecycle, ParentOrchestrating {
             if spec.run.readMetadata() == nil { await writeStartMetadata(entry) }
             await hub.register(computer)
             if child.state == .claimed { _ = try? await hub.claim(name: row.name, child: child.id) }
+            // CS-415: o lease vive no runtime e sobrevive ao app. Sem reler, o espelho novo dizia "agente" com o runtime ainda em
+            // `human`: as escritas do agente eram recusadas e a UI não mostrava "You have control" nem o Hand Back. Fora da fila da
+            // adoção, para um runtime lento não atrasar os outros computadores.
+            Task { await computer.syncLease() }
             await persist(row.name)
             adopted.append(row.name)
         }

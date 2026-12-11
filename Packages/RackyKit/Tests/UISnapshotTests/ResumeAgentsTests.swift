@@ -157,6 +157,94 @@ import Testing
         #expect(rig.copied == ["claude --resume \(Self.claudeID)", "codex resume \(Self.codexID)", Self.claudeID])
     }
 
+    /// Bug real: dois cliques seguidos em "Resume Agents…" abriam dois painéis empilhados (o segundo passava pelo `isOpen` enquanto o
+    /// primeiro ainda lia os transcripts).
+    @Test func aDoubleClickOnResumeAgentsOpensOnePanel() async throws {
+        let rig = try Rig()
+        defer { rig.remove() }
+        let session = Session(kind: .folder, folderPath: "/tmp/twice", title: "twice")
+        let tabID = UUID()
+        let terminal = Terminal(
+            tabID: tabID, provider: .claude, title: "Claude Code", cwd: "/tmp", launchSpec: LaunchSpec(provider: .claude),
+            nativeConversationID: UUID().uuidString, state: .interrupted, endedAt: Self.now)
+        let tab = RackyProtocol.Tab(id: tabID, sessionID: session.id, title: "t", layout: .leaf(Pane(content: .terminal(terminal.id))))
+        rig.env.workspace.ingest(StoreSnapshot(sessions: [session], tabs: [tab], terminals: [terminal]))
+        rig.env.workspace.setSession(session.id)
+        let registry = rig.env.registry
+        let first = Task { try await registry.perform(.sessionResumeAgents, .press) }
+        let second = Task { try await registry.perform(.sessionResumeAgents, .press) }
+        _ = try await first.value
+        _ = try await second.value
+        #expect(rig.env.overlays.live.count == 1, "um painel, não dois empilhados")
+        #expect(rig.resume.isOpen)
+        // Fechado, abre de novo normalmente.
+        _ = try await registry.perform(.dialogResumeAgentsCancel, nil)
+        #expect(rig.env.overlays.live.isEmpty)
+        _ = try await registry.perform(.sessionResumeAgents, .press)
+        #expect(rig.env.overlays.live.count == 1)
+    }
+
+    /// Porta para segurar a primeira leitura das conversas vivas (o fim de uma varredura) até o teste soltar.
+    actor ScanGate {
+        private(set) var calls = 0
+        private var waiting: CheckedContinuation<Void, Never>?
+        private var holdNext = false
+        func holdNextScan() { holdNext = true }
+        var isHolding: Bool { waiting != nil }
+        func pass() async {
+            calls += 1
+            guard holdNext else { return }
+            holdNext = false
+            await withCheckedContinuation { waiting = $0 }
+        }
+        func open() { waiting?.resume(); waiting = nil }
+    }
+
+    /// Bug real: clicar "All" (varredura lenta) e depois "Session" (rápida) deixava a lista de All na tela com o seletor em Session,
+    /// porque a varredura que terminava por último sobrescrevia a lista.
+    @Test func aSlowScanOfAnotherScopeNeverOverwritesTheListOfTheCurrentOne() async throws {
+        let rig = try Rig()
+        defer { rig.remove() }
+        let registry = rig.env.registry
+        let gate = ScanGate()
+        rig.conversations.liveConversations = { await gate.pass(); return [] }
+        await gate.holdNextScan()
+        let all = Task { try await registry.perform(.conversationSetScope, .select("all")) }
+        var waited = 0
+        while await !gate.isHolding, waited < 300 { try await Task.sleep(for: .milliseconds(10)); waited += 1 }
+        #expect(rig.conversations.scope == .all && rig.conversations.isLoading)
+        _ = try await registry.perform(.conversationSetScope, .select("session"))
+        #expect(rig.conversations.scope == .session && rig.conversations.rows.isEmpty && !rig.conversations.isLoading)
+        await gate.open()  // a varredura de All termina por último
+        _ = try await all.value
+        #expect(rig.conversations.scope == .session)
+        #expect(rig.conversations.rows.isEmpty, "a lista continua a da sessão (sem sessão aberta: vazia), não a de All")
+        #expect(!rig.conversations.isLoading)
+    }
+
+    /// Bug real: cada clique no seletor de escopo fazia duas varreduras (a ação recarregava e a view também, pelo `reloadKey`).
+    @Test func aScopeChangeScansOnce() async throws {
+        let rig = try Rig()
+        defer { rig.remove() }
+        let registry = rig.env.registry
+        let gate = ScanGate()
+        rig.conversations.liveConversations = { await gate.pass(); return [] }
+        await gate.holdNextScan()
+        let click = Task { try await registry.perform(.conversationSetScope, .select("all")) }
+        var waited = 0
+        while await !gate.isHolding, waited < 300 { try await Task.sleep(for: .milliseconds(10)); waited += 1 }
+        let view = Task { await rig.conversations.reload() }  // o `.task(id: reloadKey)` da view
+        try await Task.sleep(for: .milliseconds(50))
+        await gate.open()
+        _ = try await click.value
+        await view.value
+        #expect(await gate.calls == 1, "uma varredura por mudança de escopo")
+        #expect(rig.conversations.rows.count == 3 && !rig.conversations.isLoading)
+        // Um pedido depois que a varredura terminou relê de verdade.
+        await rig.conversations.reload()
+        #expect(await gate.calls == 2)
+    }
+
     @Test func sessionScopeWithoutASessionIsEmptyAndResumeNeedsASession() async throws {
         let rig = try Rig()
         defer { rig.remove() }
