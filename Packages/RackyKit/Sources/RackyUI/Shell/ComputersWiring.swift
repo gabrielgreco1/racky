@@ -138,6 +138,7 @@ extension AppEnvironment {
         await orchestrator.databases.observe { [weak dataHub] list in
             Task { @MainActor in await dataHub?.setComputerDatabases(list) }
         }
+        // DETACHED: laço da vida inteira do app que só conversa com o actor do watcher; não herda o main actor nem a prioridade deste wiring.
         Task.detached { [databases = orchestrator.databases] in
             while !Task.isCancelled {
                 await databases.tick()
@@ -180,6 +181,16 @@ extension AppEnvironment {
                         toasts.show(
                             kind: .error, title: String(localized: "The computer runtime isn't ready", bundle: .module),
                             detail: String(localized: "Subagent computers need the computer runtime. Check Settings › Computers and ask Claude again.", bundle: .module))
+                    }
+                    return
+                }
+                if problem == .dockerNotInstalled {
+                    // Nenhum Docker neste Mac: "Open Docker" não teria o que abrir; o aviso diz o que instalar.
+                    Task { @MainActor in
+                        settings.dockerStatus = DockerStatusInfo(text: problem.localizedDescription, missing: true)
+                        toasts.show(
+                            kind: .error, title: String(localized: "Docker isn't installed", bundle: .module),
+                            detail: String(localized: "On this Mac subagent computers run in Docker. Install Docker Desktop or OrbStack, open it once and ask Claude again.", bundle: .module))
                     }
                     return
                 }

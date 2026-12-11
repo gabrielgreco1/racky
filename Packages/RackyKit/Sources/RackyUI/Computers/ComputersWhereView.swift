@@ -233,9 +233,11 @@ private struct LocalStatusLine: View {
 
     var body: some View {
         HStack(spacing: DS.Space.s1_5) {
-            PulseDot(color: status.stopped ? DS.Color.warning : DS.Color.agentDone, pulsing: !status.stopped)
-            Text(verbatim: status.stopped ? String(localized: "Docker isn't running", bundle: .module) : status.text)
-                .dsFont(DS.Font.small).foregroundStyle(status.stopped ? DS.Color.warning : DS.Color.textTertiary).lineLimit(1)
+            let problem = status.stopped || status.missing
+            PulseDot(color: problem ? DS.Color.warning : DS.Color.agentDone, pulsing: !problem)
+            Text(verbatim: status.missing ? String(localized: "Docker isn't installed", bundle: .module)
+                : status.stopped ? String(localized: "Docker isn't running", bundle: .module) : status.text)
+                .dsFont(DS.Font.small).foregroundStyle(problem ? DS.Color.warning : DS.Color.textTertiary).lineLimit(1)
             if status.stopped {
                 DSButton(.dockerStart, id: nil, "Open Docker", variant: .ghost, size: .xs)
             }

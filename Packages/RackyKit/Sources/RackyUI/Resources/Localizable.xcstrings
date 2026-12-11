@@ -4720,6 +4720,28 @@
         }
       }
     },
+    "Docker isn't installed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Docker isn't installed"
+          }
+        }
+      }
+    },
+    "On this Mac subagent computers run in Docker. Install Docker Desktop or OrbStack, open it once and ask Claude again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On this Mac subagent computers run in Docker. Install Docker Desktop or OrbStack, open it once and ask Claude again."
+          }
+        }
+      }
+    },
     "Docker isn't running, so there are no computers to show.": {
       "extractionState": "manual",
       "localizations": {

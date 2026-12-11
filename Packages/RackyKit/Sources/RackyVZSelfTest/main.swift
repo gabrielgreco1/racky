@@ -1,6 +1,7 @@
 import Foundation
 import RackyCore
 import RackyDocker
+import RackyPlatform
 import RackyVZ
 import Synchronization
 
@@ -13,6 +14,11 @@ import Synchronization
 
 struct Failure: Error, CustomStringConvertible {
     let description: String
+}
+
+/// Saída de um utilitário do sistema (`lsof`, `ps`, `footprint`) pelo `ProcessRunner`; vazia se não rodou.
+func toolOutput(_ path: String, _ arguments: [String]) async -> String {
+    (try? await ProcessRunner.run(ProcessRequest(executable: URL(fileURLWithPath: path), arguments: arguments, timeout: .seconds(20))))?.stdoutString ?? ""
 }
 
 func emit(_ line: String) {
@@ -126,17 +132,13 @@ if hold {
 // ~900 MB com CPU e escreve na pasta de trabalho; um amostrador soma a memória (phys_footprint) de todas as VMs no Mac e mede quanto
 // cada VM demora para responder a um comando. Termina com 90 s parado para ver quanto volta.
 if load > 0 {
-    func footprints() -> [String: Int] {
+    func footprints() async -> [String: Int] {
         let containers = home.appendingPathComponent("vz/store/containers")
         var out: [String: Int] = [:]
         for d in (try? FileManager.default.contentsOfDirectory(atPath: containers.path)) ?? [] {
-            let lsof = Process(); lsof.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
-            lsof.arguments = ["-t", "--", containers.appendingPathComponent(d).appendingPathComponent("rootfs.ext4").path]
-            let pipe = Pipe(); lsof.standardOutput = pipe; try? lsof.run(); lsof.waitUntilExit()
-            guard let pid = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n").first else { continue }
-            let fp = Process(); fp.executableURL = URL(fileURLWithPath: "/usr/bin/footprint"); fp.arguments = ["-p", String(pid)]
-            let o = Pipe(); fp.standardOutput = o; fp.standardError = Pipe(); try? fp.run(); fp.waitUntilExit()
-            let text = String(decoding: o.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            let pids = await toolOutput("/usr/sbin/lsof", ["-t", "--", containers.appendingPathComponent(d).appendingPathComponent("rootfs.ext4").path])
+            guard let pid = pids.split(separator: "\n").first else { continue }
+            let text = await toolOutput("/usr/bin/footprint", ["-p", String(pid)])
             if let m = text.firstMatch(of: /Footprint: ([0-9]+) (KB|MB|GB)/) {
                 let n = Int(m.1) ?? 0
                 out[d] = m.2 == "GB" ? n * 1024 : (m.2 == "KB" ? n / 1024 : n)
@@ -164,7 +166,7 @@ if load > 0 {
     let sampling = Task {
         var peak = 0
         while !Task.isCancelled {
-            let fps = footprints()
+            let fps = await footprints()
             let total = fps.values.reduce(0, +)
             peak = max(peak, total)
             var latencies: [String] = []
@@ -207,7 +209,7 @@ if load > 0 {
     emit("\(t()) workload finished; idling 90s")
     try await Task.sleep(for: .seconds(90))
     sampling.cancel()
-    let final = footprints()
+    let final = await footprints()
     emit("\(t()) FINAL total=\(final.values.reduce(0, +))MB per-vm=\(final.values.sorted())")
     for (_, handle) in handles { await handle.teardown() }
     emit("LOAD done")
@@ -215,22 +217,17 @@ if load > 0 {
 }
 
 if measure {
-    func hostRSS(_ root: URL) -> String {
+    func hostRSS(_ root: URL) async -> String {
         let containers = home.appendingPathComponent("vz/store/containers")
         let dirs = (try? FileManager.default.contentsOfDirectory(atPath: containers.path)) ?? []
         var lines: [String] = []
         for d in dirs {
             let rootfs = containers.appendingPathComponent(d).appendingPathComponent("rootfs.ext4").path
-            let lsof = Process(); lsof.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof"); lsof.arguments = ["-t", "--", rootfs]
-            let pipe = Pipe(); lsof.standardOutput = pipe; try? lsof.run(); lsof.waitUntilExit()
-            for pid in String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n") {
-                let ps = Process(); ps.executableURL = URL(fileURLWithPath: "/bin/ps"); ps.arguments = ["-o", "rss=,%cpu=", "-p", String(pid)]
-                let out = Pipe(); ps.standardOutput = out; try? ps.run(); ps.waitUntilExit()
-                lines.append("host vm \(d) pid \(pid): rss_kb,cpu = \(String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))")
+            for pid in await toolOutput("/usr/sbin/lsof", ["-t", "--", rootfs]).split(separator: "\n") {
+                let usage = await toolOutput("/bin/ps", ["-o", "rss=,%cpu=", "-p", String(pid)])
+                lines.append("host vm \(d) pid \(pid): rss_kb,cpu = \(usage.trimmingCharacters(in: .whitespacesAndNewlines))")
                 // phys_footprint: o que o Activity Monitor mostra como "Memória" (inclui o comprimido, no tamanho comprimido).
-                let fp = Process(); fp.executableURL = URL(fileURLWithPath: "/usr/bin/footprint"); fp.arguments = ["-p", String(pid)]
-                let fpOut = Pipe(); fp.standardOutput = fpOut; fp.standardError = Pipe(); try? fp.run(); fp.waitUntilExit()
-                let summary = String(decoding: fpOut.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                let summary = await toolOutput("/usr/bin/footprint", ["-p", String(pid)])
                     .split(separator: "\n").filter { $0.contains("Footprint:") || $0.contains("TOTAL") || $0.contains("VM_ALLOCATE") }
                     .joined(separator: " | ")
                 lines.append("host vm \(d) pid \(pid): \(summary.trimmingCharacters(in: .whitespaces))")
@@ -252,7 +249,7 @@ if measure {
             if let o = try? await handle.backend.execRun(BackendExec(argv: ["bash", "-lc", probe], cwd: "/work"), timeout: .seconds(30)) {
                 emit(String(decoding: o.stdout, as: UTF8.self))
             }
-            emit(hostRSS(home))
+            emit(await hostRSS(home))
         }
         try await Task.sleep(for: .seconds(20))
         await snap("idle 20s after boot")

@@ -145,6 +145,15 @@ public struct RuntimeDetector: Sendable {
         return result
     }
 
+    /// Há algum Docker neste Mac, ligado ou não? Um socket candidato, o app do Docker Desktop ou do OrbStack, ou uma pasta do Colima.
+    /// `false` = não há o que abrir: a UI diz "Docker isn't installed" em vez de "Docker isn't running" com um botão que não faz nada.
+    public func isInstalled() -> Bool {
+        if !candidates().isEmpty { return true }
+        let home = homeDirectory.path
+        let apps = ["/Applications", home + "/Applications"].flatMap { folder in ["Docker.app", "OrbStack.app"].map { "\(folder)/\($0)" } }
+        return (apps + [home + "/.colima", home + "/.orbstack"]).contains(where: fileExists)
+    }
+
     /// Valida os candidatos em ordem e devolve o primeiro que responde. `.runtimeUnavailable` quando nenhum responde (CS-104).
     public func detect() async throws -> DetectedRuntime {
         let all = candidates()
