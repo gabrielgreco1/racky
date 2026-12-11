@@ -209,7 +209,7 @@ final class ProjectsController {
         case ProjectError.notADirectory:
             String(localized: "That isn't a folder.", bundle: .module)
         case ProjectError.git(.gitNotInstalled):
-            String(localized: "Git isn't installed.", bundle: .module)
+            String(localized: "Git isn't installed. In Terminal, run xcode-select --install (Apple's developer tools include Git), or install Git from git-scm.com, then try again.", bundle: .module)
         case ProjectError.git(.timedOut):
             String(localized: "Git took too long to answer.", bundle: .module)
         case ProjectError.git(let g):

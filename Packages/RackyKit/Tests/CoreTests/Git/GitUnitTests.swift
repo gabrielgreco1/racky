@@ -144,6 +144,39 @@ private struct FakeRunner: GitCommandRunning {
         #expect(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "found")
     }
 
+    /// O clone também: o clonador procurava o git uma vez só, ao ser montado, e quem o instalava depois do "Git isn't installed"
+    /// continuava sem clonar até reabrir o app.
+    @Test func gitInstalledWhileTheAppIsOpenIsFoundOnTheNextClone() async throws {
+        let installed = Mutex<URL?>(nil)
+        let runner = GitCloneProcessRunner(lookup: { installed.withLock { $0 } })
+        await #expect(throws: GitError.gitNotInstalled) { _ = try await runner.clone(arguments: ["clone"], environment: [:], onStderr: { _ in }) }
+        installed.withLock { $0 = URL(fileURLWithPath: "/bin/echo") }
+        let result = try await runner.clone(arguments: ["found"], environment: [:], onStderr: { _ in })
+        #expect(result.succeeded && result.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "found")
+    }
+
+    /// O texto de "sem git" diz o que fazer, e é o mesmo em clonar e em criar sessão (adicionar projeto usa a mesma frase na UI).
+    @Test func theMissingGitMessageSaysWhatToDo() {
+        let message = GitProcessRunner.notInstalledMessage
+        #expect(message.hasPrefix("Git isn't installed.") && message.contains("xcode-select --install") && message.contains("git-scm.com"))
+        #expect(CloneError.gitNotInstalled.errorDescription == message)
+    }
+
+    /// Files: um repositório num Mac sem git volta vazio e marcado, para o painel avisar; uma pasta comum não é marcada.
+    @Test func theFilesSnapshotSaysWhenARepositoryHasNoGit() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nogit-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = root.appendingPathComponent("repo/sub", isDirectory: true), plain = root.appendingPathComponent("plain", isDirectory: true)
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("repo/.git"), withIntermediateDirectories: true)
+        let service = FilesGitService(runner: GitProcessRunner(executableURL: nil, lookup: { nil }), timeout: .seconds(2))
+        let inRepo = await service.snapshot(at: repo.path)
+        #expect(inRepo.gitMissing && inRepo.repositoryRoot == nil && inRepo.branch == nil && inRepo.changes == .empty)
+        #expect(await !service.snapshot(at: plain.path).gitMissing, "a plain folder has nothing to say about git")
+        #expect(await service.repositoryRoot(at: repo.path) == nil)
+    }
+
     @Test func repositoryShapeIsRecognisedWithoutRunningGit() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ab-shape-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }

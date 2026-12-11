@@ -5303,13 +5303,24 @@
         }
       }
     },
-    "Git isn't installed.": {
+    "Git isn't installed": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Git isn't installed."
+            "value": "Git isn't installed"
+          }
+        }
+      }
+    },
+    "Git isn't installed. In Terminal, run xcode-select --install (Apple's developer tools include Git), or install Git from git-scm.com, then try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Git isn't installed. In Terminal, run xcode-select --install (Apple's developer tools include Git), or install Git from git-scm.com, then try again."
           }
         }
       }
@@ -15899,6 +15910,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "SKILL.md"
+          }
+        }
+      }
+    },
+    "Files can't show the branch or mark changed files in this repository. In Terminal, run xcode-select --install (Apple's developer tools include Git), or install Git from git-scm.com.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files can't show the branch or mark changed files in this repository. In Terminal, run xcode-select --install (Apple's developer tools include Git), or install Git from git-scm.com."
           }
         }
       }

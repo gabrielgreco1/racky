@@ -104,6 +104,9 @@ final class FilesController {
     @ObservationIgnored private var watchedRoot: String?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var gitTask: Task<Void, Never>?
+    /// O último retrato do git disse "repositório sem git instalado".
+    @ObservationIgnored private(set) var gitMissing = false
+    @ObservationIgnored private var gitMissingWarned = false
     @ObservationIgnored private var viewerTask: Task<Void, Never>?
     @ObservationIgnored private var viewerVersion = 0
     @ObservationIgnored private var pendingLine: Int?
@@ -280,11 +283,27 @@ final class FilesController {
             guard !Task.isCancelled else { return }
             let snapshot = await git.snapshot(at: root)
             guard !Task.isCancelled, self.tree?.root == root else { return }
+            self.noteGitMissing(snapshot)
             if snapshot.changes != self.changes { self.changes = snapshot.changes }
             self.branch = snapshot.branch
             self.repositoryRoot = snapshot.repositoryRoot
             if let viewerPath = self.viewer?.path { await self.refreshMarks(for: viewerPath) }
         }
+    }
+
+    /// Repositório aberto num Mac sem git: o painel mostrava a árvore sem branch e sem marcas, e nada dizia por quê. Avisa uma
+    /// vez (não a cada releitura nem a cada pasta); só volta a poder avisar depois que o git responde num repositório.
+    private func noteGitMissing(_ snapshot: FilesGitService.Snapshot) {
+        gitMissing = snapshot.gitMissing
+        if snapshot.repositoryRoot != nil { gitMissingWarned = false }
+        guard snapshot.gitMissing, !gitMissingWarned else { return }
+        gitMissingWarned = true
+        _ = toasts?.show(
+            kind: .warning, title: String(localized: "Git isn't installed", bundle: .module),
+            detail: String(
+                localized: "Files can't show the branch or mark changed files in this repository. In Terminal, run xcode-select --install (Apple's developer tools include Git), or install Git from git-scm.com.",
+                bundle: .module),
+            duration: 10)
     }
 
     // MARK: FSEvents
