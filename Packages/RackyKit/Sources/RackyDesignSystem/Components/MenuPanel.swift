@@ -29,6 +29,7 @@ public struct DSAgentLogo: View {
             case .claude: brandImage("claude", template: true, tint: Self.claudeColor.color)
             case .codex: brandImage("codex", template: false, tint: DS.Color.textPrimary)
             case .opencode: brandImage("opencode", template: true, tint: DS.Color.textPrimary)
+            case .cursor: DSCursorMark()
             case .shell:
                 Image(systemName: "terminal").font(.system(size: size * 0.9)).foregroundStyle(DS.Color.textSecondary)
             }
@@ -49,6 +50,30 @@ public struct DSAgentLogo: View {
         } else {
             // Recurso ausente no bundle: `AgentLogoTests` falha antes de isso chegar à UI.
             Image(systemName: "questionmark.square.dashed").font(.system(size: size * 0.9)).foregroundStyle(DS.Color.textSecondary)
+        }
+    }
+}
+
+/// Marca do Cursor na Library: cubo de traço claro sobre quadrado escuro arredondado, desenhado (sem arquivo de logo no pacote).
+struct DSCursorMark: View {
+    static let tile = DSRGBA(hex: 0x1F2125)
+    static let stroke = DSRGBA(hex: 0xD4D7DD)
+
+    var body: some View {
+        GeometryReader { geo in
+            let s = min(geo.size.width, geo.size.height)
+            ZStack {
+                RoundedRectangle(cornerRadius: s * 0.22).fill(Self.tile.color)
+                Path { p in
+                    func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x / 16 * s, y: y / 16 * s) }
+                    p.move(to: pt(8, 3.2)); p.addLine(to: pt(12.2, 5.6)); p.addLine(to: pt(12.2, 10.4)); p.addLine(to: pt(8, 12.8))
+                    p.addLine(to: pt(3.8, 10.4)); p.addLine(to: pt(3.8, 5.6)); p.closeSubpath()
+                    p.move(to: pt(3.8, 5.6)); p.addLine(to: pt(8, 8)); p.addLine(to: pt(12.2, 5.6))
+                    p.move(to: pt(8, 8)); p.addLine(to: pt(8, 12.8))
+                }
+                .stroke(Self.stroke.color, style: StrokeStyle(lineWidth: max(1, s * 0.07), lineJoin: .round))
+            }
+            .frame(width: s, height: s)
         }
     }
 }

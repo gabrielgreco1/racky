@@ -11200,6 +11200,160 @@
         }
       }
     },
+    "The copies of this item differ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The copies of this item differ"
+          }
+        }
+      }
+    },
+    "The instructions differ between copies. Each tool loads the copy in the folders it reads.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The instructions differ between copies. Each tool loads the copy in the folders it reads."
+          }
+        }
+      }
+    },
+    "Another item with this name has different instructions. Tools that read both folders pick one in their own order.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another item with this name has different instructions. Tools that read both folders pick one in their own order."
+          }
+        }
+      }
+    },
+    "Installed from %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed from %@"
+          }
+        }
+      }
+    },
+    "Installed in": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed in"
+          }
+        }
+      }
+    },
+    "Sees %lld versions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sees %lld versions"
+          }
+        }
+      }
+    },
+    "Sees %lld copies": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sees %lld copies"
+          }
+        }
+      }
+    },
+    "Copies": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copies"
+          }
+        }
+      }
+    },
+    "Linked from %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Linked from %@"
+          }
+        }
+      }
+    },
+    "Changed %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changed %@"
+          }
+        }
+      }
+    },
+    "Main copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Main copy"
+          }
+        }
+      }
+    },
+    "In sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In sync"
+          }
+        }
+      }
+    },
+    "Same instructions, other details differ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Same instructions, other details differ"
+          }
+        }
+      }
+    },
+    "Instructions differ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instructions differ"
+          }
+        }
+      }
+    },
     "Shadowed by %@": {
       "extractionState": "manual",
       "localizations": {

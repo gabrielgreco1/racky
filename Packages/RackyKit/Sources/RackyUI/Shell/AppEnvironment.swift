@@ -313,17 +313,20 @@ public final class AppEnvironment {
         do { try commandPalette.register(in: registry) } catch { log.publicError("duplicate palette registration") }
     }
 
-    /// Índice do catálogo (`CatalogService`) sobre o Store aberto: leitura das pastas nativas, só com FSEvents/kqueue no app de verdade.
+    /// Índice do catálogo (`CatalogService`) sobre o Store aberto: leitura das pastas nativas, com um stream FSEvents só no app de verdade.
     private func startCatalog(store: RackyStore) async {
         let service = CatalogService(store: store, roots: CatalogRoots(home: userHome.url))
+        // Abrir a Library não varre: serve o índice salvo; projetos novos entram numa varredura em segundo plano (library.md §2.8).
         library.loadRows = { roots in
-            try? await service.setProjectRoots(roots)
-            return ((try? await service.items()) ?? []).map { $0 }
+            await service.updateProjectRoots(roots)
+            return (try? await service.items()) ?? []
         }
+        library.loadChoices = { (try? await store.libraryChoices()) ?? [:] }
         guard !headless, fixture == nil else { return }
         catalogWatch?.cancel()
         catalogWatch = Task { [weak self] in
             guard let stream = try? await service.startWatching() else { return }
+            await self?.library.reload()
             for await _ in stream { await self?.library.reload() }
         }
     }

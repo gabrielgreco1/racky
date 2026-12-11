@@ -11,6 +11,9 @@ public final class VZPortBridge: Sendable {
     private let dial: Dial
     private let queue = DispatchQueue(label: "app.racky.vz.bridge")
     private let listener: NWListener
+    /// Conexões abertas agora (viewer, túnel do Data, pedido em curso). A VM compartilhada não para por ociosidade com uma delas aberta.
+    private let open = ConnectionCount()
+    public var openConnections: Int { open.value }
 
     public init(dial: @escaping Dial) throws {
         self.dial = dial
@@ -23,8 +26,16 @@ public final class VZPortBridge: Sendable {
     public func start() async throws -> Int {
         let dial = dial
         let queue = queue
+        let open = open
         listener.newConnectionHandler = { connection in
-            Task { await Self.serve(connection, dial: dial, queue: queue) }
+            open.add(1)
+            // Conta até a VM fechar o lado dela (a admin API fecha depois de cada resposta; o cliente pode demorar a fechar o seu).
+            let closed = AtomicFlag()
+            let done: @Sendable () -> Void = { if closed.setOnce() { open.add(-1) } }
+            Task {
+                await Self.serve(connection, dial: dial, queue: queue, vmClosed: done)
+                done()
+            }
         }
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int, any Error>) in
             let resumed = AtomicFlag()
@@ -51,7 +62,7 @@ public final class VZPortBridge: Sendable {
 
     // MARK: Uma conexão
 
-    private static func serve(_ connection: NWConnection, dial: Dial, queue: DispatchQueue) async {
+    private static func serve(_ connection: NWConnection, dial: Dial, queue: DispatchQueue, vmClosed: @escaping @Sendable () -> Void = {}) async {
         connection.start(queue: queue)
         let handle: FileHandle
         do { handle = try await dial() } catch {
@@ -65,6 +76,7 @@ public final class VZPortBridge: Sendable {
             group.addTask {
                 // VM -> cliente
                 for await chunk in Self.chunks(of: io, queue: queue) { await Self.send(chunk, on: connection) }
+                vmClosed()
                 connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
             }
             group.addTask {
@@ -115,6 +127,13 @@ public final class VZPortBridge: Sendable {
             if result.finished { return nil }
         }
     }
+}
+
+/// Contador de conexões abertas da ponte.
+final class ConnectionCount: Sendable {
+    private let count = Mutex(0)
+    var value: Int { count.withLock { $0 } }
+    func add(_ delta: Int) { count.withLock { $0 += delta } }
 }
 
 /// Marca de "já resolvi a continuation" para os callbacks de estado (que podem repetir).

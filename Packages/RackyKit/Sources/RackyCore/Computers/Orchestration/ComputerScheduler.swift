@@ -46,6 +46,9 @@ public struct ComputerSpec: Sendable {
     public var computerID = UUID()
     /// Git e PR de dentro do computador (o repositório do projeto da sessão), quando o dono liga em Settings › Computers.
     public var github: EgressGitHub?
+    /// VM compartilhada (RackyVZ): `true` enquanto o app precisa da VM deste computador ligada mesmo sem comando em curso (humano no
+    /// controle, pedido de ajuda esperando o usuário). `nil` = nada a segurar.
+    public var keepAwake: (@Sendable () async -> Bool)?
 
     public init(
         name: String, parent: String, display: ComputerDisplay, profile: String?, proxy: String, proxiesAllowed: [String], allowHosts: [String],
@@ -417,6 +420,7 @@ public actor ComputerScheduler: ComputerLifecycle, ParentOrchestrating {
             }
             childID = free
         }
+        spec0.keepAwake = { [computer] in await computer.holdsVMAwake }
         var entry = Entry(spec: spec0, id: spec0.computerID, computer: computer, lazy: lazy, childID: childID, phase: .queued, requestedAt: now())
         if request.keep24h { entry.keepUntil = .distantFuture }  // marcado; a data real nasce no release
         entries[name] = entry

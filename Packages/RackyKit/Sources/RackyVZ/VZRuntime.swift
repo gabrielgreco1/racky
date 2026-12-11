@@ -22,9 +22,12 @@ public actor VZRuntime: NativeComputerRuntime {
         public var resolver: ProxyConfigResolver?
         /// Fração da memória física que a admissão pode usar (o resto é do Mac): ver `vmCapacity`.
         public var memoryShare = 0.6
+        /// VMs compartilhadas pela sessão (padrão). `nil` = uma VM por computador: `RACKY_VZ_ONE_VM_PER_COMPUTER=1`, para diagnóstico.
+        public var pods: VZPodConfig?
 
         public init(appDataRoot: URL, secretsRoot: URL, owner: String, runtimeRoot: URL?, environment: [String: String] = ProcessInfo.processInfo.environment) {
             self.appDataRoot = appDataRoot; self.secretsRoot = secretsRoot; self.owner = owner; self.runtimeRoot = runtimeRoot; self.environment = environment
+            pods = VZPodConfig.from(environment: environment)
         }
     }
 
@@ -41,6 +44,8 @@ public actor VZRuntime: NativeComputerRuntime {
     private let makeBackend: BackendFactory
     private var backend: (any VZBackend)?
     private var image: VZBootImage?
+    /// Onde cada computador roda quando as VMs são compartilhadas (`config.pods`); nasce com o backend.
+    public private(set) var placement: VZPlacement?
     private var preparing: Task<Void, any Error>?
     private var swept = false
 
@@ -82,7 +87,14 @@ public actor VZRuntime: NativeComputerRuntime {
     public func startupSweep() async -> VZSweepReport {
         swept = true
         let backend = backend
-        return await registry.sweep(containersDirectory: paths.containers, stopOwn: { _ in await backend?.stopAll() })
+        let report = await registry.sweep(containersDirectory: paths.containers, stopOwn: { _ in await backend?.stopAll() })
+        // Discos das VMs compartilhadas de execuções anteriores (a VM morreu com o processo; o disco não serve a ninguém).
+        let fm = FileManager.default
+        let kept = Set(report.keptForLiveHosts)
+        for name in (try? fm.contentsOfDirectory(atPath: paths.pods.path)) ?? [] where !kept.contains(name) && !name.hasPrefix(".") {
+            try? fm.removeItem(at: paths.podDirectory(name))
+        }
+        return report
     }
 
     public func manifest() async throws -> VZManifest {
@@ -113,14 +125,19 @@ public actor VZRuntime: NativeComputerRuntime {
         }
         // Antes de o backend abrir o ImageStore: as imagens de versões antigas do runtime saem (nunca com uma VM de outro processo viva).
         await store.removeOldImages(keeping: assets, registry: registry)
-        backend = try await makeBackend(paths, assets)
+        let made = try await makeBackend(paths, assets)
+        backend = made
         image = assets.bootImage
+        if let pods = config.pods {
+            placement = VZPlacement(config: pods, backend: made, image: assets.bootImage, paths: paths, registry: registry, owner: config.owner)
+        }
     }
 
     public func provision(_ spec: ComputerSpec) async throws -> ProvisionedHandle {
+        _ = try await readyContext()  // a colocação (VM compartilhada) nasce com o backend
         let provisioning = VZComputerProvisioning(
             registry: registry, secrets: BoxSecretFiles(root: config.secretsRoot), owner: config.owner, allowCIDRs: config.allowCIDRs,
-            isTest: config.isTest, resolver: config.resolver) { [self] in try await readyContext() }
+            isTest: config.isTest, resolver: config.resolver, placement: placement) { [self] in try await readyContext() }
         return try await provisioning.provision(spec)
     }
 
@@ -132,6 +149,7 @@ public actor VZRuntime: NativeComputerRuntime {
     }
 
     public func shutdown() async {
+        await placement?.shutdown()
         await backend?.stopAll()
     }
 }

@@ -37,7 +37,12 @@ final class LibraryController {
 
     static let sectionStateKey = "library.section"
 
+    /// Uma linha por skill ou agente (library.md §2.2), já com as cópias e o estado.
+    private(set) var libraryItems: [LibraryEntity] = []
+    /// A cópia principal de cada item: é o que a aba Context, o Insert in Prompt e a paleta recebem (um por skill, não um por pasta).
     private(set) var items: [LibraryEntry] = []
+    /// Todos os caminhos encontrados (uma entrada por pasta), para achar um item pelo id de qualquer cópia.
+    private(set) var entries: [LibraryEntry] = []
     private(set) var isLoading = false
     private(set) var loaded = false
     private(set) var section: Section = .agents
@@ -45,20 +50,29 @@ final class LibraryController {
     private(set) var category: LibraryCategory?
     /// Linha aberta no detalhe: ID do item, ou do perfil.
     private(set) var selectedID: String?
-    private(set) var preview: LibraryPreview?
+    /// Lista visível: guardada e recalculada só quando os itens, a seção, a busca ou a fonte mudam (nunca a cada render).
+    private(set) var visibleItems: [LibraryEntity] = []
+    /// Quantos itens da seção têm cópia em cada fonte (a busca não conta: o número é do que existe no disco).
+    private(set) var counts: [LibraryCategory: Int] = [:]
+    /// O que o detalhe mostra: o item anterior fica até o novo estar pronto (sem "Loading…" para arquivo pequeno).
+    private(set) var detail: LibraryDetail?
     /// Itens ligados na sessão em foco e o aviso de mudança que espera o próximo lançamento.
     private(set) var added: Set<String> = []
     private(set) var hasPendingChange = false
     private(set) var target: LibrarySessionTarget?
 
     @ObservationIgnored let activations: SessionActivationStore
-    /// Linhas do catálogo (índice do app). Recebe as pastas dos projetos abertos.
+    /// Linhas do catálogo (índice do app). Recebe as pastas dos projetos abertos; não deve varrer o disco (serve o índice salvo).
     @ObservationIgnored var loadRows: @Sendable ([URL]) async -> [CatalogRow] = { _ in [] }
     @ObservationIgnored var projectRoots: @MainActor () -> [URL] = { [] }
     @ObservationIgnored var currentSession: @MainActor () -> LibrarySessionTarget? = { nil }
     @ObservationIgnored var profiles: @MainActor () -> [LaunchProfile] = { [] }
-    /// Agentes criados no Racky (`~/Racky/agents`), como itens da Library.
+    /// Agentes criados no Racky (`~/Racky/agents`), como itens da Library (já em memória).
     @ObservationIgnored var rackyAgents: @MainActor () -> [LibraryEntry] = { [] }
+    /// Skills do Racky (`~/Racky/skills`): lidas fora do main actor.
+    @ObservationIgnored var rackySkills: @Sendable () async -> [LibraryEntry] = { [] }
+    /// Cópia escolhida pelo usuário por item (`library_choice`).
+    @ObservationIgnored var loadChoices: @Sendable () async -> [String: String] = { [:] }
     /// `Open in Editor` e `Reveal in Finder` (efeitos de sistema, trocáveis nos testes).
     @ObservationIgnored var openFile: @MainActor (URL) async throws -> Void = { _ in }
     @ObservationIgnored var reveal: @MainActor (URL) -> Void = { _ in }
@@ -69,6 +83,13 @@ final class LibraryController {
     @ObservationIgnored private var store: RackyStore?
     @ObservationIgnored private var previewTask: Task<Void, Never>?
     @ObservationIgnored private var changes: Task<Void, Never>?
+    @ObservationIgnored private var itemIndex: [String: Int] = [:]
+    @ObservationIgnored private var copyToItem: [String: String] = [:]
+    @ObservationIgnored private var lastInputs: LibraryInputs?
+    @ObservationIgnored private var reloadAgain = false
+    @ObservationIgnored private var previewCache = LibraryPreviewCache(capacity: 16)
+    /// Depois disto sem o preview pronto, o detalhe troca para o item novo com o indicador de carregando.
+    static let slowPreview: Duration = .milliseconds(150)
 
     init(activations: SessionActivationStore = SessionActivationStore()) { self.activations = activations }
 
@@ -92,16 +113,54 @@ final class LibraryController {
         }
     }
 
-    /// Relê o índice (a página abriu, ou uma pasta nativa mudou). Itens vêm do catálogo; o preview do arquivo.
+    /// Relê o índice (a página abriu, ou uma pasta nativa mudou). Itens vêm do catálogo (sem varrer o disco); a identidade (uma
+    /// linha por item) é montada fora do main actor e só quando as linhas mudaram.
     func reload() async {
-        guard !isLoading else { return }
+        // Um aviso do watch durante um reload não se perde: o reload em curso roda mais uma vez no fim.
+        guard !isLoading else { reloadAgain = true; return }
         isLoading = true
         defer { isLoading = false; loaded = true }
-        let rows = await loadRows(projectRoots())
-        items = (LibraryIndex.items(from: rows) + rackyAgents()).sorted { ($0.name.lowercased(), $0.path) < ($1.name.lowercased(), $1.path) }
-        if let selectedID, section.kind != nil, !items.contains(where: { $0.id == selectedID }) { select(nil) }
+        repeat {
+            reloadAgain = false
+            let rows = await loadRows(projectRoots())
+            let racky = rackyAgents()
+            let skills = await rackySkills()
+            let choices = await loadChoices()
+            let inputs = LibraryInputs(rows: rows, racky: racky + skills, choices: choices)
+            if inputs != lastInputs {
+                lastInputs = inputs
+                let built = await BlockingIOBridge.run { LibraryInputs.build(inputs) }
+                apply(entries: built.entries, items: built.items)
+            }
+        } while reloadAgain
         await refreshSession()
         if selectedID == nil { select(firstVisible()?.id) }
+    }
+
+    /// Troca os itens mantendo a seleção: se a cópia principal mudou (outra ficou mais nova), segue para o item que tem a cópia.
+    private func apply(entries newEntries: [LibraryEntry], items newItems: [LibraryEntity]) {
+        entries = newEntries
+        libraryItems = newItems
+        items = newItems.map(\.primary)
+        itemIndex = Dictionary(newItems.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var copies: [String: String] = [:]
+        for item in newItems { for copy in item.copies { for location in copy.locations { copies[location.id] = item.id } } }
+        copyToItem = copies
+        recompute()
+        if let selectedID, section.kind != nil {
+            if itemIndex[selectedID] == nil {
+                select(copyToItem[selectedID] ?? visibleItems.first?.id)
+            } else if let item = selectedLibraryItem, detail?.item.id == item.id, detail?.item != item {
+                select(item.id)   // o item mudou no disco: relê o preview
+            }
+        }
+    }
+
+    /// Recalcula a lista visível e as contagens da seção: uma passada sobre o texto de busca já em minúsculas.
+    private func recompute() {
+        guard let kind else { visibleItems = []; counts = [:]; return }
+        visibleItems = LibraryIndex.visible(libraryItems, kind: kind, category: category, query: query)
+        counts = LibraryIndex.counts(libraryItems, kind: kind)
     }
 
     /// Sessão em foco, itens ligados e se há mudança esperando o próximo lançamento.
@@ -120,13 +179,12 @@ final class LibraryController {
 
     var kind: LibraryKind? { section.kind }
     var allOfSection: [LibraryEntry] { kind.map { k in items.filter { $0.kind == k } } ?? [] }
-    var visibleItems: [LibraryEntry] {
-        guard let kind else { return [] }
-        return LibraryIndex.mergedByName(LibraryIndex.filter(items, kind: kind, category: category, query: query))
-    }
-    var counts: [LibraryCategory: Int] { kind.map { LibraryIndex.counts(items, kind: $0) } ?? [:] }
     var presentCategories: [LibraryCategory] { LibraryCategory.allCases.filter { (counts[$0] ?? 0) > 0 } }
-    var selectedItem: LibraryEntry? { selectedID.flatMap { id in items.first { $0.id == id } } }
+    var selectedLibraryItem: LibraryEntity? { selectedID.flatMap { itemIndex[$0] }.map { libraryItems[$0] } }
+    /// A cópia principal do item selecionado (o que as ações usam).
+    var selectedItem: LibraryEntry? { selectedLibraryItem?.primary }
+    /// Preview do item selecionado, quando já carregou.
+    var preview: LibraryPreview? { detail?.item.id == selectedID ? detail?.preview : nil }
     var profileList: [LaunchProfile] { profiles() }
     var selectedProfile: LaunchProfile? { selectedID.flatMap { id in profileList.first { $0.id.uuidString == id } } }
 
@@ -139,6 +197,11 @@ final class LibraryController {
         item.activation(sessionFolder: target?.folder, added: added)
     }
 
+    /// O item da Library que contém a cópia com esse id (ou o próprio item).
+    func libraryItem(forCopy id: String) -> LibraryEntity? {
+        (itemIndex[id] ?? copyToItem[id].flatMap { itemIndex[$0] }).map { libraryItems[$0] }
+    }
+
     // MARK: Mudanças de estado (as ações chamam estas)
 
     func setSection(_ value: Section) {
@@ -146,6 +209,7 @@ final class LibraryController {
         section = value
         category = nil
         query = ""
+        recompute()
         select(firstVisible()?.id)
         if let store { Task { try? await store.setUIState(Self.sectionStateKey, value.rawValue) } }
     }
@@ -153,24 +217,46 @@ final class LibraryController {
     func setQuery(_ text: String) {
         guard text != query else { return }
         query = text
-        if let selectedID, !visibleItems.contains(where: { $0.id == selectedID }), section.kind != nil { select(visibleItems.first?.id) }
+        recompute()
+        keepSelectionVisible()
     }
 
     func setCategory(_ value: LibraryCategory?) {
         guard value != category else { return }
         category = value
-        if let selectedID, !visibleItems.contains(where: { $0.id == selectedID }), section.kind != nil { select(visibleItems.first?.id) }
+        recompute()
+        keepSelectionVisible()
+    }
+
+    private func keepSelectionVisible() {
+        guard section.kind != nil, let selectedID, !visibleItems.contains(where: { $0.id == selectedID }) else { return }
+        select(visibleItems.first?.id)
     }
 
     func select(_ id: String?) {
-        selectedID = id
         previewTask?.cancel()
-        preview = nil
-        guard let item = selectedItem else { return }
+        selectedID = id.map { itemIndex[$0] != nil ? $0 : (copyToItem[$0] ?? $0) }
+        guard let item = selectedLibraryItem else {
+            if section.kind != nil || selectedID == nil { detail = nil }
+            return
+        }
+        let entry = item.primary
+        if let cached = previewCache.value(for: entry) {
+            detail = LibraryDetail(item: item, preview: cached)
+            return
+        }
+        if detail == nil { detail = LibraryDetail(item: item, preview: nil) }
         previewTask = Task { [weak self] in
-            let loaded = await LibraryPreviewRunner.load(item)
+            let slow = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: Self.slowPreview)
+                guard !Task.isCancelled, let self, self.selectedID == item.id, self.detail?.item.id != item.id else { return }
+                self.detail = LibraryDetail(item: item, preview: nil)
+            }
+            let loaded = await LibraryPreviewRunner.load(entry)
+            slow.cancel()
             guard !Task.isCancelled, let self, self.selectedID == item.id else { return }
-            self.preview = loaded
+            self.previewCache.store(loaded, for: entry)
+            self.detail = LibraryDetail(item: item, preview: loaded)
         }
     }
 
@@ -195,8 +281,9 @@ final class LibraryController {
 
     func item(for arg: ActionArgument, _ action: ActionID) throws -> LibraryEntry {
         if arg.kind == .select, let id = arg.value, !id.isEmpty {
-            guard let hit = items.first(where: { $0.id == id }) else { throw ActionError.failed(action, message: String(localized: "No such item.", bundle: .module)) }
-            return hit
+            if let hit = libraryItem(forCopy: id)?.primary { return hit }
+            guard let copy = entries.first(where: { $0.id == id }) else { throw ActionError.failed(action, message: String(localized: "No such item.", bundle: .module)) }
+            return copy
         }
         guard let selectedItem else { throw ActionError.failed(action, message: String(localized: "Select an item first.", bundle: .module)) }
         return selectedItem
@@ -228,7 +315,7 @@ final class LibraryController {
         }
         try registry.register(.librarySelectItem) { [unowned self] arg in
             guard arg.kind == .select, let raw = arg.value, !raw.isEmpty else { throw ActionError.failed(.librarySelectItem, message: "expected select(<id>)") }
-            guard items.contains(where: { $0.id == raw }) || profileList.contains(where: { $0.id.uuidString == raw }) else {
+            guard libraryItem(forCopy: raw) != nil || profileList.contains(where: { $0.id.uuidString == raw }) else {
                 throw ActionError.failed(.librarySelectItem, message: String(localized: "No such item.", bundle: .module))
             }
             select(raw)
@@ -260,6 +347,44 @@ final class LibraryController {
             openSettings("agents")
             return "agents"
         }
+    }
+}
+
+/// O que o detalhe da Library mostra: o item e o preview dele (nil = ainda carregando, passado o tempo de espera).
+struct LibraryDetail: Equatable {
+    var item: LibraryEntity
+    var preview: LibraryPreview?
+}
+
+/// Entradas da identidade: só refaz o agrupamento quando uma delas mudou.
+nonisolated struct LibraryInputs: Equatable, Sendable {
+    var rows: [CatalogRow]
+    var racky: [LibraryEntry]
+    var choices: [String: String]
+
+    /// Fora do main actor: as cópias do Racky ganham hashes (leitura do arquivo) e tudo vira uma linha por item.
+    static func build(_ inputs: LibraryInputs) -> (entries: [LibraryEntry], items: [LibraryEntity]) {
+        let entries = LibraryIndex.items(from: inputs.rows) + inputs.racky.map(LibraryIdentity.fingerprinted)
+        return (entries, LibraryIdentity.items(from: entries, choices: inputs.choices))
+    }
+}
+
+/// Os últimos previews lidos (16), por cópia e conteúdo: voltar a um item já visto não relê o arquivo.
+struct LibraryPreviewCache {
+    let capacity: Int
+    private var order: [String] = []
+    private var values: [String: LibraryPreview] = [:]
+
+    init(capacity: Int) { self.capacity = capacity }
+
+    private func key(_ entry: LibraryEntry) -> String { "\(entry.id)|\(entry.treeHash ?? entry.contentHash ?? "")" }
+
+    func value(for entry: LibraryEntry) -> LibraryPreview? { values[key(entry)] }
+
+    mutating func store(_ preview: LibraryPreview, for entry: LibraryEntry) {
+        let k = key(entry)
+        if values.updateValue(preview, forKey: k) == nil { order.append(k) }
+        while order.count > capacity { values[order.removeFirst()] = nil }
     }
 }
 

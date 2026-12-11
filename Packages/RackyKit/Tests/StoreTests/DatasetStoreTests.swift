@@ -23,7 +23,7 @@ import Testing
     }
 
     @Test func migrationIsLastInTheChain() {
-        #expect(StoreMigrations.all.last?.id == "v11_subagent_harness")
+        #expect(StoreMigrations.all.last?.id == "v12_library_identity")
     }
 
     @Test func createsAndReadsBackTheSchema() async throws {

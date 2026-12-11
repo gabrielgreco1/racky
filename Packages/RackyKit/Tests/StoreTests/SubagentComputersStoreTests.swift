@@ -9,7 +9,7 @@ import Testing
 @Suite struct SubagentComputersStoreTests {
     @Test func migrationIsChainedAfterV6() {
         let ids = StoreMigrations.all.map(\.id)
-        #expect(ids.suffix(5) == ["v7_subagent_computers", "v8_orchestration_identity", "v9_orchestration_pool", "v10_datasets", "v11_subagent_harness"])
+        #expect(ids.suffix(6) == ["v7_subagent_computers", "v8_orchestration_identity", "v9_orchestration_pool", "v10_datasets", "v11_subagent_harness", "v12_library_identity"])
     }
 
     @Test func modeDefaultsToOffAndPersistsAcrossReopen() async throws {

@@ -328,7 +328,10 @@ final class AgentsController {
     var libraryEntries: [LibraryEntry] { agents.map(libraryEntry) }
 
     /// Skills do Racky (`~/Racky/skills`) como itens da Library: ligar na sessão copia a pasta para o plugin do lançamento.
-    func libraryEntries(skills store: SkillStore) -> [LibraryEntry] {
+    func libraryEntries(skills store: SkillStore) -> [LibraryEntry] { Self.skillEntries(store) }
+
+    /// Lê o disco: chame fora do main actor.
+    nonisolated static func skillEntries(_ store: SkillStore) -> [LibraryEntry] {
         store.list().compactMap { skill in
             guard let url = try? store.skillURL(skill.name) else { return nil }
             return LibraryEntry(

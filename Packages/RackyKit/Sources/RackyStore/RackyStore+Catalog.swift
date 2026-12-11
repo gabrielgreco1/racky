@@ -20,14 +20,39 @@ public struct CatalogRow: Sendable, Equatable {
     public var shadowedBy: String?
     public var discoveredAt: Date
     public var missingAt: Date?
+    /// Caminho com symlinks resolvidos (a pasta da skill ou o arquivo do agente): duas linhas com o mesmo são a mesma cópia.
+    public var realPath: String?
+    /// Bytes da árvore (pasta inteira da skill, ou o arquivo).
+    public var size: Int64?
+    /// `contagem:tamanho:mtime` da árvore, só com `stat`: igual ao guardado = nada a reler nem refazer hash.
+    public var treeStamp: String?
+    /// Hash da árvore inteira (arquivos não ocultos), do corpo normalizado e do frontmatter interpretado (library.md §2.2).
+    public var treeHash: String?
+    public var bodyHash: String?
+    public var metaHash: String?
+    /// Origem segundo o lock do CLI `skills` (`~/.agents/.skill-lock.json`), em JSON.
+    public var provenanceJSON: String?
 
     public init(id: String, source: String, kind: String, scope: String, path: String, name: String, description: String?,
                 contentHash: String?, clients: [String], mtime: Date?, frontmatterJSON: String?, parseError: String?,
-                shadowedBy: String? = nil, discoveredAt: Date, missingAt: Date? = nil) {
+                shadowedBy: String? = nil, discoveredAt: Date, missingAt: Date? = nil, realPath: String? = nil, size: Int64? = nil,
+                treeStamp: String? = nil, treeHash: String? = nil, bodyHash: String? = nil, metaHash: String? = nil,
+                provenanceJSON: String? = nil) {
         self.id = id; self.source = source; self.kind = kind; self.scope = scope; self.path = path; self.name = name
         self.description = description; self.contentHash = contentHash; self.clients = clients; self.mtime = mtime
         self.frontmatterJSON = frontmatterJSON; self.parseError = parseError; self.shadowedBy = shadowedBy
-        self.discoveredAt = discoveredAt; self.missingAt = missingAt
+        self.discoveredAt = discoveredAt; self.missingAt = missingAt; self.realPath = realPath; self.size = size
+        self.treeStamp = treeStamp; self.treeHash = treeHash; self.bodyHash = bodyHash; self.metaHash = metaHash
+        self.provenanceJSON = provenanceJSON
+    }
+
+    /// Mesmo conteúdo indexado (o que a reconciliação compara; `discoveredAt`, `missingAt` e `mtime` ficam de fora).
+    func sameIndexedContent(as other: CatalogRow) -> Bool {
+        contentHash == other.contentHash && name == other.name && description == other.description && parseError == other.parseError
+            && shadowedBy == other.shadowedBy && clients == other.clients && frontmatterJSON == other.frontmatterJSON
+            && realPath == other.realPath && size == other.size && treeStamp == other.treeStamp && treeHash == other.treeHash
+            && bodyHash == other.bodyHash && metaHash == other.metaHash && provenanceJSON == other.provenanceJSON && scope == other.scope
+            && source == other.source && path == other.path
     }
 
     init(row: Row) throws {
@@ -37,6 +62,8 @@ public struct CatalogRow: Sendable, Equatable {
         mtime = RowCodec.date(row["mtime"] as Int64?); frontmatterJSON = row["frontmatter_json"]
         parseError = row["parse_error"]; shadowedBy = row["shadowed_by"]
         discoveredAt = RowCodec.date(row["discovered_at"] as Int64); missingAt = RowCodec.date(row["missing_at"] as Int64?)
+        realPath = row["real_path"]; size = row["size"]; treeStamp = row["tree_stamp"]; treeHash = row["tree_hash"]
+        bodyHash = row["body_hash"]; metaHash = row["meta_hash"]; provenanceJSON = row["provenance_json"]
     }
 }
 
@@ -71,7 +98,7 @@ public struct ImportRunRow: Sendable, Equatable {
 extension RackyStore {
     private static let catalogColumns = """
         id, source, kind, scope, path, name, description, content_hash, clients_json, mtime, frontmatter_json,
-        parse_error, shadowed_by, discovered_at, missing_at
+        parse_error, shadowed_by, discovered_at, missing_at, real_path, size, tree_stamp, tree_hash, body_hash, meta_hash, provenance_json
         """
 
     public func catalogItems(includeMissing: Bool = false) async throws -> [CatalogRow] {
@@ -82,7 +109,7 @@ extension RackyStore {
     }
 
     /// Reconcilia o índice com a varredura: upsert por `id`, e o que sumiu ganha `missing_at` (histórico preservado).
-    /// Itens inalterados (mesmo hash, mtime, nome, erro e sombra) não são reescritos nem entram no diff.
+    /// Itens inalterados (mesmo conteúdo indexado) não são reescritos nem entram no diff.
     @discardableResult
     public func reconcileCatalog(_ scanned: [CatalogRow], at date: Date) async throws -> CatalogDiff {
         let now: Int64 = RowCodec.ms(date)
@@ -97,26 +124,28 @@ extension RackyStore {
                 guard seen.insert(item.id).inserted else { continue }
                 let clients = try RowCodec.json(item.clients)
                 let mtime: Int64? = RowCodec.ms(item.mtime)
+                let extra: [(any DatabaseValueConvertible)?] = [
+                    item.realPath, item.size, item.treeStamp, item.treeHash, item.bodyHash, item.metaHash, item.provenanceJSON,
+                ]
                 if let old = existing[item.id] {
-                    let same = old.missingAt == nil && old.contentHash == item.contentHash && old.name == item.name
-                        && old.description == item.description && old.parseError == item.parseError
-                        && old.shadowedBy == item.shadowedBy && old.clients == item.clients && old.frontmatterJSON == item.frontmatterJSON
-                    if same { continue }
+                    if old.missingAt == nil, old.sameIndexedContent(as: item) { continue }
                     try db.execute(sql: """
                         UPDATE catalog_item SET source=?, kind=?, scope=?, path=?, name=?, description=?, content_hash=?,
-                            clients_json=?, mtime=?, frontmatter_json=?, parse_error=?, shadowed_by=?, missing_at=NULL WHERE id=?
-                        """, arguments: [item.source, item.kind, item.scope, item.path, item.name, item.description,
+                            clients_json=?, mtime=?, frontmatter_json=?, parse_error=?, shadowed_by=?, missing_at=NULL,
+                            real_path=?, size=?, tree_stamp=?, tree_hash=?, body_hash=?, meta_hash=?, provenance_json=? WHERE id=?
+                        """, arguments: StatementArguments([item.source, item.kind, item.scope, item.path, item.name, item.description,
                                          item.contentHash, clients, mtime, item.frontmatterJSON, item.parseError,
-                                         item.shadowedBy, item.id])
+                                         item.shadowedBy] as [(any DatabaseValueConvertible)?] + extra + [item.id]))
                     if old.missingAt != nil { diff.added.append(item.id) } else { diff.changed.append(item.id) }
                 } else {
                     try db.execute(sql: """
                         INSERT INTO catalog_item(id, source, kind, scope, path, name, description, content_hash, clients_json,
-                                                 mtime, frontmatter_json, parse_error, shadowed_by, discovered_at)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                        """, arguments: [item.id, item.source, item.kind, item.scope, item.path, item.name, item.description,
+                                                 mtime, frontmatter_json, parse_error, shadowed_by, discovered_at,
+                                                 real_path, size, tree_stamp, tree_hash, body_hash, meta_hash, provenance_json)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        """, arguments: StatementArguments([item.id, item.source, item.kind, item.scope, item.path, item.name, item.description,
                                          item.contentHash, clients, mtime, item.frontmatterJSON, item.parseError,
-                                         item.shadowedBy, now])
+                                         item.shadowedBy, now] as [(any DatabaseValueConvertible)?] + extra))
                     diff.added.append(item.id)
                 }
             }
@@ -125,6 +154,31 @@ extension RackyStore {
                 diff.removed.append(id)
             }
             return diff
+        }
+    }
+
+    // MARK: library_choice
+
+    /// Cópia escolhida pelo usuário por item (`tipo:nome` → id da linha do catálogo). Vazio até o passo 2 da Library gravar.
+    public func libraryChoices() async throws -> [String: String] {
+        try await read { db in
+            var out: [String: String] = [:]
+            for row in try Row.fetchAll(db, sql: "SELECT entity_key, chosen_copy_id FROM library_choice") { out[row["entity_key"]] = row["chosen_copy_id"] }
+            return out
+        }
+    }
+
+    public func setLibraryChoice(entityKey: String, copyID: String?, at date: Date) async throws {
+        let ms: Int64 = RowCodec.ms(date)
+        try await write { db in
+            if let copyID {
+                try db.execute(sql: """
+                    INSERT INTO library_choice(entity_key, chosen_copy_id, updated_at) VALUES (?,?,?)
+                    ON CONFLICT(entity_key) DO UPDATE SET chosen_copy_id = excluded.chosen_copy_id, updated_at = excluded.updated_at
+                    """, arguments: [entityKey, copyID, ms])
+            } else {
+                try db.execute(sql: "DELETE FROM library_choice WHERE entity_key = ?", arguments: [entityKey])
+            }
         }
     }
 
