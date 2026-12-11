@@ -80,7 +80,9 @@ private func sampleEnvelope(run: UUID = UUID(), id: String = UUID().uuidString.l
         #expect(await offPool { HookTransport.deliver(line, socketPath: socket, timeoutMs: generous) }.isDelivered)
         let ctl = try AppSockClient.connect(path: socket)
         try await ctl.send(try CtlCodec.encoder().encode(AppSockHello(service: .ctl)))
-        #expect(try CtlCodec.decoder().decode(AppSockHelloReply.self, from: try await ctl.receive()).error?.code == "ctl_disabled")
+        let refusal = try CtlCodec.decoder().decode(AppSockHelloReply.self, from: try await ctl.receive()).error
+        #expect(refusal?.code == "ctl_disabled")
+        #expect(refusal?.message.contains("RACKY_AUTOMATION=1") == true && refusal?.message.contains("Settings >") == false)
         await ctl.close()
         await hub.stop()
         try await store.close()
