@@ -106,7 +106,12 @@ struct NotebookObjectView: View {
                 }
             }
             VStack(spacing: DS.Space.s2) {
-                DSButton(.notebookApply, id: .notebookApply, "Load into notebook", variant: .primary, size: .sm, symbol: "arrow.down.doc", argument: .select(id))
+                // Com o JupyterLab na tela, a carga roda sem tirá-lo dali: o progresso aparece aqui, ao lado do botão.
+                HStack(spacing: DS.Space.s2) {
+                    DSButton(.notebookApply, id: .notebookApply, "Load into notebook", variant: .primary, size: .sm, symbol: "arrow.down.doc", argument: .select(id))
+                        .disabled(notebook?.busy == true)
+                    if notebook?.busy == true { ProgressView().controlSize(.small) }
+                }
                 if !inSession {
                     DSButton(
                         .notebookOpenBeside, id: .notebookOpenBeside, "Beside the agent", variant: .outline, size: .sm, symbol: "rectangle.split.2x1",
@@ -140,7 +145,10 @@ struct NotebookObjectView: View {
     private var content: some View {
         switch notebook?.status ?? .idle {
         case .ready(let url):
-            NotebookWebView(url: url, revision: notebook?.revision ?? 0, onDrop: { drop([$0]) }).a11y(.notebookWeb, kind: "web")
+            NotebookWebView(
+                url: url, revision: notebook?.revision ?? 0, onDrop: { drop([$0]) },
+                saver: { [notebooks = hub.notebooks, id] page, save in notebooks.setPageSaver(save, notebook: id, page: page) })
+                .a11y(.notebookWeb, kind: "web")
         case .failed(let message):
             status(symbol: "exclamationmark.triangle", text: message)
         case .starting(let message):
@@ -171,8 +179,15 @@ struct NotebookWebView: NSViewRepresentable {
     let revision: Int
     /// Um dataset solto em cima do JupyterLab (o web view pega o arrasto antes do SwiftUI).
     var onDrop: (String) -> Bool = { _ in false }
+    /// Registra (ou tira, com `nil`) o jeito de pedir a esta página para salvar o que está aberto nela.
+    var saver: ((UUID, (@MainActor () async -> Bool)?) -> Void)? = nil
 
-    final class Coordinator { var revision = -1; var url: URL? }
+    final class Coordinator {
+        var revision = -1
+        var url: URL?
+        let page = UUID()
+        var saver: ((UUID, (@MainActor () async -> Bool)?) -> Void)?
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -182,7 +197,13 @@ struct NotebookWebView: NSViewRepresentable {
         // Chave KVC não pública: só se o WebKit ainda responde a ela (senão `setValue` lança exceção ObjC).
         if view.responds(to: NSSelectorFromString("_setDrawsBackground:")) { view.setValue(false, forKey: "drawsBackground") }
         view.onDrop = onDrop
+        context.coordinator.saver = saver
+        saver?(context.coordinator.page) { [weak view] in await NotebookPage.saveAll(view) }
         return view
+    }
+
+    static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
+        coordinator.saver?(coordinator.page, nil)
     }
 
     func updateNSView(_ view: WKWebView, context: Context) {
@@ -191,6 +212,39 @@ struct NotebookWebView: NSViewRepresentable {
         context.coordinator.url = url
         context.coordinator.revision = revision
         view.load(URLRequest(url: url))
+    }
+}
+
+/// O que o app pede ao JupyterLab da página. O servidor sobe com `--LabApp.expose_app_in_browser=True`, que deixa o aplicativo em
+/// `window.jupyterapp`.
+enum NotebookPage {
+    /// Salva todos os documentos abertos (`docmanager:save-all`), para que recarregar a página não perca o que foi digitado.
+    static let saveScript = """
+        if (!window.jupyterapp) { return "unavailable"; }
+        await window.jupyterapp.commands.execute("docmanager:save-all");
+        return "saved";
+        """
+    /// Quanto esperar pela página: salvar é rápido; se ela não responde (travada, com um diálogo aberto), a carga segue sem ela.
+    static let saveTimeout: Duration = .seconds(5)
+
+    private final class Once { var done = false }
+
+    static func saveAll(_ view: WKWebView?) async -> Bool {
+        guard let view else { return false }
+        let once = Once()
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            view.callAsyncJavaScript(saveScript, arguments: [:], in: nil, in: .page) { result in
+                guard !once.done else { return }
+                once.done = true
+                continuation.resume(returning: (try? result.get()) as? String == "saved")
+            }
+            Task {
+                try? await Task.sleep(for: saveTimeout)
+                guard !once.done else { return }
+                once.done = true
+                continuation.resume(returning: false)
+            }
+        }
     }
 }
 

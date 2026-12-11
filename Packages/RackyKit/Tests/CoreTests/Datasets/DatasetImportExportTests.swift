@@ -86,4 +86,13 @@ import Testing
         #expect(CSVFormat.cell("a\"b") == "\"a\"\"b\"" && CSVFormat.cell("plain") == "plain")
         #expect(CSVFormat.safe("=1+1") == "'=1+1" && CSVFormat.safe("-5") == "'-5" && CSVFormat.safe("ok") == "ok")
     }
+
+    /// Achado 8: o CSV do notebook é lido pelo pandas, não por uma planilha. Sem a guarda, `@handle`, `+55 11…` e `-12%` chegam como são.
+    @Test func theNotebookCSVKeepsValuesAsTheyAre() {
+        let rows = [row(#"{"name":"@handle","note":"+55 11 5555-0000"}"#), row(#"{"name":"-12%","note":"=1+1"}"#)]
+        let guarded = String(decoding: DatasetExporter.csv(columns: columns, rows: rows), as: UTF8.self)
+        #expect(guarded.contains("'@handle,,'+55 11 5555-0000") && guarded.contains("'-12%,,'=1+1"), "the spreadsheet file keeps the guard")
+        let plain = String(decoding: DatasetExporter.csv(columns: columns, rows: rows, formulaGuard: false), as: UTF8.self)
+        #expect(plain == "name,rating,note\r\n@handle,,+55 11 5555-0000\r\n-12%,,=1+1\r\n")
+    }
 }

@@ -13064,13 +13064,13 @@
         }
       }
     },
-    "Connect a database, a bucket or a spreadsheet to browse it here and let agents write to it.": {
+    "Connect a database or a bucket to browse it here. Racky only reads from it.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connect a database, a bucket or a spreadsheet to browse it here and let agents write to it."
+            "value": "Connect a database or a bucket to browse it here. Racky only reads from it."
           }
         }
       }
@@ -13163,13 +13163,13 @@
         }
       }
     },
-    "Racky holds what your agents collected on this Mac. Connections are your own databases, storage and destinations: browse them here and let agents write to them.": {
+    "Racky holds what your agents collected on this Mac. Connections are your own databases and storage: browse them here. Racky only reads from them.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Racky holds what your agents collected on this Mac. Connections are your own databases, storage and destinations: browse them here and let agents write to them."
+            "value": "Racky holds what your agents collected on this Mac. Connections are your own databases and storage: browse them here. Racky only reads from them."
           }
         }
       }
@@ -13240,13 +13240,13 @@
         }
       }
     },
-    "A place outside Racky: browse it here, and let agents write to it.": {
+    "A place outside Racky, such as your database or a bucket: browse it here. Racky only reads from it.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A place outside Racky: browse it here, and let agents write to it."
+            "value": "A place outside Racky, such as your database or a bucket: browse it here. Racky only reads from it."
           }
         }
       }
@@ -13295,6 +13295,105 @@
         }
       }
     },
+    "No agent has written here yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No agent has written here yet."
+          }
+        }
+      }
+    },
+    "Racky only reads from this connection.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Racky only reads from this connection."
+          }
+        }
+      }
+    },
+    "%@ is stored on this Mac. Racky doesn't copy it anywhere else.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is stored on this Mac. Racky doesn't copy it anywhere else."
+          }
+        }
+      }
+    },
+    "This query only reads %@. SQL that changes data is refused.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This query only reads %@. SQL that changes data is refused."
+          }
+        }
+      }
+    },
+    "Agent in session %@ · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent in session %@ · %@"
+          }
+        }
+      }
+    },
+    "Rows %lld–%lld · page %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rows %lld–%lld · page %lld"
+          }
+        }
+      }
+    },
+    "Rows %lld–%lld of %@ · page %lld of %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rows %lld–%lld of %@ · page %lld of %@"
+          }
+        }
+      }
+    },
+    "Rows %lld–%lld of about %@ · page %lld of about %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rows %lld–%lld of about %@ · page %lld of about %@"
+          }
+        }
+      }
+    },
+    "values longer than %@ characters are cut (they end in …)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "values longer than %@ characters are cut (they end in …)"
+          }
+        }
+      }
+    },
     "Show Data list": {
       "extractionState": "manual",
       "localizations": {
@@ -13308,7 +13407,39 @@
     },
     "Copy…": {},
     "Your databases and services": {},
-    "Test: post 2 sample rows to this URL…": {},
+    "Sending to a webhook is not available in this version. Nothing was sent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending to a webhook is not available in this version. Nothing was sent."
+          }
+        }
+      }
+    },
+    "Copying data out of Racky is not available in this version.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copying data out of Racky is not available in this version."
+          }
+        }
+      }
+    },
+    "Pausing an agent's writes is not available in this version.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pausing an agent's writes is not available in this version."
+          }
+        }
+      }
+    },
     "More columns: scroll sideways": {},
     "Any Postgres (RDS, Neon, self-hosted)": {},
     "SQL Server or Azure SQL": {},
@@ -13405,13 +13536,57 @@
     "1 record": {},
     "The connection string is not in the vault. Remove the connection and add it again.": {},
     "The secure vault is not available, so the connection string cannot be stored.": {},
+    "The secure vault is not available, so the password cannot be stored. Nothing was saved.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The secure vault is not available, so the password cannot be stored. Nothing was saved."
+          }
+        }
+      }
+    },
+    "The password could not be stored in this Mac's secure vault, so the connection was not saved. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The password could not be stored in this Mac's secure vault, so the connection was not saved. Try again."
+          }
+        }
+      }
+    },
+    "The secure vault is not available, so the keys cannot be stored. Nothing was saved.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The secure vault is not available, so the keys cannot be stored. Nothing was saved."
+          }
+        }
+      }
+    },
+    "The keys could not be stored in this Mac's secure vault, so the connection was not saved. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The keys could not be stored in this Mac's secure vault, so the connection was not saved. Try again."
+          }
+        }
+      }
+    },
     "The connection string could not be stored in the vault.": {},
     "Reading the table…": {},
     "Page %lld of %@ · about %@ rows": {},
     "Page %lld of %@ · %@ rows": {},
     "about %@ rows": {},
     "First %@ rows only · %lld ms": {},
-    "Running…": {},
+    "Running the query…": {},
     "Reading schemas…": {},
     "No tables in this database.": {},
     "Connection string (required)": {},
@@ -13843,13 +14018,13 @@
         }
       }
     },
-    "Install uv to open notebooks.": {
+    "Notebooks need uv, which is not installed on this Mac. Install it in a terminal with: curl -LsSf https://astral.sh/uv/install.sh | sh (or: brew install uv). Then open the notebook again.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Install uv to open notebooks."
+            "value": "Notebooks need uv, which is not installed on this Mac. Install it in a terminal with: curl -LsSf https://astral.sh/uv/install.sh | sh (or: brew install uv). Then open the notebook again."
           }
         }
       }
@@ -13865,13 +14040,79 @@
         }
       }
     },
-    "Jupyter did not start.": {
+    "Jupyter stopped while starting and left no message. Open the notebook again.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jupyter did not start."
+            "value": "Jupyter stopped while starting and left no message. Open the notebook again."
+          }
+        }
+      }
+    },
+    "Jupyter stopped while starting: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jupyter stopped while starting: %@"
+          }
+        }
+      }
+    },
+    "Jupyter could not be downloaded: this Mac seems to be offline. The first notebook needs the internet once, to download JupyterLab and pandas. Connect and open the notebook again. (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jupyter could not be downloaded: this Mac seems to be offline. The first notebook needs the internet once, to download JupyterLab and pandas. Connect and open the notebook again. (%@)"
+          }
+        }
+      }
+    },
+    "Jupyter could not start because another program took its port. Open the notebook again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jupyter could not start because another program took its port. Open the notebook again."
+          }
+        }
+      }
+    },
+    "Jupyter did not answer after %lld minutes. Open the notebook again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jupyter did not answer after %lld minutes. Open the notebook again."
+          }
+        }
+      }
+    },
+    "Jupyter did not answer after %lld minutes. Its last message: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jupyter did not answer after %lld minutes. Its last message: %@"
+          }
+        }
+      }
+    },
+    "Jupyter could not be started: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jupyter could not be started: %@"
           }
         }
       }

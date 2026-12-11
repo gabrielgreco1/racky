@@ -50,11 +50,14 @@ public final class ManagedProcess: Sendable {
 
     private init(_ process: Process) { self.process = Mutex(process) }
 
-    public static func launch(executable: URL, arguments: [String], environment: [String: String]) throws -> ManagedProcess {
+    public static func launch(
+        executable: URL, arguments: [String], environment: [String: String], currentDirectory: URL? = nil
+    ) throws -> ManagedProcess {
         let child = Process()
         child.executableURL = executable
         child.arguments = arguments
         child.environment = environment
+        if let currentDirectory { child.currentDirectoryURL = currentDirectory }
         child.standardInput = FileHandle.nullDevice
         child.standardOutput = FileHandle.nullDevice
         let errors = Pipe()
@@ -86,6 +89,9 @@ public final class ManagedProcess: Sendable {
     }
 
     public func waitUntilExit() async -> Int32 { await exit.wait() }
+
+    /// Pid do filho (0 depois de solto).
+    public var pid: Int32 { process.withLock { $0?.processIdentifier ?? 0 } }
 
     /// Últimos bytes de stderr (até 4 KiB).
     public var stderrTail: String { tail.withLock { String(decoding: $0, as: UTF8.self) } }

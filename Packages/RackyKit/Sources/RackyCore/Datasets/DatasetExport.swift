@@ -2,7 +2,8 @@ import Foundation
 import RackyStore
 
 /// Exportadores de dataset: CSV (RFC 4180, CRLF, guarda de injeção de fórmula), JSON Lines e JSON. As colunas saem na ordem do esquema;
-/// só linhas válidas. Texto vindo de página da web é não confiável: célula de texto que começa com `=`, `+`, `-`, `@` ganha `'` no CSV.
+/// só linhas válidas. Texto vindo de página da web é não confiável: célula de texto que começa com `=`, `+`, `-`, `@` ganha `'` no CSV
+/// que vai para uma planilha (o CSV do notebook, lido pelo pandas, sai sem a guarda).
 public enum DatasetExporter {
     public enum Format: String, Sendable, CaseIterable {
         case csv, jsonl, json
@@ -14,22 +15,27 @@ public enum DatasetExporter {
     }
 
     /// Texto da célula; `nil` (ausente) é vazio. Números e booleanos já foram validados, então não passam pela guarda de fórmula.
-    static func cell(_ value: JSON?, type: DatasetColumnType) -> String {
+    /// `formulaGuard: false` deixa o texto como é: quem lê é um programa (o pandas do notebook), não uma planilha.
+    static func cell(_ value: JSON?, type: DatasetColumnType, formulaGuard: Bool = true) -> String {
         guard let value else { return "" }
         switch value {
         case .null: return ""
         case .int, .double, .bool: return value.text
-        case .string(let s): return CSVFormat.cell(CSVFormat.safe(s))
-        default: return CSVFormat.cell(CSVFormat.safe(value.text))
+        case .string(let s): return CSVFormat.cell(formulaGuard ? CSVFormat.safe(s) : s)
+        default: return CSVFormat.cell(formulaGuard ? CSVFormat.safe(value.text) : value.text)
         }
     }
 
-    public static func csv(columns: [DatasetColumn], rows: [DatasetRow]) -> Data {
-        var lines = [columns.map { CSVFormat.cell($0.name) }.joined(separator: ",")]
-        for row in rows where row.valid {
-            let object = decode(row)
-            lines.append(columns.map { cell(object[$0.name], type: $0.type) }.joined(separator: ","))
-        }
+    static func csvHeader(columns: [DatasetColumn]) -> String { columns.map { CSVFormat.cell($0.name) }.joined(separator: ",") }
+
+    static func csvLine(columns: [DatasetColumn], row: DatasetRow, formulaGuard: Bool) -> String {
+        let object = decode(row)
+        return columns.map { cell(object[$0.name], type: $0.type, formulaGuard: formulaGuard) }.joined(separator: ",")
+    }
+
+    public static func csv(columns: [DatasetColumn], rows: [DatasetRow], formulaGuard: Bool = true) -> Data {
+        var lines = [csvHeader(columns: columns)]
+        for row in rows where row.valid { lines.append(csvLine(columns: columns, row: row, formulaGuard: formulaGuard)) }
         return Data((lines.joined(separator: "\r\n") + "\r\n").utf8)
     }
 
@@ -61,19 +67,68 @@ public enum DatasetExporter {
 extension DatasetExporter {
     public static func suggestedName(dataset: String, format: Format) -> String { "\(dataset).\(format.fileExtension)" }
 
-    /// Lê as linhas válidas do store em páginas de 5.000 e grava o arquivo (fora da UI). Devolve quantas linhas saíram.
+    /// Quantas linhas saíram e quantas ficaram de fora por não passarem na validação do dataset.
+    public struct Written: Sendable, Equatable {
+        public var rows: Int
+        public var skipped: Int
+        public init(rows: Int, skipped: Int) { self.rows = rows; self.skipped = skipped }
+    }
+
+    /// Grava o arquivo com a guarda de fórmula (é o que se abre numa planilha). Devolve quantas linhas saíram.
     @discardableResult
-    public static func write(store: RackyStore, dataset: Dataset, format: Format, to url: URL) async throws -> Int {
-        var rows: [DatasetRow] = []
-        var offset = 0
-        let page = DatasetEngine.maxRowsPerAppend
-        while true {
-            let chunk = try await store.datasetRows(datasetID: dataset.id, limit: page, offset: offset)
-            rows += chunk.filter(\.valid)
-            guard chunk.count == page else { break }
-            offset += page
+    @concurrent public static func write(store: RackyStore, dataset: Dataset, format: Format, to url: URL) async throws -> Int {
+        try await export(store: store, dataset: dataset, format: format, to: url).rows
+    }
+
+    /// Lê as linhas do store em páginas e grava cada página no arquivo assim que a lê: nunca há mais que uma página na memória, e
+    /// nada disso roda na thread da UI (`@concurrent`; sem ele, o trabalho herdava o MainActor de quem chama). O arquivo é escrito ao
+    /// lado do destino e só toma o lugar dele no fim: uma exportação que falha no meio não deixa um arquivo pela metade.
+    @concurrent public static func export(
+        store: RackyStore, dataset: Dataset, format: Format, to url: URL, formulaGuard: Bool = true,
+        pageSize: Int = DatasetEngine.maxRowsPerAppend
+    ) async throws -> Written {
+        let columns = dataset.columns
+        let partial = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString.prefix(8)).partial")
+        guard FileManager.default.createFile(atPath: partial.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+        var written = Written(rows: 0, skipped: 0)
+        do {
+            let handle = try FileHandle(forWritingTo: partial)
+            defer { try? handle.close() }
+            switch format {
+            case .csv: try handle.write(contentsOf: Data((csvHeader(columns: columns) + "\r\n").utf8))
+            case .json: try handle.write(contentsOf: Data("[".utf8))
+            case .jsonl: break
+            }
+            var offset = 0
+            while true {
+                try Task.checkCancellation()
+                let chunk = try await store.datasetRows(datasetID: dataset.id, limit: pageSize, offset: offset)
+                var text = ""
+                for row in chunk {
+                    guard row.valid else { written.skipped += 1; continue }
+                    switch format {
+                    case .csv: text += csvLine(columns: columns, row: row, formulaGuard: formulaGuard) + "\r\n"
+                    case .jsonl: text += objectText(columns: columns, object: decode(row)) + "\n"
+                    case .json: text += (written.rows == 0 ? "\n  " : ",\n  ") + objectText(columns: columns, object: decode(row))
+                    }
+                    written.rows += 1
+                }
+                if !text.isEmpty { try handle.write(contentsOf: Data(text.utf8)) }
+                guard chunk.count == pageSize else { break }
+                offset += pageSize
+            }
+            if format == .json { try handle.write(contentsOf: Data((written.rows == 0 ? "]\n" : "\n]\n").utf8)) }
+            try handle.synchronize()
+        } catch {
+            try? FileManager.default.removeItem(at: partial)
+            throw error
         }
-        try data(format, columns: dataset.columns, rows: rows).write(to: url, options: .atomic)
-        return rows.count
+        // `rename` troca o destino de uma vez (mesma pasta, mesmo volume), exista ele ou não.
+        guard rename(partial.path, url.path) == 0 else {
+            let code = errno
+            try? FileManager.default.removeItem(at: partial)
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        return written
     }
 }
