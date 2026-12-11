@@ -69,6 +69,10 @@ import Testing
 
         #expect(LogRedactor.redact("opened /Users/John Smith/code/file.txt") == "opened ~/code/file.txt")
         #expect(LogRedactor.redact("opened /Users/Maria da Silva/x") == "opened ~/x")
+        // Relatórios de crash do macOS (.ips) gravam os caminhos com a barra escapada de JSON: a regra antiga não via o nome ali.
+        #expect(LogRedactor.redact(#"{"procPath":"\/Users\/alex\/Library\/Racky\/x","parentProc":"launchd"}"#) == #"{"procPath":"~\/Library\/Racky\/x","parentProc":"launchd"}"#)
+        #expect(LogRedactor.redact(#""path":"\/Volumes\/Alex Disk\/app\/Racky""#) == #""path":"\/Volumes\/\#(LogRedactor.marker)\/app\/Racky""#)
+        #expect(LogRedactor.redact(#"in \/Users\/me\/code"#, home: "/Users/me") == #"in ~\/code"#)
         // A pasta pessoal de quem roda o app sai inteira, tenha o nome que tiver e esteja onde estiver.
         #expect(LogRedactor.redact("in /Volumes/Ext/Homes/Ana Maria de Souza Lima/code", home: "/Volumes/Ext/Homes/Ana Maria de Souza Lima") == "in ~/code")
         #expect(LogRedactor.redact("in /Users/me/code", home: "/Users/me") == "in ~/code")
