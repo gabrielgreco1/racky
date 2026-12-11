@@ -5,6 +5,8 @@ import (
 	"net"
 	"strings"
 	"testing"
+
+	"github.com/go-sql-driver/mysql"
 )
 
 func parse(t *testing.T, s string) (*Request, error) {
@@ -120,14 +122,59 @@ func TestParseDSNPerEngine(t *testing.T) {
 }
 
 func TestDialectPaging(t *testing.T) {
-	if got := mysqlDialect.pageSQL("shop", "orders", 100, 200, []string{"id"}); got != "SELECT * FROM `shop`.`orders` ORDER BY `id` LIMIT 101 OFFSET 200" {
+	if got := mysqlDialect.pageSQL(page{schema: "shop", table: "orders", limit: 100, offset: 200, order: []string{"id"}}); got != "SELECT * FROM `shop`.`orders` ORDER BY `id` LIMIT 101 OFFSET 200" {
 		t.Fatal(got)
 	}
-	if got := sqlServerDialect.pageSQL("dbo", "o]rders", 10, 0, nil); got != "SELECT * FROM [dbo].[o]]rders] ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT 11 ROWS ONLY" {
+	if got := mysqlDialect.pageSQL(page{schema: "shop", table: "v", limit: 100}); got != "SELECT * FROM `shop`.`v` LIMIT 101 OFFSET 0" {
 		t.Fatal(got)
 	}
-	if got := oracleDialect.pageSQL("HR", "EMP", 10, 20, []string{"A", "B"}); got != `SELECT * FROM "HR"."EMP" ORDER BY "A", "B" OFFSET 20 ROWS FETCH NEXT 11 ROWS ONLY` {
+	if got := sqlServerDialect.pageSQL(page{schema: "dbo", table: "o]rders", limit: 10}); got != "SELECT * FROM [dbo].[o]]rders] ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT 11 ROWS ONLY" {
 		t.Fatal(got)
+	}
+	if got := oracleDialect.pageSQL(page{schema: "HR", table: "EMP", limit: 10, offset: 20, order: []string{"A", "B"}}); got != `SELECT * FROM "HR"."EMP" ORDER BY "A", "B" OFFSET 20 ROWS FETCH NEXT 11 ROWS ONLY` {
+		t.Fatal(got)
+	}
+	if got := oracleDialect.pageSQL(page{schema: "HR", table: "LOG", limit: 10, rowid: true}); got != `SELECT * FROM "HR"."LOG" ORDER BY ROWID OFFSET 0 ROWS FETCH NEXT 11 ROWS ONLY` {
+		t.Fatal(got)
+	}
+}
+
+func TestCappedCountSQL(t *testing.T) {
+	for d, want := range map[dialect]string{
+		mysqlDialect:     "SELECT COUNT(*) FROM (SELECT 1 FROM `s`.`t` LIMIT 11) AS racky_count",
+		sqlServerDialect: "SELECT COUNT(*) FROM (SELECT TOP (11) 1 AS racky_one FROM [s].[t]) AS racky_count",
+		oracleDialect:    `SELECT COUNT(*) FROM (SELECT 1 FROM "s"."t" WHERE ROWNUM <= 11)`,
+	} {
+		if got := d.cappedCountSQL("s", "t", 11); got != want {
+			t.Errorf("%s: %s", d, got)
+		}
+	}
+}
+
+// O DSN do usuário não liga nada que deixe o driver mandar vários comandos, interpolar parâmetros, ler arquivo local ou
+// falar com o servidor num charset que o guard não lê.
+func TestMySQLDSNDropsUnsafeOptions(t *testing.T) {
+	m, err := ParseDSN("mysql", "mysql://app:pw123@db.local/shop?multiStatements=true&allowAllFiles=true&interpolateParams=true&charset=gbk&collation=sjis_japanese_ci&allowCleartextPasswords=false")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, option := range []string{"multiStatements", "allowAllFiles", "interpolateParams", "charset", "collation", "gbk", "sjis"} {
+		if strings.Contains(m.connStr, option) {
+			t.Errorf("%s reached the driver: %s", option, m.connStr)
+		}
+	}
+	cfg, err := mysql.ParseDSN(m.connStr)
+	if err != nil || cfg.MultiStatements || cfg.AllowAllFiles || cfg.InterpolateParams {
+		t.Fatalf("driver config: %+v %v", cfg, err)
+	}
+	m, err = ParseDSN("mysql", "mysql://app:pw123@db.local/shop?charset=utf8mb4,utf8&collation=utf8mb4_unicode_ci")
+	if err != nil || !strings.Contains(m.connStr, "charset=utf8mb4%2Cutf8") || !strings.Contains(m.connStr, "collation=utf8mb4_unicode_ci") {
+		t.Fatalf("utf8 options should pass: %v %v", m, err)
+	}
+	for name, want := range map[string]bool{"utf8mb4": true, "UTF8": true, "utf8mb3_bin": true, "utf8mb4_0900_ai_ci": true, "latin1": false, "gbk_chinese_ci": false, "utf16": false, "utf8x": false, "": false} {
+		if isUTF8Name(name) != want {
+			t.Errorf("isUTF8Name(%q) != %v", name, want)
+		}
 	}
 }
 

@@ -57,29 +57,70 @@ func (d dialect) pingSQL() string {
 	return "SELECT 1"
 }
 
-// pageSQL reads one page of a table, asking for one row more than limit so the caller can tell there was more.
-func (d dialect) pageSQL(schema, table string, limit, offset int, orderBy []string) string {
-	var order []string
-	for _, c := range orderBy {
-		if c != "" {
-			order = append(order, d.quote(c))
+// page descreve uma página de uma tabela: de onde, em que ordem e qual janela. pageSQL só monta o texto a partir dela.
+// A paginação por chave (keyset) entra aqui sem mexer em quem chama: basta um campo com os valores da última linha da
+// página anterior, que vira um WHERE sobre as colunas de order em whereClause (hoje vazio), e offset fica 0.
+type page struct {
+	schema, table string
+	order         []string // colunas que ordenam, na ordem (do pedido, ou a chave única que o helper achou)
+	rowid         bool     // Oracle: ordenar pelo ROWID (tabela sem chave única)
+	chosen        bool     // a ordem foi escolhida pelo helper, não veio no pedido
+	limit, offset int
+}
+
+// stable: a página tem uma ordem que não muda entre uma leitura e outra.
+func (p page) stable() bool { return len(p.order) > 0 || p.rowid }
+
+// orderedBy é o que a resposta conta ao app.
+func (p page) orderedBy() []string {
+	if p.rowid {
+		return []string{"ROWID"}
+	}
+	return p.order
+}
+
+// pageSQL lê uma página, pedindo uma linha a mais que limit para quem chama saber que havia mais.
+func (d dialect) pageSQL(p page) string {
+	return "SELECT * FROM " + d.qualified(p.schema, p.table) + d.whereClause(p) + d.orderClause(p) + d.windowClause(p.limit+1, p.offset)
+}
+
+// whereClause é onde a paginação por chave vai pôr "(chave) > (última linha)".
+func (d dialect) whereClause(p page) string { return "" }
+
+func (d dialect) orderClause(p page) string {
+	var terms []string
+	for _, c := range p.order {
+		terms = append(terms, d.quote(c))
+	}
+	if p.rowid && d == oracleDialect {
+		terms = []string{"ROWID"}
+	}
+	if len(terms) == 0 {
+		if d == sqlServerDialect {
+			return " ORDER BY (SELECT NULL)" // OFFSET/FETCH exige um ORDER BY; este não ordena nada
 		}
+		return ""
 	}
-	from := "SELECT * FROM " + d.qualified(schema, table)
-	orderClause := ""
-	if len(order) > 0 {
-		orderClause = " ORDER BY " + strings.Join(order, ", ")
+	return " ORDER BY " + strings.Join(terms, ", ")
+}
+
+func (d dialect) windowClause(rows, offset int) string {
+	if d == mysqlDialect {
+		return fmt.Sprintf(" LIMIT %d OFFSET %d", rows, offset)
 	}
+	return fmt.Sprintf(" OFFSET %d ROWS FETCH NEXT %d ROWS ONLY", offset, rows)
+}
+
+// cappedCountSQL conta no máximo max linhas: o custo fica limitado mesmo numa tabela enorme sem estatística.
+func (d dialect) cappedCountSQL(schema, table string, max int) string {
+	from := d.qualified(schema, table)
 	switch d {
 	case mysqlDialect:
-		return fmt.Sprintf("%s%s LIMIT %d OFFSET %d", from, orderClause, limit+1, offset)
+		return fmt.Sprintf("SELECT COUNT(*) FROM (SELECT 1 FROM %s LIMIT %d) AS racky_count", from, max)
 	case sqlServerDialect:
-		if orderClause == "" {
-			orderClause = " ORDER BY (SELECT NULL)"
-		}
-		return fmt.Sprintf("%s%s OFFSET %d ROWS FETCH NEXT %d ROWS ONLY", from, orderClause, offset, limit+1)
+		return fmt.Sprintf("SELECT COUNT(*) FROM (SELECT TOP (%d) 1 AS racky_one FROM %s) AS racky_count", max, from)
 	default:
-		return fmt.Sprintf("%s%s OFFSET %d ROWS FETCH NEXT %d ROWS ONLY", from, orderClause, offset, limit+1)
+		return fmt.Sprintf("SELECT COUNT(*) FROM (SELECT 1 FROM %s WHERE ROWNUM <= %d)", from, max)
 	}
 }
 
@@ -343,29 +384,111 @@ func oracleType(base string, length, precision, scale, charLength sql.NullInt64)
 	return base
 }
 
-// estimate is the engine's own row estimate for one table (nil for views and tables never analyzed).
-func (d dialect) estimate(ctx context.Context, q querier, schema, table string) *int64 {
+// tableInfo é o que o catálogo sabe de um objeto: se é tabela ou view e a estimativa de linhas do próprio servidor.
+type tableInfo struct {
+	kind     string // "table", "view" ou "" (não achou: sinônimo, sem permissão no catálogo)
+	estimate *int64 // nil em views e em tabelas nunca analisadas
+}
+
+func (d dialect) tableInfo(ctx context.Context, q querier, schema, table string) tableInfo {
 	var query string
 	var args []any
 	switch d {
 	case mysqlDialect:
-		query, args = `SELECT table_rows FROM information_schema.tables WHERE table_schema = ? AND table_name = ? AND table_type = 'BASE TABLE'`, []any{schema, table}
+		query, args = `SELECT table_type, table_rows FROM information_schema.tables WHERE table_schema = ? AND table_name = ?`, []any{schema, table}
+		if schema == "" { // sem esquema no pedido: o banco da conexão
+			query, args = `SELECT table_type, table_rows FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?`, []any{table}
+		}
 	case sqlServerDialect:
-		query, args = `SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = OBJECT_ID(@p1) AND p.index_id IN (0, 1)`, []any{d.qualified(schema, table)}
+		query, args = `SELECT o.type, (SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = o.object_id AND p.index_id IN (0, 1))
+			FROM sys.objects o WHERE o.object_id = OBJECT_ID(@p1)`, []any{d.qualified(schema, table)}
 	default:
-		query, args = `SELECT num_rows FROM all_tables WHERE owner = :1 AND table_name = :2`, []any{schema, table}
+		query, args = `SELECT 'TABLE', num_rows FROM all_tables WHERE owner = :1 AND table_name = :2
+			UNION ALL SELECT 'VIEW', NULL FROM all_views WHERE owner = :3 AND view_name = :4`, []any{schema, table, schema, table}
+	}
+	var info tableInfo
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return info
+	}
+	defer rows.Close()
+	if rows.Next() {
+		var kind, est any
+		if rows.Scan(&kind, &est) == nil {
+			switch strings.ToUpper(strings.TrimSpace(text(kind))) {
+			case "BASE TABLE", "TABLE", "U":
+				info.kind = "table"
+				if n := toNullInt(est); n.Valid && n.Int64 >= 0 {
+					info.estimate = &n.Int64
+				}
+			case "VIEW", "SYSTEM VIEW", "V":
+				info.kind = "view"
+			}
+		}
+	}
+	return info
+}
+
+// uniqueKey acha as colunas de um índice único que ordenam a tabela sem empate: a chave primária, ou o primeiro índice
+// único cujas colunas não aceitam NULL (no SQL Server um índice único aceita um só NULL, então serve como está). É uma
+// ordem barata, porque o índice já existe. Devolve nil quando não há (view, tabela sem índice único) ou o catálogo
+// não respondeu.
+func (d dialect) uniqueKey(ctx context.Context, q querier, schema, table string) []string {
+	var query string
+	var args []any
+	// Colunas: nome do índice, nome da coluna, "a coluna serve" (1/0), na ordem das colunas dentro de cada índice.
+	switch d {
+	case mysqlDialect:
+		query, args = `SELECT index_name, column_name, CASE WHEN column_name IS NOT NULL AND sub_part IS NULL AND COALESCE(nullable, '') <> 'YES' THEN 1 ELSE 0 END
+			FROM information_schema.statistics
+			WHERE table_schema = ? AND table_name = ? AND non_unique = 0
+			ORDER BY CASE WHEN index_name = 'PRIMARY' THEN 0 ELSE 1 END, index_name, seq_in_index`, []any{schema, table}
+	case sqlServerDialect:
+		query, args = `SELECT CAST(i.index_id AS varchar(12)), c.name, 1
+			FROM sys.indexes i
+			JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+			JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+			WHERE i.object_id = OBJECT_ID(@p1) AND i.is_unique = 1 AND i.is_disabled = 0 AND i.is_hypothetical = 0 AND i.has_filter = 0 AND ic.is_included_column = 0
+			ORDER BY CASE WHEN i.is_primary_key = 1 THEN 0 ELSE 1 END, i.index_id, ic.key_ordinal`, []any{d.qualified(schema, table)}
+	default:
+		query, args = `SELECT i.index_name, ic.column_name, CASE WHEN tc.nullable = 'N' THEN 1 ELSE 0 END
+			FROM all_indexes i
+			JOIN all_ind_columns ic ON ic.index_owner = i.owner AND ic.index_name = i.index_name
+			LEFT JOIN all_tab_columns tc ON tc.owner = i.table_owner AND tc.table_name = i.table_name AND tc.column_name = ic.column_name
+			WHERE i.table_owner = :1 AND i.table_name = :2 AND i.uniqueness = 'UNIQUE'
+			ORDER BY i.index_name, ic.column_position`, []any{schema, table}
 	}
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil
 	}
 	defer rows.Close()
-	if rows.Next() {
-		var v any
-		if rows.Scan(&v) == nil {
-			if n := toNullInt(v); n.Valid && n.Int64 >= 0 {
-				return &n.Int64
-			}
+	type index struct {
+		name    string
+		columns []string
+		usable  bool
+	}
+	var indexes []*index
+	for rows.Next() {
+		var name, column, ok any
+		if err := rows.Scan(&name, &column, &ok); err != nil {
+			return nil
+		}
+		if len(indexes) == 0 || indexes[len(indexes)-1].name != text(name) {
+			indexes = append(indexes, &index{name: text(name), usable: true})
+		}
+		ix := indexes[len(indexes)-1]
+		ix.columns = append(ix.columns, text(column))
+		if n := toNullInt(ok); !n.Valid || n.Int64 != 1 || text(column) == "" {
+			ix.usable = false
+		}
+	}
+	if rows.Err() != nil {
+		return nil
+	}
+	for _, ix := range indexes {
+		if ix.usable && len(ix.columns) > 0 {
+			return ix.columns
 		}
 	}
 	return nil

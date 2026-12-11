@@ -11,10 +11,19 @@ import (
 	"unicode/utf8"
 
 	mssql "github.com/microsoft/go-mssqldb"
+	"github.com/sijms/go-ora/v2/converters"
 )
 
 // Tables this size or larger answer rowCount with the engine's estimate; smaller ones are counted exactly.
 const countExactBelow = 100_000
+
+// countBudget é o tempo máximo da contagem: abrir uma tabela não espera mais que isso pelo total, e uma contagem que
+// não termina vira "desconhecido" em vez de derrubar a abertura. (Variável só para os testes encurtarem.)
+var countBudget = 4 * time.Second
+
+// rowidOrderBelow: no Oracle, uma tabela sem chave única é paginada por ROWID só até este tamanho estimado (acima
+// disso ordenar a tabela inteira a cada página deixa de ser barato).
+const rowidOrderBelow = 1_000_000
 
 // maxCell caps one cell's text so a huge blob or document cannot fill the app's memory.
 const maxCell = 20_000
@@ -38,10 +47,10 @@ func openSession(ctx context.Context, d dialect, t *target) (*session, error) {
 		return nil, err
 	}
 	s := &session{d: d, conn: conn, db: db}
-	if d == mysqlDialect {
-		// A server-side cap for SELECTs (MySQL in ms, MariaDB in seconds); servers that know neither setting just refuse it.
-		_, _ = conn.ExecContext(ctx, "SET SESSION max_execution_time = 20000")
-		_, _ = conn.ExecContext(ctx, "SET SESSION max_statement_time = 20")
+	// Limites e travas da própria sessão, antes da transação. Cada um é tentado e, se o servidor não o conhece, ignorado:
+	// a barreira obrigatória é a transação abaixo (MySQL, Oracle) e o guard.
+	for _, stmt := range d.sessionSetup() {
+		_, _ = conn.ExecContext(ctx, stmt)
 	}
 	opts := &sql.TxOptions{}
 	if d == mysqlDialect {
@@ -61,6 +70,135 @@ func openSession(ctx context.Context, d dialect, t *target) (*session, error) {
 		}
 	}
 	return s, nil
+}
+
+// sessionSetup são os comandos de sessão de cada servidor.
+func (d dialect) sessionSetup() []string {
+	switch d {
+	case mysqlDialect:
+		return []string{
+			// Teto do servidor para SELECTs (MySQL em ms, MariaDB em segundos; cada um conhece o seu).
+			"SET SESSION max_execution_time = 20000",
+			"SET SESSION max_statement_time = 20",
+			// A sessão inteira somente-leitura, não só a transação aberta a seguir: se ela terminasse por qualquer motivo,
+			// o que viesse depois continuaria sem poder escrever.
+			"SET SESSION TRANSACTION READ ONLY",
+		}
+	case sqlServerDialect:
+		return []string{
+			// O SQL Server não tem teto de tempo por comando do lado do servidor; o que ele oferece é o tempo de espera por
+			// trava (uma leitura presa atrás de uma escrita desiste em 10 s) e a prioridade baixa em deadlock (quem perde é
+			// a leitura do Racky, não a escrita de alguém). O resto é o prazo do helper: ao estourar, o driver manda um
+			// "attention" e o servidor cancela o comando.
+			"SET LOCK_TIMEOUT 10000",
+			"SET DEADLOCK_PRIORITY LOW",
+			// Sem transação somente-leitura, a rede de baixo é nunca confirmar. Com transações implícitas, se o servidor
+			// desfizer a transação no meio de um lote (erro grave), o que vier depois abre outra transação em vez de
+			// confirmar sozinho, e ela também morre sem COMMIT quando a sessão fecha.
+			"SET IMPLICIT_TRANSACTIONS ON",
+		}
+	}
+	// Oracle: não há teto de tempo por sessão sem privilégio de DBA (Resource Manager, profile). Vale o prazo do helper:
+	// ao estourar, o driver manda um "break" e o servidor interrompe o comando (ORA-01013).
+	return nil
+}
+
+// lexMode lê do servidor o que muda a leitura de aspas (MySQL/MariaDB) e garante que ele lê a consulta em UTF-8, como o
+// guard. Sem essa resposta a consulta não roda: o guard não pode adivinhar como o servidor vai ler.
+func (s *session) lexMode(ctx context.Context) (lexMode, error) {
+	if s.d != mysqlDialect {
+		return lexMode{}, nil
+	}
+	read := func() (mode, charset string, err error) {
+		var m, c sql.NullString
+		err = s.tx.QueryRowContext(ctx, "SELECT @@SESSION.sql_mode, @@SESSION.character_set_client").Scan(&m, &c)
+		return m.String, c.String, err
+	}
+	mode, charset, err := read()
+	if err != nil {
+		return lexMode{}, err
+	}
+	if !isUTF8Name(charset) {
+		// Um servidor que ignora o charset pedido na conexão (skip-character-set-client-handshake): pede de novo.
+		_, _ = s.tx.ExecContext(ctx, "SET NAMES utf8mb4")
+		if mode, charset, err = read(); err != nil {
+			return lexMode{}, err
+		}
+		if !isUTF8Name(charset) {
+			return lexMode{}, invalid("This server reads queries as " + charset + ", not UTF-8, so Racky cannot check them safely. Browsing tables still works.")
+		}
+	}
+	return parseMySQLMode(mode), nil
+}
+
+// checkOracleText: o go-ora converte o texto da consulta para o charset do banco antes de mandar, e nessa conversão
+// (converters/string_conversion.go) muitos caracteres Unicode viram ASCII: ’ vira ' em 39 charsets, espaços largos
+// viram espaço, À vira A, e o que não existe no charset vira um byte solto. O guard leu o texto antes da troca, então
+// `'x’ || f() || ’y'` seria um literal para ele e código para o servidor. Texto só ASCII não muda; com qualquer outro
+// caractere o helper pergunta o charset do banco e só deixa passar o que chega lá igual.
+func (s *session) checkOracleText(ctx context.Context, text string) error {
+	if isASCII(text) {
+		return nil
+	}
+	var name, id sql.NullString
+	err := s.tx.QueryRowContext(ctx, "SELECT value, NLS_CHARSET_ID(value) FROM nls_database_parameters WHERE parameter = 'NLS_CHARACTERSET'").Scan(&name, &id)
+	charset, convErr := strconv.Atoi(strings.TrimSpace(id.String))
+	if err != nil || convErr != nil {
+		return refuse("the database's character set could not be read, so the query can only use plain ASCII characters (no accents or typographic quotes).")
+	}
+	return oracleTextSafe(charset, name.String, text)
+}
+
+// Charsets Unicode do Oracle, para os quais o go-ora manda o texto como está.
+const (
+	oracleUTF8     = 871 // UTF8: até 3 bytes por caractere, sem os planos suplementares
+	oracleAL32UTF8 = 873
+)
+
+// oracleTextSafe diz se cada caractere não ASCII do texto chega ao banco como ele mesmo.
+func oracleTextSafe(charset int, name, text string) error {
+	if charset == oracleAL32UTF8 {
+		return nil
+	}
+	var conv converters.IStringConverter
+	if charset != oracleUTF8 {
+		// Charsets de vários bytes que não são Unicode (SJIS, GBK, Big5…): um byte solto ali engole o caractere seguinte,
+		// e não há como conferir daqui o que o servidor vai ler. Só ASCII.
+		if converters.MaxBytePerChar(charset) == 1 {
+			conv = converters.NewStringConverter(charset)
+		}
+		if conv == nil {
+			return refuse("this database stores text as " + name + ", which Racky cannot check safely; use plain ASCII characters in the query (no accents or typographic quotes).")
+		}
+	}
+	for _, r := range text {
+		if r >= 0x80 && !oracleRuneArrives(conv, r) {
+			return refuse(fmt.Sprintf("this database stores text as %s, and the character %q would be changed on the way there; replace it with a plain ASCII character.", name, r))
+		}
+	}
+	return nil
+}
+
+// oracleRuneArrives: o caractere vira um único byte que o charset lê de volta como o mesmo caractere (conv nil: o
+// banco é UTF8 e o texto vai como está, menos os planos suplementares, que o UTF8 do Oracle não guarda assim).
+func oracleRuneArrives(conv converters.IStringConverter, r rune) bool {
+	if r > 0xFFFF {
+		return false
+	}
+	if conv == nil {
+		return true
+	}
+	sent := conv.Encode(string(r))
+	return len(sent) == 1 && conv.Decode(sent) == string(r)
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *session) close() {
@@ -102,25 +240,41 @@ func Execute(ctx context.Context, s *session, req *Request) Response {
 		}
 		return Response{OK: true, Columns: cols}
 	case "rowCount":
-		if est := d.estimate(ctx, s.tx, req.Schema, req.Table); est != nil && *est >= countExactBelow {
-			return Response{OK: true, RowCount: &RowCount{Value: *est, Exact: false}}
-		}
-		var n int64
-		if err := s.tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+d.qualified(req.Schema, req.Table)).Scan(&n); err != nil {
-			return fail(err)
-		}
-		return Response{OK: true, RowCount: &RowCount{Value: n, Exact: true}}
+		return Response{OK: true, RowCount: s.rowCount(ctx, req.Schema, req.Table)}
 	case "rows":
-		res, err := collect(ctx, s.tx, d.pageSQL(req.Schema, req.Table, req.Limit, req.Offset, req.OrderBy), req.Limit)
+		p := s.planPage(ctx, req)
+		res, err := collect(ctx, s.tx, d.pageSQL(p), req.Limit)
+		if err != nil && p.chosen && ctx.Err() == nil {
+			// A ordem que o helper escolheu não serviu para este objeto: lê sem ordem, como antes, e avisa.
+			p.order, p.rowid, p.chosen = nil, false, false
+			res, err = collect(ctx, s.tx, d.pageSQL(p), req.Limit)
+		}
 		if err != nil {
 			return fail(err)
 		}
+		res.OrderedBy, res.UnstableOrder = p.orderedBy(), !p.stable()
 		return Response{OK: true, Result: res}
 	case "query":
-		if err := CheckReadOnly(string(d), req.SQL); err != nil {
+		// O guard confere exatamente o texto que vai para o servidor (já sem o ponto e vírgula do fim).
+		query := strings.TrimRight(strings.TrimSpace(req.SQL), "; \t\r\n")
+		mode, err := s.lexMode(ctx)
+		if err != nil {
 			return fail(err)
 		}
-		res, err := collect(ctx, s.tx, strings.TrimRight(strings.TrimSpace(req.SQL), "; \t\r\n"), req.Limit)
+		if err := checkReadOnly(string(d), query, mode); err != nil {
+			return fail(err)
+		}
+		if d == oracleDialect {
+			if err := s.checkOracleText(ctx, query); err != nil {
+				return fail(err)
+			}
+		}
+		if d == sqlServerDialect {
+			// O go-mssqldb manda como chamada de procedure (RPC) um texto sem espaços que "parece um nome" (isProc, em
+			// mssql.go). Com um espaço na frente o texto é sempre um lote SQL.
+			query = " " + query
+		}
+		res, err := collect(ctx, s.tx, query, req.Limit)
 		if err != nil {
 			return fail(err)
 		}
@@ -129,9 +283,85 @@ func Execute(ctx context.Context, s *session, req *Request) Response {
 	return fail(invalid("unknown op"))
 }
 
+// rowCount responde sempre: o total exato, a estimativa do servidor, um piso ou "desconhecido". Nunca falha, porque o
+// app abre a tabela pedindo colunas, total e linhas, e um total lento não pode impedir as linhas de aparecer.
+//   - tabela com estimativa grande: a estimativa;
+//   - o resto: uma contagem com teto de linhas (countExactBelow) e de tempo (countBudget). Uma view nunca recebe um
+//     COUNT(*) sem teto, e o número dela nunca é dado como exato (o que ela devolve depende da consulta por trás).
+func (s *session) rowCount(ctx context.Context, schema, table string) *RowCount {
+	d := s.d
+	info := d.tableInfo(ctx, s.tx, schema, table)
+	if info.kind == "table" && info.estimate != nil && *info.estimate >= countExactBelow {
+		return &RowCount{Value: *info.estimate, Exact: false}
+	}
+	unknown := &RowCount{Unknown: true}
+	if info.estimate != nil {
+		unknown = &RowCount{Value: *info.estimate}
+	}
+	budget := countBudget
+	if deadline, ok := ctx.Deadline(); ok {
+		if half := time.Until(deadline) / 2; half < budget {
+			budget = half
+		}
+	}
+	if budget <= 0 {
+		return unknown
+	}
+	if d == mysqlDialect {
+		// O servidor mesmo interrompe a contagem (e a conexão continua boa); o contexto abaixo é a rede de baixo.
+		_, _ = s.tx.ExecContext(ctx, fmt.Sprintf("SET SESSION max_execution_time = %d", budget.Milliseconds()))
+		_, _ = s.tx.ExecContext(ctx, fmt.Sprintf("SET SESSION max_statement_time = %.3f", budget.Seconds()))
+	}
+	countCtx, cancel := context.WithTimeout(ctx, budget+500*time.Millisecond)
+	defer cancel()
+	var cell any
+	if err := s.tx.QueryRowContext(countCtx, d.cappedCountSQL(schema, table, countExactBelow+1)).Scan(&cell); err != nil {
+		return unknown
+	}
+	n := toNullInt(cell)
+	switch {
+	case !n.Valid:
+		return unknown
+	case n.Int64 > countExactBelow:
+		return &RowCount{Value: countExactBelow, AtLeast: true}
+	}
+	return &RowCount{Value: n.Int64, Exact: info.kind == "table"}
+}
+
+// planPage decide a ordem de uma página. A que vem no pedido (o app manda a chave primária) vale como está. Sem ela, o
+// helper procura uma ordem estável barata: um índice único; no Oracle, o ROWID de uma tabela pequena. Sem nenhuma, a
+// página sai sem ordem e a resposta diz isso (unstableOrder).
+func (s *session) planPage(ctx context.Context, req *Request) page {
+	p := page{schema: req.Schema, table: req.Table, limit: req.Limit, offset: req.Offset}
+	for _, c := range req.OrderBy {
+		if c != "" {
+			p.order = append(p.order, c)
+		}
+	}
+	if len(p.order) > 0 {
+		return p
+	}
+	if key := s.d.uniqueKey(ctx, s.tx, req.Schema, req.Table); len(key) > 0 {
+		p.order, p.chosen = key, true
+		return p
+	}
+	if s.d == oracleDialect {
+		if info := s.d.tableInfo(ctx, s.tx, req.Schema, req.Table); info.kind == "table" && info.estimate != nil && *info.estimate < rowidOrderBelow {
+			p.rowid, p.chosen = true, true
+		}
+	}
+	return p
+}
+
 // collect reads at most limit rows (one more only marks truncated; the rest is never read).
-func collect(ctx context.Context, q querier, query string, limit int) (*Result, error) {
-	rows, err := q.QueryContext(ctx, query)
+func collect(ctx context.Context, q querier, query string, limit int, args ...any) (*Result, error) {
+	// Um contexto só desta consulta: ao parar no limite ele é cancelado ANTES de fechar as linhas. Sem isso o Close do
+	// go-sql-driver lê o resto do resultado até o fim (rows.go: skipRows), e um `SELECT * FROM tabela_grande` segura o
+	// pedido e baixa a tabela inteira. Cancelado, o driver do MySQL fecha a conexão, o do SQL Server manda "attention"
+	// e o do Oracle só fecha o cursor (ele busca em lotes e nunca leu o resto).
+	queryCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	rows, err := q.QueryContext(queryCtx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +375,9 @@ func collect(ctx context.Context, q querier, query string, limit int) (*Result, 
 	for rows.Next() {
 		if len(res.Rows) >= limit {
 			res.Truncated = true
-			break
+			cancel()
+			// Depois do cancelamento rows.Err() é o próprio cancelamento, não um erro da leitura.
+			return res, nil
 		}
 		vals := make([]any, len(cols))
 		ptrs := make([]any, len(cols))
