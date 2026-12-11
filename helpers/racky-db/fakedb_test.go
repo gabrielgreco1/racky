@@ -18,12 +18,26 @@ type fakeDB struct {
 	mu      sync.Mutex
 	reply   func(ctx context.Context, query string) (*fakeResult, error)
 	queries []string
+	args    map[string][]driver.Value // os parâmetros da última vez que cada consulta chegou
 	closes  []fakeClose
 }
 
+// argsOf: os parâmetros da consulta que contém o trecho.
+func (f *fakeDB) argsOf(part string) []driver.Value {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for q, a := range f.args {
+		if strings.Contains(q, part) {
+			return a
+		}
+	}
+	return nil
+}
+
 type fakeResult struct {
-	cols []string
-	rows [][]driver.Value
+	cols  []string
+	types []string // o tipo de cada coluna como o driver o chamaria (opcional)
+	rows  [][]driver.Value
 }
 
 type fakeClose struct {
@@ -75,9 +89,19 @@ func (c *fakeConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error)
 	return fakeTx{}, nil
 }
 
-func (c *fakeConn) run(ctx context.Context, query string) (*fakeResult, error) {
+func (c *fakeConn) run(ctx context.Context, query string, args []driver.NamedValue) (*fakeResult, error) {
 	c.db.mu.Lock()
 	c.db.queries = append(c.db.queries, query)
+	if len(args) > 0 {
+		if c.db.args == nil {
+			c.db.args = map[string][]driver.Value{}
+		}
+		values := make([]driver.Value, len(args))
+		for i, a := range args {
+			values[i] = a.Value
+		}
+		c.db.args[query] = values
+	}
 	reply := c.db.reply
 	c.db.mu.Unlock()
 	if reply == nil {
@@ -93,16 +117,20 @@ func (c *fakeConn) run(ctx context.Context, query string) (*fakeResult, error) {
 	return res, nil
 }
 
-func (c *fakeConn) QueryContext(ctx context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
-	res, err := c.run(ctx, query)
+// CheckNamedValue aceita qualquer parâmetro como veio (os drivers de verdade também recebem os tipos deles, como o
+// VarChar do SQL Server).
+func (c *fakeConn) CheckNamedValue(*driver.NamedValue) error { return nil }
+
+func (c *fakeConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	res, err := c.run(ctx, query, args)
 	if err != nil {
 		return nil, err
 	}
 	return &fakeRows{db: c.db, ctx: ctx, query: query, res: res}, nil
 }
 
-func (c *fakeConn) ExecContext(ctx context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
-	if _, err := c.run(ctx, query); err != nil {
+func (c *fakeConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	if _, err := c.run(ctx, query, args); err != nil {
 		return nil, err
 	}
 	return driver.RowsAffected(0), nil
@@ -122,6 +150,13 @@ type fakeRows struct {
 }
 
 func (r *fakeRows) Columns() []string { return r.res.cols }
+
+func (r *fakeRows) ColumnTypeDatabaseTypeName(i int) string {
+	if i < len(r.res.types) {
+		return r.res.types[i]
+	}
+	return ""
+}
 
 func (r *fakeRows) Next(dest []driver.Value) error {
 	if r.next >= len(r.res.rows) {

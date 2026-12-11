@@ -122,19 +122,19 @@ func TestParseDSNPerEngine(t *testing.T) {
 }
 
 func TestDialectPaging(t *testing.T) {
-	if got := mysqlDialect.pageSQL(page{schema: "shop", table: "orders", limit: 100, offset: 200, order: []string{"id"}}); got != "SELECT * FROM `shop`.`orders` ORDER BY `id` LIMIT 101 OFFSET 200" {
+	if got, _ := mysqlDialect.pageSQL(page{schema: "shop", table: "orders", limit: 100, offset: 200, order: []string{"id"}}); got != "SELECT * FROM `shop`.`orders` ORDER BY `id` LIMIT 101 OFFSET 200" {
 		t.Fatal(got)
 	}
-	if got := mysqlDialect.pageSQL(page{schema: "shop", table: "v", limit: 100}); got != "SELECT * FROM `shop`.`v` LIMIT 101 OFFSET 0" {
+	if got, _ := mysqlDialect.pageSQL(page{schema: "shop", table: "v", limit: 100}); got != "SELECT * FROM `shop`.`v` LIMIT 101 OFFSET 0" {
 		t.Fatal(got)
 	}
-	if got := sqlServerDialect.pageSQL(page{schema: "dbo", table: "o]rders", limit: 10}); got != "SELECT * FROM [dbo].[o]]rders] ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT 11 ROWS ONLY" {
+	if got, _ := sqlServerDialect.pageSQL(page{schema: "dbo", table: "o]rders", limit: 10}); got != "SELECT * FROM [dbo].[o]]rders] ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT 11 ROWS ONLY" {
 		t.Fatal(got)
 	}
-	if got := oracleDialect.pageSQL(page{schema: "HR", table: "EMP", limit: 10, offset: 20, order: []string{"A", "B"}}); got != `SELECT * FROM "HR"."EMP" ORDER BY "A", "B" OFFSET 20 ROWS FETCH NEXT 11 ROWS ONLY` {
+	if got, _ := oracleDialect.pageSQL(page{schema: "HR", table: "EMP", limit: 10, offset: 20, order: []string{"A", "B"}}); got != `SELECT * FROM "HR"."EMP" ORDER BY "A", "B" OFFSET 20 ROWS FETCH NEXT 11 ROWS ONLY` {
 		t.Fatal(got)
 	}
-	if got := oracleDialect.pageSQL(page{schema: "HR", table: "LOG", limit: 10, rowid: true}); got != `SELECT * FROM "HR"."LOG" ORDER BY ROWID OFFSET 0 ROWS FETCH NEXT 11 ROWS ONLY` {
+	if got, _ := oracleDialect.pageSQL(page{schema: "HR", table: "LOG", limit: 10, rowid: true}); got != `SELECT * FROM "HR"."LOG" ORDER BY ROWID OFFSET 0 ROWS FETCH NEXT 11 ROWS ONLY` {
 		t.Fatal(got)
 	}
 }

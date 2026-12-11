@@ -58,18 +58,27 @@ func (d dialect) pingSQL() string {
 }
 
 // page descreve uma página de uma tabela: de onde, em que ordem e qual janela. pageSQL só monta o texto a partir dela.
-// A paginação por chave (keyset) entra aqui sem mexer em quem chama: basta um campo com os valores da última linha da
-// página anterior, que vira um WHERE sobre as colunas de order em whereClause (hoje vazio), e offset fica 0.
 type page struct {
 	schema, table string
 	order         []string // colunas que ordenam, na ordem (do pedido, ou a chave única que o helper achou)
 	rowid         bool     // Oracle: ordenar pelo ROWID (tabela sem chave única)
 	chosen        bool     // a ordem foi escolhida pelo helper, não veio no pedido
 	limit, offset int
+	// Paginação por chave: seek é "after", "before" ou "last" (vazio = pular offset linhas) e cursor são os valores da
+	// chave da linha vizinha, um por coluna de order. Com seek o offset não entra no SQL: o servidor vai direto ao ponto
+	// do índice em vez de ler e jogar fora tudo o que vem antes.
+	seek   string
+	cursor []any
 }
 
 // stable: a página tem uma ordem que não muda entre uma leitura e outra.
 func (p page) stable() bool { return len(p.order) > 0 || p.rowid }
+
+// keyset: a página é lida pela chave, não pelo offset.
+func (p page) keyset() bool { return p.seek != "" }
+
+// backwards: a leitura vem de trás para a frente (quem lê desvira as linhas antes de responder).
+func (p page) backwards() bool { return p.seek == seekBefore || p.seek == seekLast }
 
 // orderedBy é o que a resposta conta ao app.
 func (p page) orderedBy() []string {
@@ -79,13 +88,54 @@ func (p page) orderedBy() []string {
 	return p.order
 }
 
-// pageSQL lê uma página, pedindo uma linha a mais que limit para quem chama saber que havia mais.
-func (d dialect) pageSQL(p page) string {
-	return "SELECT * FROM " + d.qualified(p.schema, p.table) + d.whereClause(p) + d.orderClause(p) + d.windowClause(p.limit+1, p.offset)
+// pageSQL lê uma página, pedindo uma linha a mais que limit para quem chama saber que havia mais. Os valores do cursor
+// vão como parâmetros, nunca no texto.
+func (d dialect) pageSQL(p page) (string, []any) {
+	where, args := d.whereClause(p)
+	offset := p.offset
+	if p.keyset() {
+		offset = 0
+	}
+	return "SELECT * FROM " + d.qualified(p.schema, p.table) + where + d.orderClause(p) + d.windowClause(p.limit+1, offset), args
 }
 
-// whereClause é onde a paginação por chave vai pôr "(chave) > (última linha)".
-func (d dialect) whereClause(p page) string { return "" }
+// whereClause é "(chave) > (última linha)" por extenso, que os três servidores entendem (a comparação de tuplas não
+// existe no SQL Server nem no Oracle, e o MySQL não a usa para entrar no índice):
+//
+//	a > x                                      uma coluna
+//	a >= x AND (a > x OR (a = x AND b > y))    duas; e assim por diante
+//
+// O limite simples na primeira coluna vem na frente porque é ele que deixa o servidor entrar no índice no ponto certo;
+// o OR sozinho nem todo otimizador transforma em faixa.
+func (d dialect) whereClause(p page) (string, []any) {
+	if (p.seek != seekAfter && p.seek != seekBefore) || len(p.order) == 0 || len(p.cursor) != len(p.order) {
+		return "", nil
+	}
+	op := ">"
+	if p.seek == seekBefore {
+		op = "<"
+	}
+	var args []any
+	bind := func(v any) string { // os marcadores são numerados na ordem em que aparecem no texto
+		args = append(args, v)
+		return d.ph(len(args))
+	}
+	prefix := ""
+	if len(p.order) > 1 {
+		prefix = d.quote(p.order[0]) + " " + op + "= " + bind(p.cursor[0]) + " AND "
+	}
+	var compare func(i int) string
+	compare = func(i int) string {
+		col := d.quote(p.order[i])
+		strict := col + " " + op + " " + bind(p.cursor[i])
+		if i == len(p.order)-1 {
+			return strict
+		}
+		equal := col + " = " + bind(p.cursor[i])
+		return "(" + strict + " OR (" + equal + " AND " + compare(i+1) + "))"
+	}
+	return " WHERE " + prefix + compare(0), args
+}
 
 func (d dialect) orderClause(p page) string {
 	var terms []string
@@ -100,6 +150,11 @@ func (d dialect) orderClause(p page) string {
 			return " ORDER BY (SELECT NULL)" // OFFSET/FETCH exige um ORDER BY; este não ordena nada
 		}
 		return ""
+	}
+	if p.backwards() {
+		for i := range terms {
+			terms[i] += " DESC"
+		}
 	}
 	return " ORDER BY " + strings.Join(terms, ", ")
 }
