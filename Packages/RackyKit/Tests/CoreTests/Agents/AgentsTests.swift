@@ -2,6 +2,7 @@ import RackyPlatform
 import RackyProtocol
 import RackyStore
 import Foundation
+import SQLite3
 import Testing
 
 @testable import RackyCore
@@ -141,6 +142,23 @@ private func write(_ root: URL, _ rel: String, _ text: String) throws {
         #expect(AgentImporter.importMarkdown(at: dir.appendingPathComponent("plain.md"))?.instructions == "Just text, no frontmatter")
     }
 
+    @Test func importAcceptsNamesThatAreNotSlugsYetAndCapsWhatItReads() throws {
+        let dir = try tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        try write(dir, "Code Reviewer.md", "---\ndescription: Reviews diffs\n---\nReview it\n")
+        let spaced = try #require(AgentImporter.importMarkdown(at: dir.appendingPathComponent("Code Reviewer.md")), "nome de arquivo com espaço e maiúscula")
+        #expect(spaced.name == "code-reviewer" && spaced.description == "Reviews diffs" && spaced.instructions == "Review it")
+        try write(dir, "x.md", "---\nname: revisão\n---\nRevise\n")
+        #expect(AgentImporter.importMarkdown(at: dir.appendingPathComponent("x.md"))?.name == "revisao")
+        try write(dir, "日本語.md", "No frontmatter")
+        #expect(AgentImporter.importMarkdown(at: dir.appendingPathComponent("日本語.md"))?.name == "imported-agent", "sem nada aproveitável no nome, um nome que o usuário troca no rascunho")
+        try write(dir, "big.md", "---\ndescription: Big\n---\n" + String(repeating: "a", count: 3 * SessionLibraryBuilder.maxPromptBytes))
+        let big = try #require(AgentImporter.importMarkdown(at: dir.appendingPathComponent("big.md")))
+        #expect(big.description == "Big" && big.instructions.utf8.count <= SessionLibraryBuilder.maxPromptBytes, "arquivo enorme não entra inteiro")
+        // A leitura das pastas dos CLIs continua exigindo o nome exato (é o nome que o CLI usa).
+        try write(dir, ".claude/agents/Bad Name.md", "---\ndescription: x\n---\nb")
+        #expect(AgentImporter.discover(home: dir).isEmpty)
+    }
+
     private func snapshot(_ root: URL) throws -> [String: Data] {
         var out: [String: Data] = [:]
         for case let u as URL in FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)! where !u.hasDirectoryPath {
@@ -166,7 +184,8 @@ private func write(_ root: URL, _ rel: String, _ text: String) throws {
         #expect(prompt.contains("Voice and tone") && prompt.contains("Curto"))
         #expect(prompt.contains("computer: wi-milwaukee (c-1)"))
         #expect(prompt.contains("#1 smoke fails on empty type") && prompt.contains("memory_search"))
-        #expect(prompt.contains("ZYTE_API_KEY"), "só o nome da variável")
+        #expect(prompt.contains("ZYTE_API_KEY") == AgentCLIGenerator.variablesReachComputers, "o prompt só cita a variável quando ela chega mesmo ao computador")
+        #expect(!prompt.contains("zyte"), "o nome do segredo nunca")
         #expect(def["model"] == .string("sonnet") && def["tools"] == .strings(["Read"]) && def["skills"] == .strings(["tdd"]))
     }
 
@@ -176,13 +195,47 @@ private func write(_ root: URL, _ rel: String, _ text: String) throws {
         #expect(file.name == "agents-codex/agents/qa-engineer.toml")
         let toml = String(decoding: file.contents, as: UTF8.self)
         let parsed = AgentImporter.parseTOMLStrings(toml)
-        #expect(parsed["name"] == "qa-engineer" && parsed["model"] == "sonnet")
+        #expect(parsed["name"] == "qa-engineer" && parsed["model"] == nil, "`sonnet` é modelo do Claude: não vai para o Codex")
         #expect(parsed["developer_instructions"]?.contains("Be QA.") == true)
         let o = AgentCLIGenerator.generate(agent(), for: .opencode)
         #expect(o.files.first?.name == "agents-opencode/agent/qa-engineer.md")
         let md = String(decoding: o.files[0].contents, as: UTF8.self)
         #expect(md.contains("mode: subagent") && md.contains("Be QA."))
         for f in c.files + o.files { #expect(!f.name.hasPrefix("/") && !f.name.contains("..") && !f.name.contains(".claude") && !f.name.contains(".codex/")) }
+    }
+}
+
+extension AgentCLIGeneratorTests {
+    private func model(_ m: String?, description: String = "Tests") -> (claude: LibraryJSON?, codex: String?, openCode: String?) {
+        let a = AgentDefinition(name: "qa-engineer", description: description, instructions: "Be QA.", model: m)
+        let toml = AgentImporter.parseTOMLStrings(String(decoding: AgentCLIGenerator.generate(a, for: .codex).files[0].contents, as: UTF8.self))
+        let md = String(decoding: AgentCLIGenerator.generate(a, for: .opencode).files[0].contents, as: UTF8.self)
+        return (AgentCLIGenerator.generate(a, for: .claude).claudeAgents["qa-engineer"]?["model"], toml["model"], FrontmatterParser.parse(md).fields["model"]?.text)
+    }
+
+    @Test func anEmptyDescriptionBecomesTheNameInAllThreeCLIs() {
+        // Claude Code recusa `"description": ""` ("Description cannot be empty") e o Codex 0.162 ignora o papel ("description cannot be blank").
+        let a = AgentDefinition(name: "qa-engineer", description: "  ", instructions: "Be QA.")
+        #expect(AgentCLIGenerator.generate(a, for: .claude).claudeAgents["qa-engineer"]?["description"] == .string("qa-engineer"))
+        let toml = AgentImporter.parseTOMLStrings(String(decoding: AgentCLIGenerator.generate(a, for: .codex).files[0].contents, as: UTF8.self))
+        #expect(toml["description"] == "qa-engineer")
+        let md = String(decoding: AgentCLIGenerator.generate(a, for: .opencode).files[0].contents, as: UTF8.self)
+        #expect(FrontmatterParser.parse(md).fields["description"]?.text == "qa-engineer")
+    }
+
+    @Test func theModelOnlyGoesToTheCLIItBelongsTo() {
+        let sonnet = model("sonnet")
+        #expect(sonnet.claude == .string("sonnet") && sonnet.codex == nil && sonnet.openCode == nil, "`sonnet` não existe no Codex nem no OpenCode")
+        let full = model("claude-opus-4-5")
+        #expect(full.claude == .string("claude-opus-4-5") && full.codex == nil && full.openCode == nil)
+        let gpt = model("gpt-5.2-codex")
+        #expect(gpt.claude == nil && gpt.codex == "gpt-5.2-codex" && gpt.openCode == nil)
+        let routed = model("anthropic/claude-sonnet-4-5")
+        #expect(routed.claude == nil && routed.codex == nil && routed.openCode == "anthropic/claude-sonnet-4-5", "provider/model é a forma do OpenCode")
+        let unknown = model("my-local-model")
+        #expect(unknown.claude == nil && unknown.codex == nil && unknown.openCode == nil, "modelo que não dá para atribuir fica de fora: o agente herda o da sessão")
+        let none = model(nil)
+        #expect(none.claude == nil && none.codex == nil && none.openCode == nil)
     }
 }
 
@@ -245,6 +298,27 @@ private func write(_ root: URL, _ rel: String, _ text: String) throws {
         #expect(all.filter(\.compacted).count == 1 && all.contains { $0.title == "task 10" })
         #expect(try await m.search("zebra2").count == 1, "o conteúdo antigo continua achável")
         #expect(try await m.compact(keepRecent: 10) == 0)
+    }
+}
+
+extension AgentMemoryTests {
+    @Test func aWriteWaitsForAnotherProcessInsteadOfFailingAsLocked() async throws {
+        let dir = try tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let m = try store(dir)
+        _ = try await m.add(title: "first", body: "x")
+        // Outro processo (`racky memory add` de um segundo subagente) no meio de uma escrita no mesmo arquivo.
+        var opened: OpaquePointer?
+        #expect(sqlite3_open_v2(dir.appendingPathComponent("a/memory.sqlite").path, &opened, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK)
+        nonisolated(unsafe) let other = opened  // SAFETY: a conexão do teste é usada em série (BEGIN aqui, COMMIT na Task, close no fim).
+        defer { sqlite3_close(other) }
+        #expect(sqlite3_exec(other, "BEGIN IMMEDIATE; INSERT INTO entry(created_at, title, body) VALUES(1, 'held', 'h')", nil, nil, nil) == SQLITE_OK)
+        let release = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            return sqlite3_exec(other, "COMMIT", nil, nil, nil)
+        }
+        _ = try await m.add(title: "second", body: "y")
+        #expect(await release.value == SQLITE_OK)
+        #expect(try await m.count() == 3, "a entrada esperou a outra escrita em vez de se perder com `database is locked`")
     }
 }
 

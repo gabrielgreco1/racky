@@ -180,3 +180,92 @@ final class EventLog: @unchecked Sendable {  // SAFETY: estado sob `lock`.
         if case .failedToStart = LaunchExitClassifier.classify(firstOutputSeen: false, code: nil, signal: 9, agent: "x") {} else { Issue.record("signal") }
     }
 }
+
+/// Sessões para as quais o coordenador pediu a Library.
+final class AskedSessions: @unchecked Sendable {  // SAFETY: estado sob `lock`.
+    private let lock = Mutex<[UUID]>([])
+    func add(_ id: UUID) { lock.withLock { $0.append(id) } }
+    var all: [UUID] { lock.withLock { $0 } }
+}
+
+/// Finding 1 do lançamento público: os agentes do Racky ligados na sessão precisam chegar ao Codex e ao OpenCode pelo coordenador,
+/// com a injeção de produção (que só existe para o Claude).
+@Suite struct LaunchCoordinatorRackyAgentsTests {
+    private let agent = RackyGeneratedAgent(
+        name: "qa-engineer", description: "Tests", codexTOML: Data("developer_instructions = \"Be QA.\"\n".utf8),
+        openCodeMarkdown: Data("---\ndescription: \"Tests\"\nmode: subagent\n---\n\nBe QA.\n".utf8))
+
+    private func coordinator(gateway: FakeGateway, root: URL, asked: AskedSessions, agents: [RackyGeneratedAgent]) -> LaunchCoordinator {
+        LaunchCoordinator(
+            daemon: gateway,
+            configuration: .init(
+                launchRoot: root, appSocketPath: "/tmp/app.sock",
+                loginEnvironment: { ["PATH": "/usr/bin:/bin", "HOME": "/Users/example", "SHELL": "/bin/zsh"] },
+                resolveExecutable: { name, _ in "/usr/local/bin/\(name)" }, slice: .slice2,
+                // Igual à produção (`TerminalRuntime.coordinator`): só o Claude tem injeção de hooks.
+                injection: { $0 == .claude ? LaunchInjection(helperPath: "/h/racky") : nil },
+                sessionLibrary: { session in
+                    asked.add(session)
+                    return agents.isEmpty ? nil : SessionLibraryInjection(pluginFiles: [], agents: [:], skillNames: [], skipped: [], rackyAgents: agents)
+                }))
+    }
+
+    private func root() -> URL { URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lc-agents-\(UUID().uuidString)", isDirectory: true) }
+
+    @Test func aCodexSessionGetsItsRackyAgentsAsConfigFilesInTheLaunchFolder() async throws {
+        let gateway = FakeGateway(), root = root(), asked = AskedSessions(), session = UUID()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let c = coordinator(gateway: gateway, root: root, asked: asked, agents: [agent])
+        let result = try await c.launch(LaunchJob(terminalID: UUID(), spec: LaunchSpec(provider: .codex), cwd: "/tmp", sessionID: session), onEvent: { _ in })
+        #expect(asked.all == [session], "a Library da sessão é lida (e o que foi lançado fica anotado) também sem injeção de hooks")
+        let file = result.plan.launchDirectory.appendingPathComponent("agents-codex/agents/qa-engineer.toml")
+        #expect(try String(contentsOf: file, encoding: .utf8).contains("Be QA."))
+        let argv = gateway.requests[0].argv
+        #expect(argv.contains("agents.qa-engineer.config_file=\"\(file.standardizedFileURL.path)\""))
+        #expect(argv.contains("agents.qa-engineer.description=\"Tests\""))
+        #expect(!argv.contains { $0.hasPrefix("hooks.") }, "hooks do Codex continuam fora sem trust sondado")
+    }
+
+    @Test func anOpenCodeSessionGetsItsRackyAgentsThroughItsConfigDir() async throws {
+        let gateway = FakeGateway(), root = root(), asked = AskedSessions(), session = UUID()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let c = coordinator(gateway: gateway, root: root, asked: asked, agents: [agent])
+        let result = try await c.launch(LaunchJob(terminalID: UUID(), spec: LaunchSpec(provider: .opencode), cwd: "/tmp", sessionID: session), onEvent: { _ in })
+        let dir = result.plan.launchDirectory.appendingPathComponent("agents-opencode")
+        #expect(gateway.requests[0].env["OPENCODE_CONFIG_DIR"] == dir.standardizedFileURL.path)
+        #expect(try String(contentsOf: dir.appendingPathComponent("agent/qa-engineer.md"), encoding: .utf8).contains("mode: subagent"))
+        #expect(asked.all == [session])
+    }
+
+    @Test func withoutRackyAgentsCodexAndOpenCodeLaunchAsBefore() async throws {
+        let gateway = FakeGateway(), root = root(), asked = AskedSessions()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let c = coordinator(gateway: gateway, root: root, asked: asked, agents: [])
+        for provider in [TerminalProvider.codex, .opencode] {
+            let result = try await c.launch(LaunchJob(terminalID: UUID(), spec: LaunchSpec(provider: provider), cwd: "/tmp", sessionID: UUID()), onEvent: { _ in })
+            #expect(result.plan.argv.injected.isEmpty && result.plan.files.isEmpty && result.plan.environment["OPENCODE_CONFIG_DIR"] == nil)
+        }
+        // Terminal sem sessão: nada a ler.
+        _ = try await c.launch(LaunchJob(terminalID: UUID(), spec: LaunchSpec(provider: .codex), cwd: "/tmp"), onEvent: { _ in })
+        #expect(asked.all.count == 2)
+    }
+
+    @Test func aClaudeSessionStillGetsThemInAgentsJSON() async throws {
+        let gateway = FakeGateway(), root = root(), asked = AskedSessions()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let c = LaunchCoordinator(
+            daemon: gateway,
+            configuration: .init(
+                launchRoot: root, appSocketPath: "/tmp/app.sock", loginEnvironment: { ["PATH": "/usr/bin:/bin", "HOME": "/Users/example"] },
+                resolveExecutable: { name, _ in "/usr/local/bin/\(name)" }, slice: .slice2,
+                injection: { $0 == .claude ? LaunchInjection(helperPath: "/h/racky") : nil },
+                sessionLibrary: { session in
+                    asked.add(session)
+                    return SessionLibraryInjection(pluginFiles: [], agents: ["qa-engineer": ["description": .string("Tests"), "prompt": .string("Be QA.")]], skillNames: [], skipped: [])
+                }))
+        _ = try await c.launch(LaunchJob(terminalID: UUID(), spec: LaunchSpec(provider: .claude), cwd: "/tmp", sessionID: UUID()), onEvent: { _ in })
+        let argv = gateway.requests[0].argv
+        let json = try #require(argv.firstIndex(of: "--agents").map { argv[$0 + 1] })
+        #expect(json.contains("\"qa-engineer\"") && json.contains("Be QA."))
+    }
+}

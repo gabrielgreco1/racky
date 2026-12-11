@@ -28,7 +28,11 @@ public struct AgentMemoryHit: Sendable, Equatable, Identifiable {
 /// grava uma entrada curta; no início só o índice curto vai no prompt e o resto vem de `search` e `read` (memory_search, memory_read).
 /// O usuário vê e edita pela UI (`update`, `delete`).
 public actor AgentMemoryStore {
-    nonisolated(unsafe) private var db: OpaquePointer?
+    // SAFETY: gravado uma única vez no `init` e nunca mais trocado; só o `deinit` (não isolado, por isso a anotação) e os métodos
+    // do próprio ator o leem, e a conexão é aberta com SQLITE_OPEN_FULLMUTEX (o SQLite serializa o acesso ao handle).
+    nonisolated(unsafe) private let db: OpaquePointer?
+    /// Quanto uma escrita espera por outra conexão (o app e cada `racky memory add` abrem a sua) antes de desistir.
+    static let busyTimeoutMs: Int32 = 3000
     private let clock: @Sendable () -> Date
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
@@ -42,6 +46,9 @@ public actor AgentMemoryStore {
             throw AgentMemoryError.openFailed(msg)
         }
         db = handle
+        // Sem isto, duas escritas ao mesmo tempo (dois subagentes gravando, ou a criação do esquema junto com o `index()` do
+        // lançamento) falham na hora com "database is locked" e a entrada se perde.
+        sqlite3_busy_timeout(handle, Self.busyTimeoutMs)
         try Self.exec(handle, """
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS entry(

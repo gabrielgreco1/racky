@@ -46,9 +46,10 @@ public enum AgentImporter {
         return byName.values.sorted { $0.name < $1.name }
     }
 
-    /// Importa um `.md` solto (do zero pelo app, "importando um .md"). O nome vem do frontmatter ou do arquivo.
+    /// Importa um `.md` solto (do zero pelo app, "importando um .md"). O nome vem do frontmatter ou do arquivo e vira slug aqui
+    /// (`Code Reviewer.md` → `code-reviewer`): um arquivo qualquer do usuário não precisa já ter nome de pasta.
     public static func importMarkdown(at url: URL) -> AgentDefinition? {
-        guard let a = parseMarkdown(url, client: .claude) else { return nil }
+        guard let a = parseMarkdown(url, client: .claude, slugName: true) else { return nil }
         return a.definition()
     }
 
@@ -57,11 +58,21 @@ public enum AgentImporter {
         return names.sorted().filter { $0.hasSuffix("." + ext) && !$0.hasPrefix(".") }.map { dir.appendingPathComponent($0) }
     }
 
-    static func parseMarkdown(_ url: URL, client: LibraryClient) -> ImportedAgent? {
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+    /// Lê no máximo `SessionLibraryBuilder.maxPromptBytes` (um arquivo enorme escolhido por engano não entra inteiro na memória).
+    /// `slugName`: o nome vira slug em vez de ser exigido exato (as pastas dos CLIs exigem: é o nome que o CLI usa).
+    static func parseMarkdown(_ url: URL, client: LibraryClient, slugName: Bool = false) -> ImportedAgent? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: SessionLibraryBuilder.maxPromptBytes) else { return nil }
+        let text = String(decoding: data, as: UTF8.self)
         let fm = FrontmatterParser.parse(text)
         guard fm.error == nil else { return nil }
-        let name = fm.fields["name"]?.text ?? url.deletingPathExtension().lastPathComponent
+        let fileName = url.deletingPathExtension().lastPathComponent
+        var name = fm.fields["name"]?.text ?? fileName
+        if slugName {
+            // Sem nada aproveitável (`日本語.md`), um nome neutro que o usuário troca no rascunho.
+            name = [name, fileName].map(AuthoringDraft.slug).first { !$0.isEmpty } ?? "imported-agent"
+        }
         guard AgentDefinition.isValidName(name) else { return nil }
         func list(_ key: String) -> [String] {
             guard let v = fm.fields[key] else { return [] }

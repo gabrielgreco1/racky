@@ -32,6 +32,7 @@ import Testing
         #expect(AuthoringDraft.slug("../etc") == "etc")
         #expect(AgentDefinition.isValidName(AuthoringDraft.slug("  QA Engineer  ")))
         #expect(AuthoringDraft.slug("***") == "")
+        #expect(AuthoringDraft.slug("v1..2 Helper") == "v1.2-helper" && AgentDefinition.isValidName(AuthoringDraft.slug("a...b")), "`..` não sobra no nome")
     }
 
     @Test func promptCarriesTranscriptDraftAndUploadsWithinBudget() throws {
@@ -55,7 +56,10 @@ import Testing
 
     @Test func systemPromptsDifferByKindAndAskForTheDraftBlock() {
         let a = AgentAuthoring.systemPrompt(for: .agent), s = AgentAuthoring.systemPrompt(for: .skill)
-        #expect(a.contains("```draft") && s.contains("```draft") && a.contains("computer") && s.contains("SKILL.md") && a != s)
+        #expect(a.contains("```draft") && s.contains("```draft") && a.contains("subagent") && s.contains("SKILL.md") && a != s)
+        // Sem os blocos de variáveis e de computador na página, o Claude não manda o usuário usá-los nem pergunta por eles.
+        let ready = AgentCLIGenerator.variablesReachComputers
+        #expect(a.contains("add those as variables") == ready && a.contains("computer") == ready)
     }
 
     @Test func claudeRunnerUsesNoToolsAndNoSavedSession() {
@@ -67,6 +71,41 @@ import Testing
     @Test func runnerReportsAMissingClaude() async {
         let runner = ClaudeCLIAuthoringRunner(searchPath: "/definitely/not/here", override: "/definitely/not/claude")
         await #expect(throws: AuthoringError.claudeNotFound) { _ = try await runner.complete(system: "s", prompt: "p") }
+    }
+}
+
+extension AgentAuthoringTests {
+    /// Um `claude` de mentira (script) num diretório temporário.
+    fileprivate func fakeClaude(_ script: String, extra: [String: String] = [:]) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("racky-fake-claude-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for (name, body) in extra.merging(["claude": script], uniquingKeysWith: { a, _ in a }) {
+            let url = dir.appendingPathComponent(name)
+            try Data(body.utf8).write(to: url)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
+        return dir
+    }
+
+    @Test func runnerFindsAndRunsClaudeWithTheLoginShellEnvironment() async throws {
+        // Aberto pelo Finder o app tem PATH `/usr/bin:/bin:/usr/sbin:/sbin`: o `claude` (nvm, Homebrew) e o `node` dele só existem no PATH
+        // do shell de login, e a API key (ou Bedrock/Vertex) só no env do shell.
+        let dir = try fakeClaude(
+            "#!/bin/sh\ncat > /dev/null\n[ \"$RACKY_TEST_API_KEY\" = \"from-login-shell\" ] || { echo 'Not logged in'; exit 1; }\nexec racky-fake-node\n",
+            extra: ["racky-fake-node": "#!/bin/sh\necho 'reply from claude'\n"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let runner = ClaudeCLIAuthoringRunner(
+            searchPath: "/usr/bin:/bin:/usr/sbin:/sbin",
+            loginEnvironment: { ["PATH": "\(dir.path):/usr/bin:/bin", "RACKY_TEST_API_KEY": "from-login-shell"] })
+        #expect(try await runner.complete(system: "s", prompt: "p") == "reply from claude\n")
+    }
+
+    @Test func runnerShowsWhatClaudePrintedWhenItFailsWithNothingOnStderr() async throws {
+        // `claude -p` sem login escreve o motivo no stdout e sai com 1.
+        let dir = try fakeClaude("#!/bin/sh\ncat > /dev/null\necho 'Invalid API key · Please run /login'\nexit 1\n")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let runner = ClaudeCLIAuthoringRunner(searchPath: "/nope", override: dir.appendingPathComponent("claude").path)
+        await #expect(throws: AuthoringError.failed("Invalid API key · Please run /login")) { _ = try await runner.complete(system: "s", prompt: "p") }
     }
 }
 
@@ -174,7 +213,8 @@ import Testing
         let injection = try #require(await RackyAgentLaunch.build(refs: [entry, ActivationRef(id: "racky:ghost", kind: "agent", name: "ghost", path: "/nope")], agentStore: store, helperPath: "/h/racky"))
         #expect(injection.skipped == ["ghost"])
         guard case .string(let prompt)? = injection.agents["qa-engineer"]?["prompt"] else { Issue.record("no claude prompt"); return }
-        #expect(prompt.contains("Be QA.") && prompt.contains("Curto") && prompt.contains("dataset: silver permits (01HZ)") && prompt.contains("#1 milwaukee smoke") && prompt.contains("ZYTE_API_KEY"))
+        #expect(prompt.contains("Be QA.") && prompt.contains("Curto") && prompt.contains("dataset: silver permits (01HZ)") && prompt.contains("#1 milwaukee smoke"))
+        #expect(prompt.contains("ZYTE_API_KEY") == AgentCLIGenerator.variablesReachComputers, "variável que não chega ao computador não é anunciada ao agente")
         #expect(!prompt.contains("zyte"), "o nome do segredo no cofre também não vai no prompt")
         let generated = try #require(injection.rackyAgents.first)
         #expect(String(decoding: generated.codexTOML, as: UTF8.self).contains("developer_instructions") && String(decoding: generated.openCodeMarkdown, as: UTF8.self).contains("mode: subagent"))
@@ -197,6 +237,24 @@ import Testing
         #expect(open.files.map(\.name) == ["agents-opencode/agent/qa-engineer.md"])
         let none = try LaunchInjection(helperPath: "/h/racky").openCodeInjection(launchDirectory: launch)
         #expect(none.environment.isEmpty && none.files.isEmpty)
+    }
+}
+
+extension RackyAgentLaunchTests {
+    @Test func codexKeysNeverCarryADotFromTheAgentName() throws {
+        // `-c agents.v1.2-helper.config_file=…` vira tabelas aninhadas no Codex (0.162: "agent role `v1` must define a description").
+        let launch = URL(fileURLWithPath: "/tmp/abx/launch/run1", isDirectory: true)
+        var inj = LaunchInjection(helperPath: "/h/racky", codexActivityHooks: false)
+        func agent(_ name: String) -> RackyGeneratedAgent { RackyGeneratedAgent(name: name, description: "Helper", codexTOML: Data("developer_instructions = \"x\"".utf8), openCodeMarkdown: Data()) }
+        inj.rackyAgents = [agent("v1-2-helper"), agent("v1.2-helper"), agent("plain")]
+        let codex = try inj.codexInjection(launchDirectory: launch)
+        let keys = codex.injected.filter { $0 != "-c" }.map { String($0.prefix { $0 != "=" }) }
+        #expect(keys == [
+            "agents.v1-2-helper.description", "agents.v1-2-helper.config_file", "agents.v1-2-helper-2.description", "agents.v1-2-helper-2.config_file",
+            "agents.plain.description", "agents.plain.config_file",
+        ])
+        #expect(codex.injected.contains("agents.v1-2-helper-2.config_file=\"/tmp/abx/launch/run1/agents-codex/agents/v1.2-helper.toml\""), "o arquivo guarda o nome de verdade")
+        #expect(codex.files.map(\.name) == ["agents-codex/agents/v1-2-helper.toml", "agents-codex/agents/v1.2-helper.toml", "agents-codex/agents/plain.toml"])
     }
 }
 

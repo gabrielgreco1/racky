@@ -177,6 +177,21 @@ public struct AgentStore: Sendable {
 
     // MARK: anexos
 
+    /// Copia os arquivos que o usuário subiu ao criar o agente para `<agente>/files/` (o de mesmo nome é trocado) e devolve onde
+    /// cada um ficou, na mesma ordem.
+    public func importFiles(_ name: String, from sources: [URL]) throws -> [URL] {
+        guard !sources.isEmpty else { return [] }
+        let fm = FileManager.default
+        let folder = try folder(for: name).appendingPathComponent("files", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        return try sources.map { source in
+            let target = folder.appendingPathComponent(source.lastPathComponent)
+            try? fm.removeItem(at: target)
+            try fm.copyItem(at: source, to: target)
+            return target
+        }
+    }
+
     public func attachments(_ name: String) throws -> AgentAttachmentManifest {
         let dir = try folder(for: name)
         guard let data = try? Data(contentsOf: dir.appendingPathComponent("attachments.json")) else { return AgentAttachmentManifest() }
