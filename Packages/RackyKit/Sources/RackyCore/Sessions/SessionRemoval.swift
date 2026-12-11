@@ -9,13 +9,16 @@ public struct SessionRemovalPreview: Sendable, Equatable {
     public let conflictedFiles: Int
     /// `nil` = desconhecido (sem upstream nem base).
     public let unpublishedCommits: Int?
-    /// Primeiros caminhos alterados ou não rastreados (para a lista do diálogo).
+    /// Primeiros caminhos alterados, não rastreados ou ignorados (para a lista do diálogo).
     public let samplePaths: [String]
     /// O worktree já não existe no disco: só o registro some.
     public let missingOnDisk: Bool
+    /// Arquivos e pastas que o Git ignora e que só existem nesta pasta (`.env`, um banco local, dados baixados), sem dependências,
+    /// caches e saídas de build. O Git não os guarda em lugar nenhum: saem com a pasta.
+    public let ignoredFiles: Int
 
     public init(worktreePath: String, branch: String?, changedFiles: Int = 0, untrackedFiles: Int = 0, conflictedFiles: Int = 0,
-                unpublishedCommits: Int? = nil, samplePaths: [String] = [], missingOnDisk: Bool = false) {
+                unpublishedCommits: Int? = nil, samplePaths: [String] = [], missingOnDisk: Bool = false, ignoredFiles: Int = 0) {
         self.worktreePath = worktreePath
         self.branch = branch
         self.changedFiles = changedFiles
@@ -24,21 +27,26 @@ public struct SessionRemovalPreview: Sendable, Equatable {
         self.unpublishedCommits = unpublishedCommits
         self.samplePaths = samplePaths
         self.missingOnDisk = missingOnDisk
+        self.ignoredFiles = ignoredFiles
     }
 
     public var uncommittedFiles: Int { changedFiles + untrackedFiles + conflictedFiles }
     public var hasUncommittedChanges: Bool { uncommittedFiles > 0 }
+    /// Arquivos que só existem nesta pasta: os não commitados e os ignorados. Com algum, remover exige a confirmação do diálogo.
+    public var localOnlyFiles: Int { uncommittedFiles + ignoredFiles }
+    public var hasLocalOnlyFiles: Bool { localOnlyFiles > 0 }
     public var unpublished: Int { unpublishedCommits ?? 0 }
     /// Há trabalho que só existe neste worktree: o diálogo mostra o aviso `destructive` e não oferece "Don't ask again".
-    public var losesData: Bool { hasUncommittedChanges || unpublished > 0 }
+    public var losesData: Bool { hasLocalOnlyFiles || unpublished > 0 }
 
     /// `3 uncommitted files and 2 unpushed commits will be lost.` (03 §16.5); `nil` sem perda.
     public var lossSummary: String? {
         var parts: [String] = []
         if uncommittedFiles > 0 { parts.append(uncommittedFiles == 1 ? "1 uncommitted file" : "\(uncommittedFiles) uncommitted files") }
+        if ignoredFiles > 0 { parts.append(ignoredFiles == 1 ? "1 ignored file" : "\(ignoredFiles) ignored files") }
         if unpublished > 0 { parts.append(unpublished == 1 ? "1 unpushed commit" : "\(unpublished) unpushed commits") }
-        guard !parts.isEmpty else { return nil }
-        return parts.joined(separator: " and ") + " will be lost."
+        guard let last = parts.popLast() else { return nil }
+        return (parts.isEmpty ? last : parts.joined(separator: ", ") + " and " + last) + " will be lost."
     }
 }
 
@@ -58,11 +66,13 @@ public struct SessionRemovalOutcome: Sendable, Equatable {
     /// O Git recusou apagar a branch por não estar mesclada; a branch ficou (apagar à força é decisão do usuário, fora daqui).
     public let branchNotMerged: Bool
     public let wasMissing: Bool
+    /// A pasta foi para o Lixo (recuperável) em vez de ser apagada.
+    public var movedToTrash = false
 }
 
 /// Remoção de worktree por sessão (T1-27): checagem prévia (`inspectRemoval`) e remoção pelo `GitService`. Sem `force`, um worktree com
-/// mudanças não commitadas é recusado (`GitError.worktreeHasChanges`); o `force` só vem do botão de confirmação do diálogo que listou o que
-/// se perde. Nunca stash, reset nem clean.
+/// mudanças não commitadas ou com arquivos ignorados que não se refazem é recusado (`GitError.worktreeHasChanges`); o `force` só vem do
+/// botão de confirmação do diálogo que listou o que se perde. Nunca stash, reset nem clean.
 public struct SessionRemovalService: Sendable {
     private let service: GitService
 
@@ -73,17 +83,23 @@ public struct SessionRemovalService: Sendable {
             return SessionRemovalPreview(worktreePath: worktreePath.path, branch: nil, missingOnDisk: true)
         }
         let report = try await service.inspectRemoval(repositoryURL: repositoryURL, worktreePath: worktreePath)
-        let sample = report.hasUncommittedChanges ? ((try? await service.changedPaths(at: worktreePath, limit: sampleLimit)) ?? []) : []
+        // Os ignorados entram na lista pelo nome: é pelo nome (`.env`, `data/`) que o usuário sabe o que vai embora. Havendo também
+        // arquivos não commitados, metade das linhas fica para os ignorados (senão uma pasta cheia de mudanças os esconderia).
+        let ignoredShown = min(report.ignoredPaths.count, report.hasUncommittedChanges ? sampleLimit / 2 : sampleLimit)
+        var sample = report.hasUncommittedChanges ? ((try? await service.changedPaths(at: worktreePath, limit: sampleLimit - ignoredShown)) ?? []) : []
+        sample += report.ignoredPaths.prefix(max(0, sampleLimit - sample.count))
         return SessionRemovalPreview(
             worktreePath: report.path, branch: report.branch, changedFiles: report.changedFiles, untrackedFiles: report.untrackedFiles,
-            conflictedFiles: report.conflictedFiles, unpublishedCommits: report.unpublishedCommits, samplePaths: sample)
+            conflictedFiles: report.conflictedFiles, unpublishedCommits: report.unpublishedCommits, samplePaths: sample,
+            ignoredFiles: report.ignoredPaths.count)
     }
 
-    /// Settings › Storage › Worktrees of archived sessions: tira o checkout do disco só quando nada se perde (sem mudanças, nada sem
-    /// publicar e upstream conhecido); a branch fica para o Restore. `false` quando o worktree ficou.
+    /// Settings › Storage › Worktrees of archived sessions: tira o checkout do disco só quando nada se perde (sem mudanças, sem arquivo
+    /// ignorado que não se refaz, nada sem publicar e upstream conhecido); a branch fica para o Restore. `false` quando o worktree ficou.
+    /// Aqui a pasta é apagada de verdade (o objetivo é liberar disco), por isso só o que nada tem a perder passa.
     public func removeIfClean(repositoryURL: URL, worktreePath: URL) async -> Bool {
         guard let preview = try? await preview(repositoryURL: repositoryURL, worktreePath: worktreePath, sampleLimit: 0), !preview.missingOnDisk,
-              !preview.hasUncommittedChanges, preview.unpublishedCommits == 0 else { return false }
+              !preview.hasLocalOnlyFiles, preview.unpublishedCommits == 0 else { return false }
         return (try? await remove(repositoryURL: repositoryURL, worktreePath: worktreePath, deleteBranch: false, force: false)) != nil
     }
 
@@ -93,16 +109,19 @@ public struct SessionRemovalService: Sendable {
         try await service.checkoutWorktree(repositoryURL: repositoryURL, path: worktreePath, branch: branch)
     }
 
-    public func remove(repositoryURL: URL, worktreePath: URL, deleteBranch: Bool, force: Bool) async throws -> SessionRemovalOutcome {
+    /// `trash`: move a pasta para o Lixo (recuperável) em vez de apagá-la; sem ele, ou se ele falhar, o Git a apaga.
+    public func remove(
+        repositoryURL: URL, worktreePath: URL, deleteBranch: Bool, force: Bool, trash: (@Sendable (URL) async throws -> Void)? = nil
+    ) async throws -> SessionRemovalOutcome {
         guard FileManager.default.fileExists(atPath: worktreePath.path) else {
             // Já sumiu do disco: limpa a referência do Git e segue (o registro é removido por quem chama).
             try? await service.pruneWorktrees(in: repositoryURL)
             return SessionRemovalOutcome(removedPath: worktreePath.path, branch: nil, branchDeleted: false, branchNotMerged: false, wasMissing: true)
         }
         let result = try await service.removeWorktree(
-            repositoryURL: repositoryURL, worktreePath: worktreePath, options: .init(force: force, deleteBranch: deleteBranch))
+            repositoryURL: repositoryURL, worktreePath: worktreePath, options: .init(force: force, deleteBranch: deleteBranch), trash: trash)
         return SessionRemovalOutcome(
             removedPath: result.removedPath, branch: result.branch, branchDeleted: result.branchDeleted,
-            branchNotMerged: result.branchNotMerged, wasMissing: false)
+            branchNotMerged: result.branchNotMerged, wasMissing: false, movedToTrash: result.movedToTrash)
     }
 }

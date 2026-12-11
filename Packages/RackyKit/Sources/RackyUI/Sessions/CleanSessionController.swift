@@ -36,8 +36,9 @@ final class CleanSessionController {
     private let runsRoot: () -> URL
     private let automationEnabled: Bool
     var picker: any FolderPicking = CleanFolderPicker(base: { OpenPanelSessionFolderPicker() })
-    /// Move para o Lixo do macOS (recuperável); os testes trocam por um destino temporário.
-    var trashItem: (URL) throws -> Void = CleanSessionFolders.systemTrash
+    /// Move para o Lixo do macOS (recuperável); os testes trocam por um destino temporário. Vale para a pasta de uma sessão limpa e
+    /// para a pasta de um worktree apagado.
+    var trashItem: @MainActor (URL) throws -> Void = CleanSessionFolders.systemTrash
     /// Checagem prévia e remoção de worktree (06 §5.2); os testes trocam pelo serviço de um sandbox.
     var removal = SessionRemovalService()
     private var store: RackyStore?
@@ -219,7 +220,7 @@ final class CleanSessionController {
         var trashedFolder = false
         if state.managedFolder, state.trashFolder {
             do {
-                try CleanSessionFolders.trash(folder: session.folderPath, managed: session.managedFolder, sessionsRoot: sessionsRoot(), mover: trashItem)
+                try CleanSessionFolders.trash(folder: session.folderPath, managed: session.managedFolder, sessionsRoot: sessionsRoot(), mover: { try trashItem($0) })
                 trashedFolder = true
             } catch {
                 log.error("could not trash session folder: \(error)")
@@ -242,6 +243,7 @@ final class CleanSessionController {
 
     /// Remove o worktree da sessão pelo `GitService`. Relê o estado antes: se surgiu trabalho novo desde que o diálogo listou o que se
     /// perde, não apaga (a confirmação não cobre o que o usuário não viu). `force` só vale para o que o diálogo mostrou.
+    /// A pasta vai para o Lixo (recuperável: leva junto o que o Git não guarda); se o volume não tem Lixo, o Git a apaga.
     private func removeWorktree(of session: Session, state: DeleteSessionState) async throws -> String? {
         let action = ActionID.dialogDeleteSessionConfirm
         guard let worktree = sidebar.worktree(of: session), let project = sidebar.project(session.projectID ?? UUID()), let shown = state.preview else {
@@ -251,17 +253,21 @@ final class CleanSessionController {
         let path = URL(fileURLWithPath: worktree.path, isDirectory: true)
         do {
             let fresh = try await removal.preview(repositoryURL: repository, worktreePath: path)
-            if fresh.uncommittedFiles > shown.uncommittedFiles || fresh.unpublished > shown.unpublished {
+            if fresh.localOnlyFiles > shown.localOnlyFiles || fresh.unpublished > shown.unpublished {
                 toasts.show(kind: .error, title: String(localized: "The worktree changed.", bundle: .module),
                             detail: String(localized: "Review what will be lost and delete again.", bundle: .module))
                 throw ActionError.failed(action, message: "The worktree changed")
             }
+            let trash = trashItem
             let outcome = try await removal.remove(
-                repositoryURL: repository, worktreePath: path, deleteBranch: !state.keepBranch && state.showsKeepBranch, force: shown.hasUncommittedChanges)
+                repositoryURL: repository, worktreePath: path, deleteBranch: !state.keepBranch && state.showsKeepBranch, force: shown.hasLocalOnlyFiles,
+                trash: { url in try await trash(url) })
+            var notes: [String] = []
+            if outcome.movedToTrash { notes.append(String(localized: "The worktree folder is in the Trash.", bundle: .module)) }
             if outcome.branchNotMerged, let branch = outcome.branch {
-                return String(localized: "The branch \"\(branch)\" isn't merged, so it was kept.", bundle: .module)
+                notes.append(String(localized: "The branch \"\(branch)\" isn't merged, so it was kept.", bundle: .module))
             }
-            return nil
+            return notes.isEmpty ? nil : notes.joined(separator: " ")
         } catch let error as ActionError {
             throw error
         } catch {
