@@ -23,7 +23,7 @@ public enum LibraryClient: String, Sendable, CaseIterable {
 
 /// Filtro de fonte da lista (`All Sources` + um por categoria, com contagem).
 public enum LibraryCategory: String, Sendable, CaseIterable, Identifiable {
-    case claude, codex, agents, opencode, plugins, project, racky
+    case claude, codex, agents, cursor, opencode, plugins, project, builtin, racky
     public var id: String { rawValue }
 
     public var label: String {
@@ -31,9 +31,11 @@ public enum LibraryCategory: String, Sendable, CaseIterable, Identifiable {
         case .claude: "~/.claude"
         case .codex: "~/.codex"
         case .agents: "~/.agents"
+        case .cursor: "~/.cursor"
         case .opencode: "~/.config/opencode"
         case .plugins: "Plugins"
         case .project: "This Project"
+        case .builtin: "Built In"
         case .racky: "Racky"
         }
     }
@@ -80,6 +82,17 @@ public struct LibraryEntry: Identifiable, Sendable, Equatable {
     public var contentHash: String?
     /// Caminhos das outras cópias do mesmo agente (`~/.codex`…) quando a Library junta por nome.
     public var otherPaths: [String] = []
+    /// Ferramentas que carregam esta cópia (inclui o Cursor; `clients` são só os CLIs que o Racky lança).
+    public var reach: [LibraryTool] = []
+    /// Caminho real da pasta da skill (ou do arquivo), hashes da árvore, do corpo e do frontmatter (library.md §2.2).
+    public var realPath: String?
+    public var treeHash: String?
+    public var bodyHash: String?
+    public var metaHash: String?
+    public var mtime: Date?
+    public var size: Int64?
+    /// Origem segundo o lock do CLI `skills`.
+    public var provenance: SkillProvenance?
 
     public init(
         id: String, kind: LibraryKind, name: String, summary: String? = nil, path: String, category: LibraryCategory, source: String, scope: String,
@@ -113,16 +126,20 @@ extension LibraryEntry {
             return []
         }
         let category: LibraryCategory =
-            row.scope == "project" ? .project : row.source == "plugin" || row.scope == "plugin" ? .plugins
-            : row.source == "claude" ? .claude : row.source == "codex" ? .codex : row.source == "opencode" ? .opencode : .agents
-        var clients = row.clients.compactMap(LibraryClient.init(rawValue:))
-        if clients.isEmpty { clients = [.claude] }
+            row.scope == "project" ? .project : row.source == "plugin" || row.scope == "plugin" ? .plugins : row.scope == "builtin" ? .builtin
+            : row.source == "claude" ? .claude : row.source == "codex" ? .codex : row.source == "opencode" ? .opencode
+            : row.source == "cursor" ? .cursor : .agents
+        // Linhas antigas sem cliente valiam para o Claude; uma skill só do Cursor não vale para nenhum CLI lançado pelo Racky.
+        let clients = row.clients.isEmpty ? [.claude] : row.clients.compactMap(LibraryClient.init(rawValue:))
         let packaged = row.path.lowercased().hasSuffix(".zip")
         self.init(
             id: row.id, kind: kind, name: row.name, summary: row.description, path: row.path, category: category, source: row.source,
             scope: row.scope, clients: clients, model: (json["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }, tools: list("tools"),
             skills: list("skills"), mcpServers: Self.serverNames(json["mcpServers"]), parseError: row.parseError, shadowedBy: row.shadowedBy,
             isPackaged: packaged, projectRoot: row.scope == "project" ? Self.projectRoot(of: row.path) : nil, contentHash: row.contentHash)
+        reach = row.clients.isEmpty ? [.claude] : row.clients.compactMap(LibraryTool.init(rawValue:)).sorted()
+        realPath = row.realPath; treeHash = row.treeHash; bodyHash = row.bodyHash; metaHash = row.metaHash; mtime = row.mtime; size = row.size
+        provenance = SkillProvenance(json: row.provenanceJSON)
     }
 
     /// Nomes dos servidores de `mcpServers`: lista, ou as chaves de topo do mapa cru do frontmatter.
@@ -145,7 +162,7 @@ extension LibraryEntry {
     }
 
     static func projectRoot(of path: String) -> String? {
-        for marker in ["/.claude/", "/.agents/", "/.opencode/"] {
+        for marker in ["/.claude/", "/.agents/", "/.opencode/", "/.cursor/"] {
             if let range = path.range(of: marker) { return String(path[..<range.lowerBound]) }
         }
         return nil
@@ -185,9 +202,10 @@ extension LibraryEntry {
         if activation == .thisSession { return "This session" }
         switch scope {
         case "project":
-            let folder = [".claude", ".agents", ".opencode"].first { path.contains("/\($0)/") } ?? ".claude"
+            let folder = [".claude", ".agents", ".opencode", ".cursor"].first { path.contains("/\($0)/") } ?? ".claude"
             return "Project · \(folder)/"
         case "plugin": return "Plugin · \(name.split(separator: ":").first.map(String.init) ?? name)"
+        case "builtin": return "Built in · \(LibraryTool(rawValue: source)?.displayName ?? source)"
         default: return "Global · \(category.label)/\(kind == .skill ? "skills" : "agents")"
         }
     }

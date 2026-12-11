@@ -243,6 +243,60 @@ struct LibraryUITests {
         #expect(f.settingsSection == "agents")
     }
 
+    /// Passo 1 da Library nova: a mesma skill em várias pastas é uma linha, com os logos das ferramentas que a carregam acesos;
+    /// cópias com instruções diferentes acendem o ponto azul; o detalhe lista as cópias, onde cada uma vive e o estado.
+    @Test func oneRowPerSkillWithTheToolsThatLoadItAndADotWhenCopiesDiffer() async throws {
+        let f = try await LibraryFixture(fixedPath: true); defer { f.remove() }
+        let fm = FileManager.default
+        for root in [".cursor/skills", ".config/opencode/skills"] {
+            try fm.createDirectory(at: f.home.appendingPathComponent(root), withIntermediateDirectories: true)
+            try fm.createSymbolicLink(at: f.home.appendingPathComponent("\(root)/portal-playbook"),
+                                      withDestinationURL: f.home.appendingPathComponent(".agents/skills/portal-playbook"))
+        }
+        try f.write(".agents/skills/code-review/SKILL.md", "---\nname: code-review\ndescription: Review a diff\n---\n# Code review\nRead the diff first.\nThen run the tests.\n")
+        // Datas fixas (meio-dia UTC): a imagem não muda com o dia nem com o fuso.
+        for (path, day) in [(".claude/skills/code-review/SKILL.md", 3.0), (".agents/skills/code-review/SKILL.md", 12.0)] {
+            try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_793_448_000 + day * 86_400)], ofItemAtPath: f.home.appendingPathComponent(path).path)
+        }
+        let before = f.fingerprint()
+        await f.controller.reload()
+        _ = try await f.registry.perform(.librarySetSection, .select("skills"))
+        let names = f.controller.visibleItems.map(\.name)
+        #expect(names == ["code-review", "portal-playbook", "proj-skill", "vercel:nextjs"], "uma linha por skill")
+        let playbook = try #require(f.controller.visibleItems.first { $0.name == "portal-playbook" })
+        #expect(playbook.copies.count == 1 && playbook.copies[0].linkedPaths.count == 2 && playbook.reach == [.codex, .cursor, .opencode])
+        #expect(!playbook.needsAttention)
+        let review = try #require(f.controller.visibleItems.first { $0.name == "code-review" })
+        #expect(review.copies.count == 2 && review.state == .differs && review.needsAttention)
+        #expect(review.reach == [.claude, .codex, .cursor, .opencode])
+        _ = try await f.registry.perform(.librarySelectItem, .select(review.id))
+        for _ in 0 ..< 100 where f.controller.preview == nil { try await Task.sleep(for: .milliseconds(20)) }
+        f.render(LibraryPageView(controller: f.controller), size: CGSize(width: 1100, height: 760), name: "pageSkillsCopiesDiffer")
+        // Selecionar pelo id de qualquer cópia abre o mesmo item.
+        let otherCopy = try #require(review.copies.last?.representative.id)
+        _ = try await f.registry.perform(.librarySelectItem, .select(otherCopy))
+        #expect(f.controller.selectedID == review.id)
+        #expect(f.fingerprint() == before, "nada escrito nas pastas das ferramentas")
+    }
+
+    /// O detalhe anterior fica na tela até o preview do novo item chegar: nunca um "Loading…" para um arquivo pequeno.
+    @Test func selectingKeepsThePreviousDetailUntilTheNewPreviewIsReady() async throws {
+        let f = try await LibraryFixture(fixedPath: true); defer { f.remove() }
+        await f.controller.reload()
+        for _ in 0 ..< 100 where f.controller.preview == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let first = try #require(f.controller.detail)
+        #expect(first.preview != nil)
+        let qa = try #require(f.controller.visibleItems.first { $0.name == "qa-engineer" })
+        f.controller.select(qa.id)
+        #expect(f.controller.selectedID == qa.id && f.controller.detail?.item.id == first.item.id && f.controller.detail?.preview != nil,
+                "o item anterior continua no detalhe enquanto o novo carrega")
+        for _ in 0 ..< 100 where f.controller.preview == nil { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(f.controller.detail?.item.id == qa.id && f.controller.preview?.body.contains("Run the suite.") == true)
+        // Voltar a um item já visto vem do cache, na hora.
+        f.controller.select(first.item.id)
+        #expect(f.controller.detail?.item.id == first.item.id && f.controller.preview != nil)
+    }
+
     // MARK: Imagens
 
     @Test func pageShowsAgentsSkillsAndProfiles() async throws {

@@ -29,7 +29,12 @@ extension AppEnvironment {
         agents.attachables = { [weak self] in self?.attachableItems() ?? [] }
         // "Create with Claude" roda o `claude` com o env do shell de login, como as sessões (aberto pelo Finder o app não tem o PATH do usuário).
         agentCreate.runner = ClaudeCLIAuthoringRunner(loginEnvironment: workspace.runtime.configuration.loginEnvironment)
-        library.rackyAgents = { [agents, agentCreate] in agents.libraryEntries + agents.libraryEntries(skills: agentCreate!.skills) }
+        library.rackyAgents = { [agents] in agents.libraryEntries }
+        // As skills do Racky são lidas do disco: fora do main actor (antes cada reload lia todo SKILL.md na thread principal).
+        library.rackySkills = { [weak agentCreate] in
+            guard let skills = await MainActor.run(body: { agentCreate?.skills }) else { return [] }
+            return await BlockingIOBridge.run { AgentsController.skillEntries(skills) }
+        }
         agents.addToSession = { [weak self] name, session in try await self?.addAgent(name, toSession: session) }
         sidebar.agents = agents
         do {

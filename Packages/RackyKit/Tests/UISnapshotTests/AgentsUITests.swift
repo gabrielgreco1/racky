@@ -324,9 +324,10 @@ struct AgentsLibraryTests {
         #expect(names.filter { $0 == "data-engineer" }.count == 1, "um agente por nome")
         let merged = try #require(library.visibleItems.first { $0.name == "data-engineer" })
         #expect(merged.category == .racky, "a cópia do Racky vence a das pastas dos CLIs")
-        #expect(merged.clients == [.claude, .codex, .opencode] && merged.otherPaths.count == 2)
+        #expect(merged.primary.clients == [.claude, .codex, .opencode] && merged.primary.otherPaths.count == 2)
+        #expect(merged.reach == [.claude, .codex, .opencode] && merged.copies.count == 3)
         let claudeOnly = try #require(library.visibleItems.first { $0.name == "only-claude" })
-        #expect(claudeOnly.clients == [.claude] && claudeOnly.otherPaths.isEmpty)
+        #expect(claudeOnly.primary.clients == [.claude] && claudeOnly.primary.otherPaths.isEmpty && claudeOnly.reach == [.claude])
         #expect(names.contains("qa-engineer") && names.contains("web-scraper"))
     }
 
