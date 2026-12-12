@@ -903,6 +903,7 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 | `app.errorTryAgain` | Try Again | — | slice1 |
 | `app.copyDetails` | Copy Details (região com erro) | — | slice1 |
 | `app.revealCorruptFile` | Reveal Corrupt File | — | slice1 |
+| `app.dismissDatabaseNotice` | Dismiss Database Notice | — | slice1 |
 | `session.new` | New Session… | ⌘N | slice1 |
 | `session.newClean` | New Clean Session | ⇧⌘N | slice1 |
 | `session.newCleanInFolder` | New Clean Session in Folder… | ⌥⇧⌘N | slice1 |

@@ -104,6 +104,13 @@ Banner de banco (T2, AR-331), no topo do centro (`window.databaseBanner`, M-904)
 - `Racky couldn't read its database. Your terminals are still running.` `[Open Diagnostics]` (abre Settings › Diagnostics na linha Database);
 - `Database was created by a newer Racky.` `[Open Diagnostics]`;
 - `Restored from the backup of <date>.` `[Reveal Corrupt File]` (✕ dispensa).
+- `The database was damaged and no backup was available. Started with an empty workspace.` `[Reveal Corrupt File]` (✕ dispensa);
+- `The database was damaged while running. Changes are not being saved.` `[Open Diagnostics]`;
+- `The database could not be upgraded. Racky is running in read-only mode.` `[Open Diagnostics]`;
+- `Racky skipped its backup because the disk is almost full.` (✕ dispensa).
+
+Faixa de 32 pt no topo do centro (acima da tab row e do landing), fundo `chrome`, ícone e texto `small`/`textSecondary`. Com vários avisos mostra o
+mais novo; ✕ (`app.dismissDatabaseNotice`) passa ao anterior.
 
 IDs: `<region>.errorBoundary`, `<region>.errorBoundary.retry`, `<region>.errorBoundary.copy`.
 
@@ -1612,6 +1619,7 @@ Toda interação da UI é uma ação do registro (`ActionRegistry`: `ActionID` �
 | Restart Background Service | `app.restartBackgroundService` | — | Confirma `Running terminals will reconnect.`; reinicia o serviço e reanexa | — | v1 | `testAction_app_restartBackgroundService` |
 | Try Again / Copy Details (região com erro) | `app.errorTryAgain` / `app.copyDetails` | — | Remonta a região / copia erro, região e versão | — | v1 | `testAction_app_errorTryAgain` · `testAction_app_copyDetails` |
 | Reveal Corrupt File | `app.revealCorruptFile` | — | Mostra o arquivo corrompido no Finder | — | v1 | `testAction_app_revealCorruptFile` |
+| Dismiss Database Notice | `app.dismissDatabaseNotice` | — | Fecha o aviso do banco que só informa (backup restaurado, banco vazio, backup pulado por falta de disco) | Aviso de estado (somente leitura): não aparece | v1 | `testAction_app_dismissDatabaseNotice` |
 
 ### 24.2 Sidebar, projetos e sessões
 

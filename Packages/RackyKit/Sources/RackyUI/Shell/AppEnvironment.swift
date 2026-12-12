@@ -37,6 +37,8 @@ public final class AppEnvironment {
     public let registry: ActionRegistry
     public let overlays = OverlayRouter()
     public let toasts = ToastCenter()
+    /// Avisos do banco na faixa do topo do centro (`window.databaseBanner`).
+    let storeNotices = StoreNoticeModel()
     let sidebar = SidebarModel()
     /// Tab row e árvore de panes da sessão selecionada (T1-14).
     let workspace: WorkspaceModel
@@ -1075,6 +1077,7 @@ public final class AppEnvironment {
         do {
             let opened = try await RackyStore.open(paths: .default(environment: environmentVariables))
             store = opened
+            storeNotices.attach(opened, registry: registry)
             // DETACHED: o quick_check depois do boot lê o banco inteiro (segundos com 1 GB); fora do MainActor (AR-331).
             Task.detached(priority: .utility) { await opened.verifyIntegrity() }
             await diagnostics.attach(store: opened)
