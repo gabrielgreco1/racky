@@ -48,11 +48,14 @@ public struct CatalogRow: Sendable, Equatable {
 
     /// Mesmo conteúdo indexado (o que a reconciliação compara; `discoveredAt`, `missingAt` e `mtime` ficam de fora).
     func sameIndexedContent(as other: CatalogRow) -> Bool {
-        contentHash == other.contentHash && name == other.name && description == other.description && parseError == other.parseError
-            && shadowedBy == other.shadowedBy && clients == other.clients && frontmatterJSON == other.frontmatterJSON
-            && realPath == other.realPath && size == other.size && treeStamp == other.treeStamp && treeHash == other.treeHash
-            && bodyHash == other.bodyHash && metaHash == other.metaHash && provenanceJSON == other.provenanceJSON && scope == other.scope
-            && source == other.source && path == other.path
+        // Em partes: numa expressão só, o compilador do Xcode 26.3 (CI) desiste de checar os tipos a tempo.
+        let sameText: Bool = contentHash == other.contentHash && name == other.name && description == other.description
+        let sameParse: Bool = parseError == other.parseError && shadowedBy == other.shadowedBy && clients == other.clients
+        let sameMeta: Bool = frontmatterJSON == other.frontmatterJSON && provenanceJSON == other.provenanceJSON
+        let sameFile: Bool = realPath == other.realPath && size == other.size && treeStamp == other.treeStamp
+        let sameHashes: Bool = treeHash == other.treeHash && bodyHash == other.bodyHash && metaHash == other.metaHash
+        let samePlace: Bool = scope == other.scope && source == other.source && path == other.path
+        return sameText && sameParse && sameMeta && sameFile && sameHashes && samePlace
     }
 
     init(row: Row) throws {

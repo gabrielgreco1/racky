@@ -9,6 +9,8 @@ public actor RackyStore {
     public nonisolated let paths: StorePaths
     /// Avisos produzidos durante a abertura (corrupção, versão mais nova, migração).
     public nonisolated let openNotices: [StoreNotice]
+    /// Se o boot conferiu o arquivo ou deixou para `verifyIntegrity` (fechamento limpo e arquivo igual).
+    public nonisolated let launchCheck: LaunchIntegrityCheck
     /// Avisos que surgem depois da abertura (por exemplo corrupção em tempo de execução).
     public nonisolated let noticeUpdates: AsyncStream<StoreNotice>
     public private(set) var mode: StoreAccessMode
@@ -22,8 +24,11 @@ public actor RackyStore {
     private struct Pending {
         var generation: Int
         var work: @Sendable (Database) throws -> Void
+        var bookkeeping = false
     }
     private var pending: [String: Pending] = [:]
+    /// Já houve escrita de dados desde o último backup diário (a marca `backups/last-daily` foi apagada).
+    private var wroteSinceDailyBackup = false
     private var generation = 0
     /// Quantidade de transações de escrita feitas pelo debounce (para testes e métricas).
     public private(set) var debouncedWriteCount = 0
@@ -36,8 +41,8 @@ public actor RackyStore {
     public func setDatasetReadDeadline(_ seconds: Double) { datasetReadDeadline = seconds }
 
     init(paths: StorePaths, writer: any DatabaseWriter, mode: StoreAccessMode, notices: [StoreNotice],
-         clock: @escaping @Sendable () -> Date, debounce: Duration) {
-        self.paths = paths; self.writer = writer; self.mode = mode; self.openNotices = notices
+         launchCheck: LaunchIntegrityCheck = .checked, clock: @escaping @Sendable () -> Date, debounce: Duration) {
+        self.paths = paths; self.writer = writer; self.mode = mode; self.openNotices = notices; self.launchCheck = launchCheck
         self.clock = clock; self.debounce = debounce
         (noticeUpdates, noticeContinuation) = AsyncStream.makeStream(of: StoreNotice.self)
     }
@@ -60,13 +65,14 @@ public actor RackyStore {
     ) async throws -> RackyStore {
         let prepared = try prepare(paths: paths, now: clock(), migrations: migrations)
         return RackyStore(paths: paths, writer: prepared.writer, mode: prepared.mode, notices: prepared.notices,
-                             clock: clock, debounce: debounce)
+                             launchCheck: prepared.launchCheck, clock: clock, debounce: debounce)
     }
 
     private struct Prepared {
         var writer: any DatabaseWriter
         var mode: StoreAccessMode
         var notices: [StoreNotice]
+        var launchCheck: LaunchIntegrityCheck = .checked
     }
 
     private static func prepare(paths: StorePaths, now: Date, migrations: [StoreMigration]) throws -> Prepared {
@@ -76,13 +82,19 @@ public actor RackyStore {
         var notices: [StoreNotice] = []
         let dbPath = paths.databaseFile
 
-        // 1. Integridade antes da primeira consulta da UI (AR-331).
+        // 1. Integridade antes da primeira consulta da UI (AR-331). `quick_check` lê o arquivo inteiro (3 a 5 s com 1,1 GB): depois
+        // de um fechamento limpo, com o arquivo exatamente como ficou, ele roda depois do boot (`verifyIntegrity`), não antes.
+        let cleanClose = Backups.takeCleanClose(paths)
+        var launchCheck = LaunchIntegrityCheck.newDatabase
         if fm.fileExists(atPath: dbPath.path) {
             let size = (try? fm.attributesOfItem(atPath: dbPath.path)[.size] as? Int) ?? 0
             if size == 0 {
                 try fm.removeItem(at: dbPath)
-            } else if !(try Backups.passes(dbPath, pragma: "quick_check")) {
-                notices.append(try Backups.recover(paths, now: now))
+            } else if cleanClose {
+                launchCheck = .skippedAfterCleanClose
+            } else {
+                launchCheck = .checked
+                if !(try Backups.passes(dbPath, pragma: "quick_check")) { notices.append(try Backups.recover(paths, now: now)) }
             }
         }
         if !fm.fileExists(atPath: dbPath.path) {
@@ -92,12 +104,26 @@ public actor RackyStore {
         // 2. Banco de versão mais nova: somente leitura, nunca apaga (AR-322).
         let migrator = StoreMigrations.migrator(migrations)
         let known = Set(migrations.map(\.id))
-        let probe = try Backups.readerQueue(dbPath)
-        let applied = try probe.read { try migrator.appliedIdentifiers($0) }
-        try probe.close()
+        func appliedMigrations() throws -> Set<String> {
+            let probe = try Backups.readerQueue(dbPath)
+            defer { try? probe.close() }
+            return try probe.read { try migrator.appliedIdentifiers($0) }
+        }
+        let applied: Set<String>
+        do {
+            applied = try appliedMigrations()
+        } catch where launchCheck == .skippedAfterCleanClose && Backups.isDamage(error) {
+            // Dano que não mudou tamanho nem data (disco): a conferência adiada acontece agora, com a recuperação de sempre.
+            launchCheck = .checked
+            if !(try Backups.passes(dbPath, pragma: "quick_check")) { notices.append(try Backups.recover(paths, now: now)) }
+            if !fm.fileExists(atPath: dbPath.path) {
+                fm.createFile(atPath: dbPath.path, contents: nil, attributes: [.posixPermissions: 0o600])
+            }
+            applied = try appliedMigrations()
+        }
         if !Set(applied).isSubset(of: known) {
             notices.append(.newerDatabase(suggestedBackup: Backups.newestPreMigration(paths)))
-            return Prepared(writer: try Backups.readerQueue(dbPath), mode: .readOnly, notices: notices)
+            return Prepared(writer: try Backups.readerQueue(dbPath), mode: .readOnly, notices: notices, launchCheck: launchCheck)
         }
 
         // 3. Backup pré-migração e migração (AR-321).
@@ -107,6 +133,7 @@ public actor RackyStore {
         let pool = try DatabasePool(path: dbPath.path, configuration: config)
         let pendingIDs = migrations.map(\.id).filter { !applied.contains($0) }
         do {
+            if !pendingIDs.isEmpty { Backups.forgetUnchangedSinceDaily(paths) }
             if !applied.isEmpty, let first = pendingIDs.first {
                 _ = try Backups.preMigration(pool, paths: paths, migrationID: first, now: now)
             }
@@ -115,7 +142,7 @@ public actor RackyStore {
             try? pool.close()
             log.error("migration failed: \(error)")
             notices.append(.migrationFailed(message: String(describing: error)))
-            return Prepared(writer: try Backups.readerQueue(dbPath), mode: .readOnly, notices: notices)
+            return Prepared(writer: try Backups.readerQueue(dbPath), mode: .readOnly, notices: notices, launchCheck: launchCheck)
         }
 
         // 4. Backup diário (AR-330) e permissões (AR-301).
@@ -124,26 +151,75 @@ public actor RackyStore {
             let p = dbPath.path + suffix
             if fm.fileExists(atPath: p) { try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: p) }
         }
-        return Prepared(writer: pool, mode: .readWrite, notices: notices)
+        return Prepared(writer: pool, mode: .readWrite, notices: notices, launchCheck: launchCheck)
     }
 
     /// Backup diário sob demanda (o app chama no boot e a cada 24 h). Retorna o arquivo criado, se houve.
     @discardableResult
     public func backupDailyIfNeeded() async throws -> URL? {
         guard mode == .readWrite else { return nil }
-        return try Backups.dailyIfNeeded(writer, paths: paths, now: clock())
+        let made = try Backups.dailyIfNeeded(writer, paths: paths, now: clock())
+        if made != nil { wroteSinceDailyBackup = false }
+        return made
     }
 
-    /// Descarrega escritas pendentes e fecha o banco.
+    /// Descarrega escritas pendentes e fecha o banco. Fechado sem erro e gravável, marca o fechamento limpo (o próximo boot pode
+    /// adiar o `quick_check`).
     public func close() async throws {
         try await flush()
         try writer.close()
+        if mode == .readWrite { Backups.recordCleanClose(paths) }
+    }
+
+    /// Saída limpa do app, que não fecha o banco: descarrega, esvazia o `-wal` (checkpoint TRUNCATE) e grava a assinatura do
+    /// arquivo. Uma escrita depois disso volta a encher o `-wal` e o próximo boot confere antes (a marca não vale mais).
+    public func recordCleanExit() async {
+        guard mode == .readWrite else { return }
+        do {
+            try await flush()
+            try await writer.writeWithoutTransaction { try $0.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)") }
+        } catch {
+            log.error("clean exit not recorded: \(error)")
+            return
+        }
+        Backups.recordCleanClose(paths)
+    }
+
+    /// Confere o arquivo inteiro (`quick_check`) numa conexão de leitura, sem segurar as escritas. O app chama logo depois do boot,
+    /// tenha o boot conferido ou não. Dano encontrado: o mesmo caminho do dano em tempo de execução (somente leitura, aviso
+    /// `runtimeCorruption`, log); sem marca de fechamento limpo, o próximo boot confere antes e recupera do backup.
+    @discardableResult
+    public func verifyIntegrity() async -> Bool {
+        guard mode == .readWrite else { return true }
+        do {
+            let rows = try await writer.read { try String.fetchAll($0, sql: "PRAGMA quick_check") }
+            guard rows == ["ok"] else {
+                log.publicError("background integrity check failed")
+                enterRuntimeReadOnly()
+                return false
+            }
+            return true
+        } catch {
+            if Backups.isDamage(error) {
+                log.publicError("background integrity check failed")
+                enterRuntimeReadOnly()
+                return false
+            }
+            log.error("background integrity check could not run: \(error)")
+            return true
+        }
     }
 
     // MARK: - Acesso
 
-    func write<T: Sendable>(_ body: @escaping @Sendable (Database) throws -> T) async throws -> T {
+    /// `bookkeeping`: estado da UI (`ui_state`), que todo boot e toda saída gravam; não conta como mudança para o backup diário.
+    func write<T: Sendable>(bookkeeping: Bool = false, _ body: @escaping @Sendable (Database) throws -> T) async throws -> T {
         guard mode == .readWrite else { throw StoreError.readOnly }
+        if !bookkeeping, !wroteSinceDailyBackup {
+            // Antes da escrita: um crash entre as duas deixa o próximo backup acontecer, nunca o contrário.
+            Backups.forgetUnchangedSinceDaily(paths)
+            wroteSinceDailyBackup = true
+        }
         do {
             return try await writer.write(body)
         } catch {
@@ -407,7 +483,7 @@ public actor RackyStore {
 
     public func setUIState<T: Encodable & Sendable>(_ key: String, _ value: T) async throws {
         let json = try RowCodec.json(value), ms = RowCodec.ms(clock())
-        try await write { try Self.upsertKeyValue($0, table: "ui_state", key: key, json: json, ms: ms) }
+        try await write(bookkeeping: true) { try Self.upsertKeyValue($0, table: "ui_state", key: key, json: json, ms: ms) }
     }
 
     private func keyValue<T: Decodable & Sendable>(table: String, key: String, as type: T.Type) async throws -> T? {
@@ -436,7 +512,7 @@ public actor RackyStore {
     public func scheduleUIState<T: Encodable & Sendable>(_ key: String, _ value: T) throws {
         guard mode == .readWrite else { throw StoreError.readOnly }
         let json = try RowCodec.json(value), ms = RowCodec.ms(clock())
-        schedule(key: "ui-state:\(key)") { try Self.upsertKeyValue($0, table: "ui_state", key: key, json: json, ms: ms) }
+        schedule(key: "ui-state:\(key)", bookkeeping: true) { try Self.upsertKeyValue($0, table: "ui_state", key: key, json: json, ms: ms) }
     }
 
     /// Configuração do usuário com debounce de 300 ms (03 §14.1 regra 6): vários toques seguidos num stepper viram uma escrita.
@@ -454,10 +530,10 @@ public actor RackyStore {
         try await write { try $0.execute(sql: "UPDATE tab SET layout_json = ?, focused_terminal_id = ? WHERE id = ?", arguments: [json, focus, key]) }
     }
 
-    private func schedule(key: String, work: @escaping @Sendable (Database) throws -> Void) {
+    private func schedule(key: String, bookkeeping: Bool = false, work: @escaping @Sendable (Database) throws -> Void) {
         generation += 1
         let gen = generation
-        pending[key] = Pending(generation: gen, work: work)
+        pending[key] = Pending(generation: gen, work: work, bookkeeping: bookkeeping)
         let delay = debounce
         Task { [weak self] in
             try? await Task.sleep(for: delay)
@@ -469,7 +545,7 @@ public actor RackyStore {
         guard let p = pending[key], p.generation == gen else { return }
         pending[key] = nil
         do {
-            try await write(p.work)
+            try await write(bookkeeping: p.bookkeeping, p.work)
             debouncedWriteCount += 1
         } catch {
             log.error("debounced write failed: \(error)")
@@ -479,9 +555,9 @@ public actor RackyStore {
     /// Grava agora tudo que está pendente, numa única transação (⌘Q, troca de sessão).
     public func flush() async throws {
         guard !pending.isEmpty else { return }
-        let works = pending.values.map(\.work)
+        let works = pending.values.map(\.work), bookkeeping = pending.values.allSatisfy(\.bookkeeping)
         pending.removeAll()
-        try await write { db in for w in works { try w(db) } }
+        try await write(bookkeeping: bookkeeping) { db in for w in works { try w(db) } }
         debouncedWriteCount += 1
     }
 }

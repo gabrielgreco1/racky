@@ -572,7 +572,7 @@ nonisolated final class Box<T>: @unchecked Sendable {  // SAFETY: usado em teste
 
     func snap<V: View>(_ host: NSHostingView<V>, _ name: String, line: UInt = #line) {
         withSnapshotTesting(record: ComponentSnapshotTests.recording) {
-            assertSnapshot(of: host, as: .image(precision: 0.9, perceptualPrecision: 0.9), named: name, testName: "github", line: line)
+            assertPixelSnapshot(of: host, as: .image(precision: 0.9, perceptualPrecision: 0.9), named: name, testName: "github", line: line)
         }
         Self.writeEvidence(host, name)
     }
