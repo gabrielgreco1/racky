@@ -56,12 +56,12 @@ jobs:
       #   VZTests              - VMs de verdade (Virtualization.framework), sem virtualização aninhada no runner.
       #   DockerTests          - Docker e túneis SSH reais.
       #   TerminalSurfaceTests - zsh interativo e o daemon com orçamentos de tempo da máquina local.
-      # E quatro testes de orçamento de relógio do CoreTests que o runner de 3 núcleos não cumpre.
+      # E os testes de orçamento de relógio que o runner de 3 núcleos não cumpre (listados por nome abaixo).
       # As suítes `.integration` (daemon, shell, launchd) também ficam só no gate local.
       - name: Tests (RackyKit, unit; machine-bound suites run in the local gate)
         env:
           AB_TEST_UNIT_LIMIT: "1200"
-          AB_TEST_SKIP: '^(UISnapshotTests|VZTests|DockerTests|TerminalSurfaceTests)\.|/(aStuckItemTimesOutWithTryAgainAndDoesNotDelayTheOthers|burstOfRequestsCoalescesIntoOneStatus|immediateSkipsDebounceAndNeverRunsInParallel|kqueueWatcherDrainsSpoolFilesWrittenWhileTheAppRuns)\('
+          AB_TEST_SKIP: '^(UISnapshotTests|VZTests|DockerTests|TerminalSurfaceTests)\.|/(aStuckItemTimesOutWithTryAgainAndDoesNotDelayTheOthers|burstOfRequestsCoalescesIntoOneStatus|immediateSkipsDebounceAndNeverRunsInParallel|seesChangesAndRespectsMinInterval|kqueueWatcherDrainsSpoolFilesWrittenWhileTheAppRuns|waitTimesOutAtWaitSeconds|reopeningWithTheSameProjectsDoesNotScan|keystrokeAndSelectStayWithinTheTargetsAtAThousandItems|noSocketIsUnavailableAlmostImmediately|appThatAcceptsButNeverAnswersHitsTheTwoHundredMillisecondDeadline|hungAppDoesNotBlockTheHelperBeyondItsDeadline|appClosedEventGoesToTheSpoolAndTheAgentSeesEmptyJSONAndExitZero|manyConcurrentProcessesDoNotStarveTheCooperativePool|handshakeTimeoutClosesTheConnection|hangingInteractiveRcIsKilledAfterFiveSecondsWithoutOrphanAndFallsBack|closeFlushesPendingWrites|aProcessThatExitsLeavesItsLastLine|cancelingKillsTheHelperProcess|spawnReservesAndHandsTheLauncherAFullRequestWithoutBlocking|noDecisionAnswersPendingWithoutBlockingAndTheRetryFindsTheDecision|aSlowAppDefaultsToAllowAndTheCardIsWithdrawn|creationsRunInParallelButNeverMoreThanFour|aLongHelpWaitDoesNotBlockOtherCallsOfTheSameChild|aCallCutByAnAppRestartAnswersWithARetryableErrorInsteadOfHangingForever|withoutTheAppToolCallsGetAReadableAppUnavailableNotACrash|helpWaitLongPollsAndNeverExceedsTheCap|deadlineReturnsEvenWhenTheWorkIgnoresCancellation|realLocalCloneWithTheProductionRunnerRegistersARealProject|aWriteWaitsForAnotherProcessInsteadOfFailingAsLocked)\('
         run: scripts/test.sh unit --no-build
 
       # Sem a identidade "Racky Local Signing" no runner, o build assina ad-hoc (aviso esperado).
