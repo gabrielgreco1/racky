@@ -1075,7 +1075,8 @@ public final class AppEnvironment {
         do {
             let opened = try await RackyStore.open(paths: .default(environment: environmentVariables))
             store = opened
-            Task.detached(priority: .utility) { await opened.verifyIntegrity() }  // quick_check depois do boot (AR-331)
+            // DETACHED: o quick_check depois do boot lê o banco inteiro (segundos com 1 GB); fora do MainActor (AR-331).
+            Task.detached(priority: .utility) { await opened.verifyIntegrity() }
             await diagnostics.attach(store: opened)
             subagentComputers.attach(store: opened)
             await startOrchestrator(store: opened)
