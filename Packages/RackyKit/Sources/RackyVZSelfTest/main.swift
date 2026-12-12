@@ -73,6 +73,7 @@ var measure = false
 var load = 0
 var podCounts: [Int] = []
 var podParts: Set<String> = []
+var netLoop: (count: Int, deadline: Int, pods: Bool, full: Bool)?
 var arguments = CommandLine.arguments.dropFirst()
 while let flag = arguments.popFirst() {
     switch flag {
@@ -87,6 +88,12 @@ while let flag = arguments.popFirst() {
         podCounts = parts.compactMap { Int($0) }.filter { $0 > 0 }
         podParts = Set(parts.filter { Int($0) == nil })
         if podParts.isEmpty { podParts = ["sessions", "idle"] }
+    case "--netloop":
+        // `--netloop 20[,180][,pod][,full]`: 20 boots de VM crua (ou pelo caminho do app, `pod`) medindo a primeira conexão TCP de
+        // saída, com prazo de 180 s cada (`full` mede o prazo inteiro). NetLoopSelfTest.swift.
+        let raw = (arguments.popFirst() ?? "20").split(separator: ",").map(String.init)
+        let parts = raw.compactMap { Int($0) }
+        netLoop = (parts.first ?? 20, parts.dropFirst().first ?? 180, raw.contains("pod"), raw.contains("full"))
     default:
         emit("usage: racky-vz-selftest --home <dir> --manifest <vz-manifest.json>")
         exit(2)
@@ -120,6 +127,17 @@ _ = await step("ensureReady (download/prepare)") {
     try await runtime.ensureReady { state in
         if let label = state.label, lastProgress.changed(label) { emit("     \(label)") }
     }
+}
+
+if let netLoop {
+    if netLoop.pods {
+        await runNetLoopPods(runtime: runtime, home: home, count: netLoop.count, deadline: netLoop.deadline)
+    } else {
+        await runNetLoop(runtime: runtime, home: home, count: netLoop.count, deadline: netLoop.deadline, full: netLoop.full)
+    }
+    await runtime.shutdown()
+    emit(outcome.failed ? "RESULT fail" : "RESULT pass")
+    exit(outcome.failed ? 1 : 0)
 }
 
 // `--pods 1,2,4`: VM compartilhada (PodsSelfTest.swift): medidas e isolamento. Não roda o resto do autoteste.
