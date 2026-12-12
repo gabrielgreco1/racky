@@ -1,11 +1,14 @@
 import CryptoKit
 import Foundation
+import Synchronization
 
 public enum AssetDownloadError: Error, Equatable, LocalizedError, Sendable {
     case http(Int, String)
     case checksumMismatch(expected: String, actual: String)
     case sizeMismatch(expected: Int64, actual: Int64)
     case io(String)
+    /// Nenhum byte chegou por `seconds` segundos.
+    case stalled(seconds: Int)
 
     public var errorDescription: String? {
         switch self {
@@ -13,6 +16,7 @@ public enum AssetDownloadError: Error, Equatable, LocalizedError, Sendable {
         case .checksumMismatch(let expected, let actual): "the download is corrupt (sha256 \(actual.prefix(12))…, expected \(expected.prefix(12))…)"
         case .sizeMismatch(let expected, let actual): "the download has the wrong size (\(actual) bytes, expected \(expected))"
         case .io(let detail): "the download could not be saved (\(detail))"
+        case .stalled(let seconds): "the download stopped receiving data for \(seconds) s"
         }
     }
 }
@@ -23,7 +27,34 @@ public struct AssetDownloader: Sendable {
     /// Tamanho do pedaço lido ao hashear e ao copiar de `file://`.
     static let chunk = 4 << 20
 
-    public init() {}
+    /// Sem nenhum byte por este tempo, a conexão é cortada e o download retoma do `.part` (o `timeoutInterval` do `URLSession` não pegou
+    /// um download real que ficou 15 min parado em 89 MB até uma queda de conexão; medido em 12/2026).
+    public var stallTimeout: Duration
+    /// Espera antes de cada nova tentativa depois de uma falha de rede (queda, prazo, servidor 5xx): o download retoma do `.part`. Sem
+    /// isso, uma queda no primeiro uso (500 MB) deixava os computadores em `failed`.
+    public var retryDelays: [Duration]
+
+    public init(stallTimeout: Duration = .seconds(60), retryDelays: [Duration] = [.seconds(2), .seconds(5), .seconds(10), .seconds(20)]) {
+        self.stallTimeout = stallTimeout
+        self.retryDelays = retryDelays
+    }
+
+    /// Falhas que valem uma nova tentativa (retomando do `.part`).
+    static func isTransient(_ error: any Error) -> Bool {
+        if let error = error as? AssetDownloadError {
+            switch error {
+            case .stalled: return true
+            case .http(let status, _): return status >= 500 || status == 408 || status == 429
+            default: return false
+            }
+        }
+        if let error = error as? URLError {
+            return [.networkConnectionLost, .timedOut, .cannotConnectToHost, .notConnectedToInternet, .dnsLookupFailed, .cannotFindHost,
+                    .secureConnectionFailed, .cannotLoadFromNetwork, .resourceUnavailable, .internationalRoamingOff, .callIsActive,
+                    .dataNotAllowed].contains(error.code)
+        }
+        return false
+    }
 
     /// Chamado com `(bytes feitos, total)`; `total == 0` se desconhecido.
     public typealias Progress = @Sendable (Int64, Int64) -> Void
@@ -80,7 +111,9 @@ public struct AssetDownloader: Sendable {
             }
             try? fm.removeItem(at: part)  // tamanho certo, conteúdo errado: baixa do zero
         }
-        for attempt in 0..<2 {
+        var restarted = false
+        var retries = 0
+        while true {
             do {
                 if source.isFileURL {
                     try await copyLocal(source, to: part, spec: spec, progress: progress)
@@ -88,9 +121,13 @@ public struct AssetDownloader: Sendable {
                     try await receive(source, to: part, spec: spec, progress: progress)
                 }
                 break
-            } catch AssetDownloadError.http(416, _) where attempt == 0 {
+            } catch AssetDownloadError.http(416, _) where !restarted {
                 // O servidor não aceita o intervalo (o parcial já era maior que o arquivo): recomeça do zero.
+                restarted = true
                 try? fm.removeItem(at: part)
+            } catch where retries < retryDelays.count && Self.isTransient(error) {
+                try await Task.sleep(for: retryDelays[retries])
+                retries += 1
             }
         }
         let size = (try? fm.attributesOfItem(atPath: part.path)[.size] as? NSNumber)?.int64Value ?? 0
@@ -148,13 +185,43 @@ public struct AssetDownloader: Sendable {
         let session = URLSession(configuration: .ephemeral, delegate: receiver, delegateQueue: nil)
         let task = session.dataTask(with: request)
         defer { session.invalidateAndCancel() }
+        // Vigia: sem nenhum byte por `stallTimeout`, corta a conexão (o laço abaixo sai com erro e vira `.stalled`).
+        let lastByte = DownloadClock()
+        let stallTimeout = stallTimeout
+        let watchdog = Task {
+            let tick = min(Duration.seconds(1), stallTimeout / 4)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: tick)
+                if lastByte.idle > stallTimeout {
+                    lastByte.markStalled()
+                    task.cancel()
+                    return
+                }
+            }
+        }
+        defer { watchdog.cancel() }
         task.resume()
 
         var output: FileHandle?
         defer { try? output?.close() }
         var done = offset
         var total = spec.size ?? 0
-        for try await event in receiver.events {
+        do {
+            try await consume(receiver.events, part: part, source: source, lastByte: lastByte, offset: &offset, done: &done, total: &total,
+                              output: &output, progress: progress)
+        } catch where lastByte.stalled {
+            throw AssetDownloadError.stalled(seconds: Int(stallTimeout.components.seconds))
+        }
+        try Task.checkCancellation()
+    }
+
+    private func consume(
+        _ events: AsyncThrowingStream<HTTPChunkReceiver.Event, any Error>, part: URL, source: URL, lastByte: DownloadClock,
+        offset: inout Int64, done: inout Int64, total: inout Int64, output: inout FileHandle?, progress: Progress
+    ) async throws {
+        let fm = FileManager.default
+        for try await event in events {
+            lastByte.touch()
             try Task.checkCancellation()
             switch event {
             case .head(let status, let length):
@@ -178,8 +245,16 @@ public struct AssetDownloader: Sendable {
                 progress(done, total)
             }
         }
-        try Task.checkCancellation()
     }
+}
+
+/// Quando chegou o último byte, e se o vigia cortou a conexão por falta deles.
+final class DownloadClock: Sendable {
+    private let state = Mutex((last: ContinuousClock.now, stalled: false))
+    func touch() { state.withLock { $0.last = .now } }
+    var idle: Duration { ContinuousClock.now - state.withLock { $0.last } }
+    func markStalled() { state.withLock { $0.stalled = true } }
+    var stalled: Bool { state.withLock { $0.stalled } }
 }
 
 /// Ponte do delegate do `URLSession` para um `AsyncThrowingStream`: o cabeçalho primeiro, depois os pedaços do corpo.
