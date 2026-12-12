@@ -218,12 +218,60 @@ private final class Progress: Sendable {
         defer { server.stop() }
         let destination = dir.appendingPathComponent("f.bin")
         let spec = VZAssetSpec(url: base.appendingPathComponent("f").absoluteString, sha256: sha(data), size: Int64(data.count))
-        await #expect(throws: (any Error).self) { try await AssetDownloader().fetch(spec, to: destination) { _, _ in } }
+        // Sem novas tentativas, a queda falha a chamada e o parcial fica para a próxima.
+        await #expect(throws: (any Error).self) { try await AssetDownloader(retryDelays: []).fetch(spec, to: destination) { _, _ in } }
         let partial = (try FileManager.default.attributesOfItem(atPath: destination.appendingPathExtension("part").path)[.size] as? NSNumber)?.int64Value ?? 0
         #expect(partial > 0 && partial < Int64(data.count))
         server.setBehavior(.init())
-        try await AssetDownloader().fetch(spec, to: destination) { _, _ in }
+        try await AssetDownloader(retryDelays: []).fetch(spec, to: destination) { _, _ in }
         #expect(try Data(contentsOf: destination) == data)
         #expect(server.seenRequests.last?.range == "bytes=\(partial)-")
+    }
+
+    @Test func aConnectionThatKeepsDroppingIsResumedInTheSameCallUntilTheFileIsComplete() async throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let data = sample(500_000)
+        let server = try TestHTTPServer(files: ["/f": data], behavior: .init(cutAfter: 150_000))
+        let base = try await server.start()
+        defer { server.stop() }
+        let destination = dir.appendingPathComponent("f.bin")
+        let spec = VZAssetSpec(url: base.appendingPathComponent("f").absoluteString, sha256: sha(data), size: Int64(data.count))
+        let downloader = AssetDownloader(retryDelays: Array(repeating: .milliseconds(10), count: 4))
+        try await downloader.fetch(spec, to: destination) { _, _ in }
+        #expect(try Data(contentsOf: destination) == data)
+        #expect(server.seenRequests.count >= 2 && server.seenRequests.dropFirst().allSatisfy { $0.range?.hasPrefix("bytes=") == true })
+    }
+
+    @Test func aDownloadThatStopsReceivingDataIsCutAndResumed() async throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let data = sample(400_000)
+        let server = try TestHTTPServer(files: ["/f": data], behavior: .init(stallAfter: 100_000))
+        let base = try await server.start()
+        defer { server.stop() }
+        let destination = dir.appendingPathComponent("f.bin")
+        let spec = VZAssetSpec(url: base.appendingPathComponent("f").absoluteString, sha256: sha(data), size: Int64(data.count))
+        // Sem nova tentativa: o vigia corta e o erro diz que parou.
+        await #expect(throws: AssetDownloadError.stalled(seconds: 0)) {
+            try await AssetDownloader(stallTimeout: .milliseconds(400), retryDelays: []).fetch(spec, to: destination) { _, _ in }
+        }
+        // Com nova tentativa e o servidor de volta ao normal, a mesma chamada termina retomando do parcial.
+        let downloader = AssetDownloader(stallTimeout: .milliseconds(400), retryDelays: [.milliseconds(300)])
+        let fetching = Task { try await downloader.fetch(spec, to: destination) { _, _ in } }
+        try await Task.sleep(for: .milliseconds(200))
+        server.setBehavior(.init())
+        try await fetching.value
+        #expect(try Data(contentsOf: destination) == data)
+        #expect(server.seenRequests.last?.range?.hasPrefix("bytes=") == true)
+    }
+
+    @Test func onlyNetworkFailuresAreRetried() {
+        #expect(AssetDownloader.isTransient(URLError(.networkConnectionLost)))
+        #expect(AssetDownloader.isTransient(AssetDownloadError.http(503, "x")))
+        #expect(AssetDownloader.isTransient(AssetDownloadError.stalled(seconds: 60)))
+        #expect(!AssetDownloader.isTransient(AssetDownloadError.http(404, "x")))
+        #expect(!AssetDownloader.isTransient(AssetDownloadError.checksumMismatch(expected: "a", actual: "b")))
+        #expect(!AssetDownloader.isTransient(URLError(.cancelled)))
     }
 }
