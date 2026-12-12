@@ -22,11 +22,15 @@ final class WorkspaceRootView: NSView {
     /// P25: "N agents stopped while Racky was closed · Resume All", no topo da sessão (só com a retomada automática desligada).
     var stoppedBanner: NSView?
     private var stoppedBannerVisible = false
+    /// Aviso do banco (`window.databaseBanner`, 03 §1.4): no topo do centro, acima da tab row e do landing; empurra o resto para baixo.
+    var databaseBanner: NSView?
+    private var databaseBannerVisible = false
+    private var bannerTop: CGFloat { databaseBannerVisible && databaseBanner != nil ? PaneMetrics.banner : 0 }
     /// Sub-tabs da sessão (terminal + computadores dos subagentes), logo abaixo da tab row. Só com computadores na sessão.
     var subTabs: NSView?
     private(set) var subTabsVisible = false
     private var subTabsHeight: CGFloat { subTabsVisible && (workspaceVisible || pageKeepsTabs) ? SubTabMetrics.height : 0 }
-    private var contentTop: CGFloat { TabMetrics.chromeHeight + subTabsHeight }
+    private var contentTop: CGFloat { bannerTop + TabMetrics.chromeHeight + subTabsHeight }
 
     func setSubTabsVisible(_ visible: Bool) {
         guard visible != subTabsVisible, let subTabs else { return }
@@ -46,6 +50,13 @@ final class WorkspaceRootView: NSView {
         super.init(frame: .zero)
         approvals.isHidden = true
         setWorkspaceVisible(false)
+    }
+
+    func setDatabaseBannerVisible(_ visible: Bool) {
+        guard visible != databaseBannerVisible, let databaseBanner else { return }
+        databaseBannerVisible = visible
+        if visible { addSubview(databaseBanner) } else { databaseBanner.removeFromSuperview() }
+        needsLayout = true
     }
 
     func setStoppedBannerVisible(_ visible: Bool) {
@@ -152,13 +163,19 @@ final class WorkspaceRootView: NSView {
 
     override func layout() {
         super.layout()
+        let top = bannerTop
+        let below = NSRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
         page?.frame = pageKeepsTabs
             ? NSRect(x: 0, y: contentTop, width: bounds.width, height: max(0, bounds.height - contentTop))
-            : bounds
-        subTabs?.frame = NSRect(x: 0, y: TabMetrics.chromeHeight, width: bounds.width, height: subTabsHeight)
-        landing.frame = bounds
-        pending.frame = bounds
-        tabRow.frame = NSRect(x: 0, y: 0, width: bounds.width, height: TabMetrics.chromeHeight)
+            : below
+        subTabs?.frame = NSRect(x: 0, y: top + TabMetrics.chromeHeight, width: bounds.width, height: subTabsHeight)
+        landing.frame = below
+        pending.frame = below
+        tabRow.frame = NSRect(x: 0, y: top, width: bounds.width, height: TabMetrics.chromeHeight)
+        if databaseBannerVisible, let databaseBanner {
+            databaseBanner.frame = NSRect(x: 0, y: 0, width: bounds.width, height: top)
+            addSubview(databaseBanner, positioned: .above, relativeTo: nil)
+        }
         // Com a faixa "agents stopped" à mostra, os panes começam abaixo dela (antes ela cobria o topo de cada pane: o cabeçalho do
         // terminal e a barra do dataset com o nome e o lápis).
         let areaTop = contentTop + (stoppedBannerVisible && stoppedBanner != nil ? PaneMetrics.banner : 0)
@@ -197,6 +214,15 @@ final class WorkspaceViewController: NSViewController {
     }
 
     /// A faixa de sub-tabs aparece quando a sessão selecionada tem algum computador de subagente.
+    /// A faixa do banco aparece e some com o aviso atual (avisos chegam a qualquer momento: dano em execução, backup pulado).
+    private func trackDatabaseBanner() {
+        withObservationTracking {
+            root?.setDatabaseBannerVisible(env.storeNotices.current != nil)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.trackDatabaseBanner() }
+        }
+    }
+
     private func trackSubTabs() {
         // Os computadores dos subagentes agora são tabs da sessão (panes como o agente e as tabelas): a faixa de sub-tabs saiu.
         root?.setSubTabsVisible(false)
@@ -238,6 +264,10 @@ final class WorkspaceViewController: NSViewController {
                 .environment(\.actionRegistry, env.registry).environment(\.a11yParent, .windowMain))
         stopped.inputBlocked = blocked
         root.stoppedBanner = stopped
+        root.databaseBanner = ChromeHostingView(
+            content: StoreNoticeBanner(model: env.storeNotices).environment(\.elementStore, env.elements)
+                .environment(\.actionRegistry, env.registry).environment(\.a11yParent, .windowMain))
+        trackDatabaseBanner()
         let subTabs = ChromeHostingView(
             content: SessionSubTabs(workspace: env.workspace, computers: env.computers).environment(\.elementStore, env.elements)
                 .environment(\.actionRegistry, env.registry).environment(\.a11yParent, .windowMain))

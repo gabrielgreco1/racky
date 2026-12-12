@@ -16419,6 +16419,94 @@
           }
         }
       }
+    },
+    "Restored from the backup of %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restored from the backup of %@."
+          }
+        }
+      }
+    },
+    "The database was damaged and no backup was available. Started with an empty workspace.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The database was damaged and no backup was available. Started with an empty workspace."
+          }
+        }
+      }
+    },
+    "Database was created by a newer Racky.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Database was created by a newer Racky."
+          }
+        }
+      }
+    },
+    "The database could not be upgraded. Racky is running in read-only mode.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The database could not be upgraded. Racky is running in read-only mode."
+          }
+        }
+      }
+    },
+    "The database was damaged while running. Changes are not being saved.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The database was damaged while running. Changes are not being saved."
+          }
+        }
+      }
+    },
+    "Racky skipped its backup because the disk is almost full.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Racky skipped its backup because the disk is almost full."
+          }
+        }
+      }
+    },
+    "Reveal Corrupt File": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reveal Corrupt File"
+          }
+        }
+      }
+    },
+    "Open Diagnostics": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Diagnostics"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
