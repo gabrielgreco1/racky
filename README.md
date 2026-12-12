@@ -12,9 +12,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/gabrielgreco1/racky/releases/latest/download/Racky.dmg"><strong>Download for Mac</strong></a>
+  <a href="#install"><strong>Install</strong></a>
   &nbsp;·&nbsp;
-  <a href="#install">Install</a>
+  <a href="https://github.com/gabrielgreco1/racky/releases/latest/download/Racky.dmg">Download for Mac</a>
   &nbsp;·&nbsp;
   <a href="https://racky-site.vercel.app">Website</a>
   &nbsp;·&nbsp;
@@ -127,20 +127,21 @@ Give an agent instructions, skills, memory and logged-in sites once. Start it in
 
 ## Install
 
-**[Download Racky.dmg](https://github.com/gabrielgreco1/racky/releases/latest/download/Racky.dmg)**, open it and drag
-Racky to Applications. Or install from Terminal:
+The quickest way is one line in Terminal:
 
 ```sh
 curl -fsSL https://github.com/gabrielgreco1/racky/releases/latest/download/install.sh | bash
 ```
 
 The script downloads the latest `Racky.dmg` from GitHub Releases, checks its SHA-256, copies Racky to Applications and opens
-it. Run it again to update. It is short: [read it first](site/install.sh) if you like.
+it. Run it again to update. It is short: [read it first](site/install.sh) if you like. Installed this way, macOS opens Racky
+without the "can't verify the developer" prompt.
 
-### The first time you open it
+### Or download the DMG
 
-Racky is not signed with an Apple Developer ID, so the first time you open the DMG copy, macOS says it can't verify the
-developer. This is expected:
+**[Download Racky.dmg](https://github.com/gabrielgreco1/racky/releases/latest/download/Racky.dmg)**, open it and drag
+Racky to Applications. Racky is not signed with an Apple Developer ID, so the first time you open a copy downloaded in the
+browser, macOS says it can't verify the developer. This is expected:
 
 1. Click **Done**.
 2. Open **System Settings › Privacy & Security**, scroll down and click **Open Anyway**, then confirm.
@@ -299,7 +300,6 @@ Open work is tracked in [docs/BACKLOG.md](docs/BACKLOG.md).
 
 ## License
 
-This repository does not include a license file yet. Until one is added, the source is public to read, but no license to
-reuse it is granted.
+[MIT](LICENSE).
 
 Claude Code, Codex and OpenCode belong to their owners.
