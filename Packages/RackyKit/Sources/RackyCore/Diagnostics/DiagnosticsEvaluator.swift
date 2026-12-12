@@ -40,7 +40,7 @@ public nonisolated enum DiagnosticsEvaluator {
     // MARK: Runtime nativo
 
     /// Tamanho aproximado do download do runtime nativo (kernel + init + imagem do computador), mostrado no onboarding.
-    public static let runtimeDownloadSize = "~470 MB"
+    public static let runtimeDownloadSize = "~600 MB"
     /// Mensagem de um Mac que não roda o runtime nativo e não tem Docker.
     public static let runtimeUnsupportedMessage = "Racky needs macOS 26 on Apple silicon, or Docker."
 

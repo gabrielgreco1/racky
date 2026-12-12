@@ -232,7 +232,7 @@ import Testing
         await model.runDiagnostics(force: false)
         #expect(model.diagnosticItems.map(\.key) == [.gh, .runtime])
         #expect(dockerCalls.value == 0)
-        #expect(model.diagnostics[.runtime]?.detail == "Downloads automatically on first use (~470 MB)")
+        #expect(model.diagnostics[.runtime]?.detail == "Downloads automatically on first use (~600 MB)")
         for item in model.diagnosticItems {
             #expect(!"\(item.title) \(item.detail)".localizedCaseInsensitiveContains("docker"))
             if let fix = item.fix { #expect(fix != .startDocker) }

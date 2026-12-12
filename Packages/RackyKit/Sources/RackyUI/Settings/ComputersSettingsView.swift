@@ -50,7 +50,7 @@ struct ComputersSettingsView: View {
             ProxiesSettingsBlock(model: model)
             SettingsBlock(title: "Computer runtime") {
                 SettingsRow(title: "Status", help: usesNativeRuntime
-                    ? "Each computer is a small virtual machine on this Mac. The first one downloads the runtime (about 470 MB), once."
+                    ? "Each computer is a small virtual machine on this Mac. The first one downloads the runtime (about 600 MB), once."
                     : "Computers run in containers. The first one builds its images in the background.") {
                     HStack(spacing: DS.Space.s2) {
                         Text(verbatim: model.dockerStatus.text)

@@ -83,8 +83,8 @@ encrypted in its vault on your Mac, and never your password. When a saved login 
 
 ### Data that stays on your Mac
 
-Tables your agents collect are saved as datasets on your Mac. Your own databases open read-only beside them: Postgres,
-MySQL and MariaDB, SQL Server and Oracle.
+Tables your agents collect are saved as datasets on your Mac. Your Postgres and MySQL (or MariaDB) databases open
+read-only beside them.
 
 </td>
 <td width="56%">

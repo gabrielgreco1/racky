@@ -1772,13 +1772,13 @@
         }
       }
     },
-    "Each computer is a small virtual machine on this Mac. The first one downloads the runtime (about 470 MB), once.": {
+    "Each computer is a small virtual machine on this Mac. The first one downloads the runtime (about 600 MB), once.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Each computer is a small virtual machine on this Mac. The first one downloads the runtime (about 470 MB), once."
+            "value": "Each computer is a small virtual machine on this Mac. The first one downloads the runtime (about 600 MB), once."
           }
         }
       }
