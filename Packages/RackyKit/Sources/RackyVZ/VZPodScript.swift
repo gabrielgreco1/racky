@@ -126,7 +126,7 @@ add() {
   S=$1; MODE=$2; P=$RUN/c$S; L=$LIB/c$S; G=$CG/c$S
   if [ -e $P/pid ] && kill -0 "$(cat $P/pid)" 2>/dev/null; then die "slot $S is in use"; fi
   rm -rf $P; mkdir -p $P
-  if [ "$MODE" = fresh ]; then rm -rf $L; fi
+  if [ "$MODE" = fresh ] && [ -d $L ]; then rm -rf $L; fstrim / >/dev/null 2>&1 || true; fi
   mkdir -p $L/upper $L/work
   cat > $P/spec
   mkdir -p $G
@@ -227,7 +227,8 @@ remove() {
   fi
   ip link del rh$S 2>/dev/null || true
   rm -rf $P
-  if [ "$2" = discard ]; then rm -rf $L; fi
+  # O disco da VM no Mac é esparso: sem o trim, o espaço da camada apagada continua ocupado no Mac até a VM acabar.
+  if [ "$2" = discard ]; then rm -rf $L; fstrim / >/dev/null 2>&1 || true; fi
   echo ok
 }
 
