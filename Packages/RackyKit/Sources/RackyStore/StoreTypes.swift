@@ -23,6 +23,10 @@ public struct StorePaths: Sendable, Equatable {
     public var diagnosticsDirectory: URL { root.appendingPathComponent("diagnostics", isDirectory: true) }
 
     func corruptDirectory(stamp: String) -> URL { dbDirectory.appendingPathComponent("corrupt-\(stamp)", isDirectory: true) }
+    /// Assinatura (tamanho e data de modificação) do banco gravada no fechamento limpo; o boot seguinte a apaga ao ler.
+    var cleanCloseFile: URL { dbDirectory.appendingPathComponent("racky.sqlite.clean") }
+    /// Nome do último backup diário, enquanto nada foi gravado depois dele (para não copiar de novo um banco igual).
+    var dailyStateFile: URL { backupsDirectory.appendingPathComponent("last-daily") }
 
     func createDirectories() throws {
         let fm = FileManager.default
@@ -31,6 +35,16 @@ public struct StorePaths: Sendable, Equatable {
             try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
         }
     }
+}
+
+/// Como o boot tratou a integridade do arquivo (AR-331).
+public enum LaunchIntegrityCheck: Sendable, Equatable {
+    /// Banco novo: nada a conferir.
+    case newDatabase
+    /// O último fechamento foi limpo e o arquivo não mudou desde então: `quick_check` fica para depois do boot (`verifyIntegrity`).
+    case skippedAfterCleanClose
+    /// `quick_check` rodou antes da primeira consulta (sem fechamento limpo ou o arquivo mudou depois dele).
+    case checked
 }
 
 /// Avisos não bloqueantes para a UI exibir como banner (08 AR-321/322/331).

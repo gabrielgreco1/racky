@@ -1075,6 +1075,7 @@ public final class AppEnvironment {
         do {
             let opened = try await RackyStore.open(paths: .default(environment: environmentVariables))
             store = opened
+            Task.detached(priority: .utility) { await opened.verifyIntegrity() }  // quick_check depois do boot (AR-331)
             await diagnostics.attach(store: opened)
             subagentComputers.attach(store: opened)
             await startOrchestrator(store: opened)
@@ -1283,7 +1284,10 @@ public final class AppEnvironment {
     public func markCleanExit() async {
         // A marca no banco vem primeiro: é o que a próxima abertura lê, e o coordenador só lhe dá 1,5 s. Parar VMs e encerrar
         // máquinas na nuvem ficava na frente dela e comia esse prazo; agora é `tearDownComputers`, com prazo próprio.
-        if let store { await SessionReconciler.markCleanExit(store: store) }
+        if let store {
+            await SessionReconciler.markCleanExit(store: store)
+            await store.recordCleanExit()
+        }
         await diagnostics.stop()
     }
 

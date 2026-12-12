@@ -168,8 +168,9 @@ enum LibraryPerformance {
 }
 
 /// Metas do passo 1 (library.md §2.8) com a folga do build de debug e da máquina carregada: a tecla mede ≤ 8 ms em release; aqui o
-/// teto é 3x. Selecionar lê o preview em ≤ 50 ms e o `Text` recebe no máximo o teto do preview.
-@Suite(.serialized) struct LibraryPerformanceTests {
+/// teto é 3x. Selecionar lê o preview em ≤ 50 ms e o `Text` recebe no máximo o teto do preview. Teto de relógio: roda na fase em
+/// série (`.integration`); no meio das ~2.500 da fase paralela a mesma medida chegou a 67 ms com a máquina parada.
+@Suite(.serialized, .tags(.integration)) struct LibraryPerformanceTests {
     @Test func keystrokeAndSelectStayWithinTheTargetsAtAThousandItems() throws {
         let fixture = try LibraryScaleFixture(); defer { fixture.remove() }
         let roots = CatalogRoots(home: fixture.home)
