@@ -74,6 +74,7 @@ var load = 0
 var podCounts: [Int] = []
 var podParts: Set<String> = []
 var netLoop: (count: Int, deadline: Int, pods: Bool, full: Bool)?
+var memLoad = false
 var arguments = CommandLine.arguments.dropFirst()
 while let flag = arguments.popFirst() {
     switch flag {
@@ -88,6 +89,9 @@ while let flag = arguments.popFirst() {
         podCounts = parts.compactMap { Int($0) }.filter { $0 > 0 }
         podParts = Set(parts.filter { Int($0) == nil })
         if podParts.isEmpty { podParts = ["sessions", "idle"] }
+    case "--memload":
+        // Carga fixa de 2 computadores e 8 sites para comparar a memória da VM compartilhada com uma VM por computador. MemLoadSelfTest.swift.
+        memLoad = true
     case "--netloop":
         // `--netloop 20[,180][,pod][,full]`: 20 boots de VM crua (ou pelo caminho do app, `pod`) medindo a primeira conexão TCP de
         // saída, com prazo de 180 s cada (`full` mede o prazo inteiro). NetLoopSelfTest.swift.
@@ -127,6 +131,13 @@ _ = await step("ensureReady (download/prepare)") {
     try await runtime.ensureReady { state in
         if let label = state.label, lastProgress.changed(label) { emit("     \(label)") }
     }
+}
+
+if memLoad {
+    await runMemLoad(runtime: runtime, home: home)
+    await runtime.shutdown()
+    emit(outcome.failed ? "RESULT fail" : "RESULT pass")
+    exit(outcome.failed ? 1 : 0)
 }
 
 if let netLoop {
