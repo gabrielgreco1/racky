@@ -257,18 +257,20 @@ import Testing
 }
 
 @Suite struct BackupTests {
-    @Test func dailyBackupIsCreatedOncePerDayAndKeepsSeven() async throws {
+    @Test func dailyBackupIsCreatedOncePerDayAndKeepsThree() async throws {
         let home = try TempHome(); defer { home.remove() }
         for day in 0..<9 {
             let s = try await home.openStore(day: day)
-            _ = try await s.backupDailyIfNeeded()  // segunda chamada no mesmo dia não cria outro
+            #expect(try await s.backupDailyIfNeeded() == nil, "segunda chamada no mesmo dia não cria outro")
+            try await s.save(Fixture.project(day))  // um dia com escrita: o próximo copia
             try await s.close()
         }
-        let daily = home.backups.filter { $0.hasPrefix("daily-") }
-        #expect(daily.count == 7)
+        let daily = home.backups.filter { $0.hasPrefix("daily-") && $0.hasSuffix(".sqlite") }
+        #expect(daily.count == 3)
+        #expect(daily.last == "daily-\(Backups.dayStamp(TempHome.date(day: 8))).sqlite")
     }
 
-    @Test func preMigrationBackupsKeepFive() async throws {
+    @Test func preMigrationBackupsKeepThree() async throws {
         let home = try TempHome(); defer { home.remove() }
         var migrations = StoreMigrations.all
         let first = try await home.openStore(day: 0)
@@ -281,7 +283,7 @@ import Testing
             let s = try await home.openStore(day: n, migrations: migrations)
             try await s.close()
         }
-        #expect(home.backups.filter { $0.hasPrefix("pre-migration-") }.count == 5)
+        #expect(home.backups.filter { $0.hasPrefix("pre-migration-") }.count == 3)
     }
 }
 
