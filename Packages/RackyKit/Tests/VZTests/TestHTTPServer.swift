@@ -10,6 +10,8 @@ final class TestHTTPServer: Sendable {
         var forcedStatus: Int?
         /// Fecha a conexão depois de enviar só esta quantidade de bytes do corpo (simula queda no meio do download).
         var cutAfter: Int?
+        /// Envia só esta quantidade de bytes do corpo e deixa a conexão aberta, sem mandar mais nada (simula um download parado).
+        var stallAfter: Int?
     }
 
     private let listener: NWListener
@@ -17,6 +19,7 @@ final class TestHTTPServer: Sendable {
     private let files: Mutex<[String: Data]>
     private let behavior: Mutex<Behavior>
     private let requests = Mutex<[(path: String, range: String?)]>([])
+    private let stalled = Mutex<[NWConnection]>([])
 
     init(files: [String: Data], behavior: Behavior = Behavior()) throws {
         self.files = Mutex(files)
@@ -48,7 +51,10 @@ final class TestHTTPServer: Sendable {
         return URL(string: "http://127.0.0.1:\(port)")!
     }
 
-    func stop() { listener.cancel() }
+    func stop() {
+        listener.cancel()
+        for connection in stalled.withLock({ $0 }) { connection.cancel() }
+    }
 
     private func handle(_ connection: NWConnection) {
         connection.start(queue: queue)
@@ -67,8 +73,14 @@ final class TestHTTPServer: Sendable {
         func send(_ head: String, _ body: Data, cut: Int? = nil) {
             var payload = Data(head.utf8)
             let announced = body.count
-            payload.append(cut.map { body.prefix($0) } ?? body)
             _ = announced
+            if let stall = behavior.stallAfter {
+                payload.append(body.prefix(stall))
+                stalled.withLock { $0.append(connection) }
+                connection.send(content: payload, completion: .contentProcessed { _ in })
+                return
+            }
+            payload.append(cut.map { body.prefix($0) } ?? body)
             connection.send(content: payload, completion: .contentProcessed { _ in connection.cancel() })
         }
         if let status = behavior.forcedStatus {
