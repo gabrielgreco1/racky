@@ -18,6 +18,7 @@ public actor ContainerizationBackend: VZBackend {
     private let vmm: VZVirtualMachineManager
     /// A alocação de IPs é do actor (sem passar pelo `ContainerManager`, que copiaria o estado através de awaits): sempre síncrona.
     private var network: VmnetNetwork
+    private let cursor: VZAddressCursor
     private let paths: VZPaths
     private let subnetText: String
     private var live: [String: ContainerizationVM] = [:]
@@ -35,7 +36,16 @@ public actor ContainerizationBackend: VZBackend {
         commandLine.kernelArgs.append("sysctl.vm.swappiness=30")
         let kernel = Kernel(path: assets.kernel, platform: .linuxArm, commandline: commandLine)
         let initfs = Mount.block(format: "ext4", source: assets.initfs.path, destination: "/", options: ["ro"])
-        let network = try VmnetNetwork()
+        var network = try VmnetNetwork()
+        // A primeira VM deste processo não pode herdar o IP que a última do processo anterior acabou de largar (ver VZAddressCursor).
+        let size = Int(network.subnet.upper.value - network.subnet.lower.value) - 3
+        let cursor = VZAddressCursor(file: paths.addressCursorFile, size: size)
+        if ProcessInfo.processInfo.environment["RACKY_VZ_DEV_NET_REUSE"] != "1" {
+            let skip = cursor.start()
+            for index in 0..<skip { _ = try? network.createInterface("racky-skip-\(index)") }
+            for index in 0..<skip { try? network.releaseInterface("racky-skip-\(index)") }
+        }
+        self.cursor = cursor
         self.network = network
         subnetText = "\(network.subnet)"
         manager = try ContainerManager(kernel: kernel, initfs: initfs, root: paths.store, network: nil)
@@ -65,6 +75,7 @@ public actor ContainerizationBackend: VZBackend {
             let resources = VMResources(cpus: plan.cpus, memoryInBytes: plan.memoryBytes + VMResources.guestMemoryOverhead)
             interface = try network.createInterface(plan.vmID)
             guard let nic = interface, let gateway = nic.ipv4Gateway else { throw VZError.bootFailed("no vmnet interface") }
+            cursor.used(index: Int(nic.ipv4Address.address.value) - Int(network.subnet.lower.value) - 2)
             let imageConfig = try await containerImage.config(for: .current).config
             let balloon = VZBalloonHandle()
             let container = try LinuxContainer(plan.vmID, rootfs: rootfs, vmm: VZBalloonVMM(base: vmm, handle: balloon), vm: resources) { config in
