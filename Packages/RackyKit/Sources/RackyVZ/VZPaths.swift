@@ -15,6 +15,8 @@ public struct VZPaths: Sendable, Equatable {
     public init(appDataRoot: URL) { root = appDataRoot.appendingPathComponent("vz", isDirectory: true) }
 
     public var registryFile: URL { root.appendingPathComponent("registry.json") }
+    /// Índice do próximo IP da vmnet (`VZAddressCursor`): cada execução do app continua de onde a anterior parou.
+    public var addressCursorFile: URL { root.appendingPathComponent("network-next") }
     public var assets: URL { root.appendingPathComponent("assets", isDirectory: true) }
     public var readyFile: URL { assets.appendingPathComponent("ready.json") }
     /// O runtime já foi baixado e preparado (existe o `ready.json`): a próxima reserva não precisa da rede.
