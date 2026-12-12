@@ -161,23 +161,15 @@ struct S3FolderView: View {
 struct S3ConnectFormView: View {
     let hub: DataHubController
     let kind: DataConnectionKind
-    @State private var name = ""
-    /// Abre no perfil do AWS CLI: em empresa o acesso costuma ser por SSO, e com "Access keys" selecionado o campo do perfil ficava
-    /// escondido (a última rodada de testers não o achava).
-    @State private var mode = S3Settings.Mode.profile
-    @State private var accessKey = ""
-    @State private var secret = ""
-    @State private var sessionToken = ""
-    @State private var profile = ""
-    @State private var region = "us-east-1"
-    @State private var bucket = ""
+    // Os campos moram no controller (`connectDraft`): "Test and connect" manda `press` e o controller lê de lá. Antes a chave
+    // secreta ia como argumento do botão, e o argumento de um botão aparece na árvore de automação.
+    private var mode: S3Settings.Mode { hub.connectDraft.s3Mode }
+    private var accessKey: String { hub.connectDraft.accessKey }
+    private var secret: String { hub.connectDraft.secret }
+    private var profile: String { hub.connectDraft.profile }
 
-    private var payload: String {
-        let form: [String: String] = [
-            "name": name, "mode": mode.rawValue, "region": region, "bucket": bucket, "accessKey": accessKey, "secret": secret,
-            "sessionToken": sessionToken, "profile": profile,
-        ]
-        return (try? String(data: JSONSerialization.data(withJSONObject: form), encoding: .utf8)) ?? "{}"
+    private func bind(_ field: WritableKeyPath<DataHubController.ConnectDraft, String>) -> Binding<String> {
+        Binding(get: { hub.connectDraft[keyPath: field] }, set: { hub.connectDraft[keyPath: field] = $0 })
     }
 
     private var ready: Bool { mode == .keys ? !accessKey.isEmpty && !secret.isEmpty : !profile.isEmpty }
@@ -191,7 +183,7 @@ struct S3ConnectFormView: View {
                     Text(verbatim: kind.tagline).dsFont(DS.Font.small).foregroundStyle(DS.Color.textTertiary)
                 }
             }
-            field("Name (optional)") { DSTextField("e.g. scrapes-raw", text: $name, id: .dataConnectName, compact: true) }
+            field("Name (optional)") { DSTextField("e.g. scrapes-raw", text: bind(\.name), id: .dataConnectName, compact: true) }
             field("Credentials") {
                 HStack(spacing: .zero) {
                     choice(.keys, String(localized: "Access keys", bundle: .module))
@@ -206,18 +198,18 @@ struct S3ConnectFormView: View {
                 Text("Sign in to AWS with SSO? Run aws sso login --profile <name> in a terminal, then choose AWS CLI profile (SSO), type the profile name and click Test and connect.", bundle: .module)
                     .dsFont(DS.Font.small).foregroundStyle(DS.Color.textSecondary).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: DS.Space.s2) {
-                    field("Access key ID") { DSTextField("AKIA…", text: $accessKey, id: .dataConnectAccessKey, compact: true, mono: true) }
-                    field("Secret access key") { DSTextField("Secret access key", text: $secret, id: .dataConnectSecret, compact: true, secure: true) }
+                    field("Access key ID") { DSTextField("AKIA…", text: bind(\.accessKey), id: .dataConnectAccessKey, compact: true, mono: true) }
+                    field("Secret access key") { DSTextField("Secret access key", text: bind(\.secret), id: .dataConnectSecret, compact: true, secure: true) }
                 }
-                field("Session token (optional)") { DSTextField("For temporary credentials", text: $sessionToken, id: .dataConnectSessionToken, compact: true, secure: true) }
+                field("Session token (optional)") { DSTextField("For temporary credentials", text: bind(\.sessionToken), id: .dataConnectSessionToken, compact: true, secure: true) }
             } else {
-                field("Profile name") { DSTextField("e.g. prod", text: $profile, id: .dataConnectProfile, compact: true, mono: true) }
+                field("Profile name") { DSTextField("e.g. prod", text: bind(\.profile), id: .dataConnectProfile, compact: true, mono: true) }
                 Text("Racky runs the AWS CLI to get the credentials. For an SSO profile, run aws sso login --profile <name> in a terminal first.", bundle: .module)
                     .dsFont(DS.Font.small).foregroundStyle(DS.Color.textTertiary).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: DS.Space.s2) {
-                field("Default region") { DSTextField("us-east-1", text: $region, id: .dataConnectRegion, compact: true, mono: true) }
-                field("Bucket (optional)") { DSTextField("Only this bucket", text: $bucket, id: .dataConnectBucket, compact: true, mono: true) }
+                field("Default region") { DSTextField("us-east-1", text: bind(\.region), id: .dataConnectRegion, compact: true, mono: true) }
+                field("Bucket (optional)") { DSTextField("Only this bucket", text: bind(\.bucket), id: .dataConnectBucket, compact: true, mono: true) }
             }
             // No modo perfil não há chave guardada: o AWS CLI entrega credenciais temporárias a cada vez.
             Text(mode == .keys
@@ -242,7 +234,7 @@ struct S3ConnectFormView: View {
                     } icon: { Image(systemName: "info.circle") }
                         .dsFont(DS.Font.label).foregroundStyle(DS.Color.textPrimary)
                 }
-                DSButton(.dataConnectSave, id: .dataConnectSave, "Test and connect", variant: .primary, size: .sm, argument: .set(payload))
+                DSButton(.dataConnectSave, id: .dataConnectSave, "Test and connect", variant: .primary, size: .sm)
                     .disabled(!ready || hub.connectBusy)
             }
         }
@@ -258,7 +250,7 @@ struct S3ConnectFormView: View {
 
     private func choice(_ value: S3Settings.Mode, _ title: String) -> some View {
         // lint-ui: allow buttons escolha local do formulário (estado da folha, sem ação de registro; o salvar passa pela ação)
-        Button { mode = value } label: { Text(verbatim: title) }
+        Button { hub.connectDraft.s3Mode = value } label: { Text(verbatim: title) }
             .buttonStyle(DSSegmentStyle(active: mode == value, fillWidth: true))
             .background {
                 if mode == value { RoundedRectangle(cornerRadius: DS.Radius.sm).fill(DS.Color.textPrimary.opacity(0.16)) }

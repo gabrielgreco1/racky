@@ -31,6 +31,11 @@ DD="$OUT/DerivedData"
 IDENT_NAME="${RACKY_SIGN_IDENTITY:-Racky Local Signing}"
 cd "$ROOT"
 
+# A Geist é gitignored e vem do bootstrap: num clone novo ela não existe e o app sairia, sem erro nenhum, com a fonte do sistema.
+FONT="$ROOT/Packages/RackyKit/Sources/RackyDesignSystem/Resources/Fonts/Geist[wght].ttf"
+[ -f "$FONT" ] || "$ROOT/scripts/bootstrap.sh" --fonts
+[ -f "$FONT" ] || fail "fonte Geist ausente em ${FONT#"$ROOT"/} (scripts/bootstrap.sh --fonts)"
+
 "$ROOT/scripts/gen.sh"
 
 BUILD_NUMBER="${RACKY_BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"

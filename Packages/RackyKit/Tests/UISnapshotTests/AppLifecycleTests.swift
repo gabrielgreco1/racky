@@ -108,6 +108,84 @@ import Testing
         #expect(probe.forcedExits == 1)
     }
 
+    // MARK: Saída com computadores ligados (VMs locais, máquinas na nuvem)
+
+    /// A marca de saída limpa é gravada antes de qualquer desligamento, e o desligamento tem o prazo dele: encerrar uma máquina na
+    /// AWS leva mais que o 1,5 s da marca e antes dividia esse prazo com ela (a máquina seguia cobrando e a marca às vezes nem saía).
+    @Test func theCleanExitMarkComesFirstAndASlowTeardownGetsItsOwnDeadline() async throws {
+        let (_, lifecycle, probe) = make()
+        var order: [String] = []
+        lifecycle.cleanExitTimeout = .milliseconds(100)
+        lifecycle.teardownTimeout = .seconds(30)
+        lifecycle.dependencies.markCleanExit = { probe.cleanExits += 1; order.append("mark") }
+        lifecycle.dependencies.teardown = {
+            order.append("teardown starts")
+            try? await Task.sleep(for: .milliseconds(600))  // bem mais que o teto da marca
+            order.append("teardown ends")
+        }
+        await lifecycle.carryOut(.quitNow) { probe.replies.append($0) }
+        #expect(order == ["mark", "teardown starts", "teardown ends"])
+        #expect(probe.replies == [true])
+    }
+
+    @Test func aTeardownThatNeverEndsStillLetsTheAppQuitAtItsDeadline() async throws {
+        let (_, lifecycle, probe) = make()
+        lifecycle.teardownTimeout = .milliseconds(150)
+        var finished = false
+        lifecycle.dependencies.teardown = { try? await Task.sleep(for: .seconds(60)); finished = true }
+        await lifecycle.carryOut(.quitNow) { probe.replies.append($0) }
+        #expect(probe.replies == [true])
+        #expect(probe.cleanExits == 1)
+        #expect(!finished)
+    }
+
+    /// Sem nada para desligar a saída segue imediata e muda; com um desligamento demorado a janela diz o que está esperando.
+    @Test func theUserIsToldOnlyWhenTheTeardownTakesAMoment() async throws {
+        let (_, quick, quickProbe) = make()
+        var notices = 0
+        quick.teardownNoticeDelay = .milliseconds(100)
+        quick.dependencies.teardownNotice = { notices += 1 }
+        await quick.carryOut(.quitNow) { quickProbe.replies.append($0) }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(quickProbe.replies == [true])
+        #expect(notices == 0, "nothing to turn off: no message")
+
+        let (_, slow, slowProbe) = make()
+        slow.teardownNoticeDelay = .milliseconds(50)
+        slow.dependencies.teardownNotice = { notices += 1 }
+        slow.dependencies.teardown = { try? await Task.sleep(for: .milliseconds(500)) }
+        await slow.carryOut(.quitNow) { slowProbe.replies.append($0) }
+        #expect(notices == 1)
+    }
+
+    /// SIGTERM com uma máquina na nuvem ligada: a saída forçada dos 3 s não corta o encerramento dela (a marca já está gravada).
+    @Test func aSignalWaitsForTheTeardownBeforeForcingTheExit() async throws {
+        let (_, lifecycle, probe) = make()
+        lifecycle.forcedExitDelay = .milliseconds(100)
+        lifecycle.teardownTimeout = .seconds(30)
+        var teardownStarted = false, tornDown = false
+        var forcedBeforeTeardownEnded = false
+        lifecycle.dependencies.teardown = {
+            teardownStarted = true
+            try? await Task.sleep(for: .milliseconds(700))
+            forcedBeforeTeardownEnded = probe.forcedExits > 0
+            tornDown = true
+        }
+        lifecycle.dependencies.forceExit = { probe.forcedExits += 1 }
+        lifecycle.dependencies.terminate = { probe.terminated += 1 }
+        // O desligamento já está em curso quando o prazo da saída forçada vence: é o caso que a regra cobre. Antes o teste dependia de
+        // o main actor começar o desligamento em menos de 100 ms depois do sinal; numa máquina carregada a saída forçada vinha antes
+        // dele começar (o que é o comportamento certo: não havia nada em curso para esperar) e o teste falhava.
+        let marking = Task { await lifecycle.markCleanExitBounded() }
+        for _ in 0..<500 where !teardownStarted { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(teardownStarted)
+        lifecycle.externalTerminationRequested()
+        await marking.value
+        #expect(tornDown)
+        #expect(!forcedBeforeTeardownEnded, "the forced exit waits for the teardown that is under way")
+        #expect(probe.cleanExits == 1)
+    }
+
     @Test func userQuitStillCountsAndAsks() async throws {
         let (_, lifecycle, probe) = make()
         lifecycle.shouldTerminate { probe.replies.append($0) }

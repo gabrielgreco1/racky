@@ -29,8 +29,11 @@ public struct LibraryPreview: Sendable, Equatable {
 }
 
 public enum LibraryPreviewLoader {
-    /// Teto do corpo mostrado (o resto fica no editor).
-    public static let bodyLimit = 200_000
+    /// Teto do corpo mostrado, em caracteres (o resto fica no editor). Um `Text` monoespaçado de 200 KB travava a seleção; até o
+    /// renderizador por blocos do passo 2 da Library, a página mostra só o começo.
+    public static let bodyLimit = 16_384
+    /// Quanto do arquivo se lê para interpretar (frontmatter, TOML com várias linhas): o corte é feito depois, no corpo.
+    static let readLimit = 2 * 1024 * 1024
     static let scriptExtensions: Set<String> = ["sh", "bash", "zsh", "py", "rb", "js", "mjs", "ts", "pl", "php", "command", "swift"]
     static let maxListedFiles = 200
 
@@ -41,9 +44,9 @@ public enum LibraryPreviewLoader {
             return preview
         }
         defer { try? handle.close() }
-        let data = (try? handle.read(upToCount: bodyLimit + 1)) ?? Data()
-        preview.truncated = data.count > bodyLimit
-        let text = String(decoding: data.prefix(bodyLimit), as: UTF8.self)
+        let data = (try? handle.read(upToCount: readLimit + 1)) ?? Data()
+        let fileCut = data.count > readLimit
+        let text = String(decoding: data.prefix(readLimit), as: UTF8.self)
         if item.url.pathExtension.lowercased() == "toml" {
             let toml = AgentTOML.parse(text)
             for key in toml.fields.keys.sorted() where key != "developer_instructions" {
@@ -59,8 +62,17 @@ public enum LibraryPreviewLoader {
             preview.body = FrontmatterParser.body(of: text)
             preview.error = parsed.error?.summary
         }
+        preview.truncated = fileCut || preview.body.count > bodyLimit
+        if preview.body.count > bodyLimit { preview.body = cut(preview.body) }
         if item.isSkillFolder { preview.files = files(in: item.folderURL) }
         return preview
+    }
+
+    /// O começo do corpo até o teto, terminando numa quebra de linha quando houver uma.
+    static func cut(_ body: String) -> String {
+        let head = body.prefix(bodyLimit)
+        guard let newline = head.lastIndex(of: "\n") else { return String(head) }
+        return String(head[..<newline])
     }
 
     /// Arquivos da pasta da skill (relativos, ordenados, sem ocultos), limitados em número.

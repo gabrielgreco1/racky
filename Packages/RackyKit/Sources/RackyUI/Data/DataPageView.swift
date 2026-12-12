@@ -165,6 +165,8 @@ struct DataPageView: View {
         .onDisappear { hub.cameFromSession = false }
         .a11y(.dataPage, kind: "page")
         .task { await hub.datasets.reloadList() }
+        // A primeira leitura do cofre (que pode abrir o diálogo do Keychain) vem de abrir esta área, não do início do app.
+        .task { await hub.dataPageShown() }
         // Na área Data a prévia "Data" do painel direito seria a mesma coisa duas vezes: ela se recolhe.
         .onAppear { hub.datasets.hideDataPanel() }
     }
@@ -373,7 +375,7 @@ struct DataExplorer: View {
 
     @ViewBuilder private var connections: some View {
         if hub.connections.isEmpty {
-            Text("Connect a database, a bucket or a spreadsheet to browse it here and let agents write to it.", bundle: .module)
+            Text("Connect a database or a bucket to browse it here. Racky only reads from it.", bundle: .module)
                 .dsFont(DS.Font.small).foregroundStyle(DS.Color.textTertiary)
                 .padding(.horizontal, DS.Space.s2)
         }
@@ -1034,8 +1036,9 @@ struct DataLocationBar: View {
         case .dataset(let id):
             return hub.summary(ofDataset: id).map { $0.rowCount == 1 ? String(localized: "1 row", bundle: .module) : String(localized: "\($0.rowCount.formatted()) rows", bundle: .module) }
         case .table where hub.isLivePostgres(object.connectionID):
-            let rows = hub.rowTotal(object)
-            return rows.approximate ? String(localized: "about \(rows.total.formatted()) rows", bundle: .module) : String(localized: "\(rows.total.formatted()) rows", bundle: .module)
+            // Sem total (uma view, ou a contagem não voltou): nada, em vez de "0 rows". Um piso aparece como "at least", e uma
+            // contagem que o servidor não soube responder como "row count unknown".
+            return hub.rowTotalLabel(object)
         case .table, .tab:
             let total = DataHubFixtures.grid(for: object).total
             return String(localized: "\(total.formatted()) rows", bundle: .module)
@@ -1213,18 +1216,23 @@ struct DataLineageStrip: View {
     }
 
     private var emptyText: String {
-        String(localized: "Nothing writes here yet. To have agents write here, pick it under Save data to when you start a session.", bundle: .module)
+        // Fora dos exemplos ninguém grava numa conexão (são só leitura): a frase não manda escolher o que não existe.
+        if hub.isDemo {
+            return String(localized: "Nothing writes here yet. To have agents write here, pick it under Save data to when you start a session.", bundle: .module)
+        }
+        if case .dataset = object { return String(localized: "No agent has written here yet.", bundle: .module) }
+        return String(localized: "Racky only reads from this connection.", bundle: .module)
     }
 
     /// Uma frase que diz qual é o original e para que lado o dado anda.
     var explanation: String? {
         switch object {
         case .query(let connection, _):
-            return String(localized: "This query only reads \(hub.connection(connection)?.name ?? ""). SQL that changes data asks you to confirm first.", bundle: .module)
+            return String(localized: "This query only reads \(hub.connection(connection)?.name ?? ""). SQL that changes data is refused.", bundle: .module)
         case .dataset(let id):
             guard let name = hub.summary(ofDataset: id).map({ hub.datasets.displayName($0) }) else { return nil }
             return hub.destinations(of: object).isEmpty
-                ? String(localized: "\(name) on this Mac is the original. Nothing is copied out yet.", bundle: .module)
+                ? String(localized: "\(name) is stored on this Mac. Racky doesn't copy it anywhere else.", bundle: .module)
                 : String(localized: "\(name) on this Mac is the original: change the data here. The copies only receive from it, and edits made in a copy don't come back.", bundle: .module)
         case .webhook:
             guard let source = hub.copySource(of: object).map(hub.displayName(ofDatasetNamed:)) else { return nil }
@@ -1306,7 +1314,7 @@ struct DataLineageStrip: View {
         if !subs.isEmpty {
             columns.append(Column(edge: String(localized: "subagents", bundle: .module), nodes: subs.map { writer in
                 // Subagente sem CLI próprio no nome: é um subagente do agente principal (o mesmo logo).
-                let kind = (Self.provider(named: writer.name) ?? provider).map(QuickLaunchModel.kind) as DSAgentKind?
+                let kind: DSAgentKind? = QuickLaunchModel.kind(Self.provider(named: writer.name) ?? provider)
                 let terminal = hub.datasets.workerTerminal(computerName(of: writer) ?? "")
                 return Node(
                     id: "sub-\(writer.id)", mark: kind.map { .agent($0) } ?? .people, title: writer.name,
@@ -1477,7 +1485,7 @@ struct DataEmptyState: View {
         VStack(spacing: DS.Space.s3) {
             Image(systemName: "cylinder.split.1x2").font(.system(size: DS.Space.s8)).foregroundStyle(DS.Color.textQuaternary)
             Text("Pick a dataset or a table on the left", bundle: .module).dsFont(DS.Font.composerTitle).foregroundStyle(DS.Color.textPrimary)
-            Text("Racky holds what your agents collected on this Mac. Connections are your own databases, storage and destinations: browse them here and let agents write to them.", bundle: .module)
+            Text("Racky holds what your agents collected on this Mac. Connections are your own databases and storage: browse them here. Racky only reads from them.", bundle: .module)
                 .dsFont(DS.Font.body).foregroundStyle(DS.Color.textTertiary).multilineTextAlignment(.center)
                 .frame(maxWidth: DataMetrics.emptyTextWidth)
             // Um só "Add connection": o do pé da lista (aqui só aponta para ele).

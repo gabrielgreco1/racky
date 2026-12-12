@@ -1,0 +1,637 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440">
+<title>Library</title>
+<style>
+  /* Cores: design/tokens/colors.json (Racky v5, dark). Raios: radii.json. Tipos: typography.json. Nomes de classe seguem
+     design/motion/lib/ui-kit.css (.btn, .ctl, .seg), que ainda tem a paleta v4; aqui vale a v5. Sem degradê, sem emoji. */
+  :root {
+    --canvas: #0e0f11; --chrome: #141518; --sidebar: #141518; --sel: #23252a; --panel-sel: #1c1d21; --accent: #2c2e33;
+    --overlay: rgba(22,23,26,.98); --hover: rgba(35,37,42,.4);
+    --t1: #ecedef; --t2: #a4a7ae; --t3: rgba(164,167,174,.6); --t4: rgba(164,167,174,.45);
+    --nav: rgba(236,237,239,.6); --navi: rgba(236,237,239,.3);
+    --fg5: rgba(236,237,239,.05); --fg6: rgba(236,237,239,.06); --fg8: rgba(236,237,239,.08); --fg10: rgba(236,237,239,.1);
+    --line: rgba(255,255,255,.07); --line2: rgba(255,255,255,.14); --input: rgba(255,255,255,.15);
+    --primary: #e6e8ec; --on-primary: #171717; --blue: #8ab4ff; --warning: #eab308;
+    --add: rgba(129,184,139,.16); --add-g: rgba(129,184,139,.3); --del: rgba(199,78,57,.18); --del-g: rgba(199,78,57,.32);
+    --add-t: #81b88b; --del-t: #c74e39;
+    --r-sm: 6px; --r-md: 8px; --r-card: 10px; --r-lg: 14px;
+    --ui: "Geist", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    --mono: "SF Mono", ui-monospace, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #08090a; }
+  body { font: 13px/18px var(--ui); letter-spacing: .01em; color: var(--t1); -webkit-font-smoothing: antialiased; }
+  a { color: inherit; text-decoration: none; cursor: pointer; }
+  #stage { position: relative; width: 1440px; height: 900px; overflow: hidden; background: var(--canvas); display: flex; }
+  .mono { font-family: var(--mono); font-size: 11.5px; letter-spacing: 0; }
+  .t2 { color: var(--t2); } .t3 { color: var(--t3); } .t4 { color: var(--t4); }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* sidebar do app */
+  #side { width: 280px; flex: none; background: var(--sidebar); padding: 0 8px; display: flex; flex-direction: column; overflow: hidden; }
+  .tlb { height: 44px; display: flex; align-items: center; gap: 8px; padding-left: 10px; flex: none; }
+  .tlb i { width: 12px; height: 12px; border-radius: 50%; background: #3a3c41; display: block; }
+  .nav { height: 30px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border-radius: var(--r-md); color: var(--nav); font-size: 13.5px; }
+  .nav svg { color: var(--navi); }
+  .nav.on { background: var(--sel); color: var(--t1); }
+  .nav .k { margin-left: auto; font-size: 10px; color: var(--t4); }
+  .sec { height: 28px; margin-top: 14px; display: flex; align-items: center; gap: 6px; padding: 0 10px; color: var(--t4); font-size: 12px; }
+  .sec .r { margin-left: auto; color: var(--t4); font-size: 14px; }
+  .chev { width: 10px; font-size: 8px; color: var(--t4); text-align: center; }
+  .srow { height: 30px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border-radius: var(--r-md); color: var(--t1); font-size: 13px; white-space: nowrap; }
+  .srow.on { background: var(--sel); }
+  .srow .t { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  .srow .m { color: var(--t4); font-size: 11.5px; }
+  .srow.dim .t { color: var(--t2); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--blue); flex: none; }
+  .spin { width: 11px; height: 11px; border-radius: 50%; border: 1.6px solid var(--t4); border-top-color: var(--t1); flex: none; }
+
+  /* avatar e glifo */
+  .av { width: 18px; height: 18px; border-radius: 50%; flex: none; overflow: hidden; display: block; }
+  .av svg { width: 100%; height: 100%; display: block; }
+  .gl { flex: none; display: grid; place-items: center; border-radius: 5px; color: #cdd1d8; }
+  .gl svg { display: block; }
+  .gl.s { width: 18px; height: 18px; border-radius: 5px; } .gl.s svg { width: 12px; height: 12px; }
+  .gl.m { width: 28px; height: 28px; border-radius: 7px; } .gl.m svg { width: 16px; height: 16px; }
+  .gl.l { width: 56px; height: 56px; border-radius: 13px; } .gl.l svg { width: 28px; height: 28px; }
+
+  /* centro */
+  #main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+  .ph { height: 44px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 20px; border-bottom: 1px solid var(--line); }
+  .ph .title { font-size: 13px; font-weight: 600; }
+  .ph .crumb { color: var(--t3); font-size: 13px; }
+  .ph .grow { flex: 1; }
+  .x { width: 24px; height: 24px; display: grid; place-items: center; color: var(--t3); border-radius: var(--r-sm); }
+  .seg { height: 28px; border-radius: var(--r-md); background: var(--fg6); padding: 2px; display: flex; gap: 2px; }
+  .seg > a { padding: 0 12px; display: flex; align-items: center; gap: 6px; border-radius: 6px; font-size: 12px; font-weight: 500; color: var(--t2); }
+  .seg > a.on { background: var(--accent); color: var(--t1); }
+  .seg .n { color: var(--t4); font-weight: 400; }
+  .btn { height: 28px; padding: 0 12px; border-radius: var(--r-md); font-size: 12px; font-weight: 500; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; border: 1px solid var(--input); color: var(--t1); background: transparent; }
+  .btn.ghost { border-color: transparent; color: var(--t2); }
+  .btn.primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+  .btn.sm { height: 24px; padding: 0 9px; font-size: 11.5px; }
+  .btn.blue { border-color: rgba(138,180,255,.45); color: var(--blue); }
+  .btn .cnt { background: var(--blue); color: #0e0f11; border-radius: 999px; padding: 0 6px; font-size: 10.5px; line-height: 16px; font-weight: 600; }
+  .kc { font-size: 10px; color: var(--t4); font-weight: 400; }
+
+  /* lista da Library */
+  .lib { flex: 1; display: flex; min-height: 0; }
+  .list { width: 384px; flex: none; border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .lhead { padding: 12px 12px 8px; display: flex; flex-direction: column; gap: 8px; }
+  .ctl { height: 30px; border-radius: var(--r-md); border: 1px solid var(--input); background: var(--fg5); padding: 0 10px; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--t1); }
+  .ctl .ph2 { color: var(--t4); }
+  .ctl .k { margin-left: auto; font-size: 10.5px; color: var(--t4); }
+  .ctl.focus { border-color: var(--line2); box-shadow: 0 0 0 3px rgba(115,115,115,.35); }
+  .caret { display: inline-block; width: 1px; height: 15px; background: var(--t1); vertical-align: -3px; margin-left: 1px; }
+  .chips { display: flex; gap: 2px; flex-wrap: nowrap; }
+  .chip { height: 22px; padding: 0 7px; border-radius: 999px; font-size: 11.5px; color: var(--t2); display: inline-flex; align-items: center; gap: 5px; border: 1px solid transparent; }
+  .chip.on { background: var(--fg8); color: var(--t1); }
+  .chip .n { color: var(--t4); }
+  .chip img, .chip .cur { width: 12px; height: 12px; }
+  .scroll { flex: 1; overflow: hidden; padding: 0 8px 8px; }
+  .grp { height: 30px; display: flex; align-items: center; gap: 6px; padding: 8px 8px 0; color: var(--t3); font-size: 12px; font-weight: 600; }
+  .grp .n { color: var(--t4); font-weight: 400; }
+  .grp .r { margin-left: auto; color: var(--t4); font-weight: 400; font-size: 11.5px; }
+  .item { height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 8px; border-radius: var(--r-md); }
+  .item.on { background: var(--sel); }
+  .item.kb { box-shadow: inset 0 0 0 1px var(--line2); }
+  .item .tx { flex: 1; min-width: 0; }
+  .item .nm { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item .ds { font-size: 11.5px; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+  .item .ds b { color: var(--t2); font-weight: 400; background: var(--fg10); border-radius: 3px; padding: 0 1px; }
+  .item .nm b { background: var(--fg10); border-radius: 3px; font-weight: 500; }
+  .item.fold { height: 34px; color: var(--t3); font-size: 12px; }
+  .tms { display: flex; gap: 3px; flex: none; align-items: center; }
+  .tm { width: 13px; height: 13px; display: block; border-radius: 3px; }
+  .tm.off { opacity: .16; filter: grayscale(1); }
+  .lfoot { height: 30px; flex: none; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 14px; padding: 0 14px; color: var(--t4); font-size: 11px; }
+  .lfoot b { color: var(--t3); font-weight: 500; font-family: var(--mono); font-size: 10.5px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-right: 3px; }
+
+  /* detalhe / página */
+  .detail { flex: 1; min-width: 0; overflow: hidden; padding: 22px 28px; display: flex; flex-direction: column; gap: 18px; }
+  .who { display: flex; gap: 16px; align-items: flex-start; position: relative; }
+  .who > div:nth-child(2) { flex: 1; min-width: 0; }
+  .who .nm { font-size: 22px; line-height: 28px; font-weight: 600; }
+  .who .desc { color: var(--t2); margin-top: 3px; max-width: 680px; font-size: 13px; line-height: 19px; }
+  .who .meta { display: flex; gap: 8px; align-items: center; margin-top: 8px; color: var(--t3); font-size: 12px; white-space: nowrap; overflow: hidden; }
+  .who .acts { position: absolute; right: 0; top: 0; display: flex; gap: 6px; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 28px; min-height: 0; flex: 1; }
+  .col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+  .h { color: var(--t2); font-size: 12px; font-weight: 600; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+  .h .r { margin-left: auto; font-weight: 400; color: var(--t3); font-size: 12px; }
+  .box { border: 1px solid var(--line); border-radius: var(--r-card); background: var(--chrome); padding: 12px 14px; }
+  .when { font-size: 13px; line-height: 19px; color: var(--t1); }
+  .note { color: var(--t3); font-size: 11.5px; line-height: 16px; margin-top: 6px; }
+  .li { display: flex; gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; min-height: 34px; }
+  .li:last-child { border-bottom: 0; }
+  .li .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .li .m { color: var(--t3); font-size: 11.5px; white-space: nowrap; }
+  .li .m.blue { color: var(--blue); }
+  .li .ic { width: 16px; color: var(--t4); flex: none; display: grid; place-items: center; }
+  .li .sub { display: block; color: var(--t4); font-size: 11px; font-family: var(--mono); letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; }
+  .li.miss .t { color: var(--t3); }
+  .warn { color: var(--warning); }
+  .pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; border: 1px solid var(--line); border-radius: 999px; padding: 0 10px 0 3px; font-size: 12px; color: var(--t2); margin: 0 6px 6px 0; }
+  .pill.add { padding: 0 10px; color: var(--t3); border-style: dashed; }
+  .banner { display: flex; align-items: center; gap: 10px; border: 1px solid rgba(138,180,255,.28); background: rgba(138,180,255,.06); border-radius: var(--r-card); padding: 10px 12px; font-size: 12.5px; }
+  .banner .t { flex: 1; }
+  .banner .t .s { color: var(--t3); display: block; font-size: 11.5px; margin-top: 1px; }
+
+  /* markdown renderizado */
+  .md { font-size: 13px; line-height: 20px; color: var(--t1); }
+  .md h3 { font-size: 13px; font-weight: 600; margin: 14px 0 4px; }
+  .md h3:first-child { margin-top: 0; }
+  .md p { margin: 0 0 6px; color: var(--t2); }
+  .md ul, .md ol { margin: 0 0 4px; padding-left: 20px; color: var(--t2); }
+  .md li { margin: 2px 0; }
+  .md li::marker { color: var(--t4); }
+  .md code { font-family: var(--mono); font-size: 11.5px; background: var(--fg6); border-radius: 4px; padding: 1px 4px; color: var(--t1); letter-spacing: 0; }
+  .md pre { font-family: var(--mono); font-size: 11.5px; line-height: 17px; background: var(--chrome); border: 1px solid var(--line); border-radius: var(--r-md); padding: 8px 10px; margin: 4px 0 6px; color: var(--t2); letter-spacing: 0; white-space: pre; overflow: hidden; }
+  .md .add { background: var(--add); box-shadow: -3px 0 0 var(--add-g); border-radius: 2px; color: var(--t1); }
+  .md .del { background: var(--del); box-shadow: -3px 0 0 var(--del-g); text-decoration: line-through; text-decoration-color: rgba(199,78,57,.7); border-radius: 2px; }
+
+  /* diff */
+  .diff { border: 1px solid var(--line); border-radius: var(--r-card); overflow: hidden; font-family: var(--mono); font-size: 11.5px; line-height: 19px; letter-spacing: 0; }
+  .diff .dh { display: flex; align-items: center; gap: 8px; padding: 7px 10px; background: var(--chrome); border-bottom: 1px solid var(--line); font-family: var(--ui); font-size: 12px; color: var(--t2); }
+  .diff .dl { display: flex; white-space: pre; color: var(--t2); }
+  .diff .dl .g { width: 34px; flex: none; text-align: right; padding-right: 8px; color: var(--t4); }
+  .diff .dl .s { width: 14px; flex: none; color: var(--t4); }
+  .diff .dl.a { background: var(--add); color: var(--t1); } .diff .dl.a .s { color: var(--add-t); }
+  .diff .dl.d { background: var(--del); } .diff .dl.d .s { color: var(--del-t); }
+  .diff .dl.f { color: var(--t4); padding-left: 48px; font-family: var(--ui); font-size: 11px; background: var(--fg5); }
+  .diff .dl .c { flex: 1; overflow: hidden; text-overflow: ellipsis; padding-right: 10px; }
+
+  /* conversa + rascunho */
+  .split { flex: 1; display: grid; grid-template-columns: 1fr 1.15fr; min-height: 0; }
+  .chat { padding: 18px 22px; display: flex; flex-direction: column; gap: 14px; border-right: 1px solid var(--line); min-height: 0; overflow: hidden; }
+  .msg { max-width: 92%; font-size: 13px; color: var(--t2); line-height: 19px; }
+  .msg.me { align-self: flex-end; background: var(--sel); color: var(--t1); padding: 8px 12px; border-radius: var(--r-card); }
+  .msg .w { color: var(--t4); font-size: 11.5px; margin-bottom: 3px; }
+  .filling::after { content: ""; display: inline-block; width: 6px; height: 13px; background: var(--t3); vertical-align: -2px; margin-left: 3px; }
+  .input { margin-top: auto; border: 1px solid var(--input); background: var(--fg5); border-radius: var(--r-card); padding: 10px 12px; color: var(--t4); display: flex; justify-content: space-between; align-items: center; }
+  .draft { padding: 18px 24px; display: flex; flex-direction: column; gap: 14px; overflow: hidden; background: var(--chrome); }
+  .foot { margin-top: auto; display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+
+  /* folha (sheet) */
+  .scrim { position: absolute; inset: 0; background: rgba(0,0,0,.55); }
+  .sheet { position: absolute; left: 50%; top: 150px; width: 512px; margin-left: -256px; background: var(--overlay); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: 0 24px 64px rgba(0,0,0,.5); padding: 20px; }
+  .sheet h2 { margin: 0 0 6px; font-size: 16px; line-height: 22px; font-weight: 600; }
+  .sheet p { margin: 0 0 14px; color: var(--t2); font-size: 13px; line-height: 19px; }
+  .opt { display: flex; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md); margin-bottom: 8px; }
+  .opt.on { border-color: var(--line2); background: var(--fg5); }
+  .radio { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--t3); flex: none; margin-top: 2px; display: grid; place-items: center; }
+  .opt.on .radio::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--t1); }
+  .opt .a { font-size: 13px; font-weight: 500; } .opt .b { font-size: 12px; color: var(--t3); margin-top: 2px; line-height: 17px; }
+  .path { font-family: var(--mono); font-size: 11.5px; color: var(--t2); background: var(--fg5); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 6px 8px; margin: 2px 0 14px; letter-spacing: 0; line-height: 17px; }
+
+  /* vazio */
+  .empty { margin: 60px auto 0; width: 420px; text-align: left; }
+  .empty .a { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
+  .empty .b { color: var(--t2); font-size: 13px; line-height: 19px; margin-bottom: 16px; }
+
+  /* área abaixo do palco: notas para o dono e navegação entre estados */
+  .below { width: 1440px; padding: 22px 28px 60px; color: var(--t2); font-size: 14px; line-height: 21px; }
+  .states { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+  .states a { border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px; font-size: 12.5px; color: var(--t2); }
+  .states a.on { background: var(--sel); color: var(--t1); }
+  .cap { max-width: 860px; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="side"></div><div id="main"></div></div>
+<div class="below"><div class="states" id="states"></div><div class="cap" id="cap"></div></div>
+
+<script>
+// ---------- utilitários ----------
+const $ = s => document.querySelector(s);
+const L = { claude: "logos/claude@2x.png", codex: "logos/codex@2x.png", opencode: "logos/opencode@2x.png" };
+const TOOLS = [["claude", "Claude Code"], ["codex", "Codex"], ["cursor", "Cursor"], ["opencode", "OpenCode"]];
+// Marca do Cursor: o app usa o DSAgentLogo; aqui um quadrado neutro com o cubo, sem copiar a marca.
+const CURSOR = '<svg class="tm cur" viewBox="0 0 16 16"><rect width="16" height="16" rx="3.5" fill="#1f2125"/><path d="M8 3.2l4.2 2.4v4.8L8 12.8 3.8 10.4V5.6z" fill="none" stroke="#d4d7dd" stroke-width="1.1"/><path d="M3.8 5.6L8 8l4.2-2.4M8 8v4.8" fill="none" stroke="#d4d7dd" stroke-width="1.1"/></svg>';
+const mark = (t, off) => t === "cursor" ? CURSOR.replace('class="tm cur"', 'class="tm' + (off ? ' off' : '') + '"') : `<img class="tm${off ? " off" : ""}" src="${L[t]}" alt="">`;
+const marks = have => `<span class="tms">${TOOLS.map(([t]) => mark(t, !have.includes(t))).join("")}</span>`;
+
+function fnv(s) { let h = 2166136261; for (const b of new TextEncoder().encode(s)) { h ^= b; h = Math.imul(h, 16777619) >>> 0; } return h; }
+// Glifo da skill: um traço simples de 24 escolhido pelo Claude ao criar (ou pelo usuário), sobre um fundo neutro sorteado pelo nome.
+const TILE = ["#2b3440", "#33303d", "#2d3a36", "#3a352c", "#2e3a42", "#3b2f33", "#30363f", "#353a2e"];
+const G = {
+  table: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M10 10v9"/>',
+  doc: '<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20z"/><path d="M14 3.5V8h4M9.5 12h6M9.5 15.5h6"/>',
+  db: '<ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/>',
+  check: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12.2l2.4 2.4 4.6-5"/>',
+  branch: '<circle cx="7" cy="6" r="2"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="8" r="2"/><path d="M7 8v8M17 10c0 4-6 3-9.5 6.5"/>',
+  globe: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c2.5 2.6 2.5 13.4 0 16M12 4c-2.5 2.6-2.5 13.4 0 16"/>',
+  pen: '<path d="M5 19l1-4L15.5 5.5a2 2 0 0 1 3 3L9 18z"/><path d="M13.5 7.5l3 3"/>',
+  term: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M7.5 10l2.5 2-2.5 2M12.5 15h4"/>',
+  shield: '<path d="M12 3.5l7 2.5v5.5c0 4.3-3 7.5-7 9-4-1.5-7-4.7-7-9V6z"/>',
+  layers: '<path d="M12 4l8 4-8 4-8-4z"/><path d="M4 12l8 4 8-4M4 16l8 4 8-4"/>',
+  chart: '<path d="M5 19V9M10 19V5M15 19v-7M20 19H4"/>',
+  form: '<rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/>',
+  box: '<path d="M12 3.5l7.5 4v9L12 20.5l-7.5-4v-9z"/><path d="M4.5 7.5L12 11.5l7.5-4M12 11.5v9"/>',
+};
+const gl = (name, g, size) => `<span class="gl ${size}" style="background:${TILE[fnv(name) % 8]}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${G[g]}</svg></span>`;
+const ic = (p, s = 14) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+const I = {
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>', computer: '<rect x="3.5" y="5" width="17" height="11" rx="2"/><path d="M9 20h6M12 16v4"/>',
+  data: '<ellipse cx="12" cy="6.5" rx="7" ry="2.5"/><path d="M5 6.5v11c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-11"/>', lib: '<path d="M5 4.5v15M9.5 4.5v15M14 5l4.5 14"/>',
+  folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>', file: '<path d="M7 3.5h7l4 4V20.5H7z"/><path d="M14 3.5V8h4"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>', more: '<circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/>',
+  warn: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>', link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  hist: '<path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4v4.5h4.5M12 8v4l3 2"/>', back: '<path d="M14 6l-6 6 6 6"/>',
+  session: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 9h16"/>', pin: '<path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/>',
+};
+
+// Avatar determinístico dos agentes (mesma função de docs/design/agents.html e do Swift).
+function avatar(name, v) {
+  v = v || 0; let h = fnv(name + "#" + v); let s = h || 1;
+  const next = () => { s ^= (s << 13) >>> 0; s >>>= 0; s ^= s >>> 17; s ^= (s << 5) >>> 0; s >>>= 0; return s; };
+  next(); next(); next(); const pick = n => next() % n;
+  const BG = ["#4a4038", "#3c4a41", "#4a3c42", "#46463a", "#3a4348", "#4d4338", "#40384a", "#44403c"], SKIN = ["#e8d9c4", "#d9c3a5", "#c9b79c", "#e4cfc0", "#b8a58f", "#d6d0c4"], INK = "#22201e";
+  const bg = BG[pick(8)], skin = SKIN[pick(6)], shoulders = pick(3), head = pick(4), eyes = pick(4), acc = pick(6), mouth = pick(3), cx = 32 + pick(5) - 2;
+  let o = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="' + bg + '"/>';
+  if (shoulders === 0) o += '<ellipse cx="32" cy="68" rx="26" ry="20" fill="' + skin + '"/>'; else if (shoulders === 1) o += '<rect x="8" y="50" width="48" height="30" rx="14" fill="' + skin + '"/>'; else o += '<path d="M4 64L12 53Q32 45 52 53L60 64Z" fill="' + skin + '"/>';
+  if (head === 0) o += '<circle cx="' + cx + '" cy="28" r="13" fill="' + skin + '"/>'; else if (head === 1) o += '<rect x="' + (cx - 12) + '" y="15" width="24" height="28" rx="9" fill="' + skin + '"/>'; else if (head === 2) o += '<ellipse cx="' + cx + '" cy="29" rx="11" ry="15" fill="' + skin + '"/>'; else o += '<path d="M' + (cx - 12) + ' 43V27a12 12 0 0 1 24 0V43Z" fill="' + skin + '"/>';
+  if (eyes === 0) o += '<circle cx="' + (cx - 5) + '" cy="29" r="2" fill="' + INK + '"/><circle cx="' + (cx + 5) + '" cy="29" r="2" fill="' + INK + '"/>'; else if (eyes === 1) o += '<rect x="' + (cx - 8) + '" y="28" width="5" height="2" rx="1" fill="' + INK + '"/><rect x="' + (cx + 3) + '" y="28" width="5" height="2" rx="1" fill="' + INK + '"/>'; else if (eyes === 2) o += '<rect x="' + (cx - 9) + '" y="27" width="18" height="4" rx="2" fill="' + INK + '"/>'; else o += '<circle cx="' + (cx - 5) + '" cy="29" r="2" fill="' + INK + '"/><circle cx="' + (cx + 5) + '" cy="29" r="3" fill="' + INK + '"/>';
+  if (mouth === 1) o += '<rect x="' + (cx - 3) + '" y="37" width="6" height="2" rx="1" fill="' + INK + '"/>'; else if (mouth === 2) o += '<path d="M' + (cx - 4) + ' 36Q' + cx + ' 40 ' + (cx + 4) + ' 36" fill="none" stroke="' + INK + '" stroke-width="2"/>';
+  if (acc === 1) o += '<circle cx="' + (cx - 5) + '" cy="29" r="4" fill="none" stroke="' + INK + '" stroke-width="2"/><circle cx="' + (cx + 5) + '" cy="29" r="4" fill="none" stroke="' + INK + '" stroke-width="2"/>'; else if (acc === 3) o += '<ellipse cx="' + cx + '" cy="19" rx="14" ry="7" fill="' + INK + '"/>'; else if (acc === 5) o += '<path d="M' + (cx - 13) + ' 26V20Q' + cx + ' 8 ' + (cx + 13) + ' 20V24Q' + cx + ' 18 ' + (cx - 13) + ' 26Z" fill="' + INK + '"/>';
+  return o + '</svg>';
+}
+const av = (n, px) => `<span class="av" style="width:${px}px;height:${px}px">${avatar(n)}</span>`;
+
+// ---------- dados inventados (nada daqui vem das pastas do usuário) ----------
+const RACKY = [
+  ["csv-cleanup", "table", "Clean a messy CSV export into a tidy table", "sug"],
+  ["release-notes", "doc", "Write release notes from merged PRs since the last tag"],
+  ["api-pagination", "layers", "Walk a paginated API to the end and keep every page"],
+  ["pdf-forms", "form", "Fill and read PDF forms field by field"],
+];
+const INSTALLED = [
+  ["sql-migrations", "db", "Safe schema migrations with up, down and batched backfills", ["claude", "codex", "cursor", "opencode"]],
+  ["e2e-playwright", "check", "End-to-end tests with Playwright, one flow per file", ["claude", "codex", "cursor", "opencode"], "differ"],
+  ["swift-review", "branch", "Review a Swift diff: concurrency, retain cycles, API misuse", ["claude", "cursor", "opencode"]],
+  ["commit-messages", "pen", "One plain sentence per commit, what changed for the user", ["claude", "codex", "cursor", "opencode"]],
+  ["dependency-audit", "shield", "List outdated and vulnerable packages with the fix", ["claude", "codex", "cursor", "opencode"]],
+  ["web-accessibility", "globe", "Check a page against WCAG 2.2 AA and list fixes", ["claude", "codex", "cursor", "opencode"]],
+  ["docker-slim", "box", "Shrink a Dockerfile: multi-stage, pinned bases, no cache", ["codex", "cursor", "opencode"]],
+  ["incident-notes", "doc", "Turn a chat log into a blameless incident write-up", ["claude", "codex", "cursor", "opencode"], "differ"],
+  ["terraform-plan", "term", "Read a terraform plan and flag destroys and drift", ["claude", "codex", "cursor", "opencode"]],
+];
+
+// ---------- sidebar ----------
+function side(sel) {
+  const agents = [["data-wrangler", "spin", "12m"], ["release-captain", "", "2h"], ["ui-polisher", "", "3d"], ["test-writer", "", "6d"]];
+  let h = '<div class="tlb"><i></i><i></i><i></i></div>';
+  h += `<div class="nav">${ic(I.search, 15)}Search<span class="k">⌘K</span></div>`;
+  h += `<div class="nav">${ic(I.computer, 15)}Computers</div><div class="nav">${ic(I.data, 15)}Data</div>`;
+  h += `<a class="nav${sel === "library" ? " on" : ""}" href="#library">${ic(I.lib, 15)}Library</a>`;
+  h += '<div class="sec"><span class="chev">▾</span>Agents<span class="r">+</span></div>';
+  for (const [n, st, m] of agents) h += `<a class="srow${sel === n ? " on" : ""}${st ? "" : " dim"}" href="#agent">${av(n, 18)}<span class="t">${n}</span>${n === "data-wrangler" ? '<span class="dot" title="suggestion"></span>' : ""}${st === "spin" ? '<span class="spin"></span>' : ""}<span class="m">${m}</span></a>`;
+  h += '<div class="sec"><span class="chev">▾</span>Skills<span class="r">+</span></div>';
+  for (const [n, g, , s] of RACKY) h += `<a class="srow${sel === n ? " on" : ""}" href="#skill">${gl(n, g, "s")}<span class="t">${n}</span>${s ? '<span class="dot"></span>' : ""}</a>`;
+  h += '<div class="sec"><span class="chev">▾</span>Projects</div>';
+  h += '<div class="srow dim"><span class="chev">▸</span><span class="t">storefront</span><span class="m">4</span></div><div class="srow dim"><span class="chev">▸</span><span class="t">ledger-api</span><span class="m">2</span></div>';
+  h += '<div class="sec"><span class="chev">▸</span>Sessions<span class="r" style="font-size:12px">14</span></div>';
+  $("#side").innerHTML = h;
+}
+
+// ---------- cabeçalho e lista da Library ----------
+function header(tab) {
+  return `<div class="ph"><span class="title">Library</span><span class="grow"></span>
+    <div class="seg"><a class="${tab === "skills" ? "on" : ""}" href="#library">Skills <span class="n">60</span></a><a class="${tab === "agents" ? "on" : ""}" href="#agents">Agents <span class="n">25</span></a></div>
+    <a class="btn${tab === "sug" ? "" : " blue"}" href="#suggestions"${tab === "sug" ? ' style="background:var(--fg8)"' : ""}>Suggestions <span class="cnt">3</span></a>
+    <span class="btn primary">New Skill</span><span class="x">${ic(I.x, 14)}</span></div>`;
+}
+function listHead(q, chip) {
+  const field = q === undefined
+    ? `<div class="ctl">${ic(I.search, 14)}<span class="ph2">Search skills, descriptions and instructions</span><span class="k">⌘F</span></div>`
+    : `<div class="ctl focus">${ic(I.search, 14)}<span>${q}<span class="caret"></span></span><span class="k">esc</span></div>`;
+  const c = (k, label, n, extra = "") => `<span class="chip${chip === k ? " on" : ""}">${extra}${label} <span class="n">${n}</span></span>`;
+  return `<div class="lhead">${field}<div class="chips">${c("all", "All", 60)}${c("racky", "Racky", 4)}<span class="chip">${mark("claude")}</span><span class="chip">${mark("codex")}</span><span class="chip">${mark("cursor")}</span><span class="chip">${mark("opencode")}</span><span class="chip"><span class="dot"></span>Differ <span class="n">2</span></span></div></div>`;
+}
+function row(name, g, desc, have, opts = {}) {
+  const right = have ? marks(have) : `<span class="tms t4" style="font-size:11px">${opts.used || ""}</span>`;
+  return `<a class="item${opts.on ? " on" : ""}${opts.kb ? " kb" : ""}" href="${opts.href || "#library"}">${gl(name, g, "m")}<span class="tx"><div class="nm">${opts.nm || name}</div><div class="ds">${opts.ds || desc}</div></span>${opts.dot ? '<span class="dot"></span>' : ""}${right}</a>`;
+}
+function skillList(selName) {
+  let h = '<div class="scroll">';
+  h += '<div class="grp">Racky <span class="n">4</span><span class="r">in every Racky session</span></div>';
+  const used = { "csv-cleanup": "2 agents", "release-notes": "1 agent", "api-pagination": "3 agents", "pdf-forms": "no agent" };
+  for (const [n, g, d, s] of RACKY) h += row(n, g, d, null, { on: n === selName, dot: !!s, href: "#skill", used: used[n] });
+  h += '<div class="grp">Installed in your tools <span class="n">24</span></div>';
+  const hrefs = { "sql-migrations": "#library", "e2e-playwright": "#differ", "swift-review": "#install", "incident-notes": "#differ" };
+  for (const [n, g, d, have, st] of INSTALLED) h += row(n, g, d, have, { on: n === selName, dot: st === "differ", href: hrefs[n] || "#library" });
+  h += '<div class="grp">Plugins <span class="n">2</span><span class="r">Claude Code</span></div>';
+  h += row("docs:style-guide", "pen", "House style for READMEs and guides", ["claude"]);
+  h += '<a class="item fold"><span class="chev">▸</span>Built into Cursor <span class="t4">· 25</span></a>';
+  h += '<a class="item fold"><span class="chev">▸</span>Built into Codex <span class="t4">· 5</span></a>';
+  return h + "</div>";
+}
+const keys = '<div class="lfoot"><span><b>↑↓</b>move</span><span><b>↩</b>open</span><span><b>⌘↩</b>use in session</span><span><b>⌘E</b>edit</span></div>';
+
+// ---------- blocos reutilizados ----------
+function copiesBlock(rows, extra = "") {
+  return `<div><div class="h">Installed in<span class="r">${extra}</span></div>${rows}</div>`;
+}
+const crow = (t, name, path, status, cls = "", act = "") =>
+  `<div class="li${cls}"><span class="ic">${mark(t, cls.includes("miss"))}</span><span class="t">${name}<span class="sub">${path}</span></span>${status}${act}</div>`;
+
+// ---------- estados ----------
+const S = {};
+
+S.library = () => {
+  side("library");
+  $("#main").innerHTML = header("skills") + `<div class="lib"><div class="list">${listHead(undefined, "all")}${skillList("sql-migrations")}${keys}</div>
+  <div class="detail">
+    <div class="who">${gl("sql-migrations", "db", "l")}<div><div class="nm">sql-migrations</div><div class="desc">Safe schema migrations with up, down and batched backfills. Use when a task changes tables, columns or indexes.</div>
+      <div class="meta">${marks(["claude", "codex", "cursor", "opencode"])}<span>All four tools</span><span>·</span><span>installed from acme/agent-skills on GitHub</span><span>·</span><span>9 sessions this month</span></div></div>
+      <div class="acts"><span class="btn">Use in Session</span><span class="btn">Adopt into Racky</span><span class="btn ghost">${ic(I.more, 14)}</span></div></div>
+    <div class="cols"><div class="col">
+      <div><div class="h">When it activates</div><div class="box"><div class="when">“Use when a task changes tables, columns or indexes.”</div><div class="note">The agent loads it on its own when the task matches this line. In Racky you can also turn it on for one session.</div></div></div>
+      <div><div class="h">Instructions<span class="r">SKILL.md · 2.1 KB</span></div><div class="md">
+        <h3>Before you write a migration</h3><ul><li>Read the current schema; never guess column types.</li><li>One change per file, named <code>YYYYMMDDHHMM_verb_object.sql</code>.</li></ul>
+        <h3>Writing it</h3><ol><li>Write the <code>up</code> and the <code>down</code> in the same file.</li><li>Create indexes <code>CONCURRENTLY</code> on tables over 1M rows.</li><li>Backfill in batches of 10k:</li></ol>
+        <pre>UPDATE orders SET region = 'eu'
+WHERE id &gt; $last AND id &lt;= $last + 10000;</pre>
+        <h3>Before you hand it back</h3><ul><li>Run <code>up</code>, <code>down</code>, then <code>up</code> again on a copy.</li><li>Paste the row counts before and after.</li></ul></div></div>
+    </div><div class="col">
+      ${copiesBlock(
+        crow("claude", "Claude Code", "~/.claude/skills/sql-migrations", '<span class="m">In sync</span>') +
+        crow("codex", "Codex", "~/.agents/skills/sql-migrations", '<span class="m">In sync · source</span>') +
+        crow("cursor", "Cursor", "reads ~/.agents/skills and ~/.claude/skills", '<span class="m">Sees 3 copies</span>', "", '<span class="btn sm">Fix</span>') +
+        crow("opencode", "OpenCode", "reads ~/.agents/skills and ~/.claude/skills", '<span class="m">Sees 3 copies</span>'), "same content in 2 folders")}
+      <div><div class="h">Files<span class="r">4</span></div>
+        <div class="li"><span class="ic">${ic(I.file, 13)}</span><span class="t">SKILL.md</span><span class="m">2.1 KB</span></div>
+        <div class="li"><span class="ic">${ic(I.file, 13)}</span><span class="t">references/locking.md</span><span class="m">6.4 KB</span></div>
+        <div class="li"><span class="ic">${ic(I.file, 13)}</span><span class="t">examples/backfill.sql</span><span class="m">0.8 KB</span></div>
+        <div class="li"><span class="ic warn">${ic(I.warn, 13)}</span><span class="t">scripts/check_locks.sh</span><span class="m">runs commands</span></div></div>
+      <div><div class="h">Used by</div><span class="pill">${av("data-wrangler", 18)}data-wrangler</span><span class="pill">${av("release-captain", 18)}release-captain</span><span class="pill add">+ Add to agent</span></div>
+    </div></div></div></div>`;
+};
+
+S.differ = () => {
+  side("library");
+  const dl = (g, s, c, k = "") => `<div class="dl ${k}"><span class="g">${g}</span><span class="s">${s}</span><span class="c">${c}</span></div>`;
+  $("#main").innerHTML = header("skills") + `<div class="lib"><div class="list">${listHead(undefined, "all")}${skillList("e2e-playwright")}${keys}</div>
+  <div class="detail">
+    <div class="who">${gl("e2e-playwright", "check", "l")}<div><div class="nm">e2e-playwright</div><div class="desc">End-to-end tests with Playwright, one flow per file. Use when a task adds or fixes a user flow.</div>
+      <div class="meta">${marks(["claude", "codex", "cursor", "opencode"])}<span>All four tools</span><span>·</span><span>2 copies, they differ</span></div></div>
+      <div class="acts"><span class="btn">Use in Session</span><span class="btn ghost">${ic(I.more, 14)}</span></div></div>
+    <div class="banner"><span class="dot"></span><span class="t">The Claude Code copy was edited on 12 Nov; the copy Codex reads is from 3 Nov.<span class="s">Cursor and OpenCode read both folders, so which one they load depends on their own order. Pick one and Racky makes the other match.</span></span></div>
+    <div class="cols" style="grid-template-columns:minmax(0,1fr) 300px"><div class="col">
+      <div class="diff">
+        <div class="dh"><span>Compare</span><span class="seg" style="height:24px;white-space:nowrap"><a class="on" style="font-size:11.5px">Claude Code · newer</a><a style="font-size:11.5px">Codex · older</a></span><span style="margin-left:auto;white-space:nowrap" class="t3">2 changes</span></div>
+        ${dl("1", "", "---")}${dl("2", "", "name: e2e-playwright")}
+        ${dl("3", "−", "description: End-to-end tests with Playwright.", "d")}
+        ${dl("3", "+", "description: End-to-end tests with Playwright, one flow per file. Use when", "a")}
+        ${dl("4", "+", "  a task adds or fixes a user flow.", "a")}
+        ${dl("", "", "12 unchanged lines", "f")}
+        ${dl("17", "", "## Selectors")}
+        ${dl("18", "−", "- Prefer CSS selectors with data-test attributes.", "d")}
+        ${dl("18", "+", "- Use getByRole first, then getByTestId. Never nth-child.", "a")}
+        ${dl("19", "+", "- One assertion per step; wait with expect(...).toBeVisible().", "a")}
+        ${dl("20", "", "")}
+        ${dl("21", "", "## Running")}
+        ${dl("22", "", "- npx playwright test --project=chromium --reporter=line")}
+      </div>
+      <div style="display:flex;gap:8px;align-items:center"><span class="btn primary">Use this copy everywhere</span><span class="btn">Merge by hand…</span><span class="btn ghost" style="margin-left:auto">Keep both</span></div>
+      <div class="note" style="margin-top:-10px">Racky keeps the copy it replaces in ~/Racky/library/backups and lists the change in History, with Undo. Nothing changes until you choose.</div>
+    </div><div class="col">
+      ${copiesBlock(
+        crow("claude", "Claude Code", "~/.claude/skills/e2e-playwright", '<span class="m blue">Newer · 12 Nov</span>') +
+        crow("codex", "Codex", "~/.agents/skills/e2e-playwright", '<span class="m blue">Older · 3 Nov</span>') +
+        crow("cursor", "Cursor", "reads both folders", '<span class="m">Sees 2 versions</span>') +
+        crow("opencode", "OpenCode", "reads both folders", '<span class="m">Sees 2 versions</span>'))}
+      <div><div class="h">How Racky tells copies apart</div><div class="md" style="font-size:12px;line-height:18px"><ul>
+        <li>Same name in two folders is one skill.</li><li>Identical files: in sync, nothing to show.</li><li>Only the description or spacing changed: in sync, the difference shows here.</li><li>The instructions changed: <b style="font-weight:500;color:var(--t1)">differ</b>, you pick.</li><li>Under half the text in common: two skills that clash, listed apart.</li></ul></div></div>
+    </div></div></div></div>`;
+};
+
+S.install = () => {
+  S.library2("swift-review");
+  $("#main").insertAdjacentHTML("beforeend", `<div class="scrim"></div><div class="sheet">
+    <h2>Install swift-review in Codex</h2>
+    <p>Codex reads skills from ~/.agents/skills. Today this skill lives only in Claude Code's folder.</p>
+    <div class="opt on"><span class="radio"></span><div><div class="a">Link to the Claude Code copy</div><div class="b">One copy on disk. An edit in either tool shows up in both. Recommended.</div></div></div>
+    <div class="opt"><span class="radio"></span><div><div class="a">Make a separate copy</div><div class="b">Codex gets its own files. Racky tells you when the two drift apart.</div></div></div>
+    <div class="path">~/.agents/skills/swift-review → ~/.claude/skills/swift-review</div>
+    <div class="note" style="margin:-6px 0 16px">Cursor, OpenCode and Gemini CLI also read ~/.agents/skills. Uninstall removes only the link.</div>
+    <div class="foot"><span class="btn ghost">Cancel</span><span class="btn primary">Install</span></div></div>`);
+};
+S.library2 = (sel) => {
+  side("library");
+  $("#main").innerHTML = header("skills") + `<div class="lib"><div class="list">${listHead(undefined, "all")}${skillList(sel)}${keys}</div>
+  <div class="detail">
+    <div class="who">${gl(sel, "branch", "l")}<div><div class="nm">${sel}</div><div class="desc">Review a Swift diff: concurrency, retain cycles, API misuse. Use when the user asks for a review of Swift code.</div>
+      <div class="meta">${marks(["claude", "cursor", "opencode"])}<span>Claude Code, Cursor, OpenCode</span><span>·</span><span>you wrote it, 20 Oct</span></div></div>
+      <div class="acts"><span class="btn">Use in Session</span><span class="btn">Adopt into Racky</span></div></div>
+    <div class="cols"><div class="col"><div><div class="h">When it activates</div><div class="box"><div class="when">“Use when the user asks for a review of Swift code.”</div></div></div>
+      <div><div class="h">Instructions</div><div class="md"><h3>Verdict first</h3><p>One line: ship, ship with fixes, or don't ship.</p><h3>Then each finding</h3><ul><li><code>File.swift:42</code> and the reason in one sentence.</li><li>Sendable and actor isolation before style.</li></ul></div></div></div>
+    <div class="col">${copiesBlock(
+      crow("claude", "Claude Code", "~/.claude/skills/swift-review", '<span class="m">Here</span>') +
+      crow("codex", "Codex", "doesn't read ~/.claude/skills", "", " miss", '<span class="btn sm">Install</span>') +
+      crow("cursor", "Cursor", "reads ~/.claude/skills", '<span class="m">Here</span>') +
+      crow("opencode", "OpenCode", "reads ~/.claude/skills", '<span class="m">Here</span>'))}</div></div></div></div>`;
+};
+
+S.search = () => {
+  side("library");
+  const h = (s, q) => s.replace(q, `<b>${q}</b>`);
+  let list = '<div class="scroll"><div class="grp">Names <span class="n">2</span></div>';
+  list += row("sql-migrations", "db", "Safe schema migrations with up, down and batched backfills", ["claude", "codex", "cursor", "opencode"], { nm: h("sql-migrations", "migr") });
+  list += row("db-migrate-rails", "db", "Rails migrations with strong_migrations rules", ["claude"], { nm: h("db-migrate-rails", "migr"), kb: true, on: true });
+  list += '<div class="grp">Descriptions and instructions <span class="n">3</span></div>';
+  list += row("terraform-plan", "term", "", ["claude", "codex", "cursor", "opencode"], { ds: "…flag destroys before a state <b>migr</b>ation…" });
+  list += row("api-pagination", "layers", "", null, { used: "Racky", ds: "…when the API version <b>migr</b>ates, keep the cursor…" });
+  list += row("docker-slim", "box", "", ["codex", "cursor", "opencode"], { ds: "…<b>migr</b>ate to a distroless base when…" });
+  list += '<div class="grp">Agents <span class="n">1</span></div>';
+  list += `<a class="item">${av("data-wrangler", 28)}<span class="tx"><div class="nm">data-wrangler</div><div class="ds">uses sql-migrations · memory: “staging resets Sunday, no <b>migr</b>ations then”</div></span></a>`;
+  list += "</div>";
+  $("#main").innerHTML = header("skills") + `<div class="lib"><div class="list">${listHead("migr", "all")}${list}<div class="lfoot"><span>6 results in 4 ms</span><span><b>↑↓</b>move</span><span><b>↩</b>open</span><span><b>esc</b>clear</span></div></div>
+  <div class="detail">
+    <div class="who">${gl("db-migrate-rails", "db", "l")}<div><div class="nm">db-migrate-rails</div><div class="desc">Rails migrations with strong_migrations rules. Use in Rails apps when a task touches db/migrate.</div>
+      <div class="meta">${marks(["claude"])}<span>Claude Code</span><span>·</span><span>project storefront</span><span>·</span><span>.claude/skills in the repo</span></div></div>
+      <div class="acts"><span class="btn">Use in Session</span></div></div>
+    <div class="cols"><div class="col"><div><div class="h">When it activates</div><div class="box"><div class="when">“Use in Rails apps when a task touches db/migrate.”</div><div class="note">Project skill: loads only in sessions opened in storefront.</div></div></div>
+      <div><div class="h">Instructions</div><div class="md"><h3>Rules</h3><ul><li>Never rename a column in one deploy; add, backfill, switch, drop.</li><li>Run <code>bin/rails db:migrate:redo</code> before handing back.</li></ul></div></div></div>
+      <div class="col">${copiesBlock(crow("claude", "Claude Code", "storefront/.claude/skills/db-migrate-rails", '<span class="m">Project</span>') + crow("codex", "Codex", "doesn't read .claude/skills", "", " miss", '<span class="btn sm">Install</span>') + crow("cursor", "Cursor", "reads .claude/skills", '<span class="m">Project</span>') + crow("opencode", "OpenCode", "reads .claude/skills", '<span class="m">Project</span>'))}</div></div></div></div>`;
+};
+
+S.empty = () => {
+  side("library");
+  $("#main").innerHTML = header("skills") + `<div class="lib"><div class="list">${listHead("invoice-ocr", "all")}<div class="scroll"><div class="grp" style="color:var(--t4);font-weight:400">No matches</div></div><div class="lfoot"><span>0 results in 3 ms</span></div></div>
+  <div class="detail"><div class="empty"><div class="a">No skill about “invoice-ocr”</div>
+    <div class="b">Racky looked at names, descriptions and instructions of 60 skills and 25 agents in Racky, Claude Code, Codex, Cursor and OpenCode.</div>
+    <div style="display:flex;gap:8px"><span class="btn primary">Create “invoice-ocr” with Claude</span><span class="btn">Clear Search</span></div>
+    <div class="note" style="margin-top:14px">You describe the task and drop in an example of a good result; Claude writes the skill beside a live draft.</div></div></div></div>`;
+};
+
+// Página da skill do Racky (como a página do agente)
+S.skill = () => {
+  side("csv-cleanup");
+  $("#main").innerHTML = `<div class="ph"><a class="x" href="#library">${ic(I.back, 14)}</a><span class="crumb">Library</span><span class="crumb">/</span><span class="title">csv-cleanup</span><span class="grow"></span>
+    <span class="btn">Improve with Claude</span><span class="btn">New Session with Skill</span><span class="x">${ic(I.more, 14)}</span></div>
+  <div class="detail" style="padding:22px 32px;gap:16px">
+    <div class="who">${gl("csv-cleanup", "table", "l")}<div><div class="nm">csv-cleanup</div><div class="desc">Clean a messy CSV or spreadsheet export into a tidy table: delimiter, encoding, headers, types and dates.</div>
+      <div class="meta"><span>Racky skill · v7</span><span>·</span><span>Claude Code, Codex and OpenCode in Racky sessions</span><span>·</span><span>used in 18 sessions this month, last 2 h ago</span></div></div></div>
+    <a class="banner" href="#suggestions"><span class="dot"></span><span class="t">Suggested change: decide the decimal separator per column instead of asking<span class="s">From 3 of the last 6 sessions that used it · proposed after tidy-otter ended</span></span><span class="btn sm blue">Review</span></a>
+    <div class="cols"><div class="col">
+      <div><div class="h">When it activates<span class="r">edit</span></div><div class="box"><div class="when">“Clean a messy CSV or spreadsheet export into a tidy table.”</div><div class="note">The agent reads this line to decide on its own. Keep it to what the task looks like, not how to do it.</div></div></div>
+      <div><div class="h">Instructions<span class="r">Edit  ⌘E</span></div><div class="md">
+        <h3>Read the file first</h3><ul><li>Detect the delimiter and encoding from the first 64 KB. Don't ask.</li><li>Print the first 5 rows and the type you inferred for each column.</li></ul>
+        <h3>Fix</h3><ol><li>Headers to <code>snake_case</code>, unique, none empty.</li><li>Dates to ISO 8601. Keep the original as <code>&lt;name&gt;_raw</code> when more than 1% fail.</li><li>Numbers: strip thousands separators; never round.</li></ol>
+        <h3>Deliver</h3><ul><li><code>clean.csv</code> next to the input and <code>report.md</code> with what changed and the row counts before and after.</li></ul></div></div>
+    </div><div class="col">
+      <div><div class="h">Used by</div><span class="pill">${av("data-wrangler", 18)}data-wrangler</span><span class="pill">${av("test-writer", 18)}test-writer</span><span class="pill add">+ Add to agent</span></div>
+      <div><div class="h">Goes with it<span class="r">add file</span></div>
+        <div class="li"><span class="ic">${ic(I.file, 13)}</span><span class="t">examples/before.csv</span><span class="m">example</span></div>
+        <div class="li"><span class="ic">${ic(I.file, 13)}</span><span class="t">examples/after.csv</span><span class="m">example</span></div>
+        <div class="li"><span class="ic">${ic(I.file, 13)}</span><span class="t">references/date-formats.md</span><span class="m">reference</span></div>
+        <div class="li"><span class="ic warn">${ic(I.warn, 13)}</span><span class="t">scripts/sniff.py</span><span class="m">runs commands</span></div></div>
+      <div><div class="h">Outside Racky</div>
+        <div class="li"><span class="ic">${mark("codex")}</span><span class="t">Also install in ~/.agents/skills<span class="sub">Codex, Cursor, OpenCode read it</span></span><span class="btn sm">Install</span></div>
+        <div class="li"><span class="ic">${mark("claude")}</span><span class="t">Also install in ~/.claude/skills</span><span class="btn sm">Install</span></div></div>
+      <div><div class="h">History<span class="r">${ic(I.hist, 12)}</span></div>
+        <div class="li"><span class="t">v7 · accepted suggestion: detect the delimiter without asking</span><span class="m">2 Dec</span></div>
+        <div class="li"><span class="t">v6 · you edited Fix, step 2</span><span class="m">28 Nov</span></div>
+        <div class="li"><span class="t">v5 · created with Claude from 2 examples</span><span class="m">14 Nov</span></div></div>
+    </div></div></div>`;
+};
+
+// Melhorar com o Claude: conversa à esquerda, rascunho com as mudanças marcadas à direita
+S.improve = () => {
+  side("csv-cleanup");
+  $("#main").innerHTML = `<div class="ph"><a class="x" href="#skill">${ic(I.back, 14)}</a><span class="crumb">csv-cleanup</span><span class="crumb">/</span><span class="title">Improve with Claude</span><span class="grow"></span><span class="t3" style="font-size:12px">claude -p · Sonnet · about $0.02 so far</span></div>
+  <div class="split"><div class="chat">
+    <div class="msg"><div class="w">Claude</div>I read csv-cleanup and the 6 sessions that used it this month. What should change?</div>
+    <div class="msg me">It keeps stopping to ask whether 1.234 means one thousand or one point two. Make it decide.</div>
+    <div class="msg"><div class="w">Claude</div>In 3 of the 6 it stopped at that point, and every time you answered “comma is the decimal”. I'll make it decide per column from the values and write the choice in report.md, so you can check it later. Dates like 03/04 have the same problem in tidy-otter. Same rule?</div>
+    <div class="msg me">Yes, same rule for dates.</div>
+    <div class="msg"><div class="w">Claude</div><span class="filling">Adding the date rule to Fix, step 2</span></div>
+    <div class="input"><span>Reply to Claude</span><span class="t3">+  ↑</span></div>
+  </div><div class="draft">
+    <div class="h" style="margin:0">Draft · v8<span class="r">3 changes · <a style="color:var(--t2)">show as diff</a></span></div>
+    <div class="md">
+      <h3>Read the file first</h3><ul><li>Detect the delimiter and encoding from the first 64 KB. Don't ask.</li><li>Print the first 5 rows and the type you inferred for each column.</li></ul>
+      <h3>Fix</h3><ol><li>Headers to <code>snake_case</code>, unique, none empty.</li>
+        <li>Dates to ISO 8601. Keep the original as <code>&lt;name&gt;_raw</code> when more than 1% fail. <span class="add">When a column could be day-first or month-first, pick the reading under which every value is a valid date; if both work, pick day-first and say so in the report.</span></li>
+        <li><span class="del">Numbers: strip thousands separators; never round.</span><br><span class="add">Numbers: decide the format per column. When most values look like <code>1.234,56</code>, the comma is the decimal. Strip thousands separators; never round.</span></li></ol>
+      <h3>Deliver</h3><ul><li><code>clean.csv</code> next to the input and <code>report.md</code> with what changed and the row counts before and after.</li><li><span class="add">In <code>report.md</code>, the number and date format you chose for each column.</span></li></ul>
+    </div>
+    <div class="foot"><span class="t3" style="font-size:12px;margin-right:auto">Saved as a new version; v7 stays in History.</span><span class="btn ghost">Discard</span><span class="btn primary">Save v8</span></div>
+  </div></div>`;
+};
+
+// Caixa de sugestões: lista à esquerda, revisão à direita
+S.suggestions = () => {
+  side("library");
+  const sug = (target, gIcon, title, why, age, on, isAgent) => `<a class="item${on ? " on" : ""}" style="height:58px;align-items:flex-start;padding-top:9px">${isAgent ? av(target, 28) : gl(target, gIcon, "m")}<span class="tx"><div class="nm" style="font-weight:500">${title}</div><div class="ds">${target} · ${why}</div></span><span class="m t4" style="font-size:11px">${age}</span></a>`;
+  const dl = (g, s, c, k = "") => `<div class="dl ${k}"><span class="g">${g}</span><span class="s">${s}</span><span class="c">${c}</span></div>`;
+  $("#main").innerHTML = header("sug") + `<div class="lib"><div class="list"><div class="lhead"><div class="chips"><span class="chip on">Waiting <span class="n">3</span></span><span class="chip">Accepted <span class="n">11</span></span><span class="chip">Rejected <span class="n">4</span></span></div></div>
+    <div class="scroll"><div class="grp">Waiting for you</div>
+    ${sug("csv-cleanup", "table", "Decide the decimal separator per column", "3 sessions", "1 h", true)}
+    ${sug("data-wrangler", "", "Ask for the target schema before cleaning", "4 sessions, 1 Hand Back note", "1 d", false, true)}
+    ${sug("release-notes", "doc", "Group changes by area, not by PR", "you edited the output twice", "3 d")}
+    <div class="grp">Checked, nothing to change</div>
+    <div class="item fold" style="height:30px">api-pagination · after brisk-heron · 2 d</div><div class="item fold" style="height:30px">ui-polisher · after calm-finch · 4 d</div></div>
+    <div class="lfoot"><span>This week $0.21 of $1.00</span><span style="margin-left:auto">Settings › Library</span></div></div>
+  <div class="detail" style="gap:14px">
+    <div class="who">${gl("csv-cleanup", "table", "m")}<div><div class="nm" style="font-size:17px;line-height:22px">Decide the decimal separator per column</div><div class="meta" style="margin-top:4px"><span>csv-cleanup · v7 → v8</span><span>·</span><span>proposed by Claude Code (claude -p, Sonnet) after tidy-otter ended</span><span>·</span><span>6.1k tokens, $0.03</span></div></div></div>
+    <div><div class="h">Why</div><div class="md" style="font-size:13px"><p style="color:var(--t1)">In 3 of the last 6 sessions that used csv-cleanup, the agent stopped to ask how to read numbers like 1.234,56. You gave the same answer each time.</p></div>
+      <div class="li"><span class="ic">${ic(I.session, 13)}</span><span class="t">tidy-otter · agent asked “Is 1.234 one thousand or one point two?” · you: “comma is the decimal”</span><span class="m">9 Dec</span></div>
+      <div class="li"><span class="ic">${ic(I.session, 13)}</span><span class="t">brisk-heron · Hand Back note: “numbers here use comma decimals, fixed by hand”</span><span class="m">6 Dec</span></div>
+      <div class="li"><span class="ic">${ic(I.session, 13)}</span><span class="t">calm-finch · you edited report.md after the agent finished: 1.234 → 1234</span><span class="m">4 Dec</span></div></div>
+    <div class="diff"><div class="dh">SKILL.md<span style="margin-left:auto" class="t3">Fix, step 3 · Deliver</span></div>
+      ${dl("14", "", "2. Dates to ISO 8601. Keep the original as &lt;name&gt;_raw when more than 1% fail.")}
+      ${dl("15", "−", "3. Numbers: strip thousands separators; never round.", "d")}
+      ${dl("15", "+", "3. Numbers: decide the format per column. When most values look like 1.234,56,", "a")}
+      ${dl("16", "+", "   the comma is the decimal. Strip thousands separators; never round.", "a")}
+      ${dl("", "", "3 unchanged lines", "f")}
+      ${dl("20", "", "- clean.csv next to the input and report.md with the row counts.")}
+      ${dl("21", "+", "- In report.md, the number format you chose for each column.", "a")}</div>
+    <div style="display:flex;gap:8px;align-items:center"><span class="btn primary">Accept</span><span class="btn">Edit, then Accept</span><span class="btn">Reject…</span><span class="t3" style="margin-left:auto;font-size:12px">Accepting saves v8; Undo in History.</span></div>
+    <div class="note" style="margin-top:-4px">Reject asks for one line of why. Racky keeps it with the skill so the same idea isn't proposed again. <a style="color:var(--t2)">Stop suggesting for csv-cleanup</a></div>
+  </div></div>`;
+};
+
+// Página do agente com memória coerente com as skills
+S.agent = () => {
+  side("data-wrangler");
+  const mem = (date, text, tag, act) => `<div class="li" style="align-items:flex-start"><span class="m num" style="width:44px;padding-top:1px">${date}</span><span class="t" style="white-space:normal;color:var(--t2)">${text}${tag ? ` <span class="t4" style="font-size:11px">· ${tag}</span>` : ""}</span>${act || ""}</div>`;
+  $("#main").innerHTML = `<div class="ph"><span class="title">data-wrangler</span><span class="grow"></span><span class="btn">New Session with Agent</span><span class="x">${ic(I.more, 14)}</span></div>
+  <div class="detail" style="padding:22px 32px;gap:16px">
+    <div class="who">${av("data-wrangler", 64)}<div><div class="nm">data-wrangler</div><div class="desc">Turns raw exports into clean tables and checks them before handing back.</div>
+      <div class="meta">${marks(["claude", "codex", "opencode"])}<span>Claude Code, Codex, OpenCode</span><span>·</span><span>31 tasks</span><span>·</span><span>46 memories</span></div></div></div>
+    <a class="banner" href="#suggestions"><span class="dot"></span><span class="t">Suggested change to the instructions: ask for the target schema before cleaning<span class="s">From 4 sessions and 1 Hand Back note · proposed yesterday</span></span><span class="btn sm blue">Review</span></a>
+    <div class="cols"><div class="col">
+      <div><div class="h">Instructions<span class="r">Improve with Claude</span></div><div class="box md" style="font-size:12.5px;line-height:19px"><p style="color:var(--t2);margin:0">Clean the data you're given into the shape the task asks for. Load the skills below when they fit. Before handing back, compare row counts and list every column you changed.</p></div></div>
+      <div><div class="h">Skills<span class="r">add</span></div>
+        <span class="pill">${gl("csv-cleanup", "table", "s")}csv-cleanup</span><span class="pill">${gl("sql-migrations", "db", "s")}sql-migrations</span><span class="pill">${gl("api-pagination", "layers", "s")}api-pagination</span></div>
+      <div><div class="h">Fixed attachments, in every task<span class="r">add</span></div>
+        <div class="li"><span class="ic">${ic(I.file, 13)}</span><span class="t">target-schemas.md</span><span class="m">file</span></div>
+        <div class="li"><span class="ic">${ic(I.data, 13)}</span><span class="t">orders_clean</span><span class="m">dataset · 48k rows</span></div></div>
+      <div><div class="h">How it improves</div>
+        <div class="seg" style="width:max-content"><a class="on">After each session</a><a>When I ask</a><a>Off</a></div>
+        <div class="note">After a session with this agent ends, Racky reads that session and suggests changes to its instructions, its skills or its memory. You approve each one. Last check: after brisk-heron, nothing to change.</div></div>
+    </div><div class="col">
+      <div><div class="h">Memory<span class="r">46 · 3 pinned</span></div>
+        <div class="ctl" style="margin-bottom:6px">${ic(I.search, 13)}<span class="ph2">Search the memory</span></div>
+        <div class="chips" style="margin-bottom:4px"><span class="chip on">All</span><span class="chip">Pinned</span><span class="chip">From tasks</span><span class="chip">From you</span></div>
+        ${mem("02 Dec", "Exports from the billing system use “;” and Windows-1252.", "pinned · always in the prompt", '<span class="btn sm">Move to csv-cleanup</span>')}
+        ${mem("30 Nov", "Staging resets Sunday 02:00 UTC; don't run migrations then.", "pinned")}
+        ${mem("27 Nov", "Row counts in reports as plain integers, no separators.", "from a Hand Back note")}
+        ${mem("25 Nov", "The orders API caps page size at 200; ask for 200, not 500.", "from task 29", '<span class="btn sm">Move to api-pagination</span>')}
+        ${mem("", "41 older entries, compressed", "", '<span class="btn sm ghost">Show</span>')}
+        <div class="note">The agent reads the short index of this list at the start of each task and searches the rest with racky memory. Pinned entries always go in. Moving an entry into a skill teaches every agent that uses the skill.</div></div>
+    </div></div></div>`;
+};
+
+// Library › Agents
+S.agents = () => {
+  side("library");
+  const arow = (n, d, have, mem, on, racky) => `<a class="item${on ? " on" : ""}" href="${racky ? "#agent" : "#agents"}">${av(n, 28)}<span class="tx"><div class="nm">${n}</div><div class="ds">${d}</div></span>${racky ? `<span class="t4" style="font-size:11px">${mem}</span>` : marks(have)}</a>`;
+  let list = '<div class="scroll"><div class="grp">Racky <span class="n">4</span><span class="r">memory</span></div>';
+  list += arow("data-wrangler", "Turns raw exports into clean tables", 0, "46", false, true) + arow("release-captain", "Cuts releases and writes the notes", 0, "12", false, true) + arow("ui-polisher", "Spacing, type and states in SwiftUI", 0, "8", false, true) + arow("test-writer", "Writes the tests the change is missing", 0, "21", false, true);
+  list += '<div class="grp">Installed in your tools <span class="n">21</span></div>';
+  list += arow("docs-editor", "Edits docs for plain language", ["claude", "codex"], 0, true) + arow("perf-profiler", "Finds the slow path with Instruments", ["claude"], 0) + arow("schema-designer", "Designs tables and indexes", ["claude", "codex", "opencode"], 0) + arow("api-tester", "Contract tests against an OpenAPI spec", ["claude"], 0) + arow("copywriter", "Landing and release copy", ["claude"], 0);
+  list += '<a class="item fold"><span class="chev">▸</span>16 more</a></div>';
+  $("#main").innerHTML = `<div class="ph"><span class="title">Library</span><span class="grow"></span><div class="seg"><a href="#library">Skills <span class="n">60</span></a><a class="on" href="#agents">Agents <span class="n">25</span></a></div><a class="btn blue" href="#suggestions">Suggestions <span class="cnt">3</span></a><span class="btn primary">New Agent</span><span class="x">${ic(I.x, 14)}</span></div>
+  <div class="lib"><div class="list"><div class="lhead"><div class="ctl">${ic(I.search, 14)}<span class="ph2">Search agents, instructions and memory</span><span class="k">⌘F</span></div></div>${list}${keys}</div>
+  <div class="detail">
+    <div class="who">${av("docs-editor", 56)}<div><div class="nm">docs-editor</div><div class="desc">Edits docs for plain language: short sentences, one idea each, no filler.</div>
+      <div class="meta">${marks(["claude", "codex"])}<span>Claude Code and Codex</span><span>·</span><span>copies in sync</span></div></div>
+      <div class="acts"><span class="btn primary">Import into Racky</span><span class="btn">Use in Session</span></div></div>
+    <div class="box" style="font-size:12.5px;color:var(--t2);line-height:18px">Importing gives it a face, memory, attachments, logged-in sites and suggestions after each session. The files in ~/.claude/agents and ~/.codex/agents stay as they are.</div>
+    <div class="cols"><div class="col"><div><div class="h">Instructions<span class="r">docs-editor.md</span></div><div class="md"><h3>How you edit</h3><ul><li>Cut every sentence that doesn't change what the reader does.</li><li>Keep the author's terms; don't swap in synonyms.</li><li>Return the edited file and a three-line summary of what changed.</li></ul></div></div></div>
+    <div class="col">${copiesBlock(crow("claude", "Claude Code", "~/.claude/agents/docs-editor.md", '<span class="m">In sync</span>') + crow("codex", "Codex", "~/.codex/agents/docs-editor.toml", '<span class="m">In sync</span>') + crow("cursor", "Cursor", "not installed", "", " miss", '<span class="btn sm">Install</span>') + crow("opencode", "OpenCode", "not installed", "", " miss", '<span class="btn sm">Install</span>'))}
+      <div><div class="h">Tools and model</div><div class="li"><span class="t">Read, Grep, Edit</span><span class="m">sonnet</span></div></div></div></div></div></div>`;
+};
+
+// ---------- notas por estado e navegação ----------
+const CAPS = {
+  library: ["Library", "A Library vira uma página inteira com a mesma cara da página do agente. À esquerda, uma linha por skill, não importa em quantas pastas ela esteja: os quatro logos no fim da linha dizem em quais ferramentas ela funciona (apagado = não funciona lá). Grupos: as skills do Racky, as instaladas nas suas ferramentas, plugins, e as que vêm com o Cursor e o Codex fechadas. À direita, a skill renderizada (não o arquivo cru), quando ela entra, onde está instalada e quem usa."],
+  differ: ["Cópias diferentes", "O ponto azul só aparece quando você precisa decidir: aqui as duas cópias da skill têm instruções diferentes. O Racky mostra a diferença, diz qual é a mais nova e deixa escolher qual vale em todo lugar. Antes de escrever, guarda a cópia substituída e põe a troca no histórico, com desfazer."],
+  install: ["Instalar onde falta", "Uma ação por ferramenta que não tem a skill. O padrão é um link para a cópia que já existe, então uma edição vale nas duas. A folha mostra o caminho exato que vai ser criado; nada é escrito sem esse clique."],
+  search: ["Busca", "A busca filtra enquanto você digita, em nomes, descrições, instruções e memória dos agentes, com o trecho que casou. Setas movem a seleção, Enter abre, ⌘Enter liga na sessão. Meta: resposta em menos de 16 ms com mil skills."],
+  empty: ["Nada encontrado", "Busca sem resultado diz onde procurou e oferece criar a skill com o Claude, já com o nome digitado."],
+  skill: ["Página da skill do Racky", "Mesmo desenho da página do agente: glifo, nome, descrição, quando entra, instruções renderizadas com Editar, quem usa, arquivos que vão junto, instalar fora do Racky e histórico de versões. A sugestão pendente aparece no topo."],
+  improve: ["Melhorar com o Claude", "A mesma tela de criar, agora para melhorar: conversa à esquerda, rascunho à direita com as mudanças marcadas (verde entra, vermelho sai). Salvar gera uma versão nova; a anterior fica no histórico."],
+  suggestions: ["Sugestões", "Depois que uma sessão termina, o Racky lê o que aconteceu (perguntas que o agente repetiu, notas do Hand Back, edições suas no resultado, falhas) e, se houver algo, propõe uma mudança com o motivo, as provas e o custo. Você aceita, edita ou recusa. Nada muda sozinho; há teto de gasto por semana."],
+  agent: ["Agente e memória", "A memória continua na página do agente, agora com fixar, origem de cada entrada e um botão para mover uma lição para a skill certa, para todo agente que usa a skill aprender junto. A escolha de como ele melhora fica aqui."],
+  agents: ["Library › Agents", "Agentes das ferramentas aparecem uma vez cada, com onde estão instalados, e um botão para importar no Racky. Os do Racky mostram quantas memórias têm e abrem a página do agente."],
+};
+const ORDER = ["library", "differ", "install", "search", "empty", "skill", "improve", "suggestions", "agent", "agents"];
+function go() {
+  const k = (location.hash || "#library").slice(1).split("?")[0];
+  const key = S[k] && ORDER.includes(k) ? k : "library";
+  S[key]();
+  $("#states").innerHTML = ORDER.map(s => `<a href="#${s}" class="${s === key ? "on" : ""}">${CAPS[s][0]}</a>`).join("");
+  $("#cap").innerHTML = `<p>${CAPS[key][1]}</p>`;
+}
+window.addEventListener("hashchange", go);
+go();
+</script>
+</body>
+</html>

@@ -94,7 +94,9 @@ catalog_rule() {
     [ -n "$line" ] || continue
     text="${line#*:}"; text="${text#*:}"
     [ -n "$text" ] || continue
-    printf '%s\n' "$keys" | grep -qxF -- "$text" || bad+="$line"$'\n'
+    # Here-string, não pipe: com `pipefail`, o `grep -q` sai no primeiro acerto, o printf leva SIGPIPE e a chave que EXISTE
+    # era dada como ausente (falso positivo intermitente, pior quanto maior o catálogo).
+    grep -qxF -- "$text" <<< "$keys" || bad+="$line"$'\n'
   done <<< "$lits"
   report strings "string de UI fora do String Catalog ($CATALOG_REL)" "${bad%$'\n'}"
   # O Xcode gera um símbolo por chave e falha a build quando duas chaves só diferem na caixa ou na pontuação ("Now"/"now", "Locate Folder"/"Locate Folder…"). Só contam chaves preenchidas e sem argumento (as outras não viram símbolo); o swift test não pega.

@@ -72,6 +72,30 @@ private func temporaryDirectory() throws -> URL {
         #expect(await VZRegistry(url: root.appendingPathComponent("registry.json")).entries.map(\.vmID) == ["ab-live"])
     }
 
+    /// Queda + reinício do Mac: o PID do app antigo passa a ser de outro processo qualquer. Um processo que nasceu DEPOIS da VM ser
+    /// registrada não pode ser o dono dela, então a pasta (rootfs clonado + swap) sai no sweep em vez de ficar para sempre.
+    @Test func sweepDropsAnEntryWhoseHostPIDWasReusedByANewerProcess() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let containers = root.appendingPathComponent("containers", isDirectory: true)
+        try FileManager.default.createDirectory(at: containers.appendingPathComponent("ab-stale"), withIntermediateDirectories: true)
+        try Data("rootfs".utf8).write(to: containers.appendingPathComponent("ab-stale/rootfs.ext4"))
+        let registry = VZRegistry(url: root.appendingPathComponent("registry.json"))
+        // O pai deste teste está vivo (kill(pid, 0) == 0) mas nasceu décadas depois desta entrada.
+        try await registry.add(VZRegistryEntry(
+            vmID: "ab-stale", computerID: "c1", name: "stale", owner: "racky", hostPID: getppid(), createdAt: Date(timeIntervalSince1970: 86_400)))
+        // Outra instância viva de verdade (registrou a VM depois de nascer): fica.
+        try FileManager.default.createDirectory(at: containers.appendingPathComponent("ab-other"), withIntermediateDirectories: true)
+        try await registry.add(VZRegistryEntry(vmID: "ab-other", computerID: "c2", name: "other", owner: "racky", hostPID: getppid()))
+
+        let report = await registry.sweep(containersDirectory: containers)
+
+        #expect(report.removedEntries == ["ab-stale"])
+        #expect(report.keptForLiveHosts == ["ab-other"])
+        #expect(!FileManager.default.fileExists(atPath: containers.appendingPathComponent("ab-stale").path))
+        #expect(await registry.entries.map(\.vmID) == ["ab-other"])
+    }
+
     @Test func processLivenessCheck() {
         #expect(VZRegistry.processIsAlive(getpid()))
         #expect(!VZRegistry.processIsAlive(0))

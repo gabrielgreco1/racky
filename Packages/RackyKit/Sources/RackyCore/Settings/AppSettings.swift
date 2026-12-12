@@ -112,6 +112,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         public var archivedWorktrees = KeepOrDelete.keep
         /// Storage: imagens Docker de versões anteriores do computador saem quando a nova fica pronta.
         public var oldComputerImages = KeepOrDelete.delete
+        /// Pergunta ao GitHub pela release mais nova do app ao abrir e uma vez por dia. Desligado, só `Check for Updates…` pergunta.
+        public var checkForUpdates = true
 
         public init() {}
 
@@ -131,6 +133,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             leftoversOnCard = try c.decodeIfPresent(Bool.self, forKey: .leftoversOnCard) ?? true
             archivedWorktrees = try c.decodeIfPresent(KeepOrDelete.self, forKey: .archivedWorktrees) ?? .keep
             oldComputerImages = try c.decodeIfPresent(KeepOrDelete.self, forKey: .oldComputerImages) ?? .delete
+            checkForUpdates = try c.decodeIfPresent(Bool.self, forKey: .checkForUpdates) ?? true
         }
     }
 

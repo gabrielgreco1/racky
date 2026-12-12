@@ -317,4 +317,44 @@ import Testing
         #expect(shown.message == "shown")
         await #expect(throws: ActionError.self) { try await registry.perform(.filesOpen, .press) }
     }
+
+    /// Repositório num Mac sem git: a árvore aparece (ela não depende do git) e o painel diz, uma vez, por que não há branch nem
+    /// marcas de alteração e o que fazer. Antes não dizia nada. Uma pasta comum não gera aviso.
+    @Test func aRepositoryWithoutGitShowsTheTreeAndSaysOnceWhatIsMissing() async throws {
+        let session = try FilesFixture.makeTree([".git/HEAD", "a.txt", "src/b.txt"])
+        defer { try? FileManager.default.removeItem(atPath: session) }
+        let box = FilesSourceBox()
+        box.sessionRoot = session
+        let files = FilesFixture.controllerWithoutGit(box: box)
+        let toasts = ToastCenter()
+        files.toasts = toasts
+        files.recompute()
+        #expect(await FilesFixture.wait { FilesFixture.rowNames(files).contains("a.txt") }, "the tree never depends on git")
+        #expect(await FilesFixture.wait { files.gitMissing })
+        #expect(toasts.items.count == 1)
+        let toast = try #require(toasts.items.first)
+        #expect(toast.title == "Git isn't installed" && toast.detail?.contains("xcode-select --install") == true)
+        #expect(files.branch == nil && files.changes == .empty)
+
+        // Releituras (FSEvents, Refresh) não repetem o aviso.
+        files.refresh()
+        try FilesFixture.write("x\n", to: session + "/new.txt")
+        #expect(await FilesFixture.wait { FilesFixture.rowNames(files).contains("new.txt") })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(toasts.items.count == 1 && files.gitMissing)
+    }
+
+    @Test func aPlainFolderWithoutGitSaysNothing() async throws {
+        let session = try FilesFixture.makeTree(["a.txt"])
+        defer { try? FileManager.default.removeItem(atPath: session) }
+        let box = FilesSourceBox()
+        box.sessionRoot = session
+        let files = FilesFixture.controllerWithoutGit(box: box)
+        let toasts = ToastCenter()
+        files.toasts = toasts
+        files.recompute()
+        #expect(await FilesFixture.wait { FilesFixture.rowNames(files) == ["a.txt"] })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!files.gitMissing && toasts.items.isEmpty)
+    }
 }

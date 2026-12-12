@@ -51,6 +51,21 @@ struct ProjectHarness {
         #expect(try await h.sessions(of: result.project).isEmpty)
     }
 
+    /// Mac sem git (só o atalho da Apple, sem as ferramentas de desenvolvedor): um repositório de verdade recebe o aviso em vez
+    /// de entrar como pasta comum sem worktrees; uma pasta comum continua entrando.
+    @Test func withoutGitARepositoryIsRefusedWithTheReasonAndAPlainFolderStillAdds() async throws {
+        let h = try await ProjectHarness()
+        let repo = try await h.sandbox.makeRepo("real-repo")
+        let notes = try h.sandbox.dir("plain-notes")
+        let noGit = ProjectService(
+            store: h.store, git: GitService(runner: GitProcessRunner(executableURL: nil, lookup: { nil })),
+            worktreeBase: h.sandbox.root.appendingPathComponent("wt", isDirectory: true))
+        await #expect(throws: ProjectError.git(.gitNotInstalled)) { _ = try await noGit.addProject(folder: repo) }
+        #expect(try await h.store.projects().isEmpty, "nada é gravado como pasta comum por engano")
+        let added = try await noGit.addProject(folder: notes)
+        #expect(added.project.kind == .folder && added.project.rootPath == notes.path)
+    }
+
     @Test func repoWithoutCommitsOrOriginStillAdds() async throws {
         let h = try await ProjectHarness()
         let repo = try h.sandbox.dir("fresh")

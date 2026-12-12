@@ -18,11 +18,14 @@ public struct VZExecRequest: Sendable, Equatable {
     public var attachStdin: Bool
     /// Só para tarefas do próprio app (nunca para comandos do agente): root com CAP_SYS_ADMIN, por exemplo para ligar o swap da VM.
     public var systemAdmin: Bool
+    /// Só na VM compartilhada, e só para o próprio app (`VZPodScript`): root com as capacidades que montam namespaces, overlay, veth e
+    /// cgroups de cada computador e entram neles. Nunca chega a um computador: o exec dentro de um computador larga tudo (`setpriv`).
+    public var podAdmin: Bool
 
     public init(command: [String], environment: [String] = [], user: String? = nil, workingDirectory: String? = nil, attachStdin: Bool = false,
-                systemAdmin: Bool = false) {
+                systemAdmin: Bool = false, podAdmin: Bool = false) {
         self.command = command; self.environment = environment; self.user = user; self.workingDirectory = workingDirectory; self.attachStdin = attachStdin
-        self.systemAdmin = systemAdmin
+        self.systemAdmin = systemAdmin; self.podAdmin = podAdmin
     }
 }
 
@@ -41,6 +44,11 @@ public protocol RunningVM: Sendable {
     func copyOut(from guestPath: String, to destination: URL) async throws
     /// Para a VM e libera tudo dela (rede, pasta do rootfs). Idempotente; não lança.
     func stop() async
+}
+
+/// VM com balão de memória que aceita uma reserva antecipada (ver `ContainerizationVM.reserve`).
+public protocol VZBalloonControl: Sendable {
+    func reserve(bytes: UInt64) async
 }
 
 /// A imagem pronta para subir VMs: o que `VZAssetStore` entrega ao backend.

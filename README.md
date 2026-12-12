@@ -17,7 +17,7 @@ their own isolated computers (a small Linux virtual machine with a browser), wit
 
 **Steps**
 
-1. Download `Racky.dmg` from the [latest release](https://github.com/me/racky/releases/latest), open it and drag
+1. Download `Racky.dmg` from the [latest release](https://github.com/gabrielgreco1/racky/releases/latest), open it and drag
    **Racky** onto **Applications**.
 2. Open Racky. The first time, macOS says it can't verify the developer: click **Done**, open
    **System Settings > Privacy & Security**, scroll down and click **Open Anyway**, then confirm. Only needed once.
@@ -25,7 +25,7 @@ their own isolated computers (a small Linux virtual machine with a browser), wit
    Rather use Terminal? This installs and opens Racky with no prompt (run it again to update):
 
    ```sh
-   curl -fsSL https://github.com/me/racky/releases/latest/download/install.sh | bash
+   curl -fsSL https://github.com/gabrielgreco1/racky/releases/latest/download/install.sh | bash
    ```
 3. Follow the onboarding checklist: agent CLIs found and signed in, **Login Items** approval for the Racky background agent
    (System Settings > General > Login Items & Extensions, switch Racky on; it keeps your terminals alive when you close the window),
@@ -40,7 +40,13 @@ row and in Settings > Computers > Computer runtime. After that a computer starts
 **Good to know**
 
 - Computers are virtual machines hosted by the app: they stop when you quit Racky (Keep Running in the background keeps them).
-- Nothing leaves your Mac because of Racky itself; the only download is the runtime above, from this repository's releases.
+- Nothing leaves your Mac because of Racky itself. It contacts this repository on GitHub for two things: the runtime download
+  above, and the check for a new version.
+- Updates: when Racky opens and about once a day it asks `api.github.com` for this repository's public release list. The request
+  carries no identifier, no cookie and not your Racky version; GitHub sees your IP address, as any site you visit does. A newer
+  version shows as a quiet **Update available** at the bottom of the sidebar; Racky never downloads or installs it by itself, you
+  run the install command above again. Turn the check off in Settings > General > **Check for updates automatically**; after that
+  only **Racky > Check for Updates…** asks.
 - Uninstall: quit Racky, drag it to the Trash, and delete `~/Library/Application Support/Racky` if you also want the data and
   the runtime gone. Remove the Login Item in System Settings if it is still listed.
 
@@ -54,12 +60,12 @@ scripts/vz/fetch-kernel.sh                    # Kata kernel, ~650 MB download ->
 scripts/vz/build-image.sh                     # computer image + vminit -> build/vz-assets
 scripts/vz/stage-release.sh                   # copies to build/release/runtime-<v>/, sha256, rewrites runtime/vz-manifest.json
 # commit runtime/vz-manifest.json, then publish with the command stage-release.sh prints:
-gh release create runtime-<v> ...
+gh release create runtime-<v> --latest=false ...   # "Latest" must stay on the app release: the download links use releases/latest
 
 # 2. The app. Builds Release (arm64), signs, verifies, creates build/release/Racky.dmg + Racky.dmg.sha256.
 scripts/release.sh <version>                  # ad-hoc by default
 RACKY_SIGN_IDENTITY="Developer ID Application: Name (TEAMID)" RACKY_NOTARY_PROFILE=<notarytool profile> scripts/release.sh <version>
-gh release create v<version> build/release/Racky.dmg build/release/Racky.dmg.sha256 ...   # printed by release.sh
+gh release create v<version> build/release/Racky.dmg build/release/Racky.dmg.sha256 site/install.sh --latest ...   # printed by release.sh
 ```
 
 Without `RACKY_NOTARY_PROFILE` the notarization step is skipped (users then need **Open Anyway**, as above).

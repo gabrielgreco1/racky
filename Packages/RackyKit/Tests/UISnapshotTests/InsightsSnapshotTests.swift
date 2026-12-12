@@ -184,7 +184,7 @@ import Testing
             claudeProjects: dir.appendingPathComponent("p"), codexSessions: dir.appendingPathComponent("c"),
             ledgerURL: dir.appendingPathComponent("l.json"), claudeRateLimitsURL: dir.appendingPathComponent("r.json"),
             machineInterval: 0.05, usageRefreshInterval: 3_600)
-        let service = InsightsService(config: config, runner: SystemInsightsCommandRunner(timeout: .milliseconds(1)))
+        let service = InsightsService(config: config, runner: NoInsightsCommandRunner())  // nunca o `claude` de verdade: ele lê `~/.claude.json`
         let model = InsightsModel(service: service, tab: .machine)
         model.viewDidAppear()
         for _ in 0..<60 where model.snapshot.machine == nil { try await Task.sleep(for: .milliseconds(50)) }

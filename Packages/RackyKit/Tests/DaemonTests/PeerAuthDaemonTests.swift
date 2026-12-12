@@ -83,6 +83,16 @@ final class EphemeralSigning: @unchecked Sendable {  // SAFETY: imutável depois
         return Identity(name: name, keychain: keychain, sha1: sha1)
     }
 
+    /// O `codesign` desta máquina aceita assinar com uma identidade autoassinada de um keychain temporário? Em parte dos Macs ele
+    /// recusa o certificado sem confiança (`CSSMERR_TP_NOT_TRUSTED`) com "no identity found", e marcar o certificado como confiável
+    /// mexeria nas configurações de confiança do usuário, que o teste não toca. Sem isso o teste não roda (e diz por quê).
+    static let codesignAcceptsEphemeralIdentity: Bool = {
+        guard let signing = try? EphemeralSigning() else { return false }
+        let probe = try? signing.signedCopy(
+            of: URL(fileURLWithPath: "/usr/bin/true"), as: "probe", identifier: "app.racky.probe", identity: signing.identityA)
+        return probe != nil
+    }()
+
     /// Copia `source` para `directory/<name>` e assina com `identity` (ou ad-hoc se `nil`).
     func signedCopy(of source: URL, as name: String, identifier: String, identity: Identity?) throws -> URL {
         let target = directory.appendingPathComponent(name)
@@ -128,7 +138,10 @@ private func handshakeFromTestProcess(socket: String) async throws -> String {
 
 /// T1-07: peer auth ponta a ponta com o `rackyd` real, assinado com certificado efêmero.
 @Suite(.serialized, .tags(.integration), .timeLimit(.minutes(1))) struct PeerAuthDaemonTests {
-    @Test func signedDaemonAcceptsOnlyTheAppIdentity() async throws {
+    @Test(.enabled("codesign here refuses an untrusted self-signed identity (\"Racky Test Signing A: no identity found\")") {
+        EphemeralSigning.codesignAcceptsEphemeralIdentity
+    })
+    func signedDaemonAcceptsOnlyTheAppIdentity() async throws {
         let signing = try EphemeralSigning()
         let daemonBinary = try signing.signedCopy(of: rackydBinary(), as: "rackyd-signed", identifier: "app.racky.ptyd", identity: signing.identityA)
         let app = try signing.signedCopy(of: peerprobeBinary(), as: "probe-app", identifier: "app.racky.mac", identity: signing.identityA)

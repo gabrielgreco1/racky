@@ -11,21 +11,48 @@
 #               KERNEL-SOURCE.txt     URL do fonte (kata-containers e kernel.org) e a versão
 #   Licença : o kernel é GPL-2.0-only. O app o distribui como arquivo separado (baixado), nunca embutido no binário; o manifesto aponta
 #             o fonte. Quem republicar o `vmlinux` deve publicar também `vmlinux.config` e o link do fonte (KERNEL-SOURCE.txt).
-#   Requer  : curl, zstd (brew install zstd), tar, shasum.
-# Uso: scripts/vz/fetch-kernel.sh [--out DIR]
+#   Kernel já publicado (--from-release): quando o kernel NÃO mudou, não precisa do tarball do Kata. Baixa `vmlinux`, `vmlinux.config` e
+#             `KERNEL-SOURCE.txt` (~19 MB) da release para a qual runtime/vz-manifest.json aponta e confere: o `vmlinux` contra o sha256 e
+#             o tamanho do manifesto, os outros dois contra o SHA256SUMS da mesma release. Os bytes são os mesmos, então quem já baixou
+#             o kernel não baixa de novo (o app guarda por sha256).
+#   Requer  : curl, zstd (brew install zstd), tar, shasum. Com --from-release: curl, python3, shasum.
+# Uso: scripts/vz/fetch-kernel.sh [--out DIR] [--from-release]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${RACKY_VZ_OUT:-$ROOT/build/vz-assets}"
 VERSION="${RACKY_KATA_VERSION:-3.32.0}"
 URL="${RACKY_KATA_URL:-https://github.com/kata-containers/kata-containers/releases/download/$VERSION/kata-static-$VERSION-arm64.tar.zst}"
+FROM_RELEASE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) OUT="$2"; shift 2 ;;
+    --from-release) FROM_RELEASE=1; shift ;;
     -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "uso inválido: $1" >&2; exit 2 ;;
   esac
 done
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+if [ "$FROM_RELEASE" = 1 ]; then
+  MANIFEST="$ROOT/runtime/vz-manifest.json"
+  read -r KURL KSHA KSIZE < <(python3 -I -c 'import json,sys; k=json.load(open(sys.argv[1]))["kernel"]; print(k["url"], k["sha256"], k["size"])' "$MANIFEST")
+  BASE="${KURL%/*}"
+  mkdir -p "$OUT"
+  WORK="$(mktemp -d "$OUT/.kernel.XXXXXX")"
+  trap 'rm -rf "$WORK"' EXIT
+  for f in vmlinux vmlinux.config KERNEL-SOURCE.txt SHA256SUMS; do
+    echo "download: $BASE/$f"
+    curl -fsSL --retry 3 -o "$WORK/$f" "$BASE/$f"
+  done
+  GOT="$(shasum -a 256 "$WORK/vmlinux" | cut -d' ' -f1)"
+  [ "$GOT" = "$KSHA" ] || { echo "vmlinux: sha256 $GOT difere do manifesto ($KSHA)" >&2; exit 1; }
+  [ "$(stat -f %z "$WORK/vmlinux")" = "$KSIZE" ] || { echo "vmlinux: tamanho difere do manifesto ($KSIZE)" >&2; exit 1; }
+  # O SHA256SUMS da release cobre o .config e o texto do fonte (obrigação da GPL: seguem junto do binário).
+  (cd "$WORK" && grep -E '  (vmlinux|vmlinux\.config|KERNEL-SOURCE\.txt)$' SHA256SUMS | shasum -a 256 -c - >/dev/null) \
+    || { echo "vmlinux.config/KERNEL-SOURCE.txt não conferem com o SHA256SUMS da release" >&2; exit 1; }
+  mv "$WORK/vmlinux" "$WORK/vmlinux.config" "$WORK/KERNEL-SOURCE.txt" "$OUT/"
+  echo "vmlinux: $OUT/vmlinux ($GOT, reaproveitado de $BASE)"
+  exit 0
+fi
 command -v zstd >/dev/null 2>&1 || { echo "zstd não encontrado (brew install zstd)" >&2; exit 1; }
 CACHE="$OUT/.cache"
 mkdir -p "$CACHE"

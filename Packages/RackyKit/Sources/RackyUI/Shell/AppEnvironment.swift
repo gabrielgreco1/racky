@@ -84,6 +84,8 @@ public final class AppEnvironment {
     private var catalogWatch: Task<Void, Never>?
     /// Status bar (03 §5): lê o Insights e os computadores; nada de polling próprio.
     let statusBar: StatusBarController
+    /// Aviso de versão nova: rodapé da sidebar, sheet e `Check for Updates…` (`UpdatesWiring.swift`).
+    let updates: UpdateController
     /// "Subagent computers" por sessão (F12): ícone, menu, `Restart to apply`.
     private(set) var subagentComputers: SubagentComputersController!
     /// Hover card do computador de um subagente (pré-visualização ao vivo).
@@ -121,18 +123,24 @@ public final class AppEnvironment {
     /// "New Batch…" (T3-07, 03 §16.15).
     private(set) var newBatch: NewBatchController?
     let environmentVariables: [String: String]
+    /// A home que o app enxerga (`~/.claude`, `~/.codex`, `~/Racky`, shell de login, cofre); fora do `.app` nunca é a de verdade.
+    let userHome: UserHome
     private let log = LogFacade(.app, category: "ui")
 
     /// `RACKY_AUTOMATION=1` liga o canal `ctl` (o toggle em Settings > Advanced chega com T1-26).
     /// `RACKY_SLICE=<n>` e `RACKY_SCREEN=<tela>` valem só para dev e testes.
     public init(environment: [String: String] = ProcessInfo.processInfo.environment, dockBadge: (@MainActor (String?) -> Void)? = nil) {
         dockBadgeOverride = dockBadge
+        // Fora do `.app` (testes) o ambiente é contido: dados do app, home e cofre em pastas temporárias, nunca os do dono do Mac.
+        let environment = Self.contained(environment)
+        let userHome = UserHome.resolve(environment: environment)
+        self.userHome = userHome
         let holder = OrchestratorHolder()
         orchestratorHolder = holder
         let activations = SessionActivationStore()
         self.activations = activations
         library = LibraryController(activations: activations)
-        agents = AgentsController(root: environment["RACKY_AGENTS_ROOT"].map { URL(fileURLWithPath: $0, isDirectory: true) })
+        agents = AgentsController(home: userHome.url, root: environment["RACKY_AGENTS_ROOT"].map { URL(fileURLWithPath: $0, isDirectory: true) })
         let flags = SliceFlags.fromEnvironment(environment)
         self.flags = flags
         self.automationEnabled = environment["RACKY_AUTOMATION"] == "1"
@@ -152,19 +160,22 @@ public final class AppEnvironment {
         do { bindings = try KeyBindingRegistry.canonical() } catch { log.publicError("canonical key bindings invalid") }
         if !bindings.conflicts().isEmpty { log.publicError("key binding conflicts detected") }
         self.keyBindings = bindings
-        let settings = SettingsModel(flags: flags, probe: Self.makeProbe(fixture: environment["RACKY_SCREEN"]))
+        let settings = SettingsModel(flags: flags, probe: Self.makeProbe(fixture: environment["RACKY_SCREEN"], userHome: userHome))
+        settings.keyring = userHome.keyring
+        settings.cliEnvFile = ProxyService.defaultCLIEnvFile(home: userHome.url)
         self.settings = settings
         let choice = ConflictChoiceBox()
         let supportRoot = StorePaths.default(environment: environment).root
         // Com sondas de mentira, "Disable Globally…" mexe numa home de mentira dentro do RACKY_HOME, nunca na do usuário.
         let backup = Self.usesFakeDiagnostics(environment)
             ? GlobalSkillBackup(home: supportRoot.appendingPathComponent("fake-home", isDirectory: true), backupRoot: supportRoot)
-            : GlobalSkillBackup(backupRoot: supportRoot)
+            : GlobalSkillBackup(home: userHome.url, backupRoot: supportRoot)
         let probes = Self.makeDiagnosticsProbes(
-            environment: environment, backup: backup, choice: choice, supportRoot: supportRoot,
+            environment: environment, userHome: userHome, backup: backup, choice: choice, supportRoot: supportRoot,
             forceDocker: { await MainActor.run { settings.settings.computers.forceDocker } })
         self.onboarding = OnboardingModel(settings: settings, diagnostics: DiagnosticsEngine(probes: probes), conflictChoice: choice, backup: backup)
         let diagnostics = DiagnosticsController(paths: StorePaths(root: supportRoot), settings: settings, onboarding: onboarding, toasts: toasts)
+        diagnostics.cliEnvironment = Self.cliEnvironment(userHome: userHome)
         self.diagnostics = diagnostics
         settings.diagnostics = diagnostics
         let screen = environment["RACKY_SCREEN"]
@@ -190,8 +201,7 @@ public final class AppEnvironment {
             fakeNotifier = nil
             attention = nil
         }
-        let loginProvider = LoginShellEnvProvider(
-            config: LoginShellEnvConfig(runDirectory: storeRoot.appendingPathComponent("run", isDirectory: true)))
+        let loginEnvironment = Self.loginEnvironment(userHome: userHome, runDirectory: storeRoot.appendingPathComponent("run", isDirectory: true))
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1.0 (dev)"
         let agentStore = agents.store
         let agentHelper = slice2 ? Self.helperPath(environment) : nil
@@ -201,7 +211,7 @@ public final class AppEnvironment {
                 stopDaemonOnQuit: automationEnabled || environment["RACKY_STOP_DAEMON_ON_QUIT"] == "1",
                 appSocketPath: socketPath, build: build,
                 backgroundAgent: Self.makeBackgroundAgent(environment: environment, storeRoot: storeRoot),
-                loginEnvironment: { await loginProvider.environment().variables },
+                loginEnvironment: loginEnvironment, userHome: userHome, daemonFollowsApp: environment[Self.daemonFollowsAppKey] == "1",
                 slice: slice2 ? .slice2 : .slice1, helperPath: slice2 ? Self.helperPath(environment) : nil,
                 sessionLibrary: { session in
                     // Itens da Library ligados só nesta sessão: o plugin nasce a cada lançamento e o que ele levou fica registrado.
@@ -222,12 +232,13 @@ public final class AppEnvironment {
         var githubPolicy = GitHubPollingPolicy()
         githubPolicy.activeInterval = 45
         github = GitHubController(
-            service: GitHubService(policy: githubPolicy), source: Self.makeGitHubSource(sidebar: sidebar), overlays: overlays,
+            service: GitHubService(runner: Self.makeGitHubRunner(userHome: userHome), policy: githubPolicy), source: Self.makeGitHubSource(sidebar: sidebar), overlays: overlays,
             toasts: toasts, openURL: { NSWorkspace.shared.open($0) })
         // Limites exatos (Keychain + rede) só no produto; testes e execuções fora do bundle ficam offline.
         let limits: ClaudeLimitsClient = Bundle.main.bundleURL.pathExtension == "app" ? ClaudeLimitsClient() : .offline
-        insights = InsightsModel(service: InsightsService(config: .standard(supportDirectory: storeRoot), limitsClient: limits))
+        insights = InsightsModel(service: Self.makeInsightsService(supportDirectory: storeRoot, userHome: userHome, limits: limits))
         statusBar = StatusBarController(insights: insights, computers: computers, overlays: overlays, elements: elements, flags: flags)
+        updates = Self.makeUpdates(environment: environment, storeRoot: storeRoot, overlays: overlays, toasts: toasts)
         // Ícone real na barra de menus só no produto (`.app`): testes e execuções fora do bundle usam o item de mentira.
         let menuBarItem: any StatusBarProviding = Bundle.main.bundleURL.pathExtension == "app" ? SystemStatusBar() : InMemoryStatusBar()
         subagentComputers = SubagentComputersController(sidebar: sidebar, workspace: workspace, overlays: overlays, elements: elements)
@@ -252,6 +263,7 @@ public final class AppEnvironment {
         wireAgents()
         wireRightPanel()
         wireStatusBar()
+        wireUpdates()
         wireGitHub(slice2: slice2, environment: environment)
     }
 
@@ -301,17 +313,20 @@ public final class AppEnvironment {
         do { try commandPalette.register(in: registry) } catch { log.publicError("duplicate palette registration") }
     }
 
-    /// Índice do catálogo (`CatalogService`) sobre o Store aberto: leitura das pastas nativas, só com FSEvents/kqueue no app de verdade.
+    /// Índice do catálogo (`CatalogService`) sobre o Store aberto: leitura das pastas nativas, com um stream FSEvents só no app de verdade.
     private func startCatalog(store: RackyStore) async {
-        let service = CatalogService(store: store, roots: .current())
+        let service = CatalogService(store: store, roots: CatalogRoots(home: userHome.url))
+        // Abrir a Library não varre: serve o índice salvo; projetos novos entram numa varredura em segundo plano (library.md §2.8).
         library.loadRows = { roots in
-            try? await service.setProjectRoots(roots)
-            return ((try? await service.items()) ?? []).map { $0 }
+            await service.updateProjectRoots(roots)
+            return (try? await service.items()) ?? []
         }
+        library.loadChoices = { (try? await store.libraryChoices()) ?? [:] }
         guard !headless, fixture == nil else { return }
         catalogWatch?.cancel()
         catalogWatch = Task { [weak self] in
             guard let stream = try? await service.startWatching() else { return }
+            await self?.library.reload()
             for await _ in stream { await self?.library.reload() }
         }
     }
@@ -489,6 +504,11 @@ public final class AppEnvironment {
             guard workspace.currentSessionID == sid else { return false }
             return workspace.openComputer(name) != nil
         }
+        // O pane da sessão com a tela de um computador: o viewer sai do registro quando o pane fecha, e "Open in New Window" o fecha.
+        computers.sessionPane = { [workspace, weak model = computers.model] name in
+            model?.sessionIDs[name].flatMap { workspace.computerPane(name, in: $0)?.pane.id }
+        }
+        computers.closeSessionPane = { [workspace] pane in workspace.closePane(id: pane) }
         datasets.isShownInSession = { [workspace] id, sid in workspace.datasetPane(id, in: sid) != nil }
         workspace.datasetTitle = { [datasets] id in datasets.name(of: id) }
         workspace.renameDataset = { [datasets] id, name in Task { await datasets.rename(id, to: name) } }
@@ -585,6 +605,11 @@ public final class AppEnvironment {
         computers.onControlReturned = { [toasts] computer, agent in
             toasts.show(kind: .info, title: String(localized: "Control returned to \(agent)", bundle: .module), detail: computer)
         }
+        computers.onControlReleased = { [toasts] computer, agent in
+            toasts.show(
+                kind: .error, title: String(localized: "\(computer) isn't answering", bundle: .module),
+                detail: String(localized: "Your control of it was released after 3 minutes without input, but \(agent) may not be able to continue there. Stop the computer if it stays this way.", bundle: .module))
+        }
         if !automationEnabled && !headless {
             let system = SystemHelpNotifier(open: { [computers, registry] name, takeOver in
                 NSApp.activate()
@@ -601,7 +626,7 @@ public final class AppEnvironment {
     public static let setupDemoFixture = "setup-demo"
     private let autoOnboarding: Bool
 
-    private static func makeProbe(fixture: String?) -> AgentProbe {
+    private static func makeProbe(fixture: String?, userHome: UserHome) -> AgentProbe {
         if fixture == setupDemoFixture {
             return { provider, _ in
                 switch provider {
@@ -611,8 +636,7 @@ public final class AppEnvironment {
                 }
             }
         }
-        let loginEnv = LoginShellEnvProvider()
-        let prober = CLIProber(environment: { await loginEnv.environment().captured.variables })
+        let prober = CLIProber(environment: loginEnvironment(userHome: userHome, runDirectory: nil), searchHome: userHome.cliSearchHome)
         return { provider, force in await prober.probe(ProviderAdapters.adapter(for: provider), checkLogin: true, force: force) }
     }
 
@@ -624,11 +648,13 @@ public final class AppEnvironment {
     }
 
     private static func makeDiagnosticsProbes(
-        environment: [String: String], backup: GlobalSkillBackup, choice: ConflictChoiceBox, supportRoot: URL,
+        environment: [String: String], userHome: UserHome, backup: GlobalSkillBackup, choice: ConflictChoiceBox, supportRoot: URL,
         forceDocker: @escaping @Sendable () async -> Bool
     ) -> DiagnosticsProbes {
         guard usesFakeDiagnostics(environment) else {
-            var probes = LiveDiagnosticsProbes.make(backup: backup, choice: { choice.value })
+            var probes = LiveDiagnosticsProbes.make(
+                githubRunner: makeGitHubRunner(userHome: userHome), docker: dockerDetector(userHome: userHome),
+                scanner: GlobalConfigScanner(home: userHome.url), backup: backup, choice: { choice.value })
             probes.runtime = { ComputerRuntimeProbe.mode(environment: environment, supportRoot: supportRoot, forceDocker: await forceDocker()) }
             return probes
         }
@@ -668,6 +694,33 @@ public final class AppEnvironment {
             // Abrir o Settings (Review Profiles, ⌘,) tira o onboarding da frente sem registrá-lo como concluído.
             if open { onboarding.hide() }
         }
+        onboarding.loginLauncher = { [weak self] provider, argv in try await self?.openLoginTerminal(provider, argv) }
+    }
+
+    /// `Log In` (onboarding e Settings › Agents): o comando oficial de login num terminal do app. Com uma sessão aberta, uma tab
+    /// nela; na primeira abertura não existe sessão nenhuma, então nasce uma sessão limpa só para o login. O onboarding (sem ficar
+    /// registrado como concluído), o Settings e a página do centro saem da frente para o terminal aparecer.
+    func openLoginTerminal(_ provider: TerminalProvider, _ argv: [String]) async throws {
+        let name = provider.isAgent ? AgentInfo.displayName(provider) : "GitHub"
+        if workspace.isLoaded {
+            guard workspace.newTab(provider: .custom, customArgv: argv) != nil else {
+                throw ActionError.failed(.accountLogIn, message: "Couldn't open a terminal.")
+            }
+        } else {
+            guard let launcher else { throw ActionError.failed(.accountLogIn, message: "Couldn't open a terminal.") }
+            var request = SessionLaunchRequest()
+            request.provider = TerminalProvider.custom.rawValue
+            request.argv = argv
+            request.name = String(localized: "Log in to \(name)", bundle: .module)
+            _ = try await launcher.launch(request)
+        }
+        let fromSetup = onboarding.isVisible
+        onboarding.hide()
+        if settings.isOpen { settings.close() }
+        if computers.page != .workspace { computers.closePage() }
+        toasts.show(
+            kind: .info, title: String(localized: "Finish logging in to \(name) in the terminal.", bundle: .module),
+            detail: fromSetup ? String(localized: "Open setup again from Racky › Set Up Racky…", bundle: .module) : nil)
     }
 
     /// Diagnostics (T4-04): estado do daemon, versão e modos do app, e as ações `app.checkProblems`, `help.exportDiagnostics` etc.
@@ -736,7 +789,7 @@ public final class AppEnvironment {
             return true
         }
         // Agente padrão e instalação detectada vêm do Settings; ⌥⌘T e o Quick Launch usam os mesmos.
-        workspace.defaultAgent = { [settings] in settings.settings.agents.defaultAgent }
+        workspace.defaultAgent = { [settings] in settings.effectiveDefaultAgent }
         workspace.agentInstalled = { [settings] in settings.agent($0)?.installedState }
         let isolatedHome = environmentVariables["RACKY_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
         let sessionsRoot: () -> URL = { [settings] in
@@ -917,7 +970,9 @@ public final class AppEnvironment {
             promptShownBefore: { [weak self] in await self?.quitPromptShown() ?? false },
             markPromptShown: { [weak self] in self?.recordQuitPromptShown() },
             stopAll: { [weak self] in await self?.stopAllProcesses() },
-            markCleanExit: { [weak self] in await self?.markCleanExit() })
+            markCleanExit: { [weak self] in await self?.markCleanExit() },
+            teardown: { [weak self] in await self?.tearDownComputers() },
+            teardownNotice: { [weak self] in self?.showTeardownNotice() })
         settings.openLoginItems = { [workspace] in workspace.runtime.openLoginItemsSettings() }
         workspace.runtime.onHostModeChange = { [settings] mode in
             settings.backgroundNeedsApproval = mode.fallbackReason == .requiresApproval
@@ -1038,13 +1093,13 @@ public final class AppEnvironment {
             await library.attach(store: opened)
             await attachAgents(store: opened)
             await datasets.attach(store: opened)
-            await dataHub?.attach(store: opened)
+            await dataHub?.attach(store: opened, vault: SecretVault(store: opened, keyring: userHome.keyring))
             dataHub?.startHealthChecks()
             await startCatalog(store: opened)
             await statusBar.attach(store: opened)
             await insights.service?.attach(
                 agents: StoreAgentSource(store: opened), proxies: StoreProxySource(store: opened),
-                computers: Self.computerSource(environment: environmentVariables))
+                computers: Self.computerSource(environment: environmentVariables, userHome: userHome))
             if !headless, fixture == nil { statusBar.start() }
             await files.attach(store: opened)
             launcher?.attach(store: opened)
@@ -1066,8 +1121,30 @@ public final class AppEnvironment {
             projects.attach(store: opened)
         } catch {
             log.error("store failed to open: \(error)")
+            presentStoreFailure(error)
         }
     }
+
+    /// O Store não abriu (pasta sem permissão, disco cheio): a janela aparecia vazia e todo clique falhava calado. Um overlay que
+    /// não fecha (Esc e scrim não o tiram) diz o motivo e onde ficam os dados; as saídas são os logs e sair.
+    private func presentStoreFailure(_ error: any Error) {
+        let ns = error as NSError
+        let reason = [NSCocoaErrorDomain, NSPOSIXErrorDomain].contains(ns.domain) ? ns.localizedDescription : String(describing: error)
+        let folder = (StorePaths.default(environment: environmentVariables).root.path as NSString).abbreviatingWithTildeInPath
+        let model = ConfirmationModel(
+            name: Self.storeFailedOverlay, rootID: .overlay(Self.storeFailedOverlay),
+            title: String(localized: "Racky couldn't open its data", bundle: .module),
+            message: reason + "\n\n" + String(
+                localized: "Sessions and settings live in \(folder). Nothing can load or be saved until that folder opens; the logs have the details.",
+                bundle: .module),
+            confirmTitle: "Quit", cancelTitle: "Reveal Logs in Finder", confirmAction: .appQuit,
+            confirmID: .overlaySubmit(Self.storeFailedOverlay), cancelAction: .helpRevealLogs, cancelID: .overlayCancel(Self.storeFailedOverlay),
+            destructive: false, symbol: "exclamationmark.triangle")
+        overlays.dismissAll()
+        _ = overlays.present(.confirmation(model, dismissOnScrim: false))
+    }
+
+    static let storeFailedOverlay = "storeFailed"
 
     /// P25: com "Resume agents automatically when Racky opens" ligado (padrão), relança em silêncio os agentes que morreram
     /// com o app fechado ou no reinício do Mac, e avisa com um toast. Desligado: o banner da sessão oferece "Resume All".
@@ -1172,6 +1249,7 @@ public final class AppEnvironment {
         computers.startRefreshing()
         datasets.startRefreshing()
         computers.startDemo(environment: environmentVariables)
+        updates.start()
         // Fatia 2: `app.sock` é de um hub só (ctl + hook); os hooks chegam mesmo com a automação desligada.
         if let activity, hub == nil {
             let enabled = automationEnabled
@@ -1203,12 +1281,32 @@ public final class AppEnvironment {
 
     /// Saída limpa (T1-23): a próxima abertura distingue "parou com o app fechado" de "parou sem aviso".
     public func markCleanExit() async {
-        // As VMs do runtime sem Docker morrem com este processo de qualquer jeito: para-as antes, para as pastas não sobrarem.
-        await orchestratorHolder.value?.provisioning.shutdownNative()
-        // VMs na nuvem: encerradas agora (não ficam cobrando até a chave morta agir).
-        await settings.cloudShutdown?()
-        await diagnostics.stop()
+        // A marca no banco vem primeiro: é o que a próxima abertura lê, e o coordenador só lhe dá 1,5 s. Parar VMs e encerrar
+        // máquinas na nuvem ficava na frente dela e comia esse prazo; agora é `tearDownComputers`, com prazo próprio.
         if let store { await SessionReconciler.markCleanExit(store: store) }
+        await diagnostics.stop()
+    }
+
+    /// O que não pode ficar para trás na saída, tudo ao mesmo tempo: as VMs do runtime sem Docker (morrem com este processo de
+    /// qualquer jeito; paradas antes, as pastas não sobram) e as máquinas na nuvem (encerradas agora, não ficam cobrando até a
+    /// chave morta agir). Sem nenhuma das duas, volta na hora.
+    public func tearDownComputers() async {
+        let provisioning = orchestratorHolder.value?.provisioning
+        let cloud = settings.cloudShutdown
+        await withTaskGroup(of: Void.self) { group in
+            if let provisioning { group.addTask { await provisioning.shutdownNative() } }
+            if let cloud { group.addTask { await cloud() } }
+        }
+    }
+
+    /// O desligamento passou de um instante: a janela diz o que o app está esperando antes de fechar.
+    func showTeardownNotice() {
+        let machines = settings.cloudSnapshot.hosts.count
+        toasts.show(
+            kind: .progress, title: String(localized: "Turning off computers before quitting…", bundle: .module),
+            detail: machines == 0 ? nil
+                : machines == 1 ? String(localized: "Stopping 1 AWS machine so it stops billing.", bundle: .module)
+                : String(localized: "Stopping \(machines) AWS machines so they stop billing.", bundle: .module))
     }
 
     public func stop() async {
@@ -1220,7 +1318,8 @@ public final class AppEnvironment {
         computerSweeper?.cancel()
         catalogWatch?.cancel()
         statusBar.stop()
-        dataHub?.notebooks.stop()
+        updates.stop()
+        await dataHub?.notebooks.stop()
         await ctl?.stop()
         ctl = nil
         await hub?.stop()

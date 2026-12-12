@@ -20,6 +20,9 @@ public final class DataHubController {
     /// Página da grade de cada tabela de conexão.
     public internal(set) var tablePages: [DataObject: Int] = [:]
     public func tablePage(_ object: DataObject) -> Int { tablePages[object] ?? 0 }
+    /// Posição pedida de cada tabela de conexão de verdade: pela chave da linha vizinha quando a tabela tem chave, senão pelo
+    /// número de linhas a pular (`tablePages`).
+    @ObservationIgnored var tablePlaces: [DataObject: TablePlace] = [:]
 
     /// Sub-aba de cada tabela aberta (`data`, `structure`, `writers`).
     public private(set) var tableTabs: [DataObject: DataTableTab] = [:]
@@ -53,6 +56,9 @@ public final class DataHubController {
     /// Formulário de conexão aberto (o tipo escolhido no "Add connection").
     public internal(set) var connecting: DataConnectionKind?
     public internal(set) var connectError: String?
+    /// O que está digitado no formulário de conexão aberto (senha incluída). Fica aqui, e não no argumento do botão "Test and
+    /// connect": o argumento de um botão entra na árvore de automação (`ctl ui tree`), que qualquer processo do usuário lê.
+    var connectDraft = ConnectDraft()
     public internal(set) var connectBusy = false
     /// Flow runs de cada orquestrador aberto e o filtro escolhido.
     public internal(set) var runs: [String: PrefectRunsState] = [:]
@@ -64,10 +70,24 @@ public final class DataHubController {
     public internal(set) var health: [String: ConnectionHealth] = [:]
     @ObservationIgnored var healthTask: Task<Void, Never>?
     @ObservationIgnored var healthCheckedAt: [String: Date] = [:]
+    /// O usuário já abriu a área Data nesta execução (`dataPageShown`): só depois disso a checagem de segundo plano lê o cofre.
+    @ObservationIgnored var dataPageWasShown = false
     public internal(set) var tableStates: [DataObject: PostgresTableState] = [:]
+    /// Número da leitura mais nova começada em cada tabela, e as contagens de total em andamento ou já tentadas.
+    @ObservationIgnored var tableLoads: [DataObject: Int] = [:]
+    /// A leitura (número em `tableLoads`) cujas linhas estão na tela.
+    @ObservationIgnored var tableShown: [DataObject: Int] = [:]
+    @ObservationIgnored var tableCounting: [DataObject: Task<Void, Never>] = [:]
+    @ObservationIgnored var tableCounted: Set<DataObject> = []
     public internal(set) var queryErrors: [DataObject: String] = [:]
     public internal(set) var queryTruncated: Set<DataObject> = []
+    /// Consultas cujo resultado tem células cortadas no tamanho máximo.
+    public internal(set) var queryCutCells: Set<DataObject> = []
     public internal(set) var queryBusy: Set<DataObject> = []
+    /// Consultas cujo resultado na tela é o de uma execução anterior: a última parou no prazo ou foi parada pelo usuário.
+    public internal(set) var queryStale: Set<DataObject> = []
+    /// A execução em andamento de cada consulta (o botão Stop a cancela).
+    @ObservationIgnored var queryTasks: [DataObject: Task<PostgresResult, Error>] = [:]
     /// Abre o conector de uma conexão (trocável nos testes por um servidor falso; nunca toca a rede).
     @ObservationIgnored var postgresFactory: @Sendable (PostgresConnectionInfo) -> any PostgresBrowsing = { PostgresConnector(info: $0) }
     /// MySQL/MariaDB, SQL Server e Oracle: o conector do helper `racky-db` (a URL canônica vai no stdin; os testes trocam o helper por um script).
@@ -132,6 +152,8 @@ public final class DataHubController {
             }
             return agents.map { DataWriter(id: $0.computer, kind: .agent(session: session), name: $0.name, live: live && !paused.contains($0.computer), detail: live ? "writing now" : "") }
         }
+        // Cópias e webhooks só existem nas conexões de exemplo: fora delas ninguém além dos agentes grava em nada.
+        guard isDemo else { return [] }
         return DataHubFixtures.writers(of: object) { [weak self] in self?.datasetID(named: $0) }.map { writer in
             var writer = writer
             if paused.contains(writer.id) { writer.live = false; writer.detail = String(localized: "paused", bundle: .module) }
@@ -139,8 +161,10 @@ public final class DataHubController {
         }
     }
 
+    /// Para onde um dataset é copiado. Só nos exemplos (`isDemo`): o Racky ainda não copia dados para fora, e sem esta trava um
+    /// dataset de verdade chamado `hotels` ou `books2` ganhava as cópias de exemplo (que não existem) assim que houvesse uma conexão.
     public func destinations(of object: DataObject) -> [DataDestination] {
-        guard case .dataset(let id) = object, let name = summary(ofDataset: id)?.dataset.name, !connections.isEmpty else { return [] }
+        guard isDemo, case .dataset(let id) = object, let name = summary(ofDataset: id)?.dataset.name, !connections.isEmpty else { return [] }
         return DataHubFixtures.destinations(ofDataset: name)
     }
 
@@ -239,7 +263,10 @@ public final class DataHubController {
     /// Opções de "Save data to" no formulário de nova sessão: o Racky e cada tabela, pasta, aba ou webhook das conexões.
     func composerDestinations() -> [ComposerDataDestination] {
         var out = [ComposerDataDestination.thisMac]
-        for connection in connections {
+        // Só as conexões de exemplo viram destino: as de verdade são só leitura, e oferecer um bucket ou um banco aqui prometia uma
+        // cópia que o Racky não faz.
+        let samples = isDemo ? Set(DataHubFixtures.connections.map(\.id)) : []
+        for connection in connections where samples.contains(connection.id) {
             let prod = connection.protected
             let place = connection.name + (prod ? " (protected)" : "")
             func add(_ object: DataObject, _ title: String, _ explanation: String) {
@@ -347,14 +374,21 @@ public final class DataHubController {
             guard let active, case .query = active else { throw ActionError.failed(.dataQueryRun, message: "no query open") }
             // `set <sql>` escreve no editor antes de rodar (o editor não tem ação própria: sem isso a automação não digitava SQL).
             if arg.kind == .set, let sql = arg.value { queryText[active] = sql }
+            // `select(stop)` para a execução em andamento (o botão vira Stop enquanto a consulta roda).
+            if arg.kind == .select, arg.value == "stop" { return stopQuery(active) ? "stopped" : "idle" }
             if isLivePostgres(active.connectionID) { await runQuery(active) } else { run(active) }
             return "ok"
         }
         try registry.register(.dataAddConnection) { [unowned self] arg in
             showingConnect = arg.value != "close"
+            if !showingConnect { connectDraft = ConnectDraft() }  // folha fechada: o que foi digitado não fica na memória
             return showingConnect ? "open" : "closed"
         }
-        try registry.register(.dataSendTo) { _ in "" }
+        // Mandar dados para fora (copiar um dataset para uma conexão, postar num webhook) ainda não existe: as ações dizem isso,
+        // em vez de responder como se tivessem enviado.
+        try registry.register(.dataSendTo) { _ in
+            throw ActionError.failed(.dataSendTo, message: String(localized: "Copying data out of Racky is not available in this version.", bundle: .module))
+        }
         try registry.register(.dataConnectStart) { [unowned self] arg in
             guard let raw = arg.value, raw != "close" else { startConnecting(nil); return "closed" }
             guard let kind = DataConnectionKind(rawValue: raw), kind.connectable else {
@@ -364,12 +398,25 @@ public final class DataHubController {
             return kind.rawValue
         }
         try registry.register(.dataS3Page) { [unowned self] arg in try await s3PageAction(arg) }
+        // O botão do formulário manda `press`: os campos (senha incluída) são lidos do estado do controller. `set({...})` continua
+        // valendo para a automação, que manda os próprios valores.
         try registry.register(.dataConnectSave) { [unowned self] arg in
-            if connecting == .s3 { return try await saveS3(arg) }
-            guard arg.kind == .set, let raw = arg.value, let form = try? JSONDecoder().decode(ConnectForm.self, from: Data(raw.utf8)) else {
-                throw ActionError.failed(.dataConnectSave, message: "expected set({\"name\",\"url\",\"auth\",\"user\",\"secret\"})")
+            if connecting == .s3 {
+                let saved = try await saveS3(arg)
+                connectDraft = ConnectDraft()
+                return saved
+            }
+            let form: ConnectForm
+            if arg.kind == .set {
+                guard let raw = arg.value, let decoded = try? JSONDecoder().decode(ConnectForm.self, from: Data(raw.utf8)) else {
+                    throw ActionError.failed(.dataConnectSave, message: "expected press (the open form) or set({\"name\",\"url\",\"auth\",\"user\",\"secret\"})")
+                }
+                form = decoded
+            } else {
+                form = connectDraft.form(for: connecting)
             }
             guard await saveConnection(form) else { throw ActionError.failed(.dataConnectSave, message: connectError ?? "") }
+            connectDraft = ConnectDraft()
             return "saved"
         }
         // Remover apaga a conexão e a senha do cofre: o primeiro clique pede confirmação ali mesmo (`<id>`), só `<id>|confirm`
@@ -392,15 +439,24 @@ public final class DataHubController {
         }
         try registry.register(.dataTablePage) { [unowned self] arg in
             guard let active, case .table = active else { throw ActionError.failed(.dataTablePage, message: "no table open") }
-            let pages = pageCount(for: active)
             let page = tablePage(active)
-            switch arg.value {
-            case "next": tablePages[active] = min(page + 1, pages - 1)
-            case "prev": tablePages[active] = max(page - 1, 0)
-            default: throw ActionError.failed(.dataTablePage, message: "expected select(next|prev)")
+            guard let move = arg.value, ["next", "prev", "first", "last"].contains(move) else {
+                throw ActionError.failed(.dataTablePage, message: "expected select(next|prev|first|last)")
             }
-            if isLivePostgres(active.connectionID), tablePage(active) != page { await loadTable(active) }
-            return "\(tablePage(active) + 1)"
+            guard isLivePostgres(active.connectionID) else {
+                // Dados de exemplo: só o número da página.
+                switch move {
+                case "next": if canPageForward(active) { tablePages[active] = page + 1 }
+                case "prev": tablePages[active] = max(page - 1, 0)
+                case "first": tablePages[active] = 0
+                default: tablePages[active] = max(pageCount(for: active) - 1, 0)
+                }
+                return "\(tablePage(active) + 1)"
+            }
+            if move == "last", let why = jumpToEndNote(active) { throw ActionError.failed(.dataTablePage, message: why) }
+            if movePage(active, to: move) { await loadTable(active) }
+            // Depois de ir direto ao fim ninguém sabe o número da página: a resposta diz "last".
+            return tableStates[active]?.place.start == nil ? "last" : "\(tablePage(active) + 1)"
         }
         try registry.register(.dataRenameDataset) { [unowned self] arg in
             // `@explorer:<id>`: a edição começa na linha do explorer (não no título).
@@ -430,12 +486,18 @@ public final class DataHubController {
             return explorerHidden ? "hidden" : "shown"
         }
         try registry.register(.dataPauseWriter) { [unowned self] arg in
+            // Só os exemplos têm o que pausar: o Racky não segura a escrita de um agente de verdade, e dizer "paused" seria mentira.
+            guard isDemo else {
+                throw ActionError.failed(.dataPauseWriter, message: String(localized: "Pausing an agent's writes is not available in this version.", bundle: .module))
+            }
             guard let active else { return "" }
             let ids = arg.value == "all" || arg.value == nil ? writers(of: active).filter(\.live).map(\.id) : [arg.value ?? ""]
             for id in ids { if paused.contains(id) { paused.remove(id) } else { paused.insert(id) } }
             return ids.joined(separator: ",")
         }
-        try registry.register(.dataWebhookTest) { _ in "sent" }
+        try registry.register(.dataWebhookTest) { _ in
+            throw ActionError.failed(.dataWebhookTest, message: String(localized: "Sending to a webhook is not available in this version. Nothing was sent.", bundle: .module))
+        }
     }
 }
 

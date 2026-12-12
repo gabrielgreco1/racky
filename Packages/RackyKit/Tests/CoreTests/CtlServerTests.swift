@@ -144,6 +144,9 @@ private func ctl(_ path: String, _ request: CtlRequest, service: AppSockService 
             let (hello, res) = try await ctl(path, CtlRequest(command: .state))
             #expect(!hello.ok)
             #expect(hello.error?.code == "ctl_disabled")
+            // A mensagem diz o que liga o canal de verdade: a variável de ambiente. Não existe ajuste para isso em Settings.
+            let message = try #require(hello.error?.message)
+            #expect(message.contains("RACKY_AUTOMATION=1") && !message.contains("Settings >"))
             #expect(res == nil)
         }
     }

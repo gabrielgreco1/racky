@@ -26,7 +26,7 @@ import Testing
           *'"op":"columns"'*) echo '{"ok":true,"columns":[{"name":"id","type":"int","nullable":false,"isKey":true},{"name":"city","type":"varchar(40)","nullable":true,"isKey":false}]}' ;;
           *'"op":"rowCount"'*) echo '{"ok":true,"rowCount":{"value":250,"exact":true}}' ;;
           *'"op":"rows"'*) echo '{"ok":true,"result":{"columns":["id","city"],"rows":[["1","Austin"],["2","NULL"]],"truncated":false}}' ;;
-          *'"op":"query"'*delete*) echo '{"ok":false,"error":{"kind":"invalid","message":"Racky only reads: DELETE is not allowed. Start with SELECT or WITH."}}' ;;
+          *'"op":"query"'*delete*|*delete*'"op":"query"'*) echo '{"ok":false,"error":{"kind":"invalid","message":"Racky only reads: DELETE is not allowed. Start with SELECT or WITH."}}' ;;
           *'"op":"query"'*) echo '{"ok":true,"result":{"columns":["n"],"rows":[["1"],["2"]],"truncated":false}}' ;;
         esac
         """
@@ -131,7 +131,8 @@ import Testing
         await hub.loadTable(.table(connection: saved.id, schema: "SCOTT", name: "EMP"))
         let seen = try String(contentsOf: helperDir.appendingPathComponent("seen.requests"), encoding: .utf8)
         let rowsRequest = try #require(seen.split(separator: "\n").last { $0.contains(#""op":"rows""#) })
-        #expect(rowsRequest.contains(#""engine":"oracle""#) && rowsRequest.contains(#""orderBy":["id"]"#) && !rowsRequest.contains("ctid"))
+        // A ordem quem escolhe é o helper (a chave, na ordem do índice dela): o app não manda `orderBy`, e nunca o `ctid` do Postgres.
+        #expect(rowsRequest.contains(#""engine":"oracle""#) && !rowsRequest.contains("orderBy") && !rowsRequest.contains("ctid"))
     }
 
     @Test func aPastedURLWinsOverTheFields() async throws {

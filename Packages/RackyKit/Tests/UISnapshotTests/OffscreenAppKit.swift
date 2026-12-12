@@ -23,6 +23,15 @@ enum OffscreenAppKit {
         window.isReleasedWhenClosed = false
         return window
     }
+
+    /// Para testes de clique de verdade (`window.sendEvent`): o AppKit só leva o clique até as views de uma janela que está na lista
+    /// de janelas, e `makeKey()` sozinho não a põe lá. Ela entra por trás de todas (nunca na frente, o app não é ativado), continua
+    /// transparente e longe de qualquer tela (`MainWindowController.invisibleForTests`), e vira key.
+    static func makeKeyBehind(_ window: NSWindow) {
+        bootstrap()
+        window.orderBack(nil)
+        window.makeKey()
+    }
 }
 
 /// Liga o bootstrap acima em toda suíte do alvo (`@Suite(.offscreenAppKit)`).

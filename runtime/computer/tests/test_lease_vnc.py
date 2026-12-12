@@ -145,6 +145,21 @@ class LeaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(lease.snapshot()["note"])
 
 
+class PublishTests(unittest.TestCase):
+    def test_lease_file_follows_the_lease_for_the_egress(self):
+        import tempfile
+
+        from racky_runtime.lease import publish
+
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            for state in ("agent", "revoking", "human", "agent"):
+                publish(state, directory)
+                self.assertEqual((directory / "lease").read_text(), state)
+            self.assertEqual([p.name for p in directory.iterdir()], ["lease"])  # troca atômica, sem sobra
+            publish("human", directory / "missing")  # sem a pasta: não lança, o lease não depende disso
+
+
 class FilterTests(unittest.TestCase):
     def make(self, human=False):
         state = {"human": human}
@@ -255,9 +270,20 @@ class FakeVnc:
 
 class BrokenBrowser:
     ready = True
+    suspended = None
+    resumed = None
 
     def __init__(self):
         self.write_lock = asyncio.Lock()
+
+    def mark_human(self):
+        pass
+
+    def idle_blockers(self):
+        return []
+
+    async def restore(self, skip_active=False):
+        pass
 
     async def open(self, a):
         await asyncio.sleep(a.get("sleep", 0))

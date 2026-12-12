@@ -35,7 +35,10 @@ import Testing
         func rows(schema: String, table: String, limit: Int, offset: Int, orderBy: [String]) async throws -> PostgresResult {
             if let failRows { throw failRows }
             queries.append("rows \(limit) \(offset) \(orderBy.joined(separator: ","))")
-            return PostgresResult(columns: ["id", "city"], rows: (0..<min(limit, 250 - offset)).map { ["\(offset + $0)", $0 == 1 ? "NULL" : "Austin"] })
+            // Como o conector de verdade: `truncated` diz se há linhas depois desta página.
+            return PostgresResult(
+                columns: ["id", "city"], rows: (0..<min(limit, 250 - offset)).map { ["\(offset + $0)", $0 == 1 ? "NULL" : "Austin"] },
+                truncated: offset + limit < 250)
         }
         func query(sql: String, limit: Int) async throws -> PostgresResult {
             queries.append(sql)

@@ -15,15 +15,17 @@ struct InboxView: View {
             let help = model.helpItems
             let approvals = model.approvalItems
             let batches = model.inboxFilter == .needsYou ? [] : model.batchItems
-            if feed.isEmpty, help.isEmpty, approvals.isEmpty, batches.isEmpty {
+            let logins = model.expiredLogins
+            if feed.isEmpty, help.isEmpty, approvals.isEmpty, batches.isEmpty, logins.isEmpty {
                 DSEmptyState(String(localized: "Nothing needs you.", bundle: .module)) { EmptyView() }
                     .padding(.top, DS.Space.s6)
                     .a11y(.inboxEmpty, kind: "container", label: String(localized: "Nothing needs you.", bundle: .module))
             }
-            if !help.isEmpty || !approvals.isEmpty, !feed.groups.contains(where: { $0.group == .needsYou }) {
+            if !help.isEmpty || !approvals.isEmpty || !logins.isEmpty, !feed.groups.contains(where: { $0.group == .needsYou }) {
                 groupHeader(.needsYou)
                 approvalRows(approvals)
                 helpRows(help)
+                loginRows(logins)
             }
             if !batches.isEmpty, !feed.groups.contains(where: { $0.group == .done }) {
                 groupHeader(.done)
@@ -35,6 +37,7 @@ struct InboxView: View {
                 if entry.group == .needsYou {
                     approvalRows(approvals)
                     helpRows(help)
+                    loginRows(logins)
                 }
                 ForEach(entry.rows) { row in
                     InboxRowView(row: row, now: model.clock())
@@ -57,6 +60,12 @@ struct InboxView: View {
     private func batchRows(_ items: [AttentionItem]) -> some View {
         ForEach(items) { item in
             BatchDoneRowView(item: item).transition(.opacity.combined(with: .offset(y: -DS.Space.s2)))
+        }
+    }
+
+    private func loginRows(_ items: [AgentExpiredLogin]) -> some View {
+        ForEach(items) { item in
+            AgentExpiredLoginRowView(item: item).transition(.opacity.combined(with: .offset(y: -DS.Space.s2)))
         }
     }
 

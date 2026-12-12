@@ -68,6 +68,7 @@ struct SubagentDeliveredColumn: View {
             // O diário cresce enquanto o subagente trabalha: relê a cada 5 s enquanto a aba está aberta.
             while !Task.isCancelled {
                 if let root = computers.runURL(forComputer: computer) {
+                    // DETACHED: lê e decodifica o diário inteiro do disco a cada 5 s; fora do main actor da view e em prioridade baixa.
                     let lines = await Task.detached(priority: .utility) { JournalLine.read(run: root) }.value
                     let shown = Array(lines.filter { !$0.system }.reversed())
                     if shown != journal { journal = shown }

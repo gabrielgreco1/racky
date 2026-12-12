@@ -27,7 +27,8 @@ import Testing
         #expect(preview.changedFiles == 1 && preview.untrackedFiles == 2)
         #expect(preview.unpublishedCommits == 1)
         #expect(preview.losesData)
-        #expect(preview.lossSummary == "3 uncommitted files and 1 unpushed commit will be lost.")
+        #expect(preview.lossSummary
+            == "3 uncommitted files go to the Trash with the folder. If the folder can't be moved to the Trash, they are deleted for good. 1 unpushed commit stays in the local repository.")
         #expect(Set(preview.samplePaths) == ["README.md", "scratch.txt", "more.txt"])
 
         // Sem a confirmação (force) o serviço recusa e nada é removido.
@@ -43,6 +44,8 @@ import Testing
         let outcome = try await removal.remove(repositoryURL: repo, worktreePath: wt.path, deleteBranch: true, force: true)
         #expect(!FileManager.default.fileExists(atPath: wt.path.path))
         #expect(!outcome.branchDeleted && outcome.branchNotMerged)
+        // É o que o diálogo promete: o commit não enviado continua no repositório, na branch.
+        #expect(try await sandbox.git(["log", "-1", "--format=%s", "me/wt"], in: repo).contains("work"))
     }
 
     @Test func archivingRemovesOnlyACleanCheckoutAndRestoreBringsTheBranchBack() async throws {
@@ -109,8 +112,12 @@ import Testing
     }
 
     @Test func lossSummaryWording() {
-        #expect(SessionRemovalPreview(worktreePath: "/x", branch: nil, changedFiles: 1).lossSummary == "1 uncommitted file will be lost.")
-        #expect(SessionRemovalPreview(worktreePath: "/x", branch: nil, unpublishedCommits: 2).lossSummary == "2 unpushed commits will be lost.")
+        #expect(SessionRemovalPreview(worktreePath: "/x", branch: nil, changedFiles: 1).lossSummary
+            == "1 uncommitted file goes to the Trash with the folder. If the folder can't be moved to the Trash, it is deleted for good.")
+        // Os commits não estão na pasta: com branch continuam no repositório (ela fica, ou só sai com `branch -d`); sem branch se perdem.
+        #expect(SessionRemovalPreview(worktreePath: "/x", branch: "me/wt", unpublishedCommits: 2).lossSummary == "2 unpushed commits stay in the local repository.")
+        #expect(SessionRemovalPreview(worktreePath: "/x", branch: "me/wt", unpublishedCommits: 1).lossSummary == "1 unpushed commit stays in the local repository.")
+        #expect(SessionRemovalPreview(worktreePath: "/x", branch: nil, unpublishedCommits: 2).lossSummary == "2 unpushed commits are on no branch and will be lost.")
         #expect(SessionRemovalPreview(worktreePath: "/x", branch: nil, unpublishedCommits: nil).lossSummary == nil)
     }
 }

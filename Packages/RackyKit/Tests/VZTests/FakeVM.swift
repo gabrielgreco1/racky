@@ -16,18 +16,35 @@ final class FakeSession: ComputerExecSession {
 
     init(stdout: String, exit: Int) {
         self.exit = exit
+        hang = nil
         frames = AsyncThrowingStream { continuation in
             continuation.yield(DockerStreamFrame(kind: .stdout, data: Data(stdout.utf8)))
             continuation.finish()
         }
     }
 
+    /// Processo que só termina quando recebe o sinal (um job longo).
+    private let hang: AsyncThrowingStream<DockerStreamFrame, any Error>.Continuation?
+
+    init(hanging: Void) {
+        exit = 143
+        let (stream, continuation) = AsyncThrowingStream<DockerStreamFrame, any Error>.makeStream()
+        frames = stream
+        hang = continuation
+    }
+
     var receivedInput: Data { input.withLock { $0 } }
     var wasTerminated: Bool { terminated.withLock { $0 } }
     func writeInput(_ data: Data) async throws { input.withLock { $0.append(data) } }
     func closeInput() async {}
-    func finalExitCode() async throws -> Int { exit }
-    func terminateGroup(grace: Duration) async throws { terminated.withLock { $0 = true } }
+    func finalExitCode() async throws -> Int {
+        while hang != nil, !wasTerminated { try await Task.sleep(for: .milliseconds(20)) }
+        return exit
+    }
+    func terminateGroup(grace: Duration) async throws {
+        terminated.withLock { $0 = true }
+        hang?.finish()
+    }
 }
 
 /// VM falsa: registra os comandos, guarda o stdin do `abx-provision` e responde a admin API por um socketpair (a ponte real a alcança).
@@ -48,7 +65,15 @@ final class FakeVM: RunningVM {
 
     func startProcess(_ request: VZExecRequest) async throws -> any ComputerExecSession {
         let isProvision = request.command.first == "abx-provision"
-        let session = FakeSession(stdout: isProvision ? "ok\n" : "hi\n", exit: 0)
+        // VM compartilhada: o `podctl add` responde o pid do init do computador; o resto do `podctl`, `ok`.
+        let podctl = request.command.contains(VZPodScript.path) || request.command.joined(separator: " ").contains("podctl setup")
+        let stdout = podctl ? (request.command.contains("add") ? "pid 4242\n" : "ok\n") : (isProvision ? "ok\n" : "hi\n")
+        if request.command.last == "hang-forever" {
+            let session = FakeSession(hanging: ())
+            started.withLock { $0.append((request, session)) }
+            return session
+        }
+        let session = FakeSession(stdout: stdout, exit: 0)
         started.withLock { $0.append((request, session)) }
         return session
     }

@@ -33,7 +33,9 @@ struct HumanControlLine: View {
             Text("You have control", bundle: .module).dsFont(DS.Font.small).foregroundStyle(DS.Color.textPrimary.opacity(0.9)).lineLimit(1)
                 .a11y(controlID, kind: "text", label: String(localized: "You have control", bundle: .module), value: computer)
             Spacer(minLength: DS.Space.s1)
-            DSButton(.computerHandBack, id: handBackID, "Hand Back", variant: .outline, size: .xs, argument: .select("now:\(computer)"))
+            DSButton(
+                .computerHandBack, id: handBackID, "Hand Back", variant: .outline, size: .xs,
+                loading: computers?.handingBack.contains(computer) == true ? "Handing back…" : nil, argument: ViewerCommand.argument(.now, computer))
         }
         .padding(.horizontal, SidebarMetrics.agentRowPaddingH)
         .frame(maxWidth: .infinity, alignment: .leading)

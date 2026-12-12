@@ -288,13 +288,15 @@ public actor LaunchCoordinator {
                 let capabilities = await configuration.capabilities(job.spec.provider, executable)
                 var injection = configuration.injection(job.spec.provider)
                 // Itens da Library ligados só nesta sessão (Claude): plugin `plugin-session/` e agentes em `--agents`.
-                if injection != nil, let session = job.sessionID, let library = configuration.sessionLibrary {
-                    let loaded = await library(session)
+                var sessionAgents: [RackyGeneratedAgent] = []
+                if let session = job.sessionID, let library = configuration.sessionLibrary {
                     if job.spec.provider == .claude {
-                        injection?.claudeSessionLibrary = loaded
-                    } else if job.spec.provider == .codex || job.spec.provider == .opencode {
-                        // Agentes do Racky ligados na sessão: Codex e OpenCode os recebem gerados no diretório do lançamento.
-                        injection?.rackyAgents = loaded?.rackyAgents ?? []
+                        if injection != nil { injection?.claudeSessionLibrary = await library(session) }
+                    } else if job.workerOf == nil, job.spec.provider == .codex || job.spec.provider == .opencode {
+                        // Agentes do Racky ligados na sessão: Codex e OpenCode os recebem gerados no diretório do lançamento. Não dependem
+                        // da injeção de hooks (que em produção só existe para o Claude), então a Library é lida mesmo sem ela. O worker de
+                        // app fica de fora: ele só leva o próprio servidor MCP.
+                        sessionAgents = await library(session)?.rackyAgents ?? []
                     }
                 }
                 // Claude parte da injeção de hooks; Codex e OpenCode só levam a de orquestração (hooks do Codex precisam de trust sondado).
@@ -310,6 +312,13 @@ public actor LaunchCoordinator {
                         injection = bundle.applied(to: injection)
                         orchestrated.insert(runID)
                     }
+                }
+                if !sessionAgents.isEmpty {
+                    // Sem hooks nem orquestração a injeção nasce aqui só com os agentes; `helperPath` fica vazio porque nada do que ela
+                    // gera nesse caso o usa (worker e orquestração, quando existem, já a criaram acima com o helper certo).
+                    var base = injection ?? LaunchInjection(helperPath: "", codexActivityHooks: false)
+                    base.rackyAgents = sessionAgents
+                    injection = base
                 }
                 plan = try LaunchPlanner.plan(
                     LaunchPlanInput(

@@ -30,7 +30,7 @@ public struct ActionButton<Label: View>: View {
         if let registry, registry.isRendered(action) {
             let availability = registry.availability(of: action)
             let button = Button {
-                Task { await registry.performFromUI(action, argument) }
+                Task { await registry.performFromUI(action, argument, explainingRefusal: true) }
             } label: {
                 label
             }

@@ -69,6 +69,20 @@ enum FilesFixture {
         return controller
     }
 
+    /// Mac sem git: toda consulta falha com `gitNotInstalled`.
+    struct MissingGitRunner: GitCommandRunning {
+        func run(_ arguments: [String], in directory: URL?, kind: GitCommandKind, timeout: Duration) async throws -> GitCommandResult {
+            throw GitError.gitNotInstalled
+        }
+    }
+
+    static func controllerWithoutGit(box: FilesSourceBox) -> FilesController {
+        let controller = FilesController(source: box.source, service: FilesService(), git: FilesGitService(runner: MissingGitRunner(), timeout: .seconds(2)))
+        controller.treeDebounce = .milliseconds(40)
+        controller.gitDebounce = .milliseconds(20)
+        return controller
+    }
+
     static func claude(_ id: UUID = UUID(), cwd: String? = nil) -> FilesFocusedTerminal {
         FilesFocusedTerminal(id: id, agent: "Claude", fallbackCwd: cwd)
     }

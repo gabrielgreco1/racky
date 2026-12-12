@@ -30,12 +30,22 @@ public struct VZReadyAssets: Codable, Sendable, Equatable {
 
 public enum VZAssetError: Error, Equatable, LocalizedError, Sendable {
     case importFailed(String)
+    /// Falta espaço no disco para baixar e preparar o runtime (conferido antes de começar, ou o disco encheu no meio).
+    case notEnoughDiskSpace(needed: Int64, available: Int64)
 
     public var errorDescription: String? {
         switch self {
         case .importFailed(let detail): "the computer runtime could not be prepared (\(detail))"
+        case .notEnoughDiskSpace(let needed, let available):
+            (needed > 0
+                ? "not enough free disk space. Installing it needs about \(Self.gigabytes(needed)) GB free and this Mac has \(Self.gigabytes(available)) GB. "
+                : "the disk filled up while installing it (\(Self.gigabytes(available)) GB free now). ")
+                + "Free up some space, then reserve the computer again."
         }
     }
+
+    /// `3.1` (GB decimais, como o Finder mostra).
+    static func gigabytes(_ bytes: Int64) -> String { String(format: "%.1f", Double(max(0, bytes)) / 1_000_000_000) }
 }
 
 /// Baixa (verificado e retomável) e prepara o kernel, o vminit e a imagem do computador em `vz/assets` e `vz/templates`.
@@ -44,10 +54,35 @@ public actor VZAssetStore {
     public let paths: VZPaths
     private let downloader: AssetDownloader
     private var inflight: Task<VZReadyAssets, any Error>?
+    /// Espaço livre no volume de uma pasta (`nil` = não deu para saber: o preparo segue). Trocado nos testes.
+    private let freeSpace: @Sendable (URL) -> Int64?
 
-    public init(paths: VZPaths, downloader: AssetDownloader = AssetDownloader()) {
+    public init(paths: VZPaths, downloader: AssetDownloader = AssetDownloader(), freeSpace: @escaping @Sendable (URL) -> Int64? = VZAssetStore.volumeFreeSpace) {
         self.paths = paths
         self.downloader = downloader
+        self.freeSpace = freeSpace
+    }
+
+    public static func volumeFreeSpace(_ url: URL) -> Int64? {
+        (try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+    }
+
+    /// Pico de disco do primeiro preparo, a partir do tamanho dos downloads: os arquivos baixados, a cópia extraída em `vz/tmp`, os blobs
+    /// no ImageStore e o rootfs desempacotado (cerca de 3x a imagem comprimida) existem ao mesmo tempo por alguns instantes. Com os
+    /// ~0,5 GB de hoje dá ~3 GB; depois do preparo ficam ~2 GB. `nil` se o manifesto não traz os tamanhos.
+    public static func diskSpaceNeeded(for manifest: VZManifest) -> Int64? {
+        let total = manifest.totalSize
+        return total > 0 ? total * 6 : nil
+    }
+
+    /// O erro é "disco cheio"? (Cocoa 640, `ENOSPC`, ou o texto do `tar`/da importação.)
+    static func isOutOfSpace(_ error: any Error) -> Bool {
+        let ns = error as NSError
+        if ns.domain == NSCocoaErrorDomain, ns.code == NSFileWriteOutOfSpaceError { return true }
+        if ns.domain == NSPOSIXErrorDomain, ns.code == Int(ENOSPC) { return true }
+        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError, isOutOfSpace(underlying) { return true }
+        let text = "\(error)".lowercased()
+        return text.contains("no space left") || text.contains("out of space")
     }
 
     /// Estado pronto gravado, se os arquivos ainda existem e batem com o manifesto.
@@ -74,6 +109,19 @@ public actor VZAssetStore {
     private func prepare(manifest: VZManifest, progress: @escaping @Sendable (VZSetupProgress) -> Void) async throws -> VZReadyAssets {
         try manifest.requirePublished()
         try paths.ensureDirectories()
+        // Antes de baixar centenas de MB: cabe? Sem isto um disco cheio aparecia no meio, como um erro cru do Cocoa na linha do computador.
+        let needed = Self.diskSpaceNeeded(for: manifest)
+        if let needed, let available = freeSpace(paths.root), available < needed {
+            throw VZAssetError.notEnoughDiskSpace(needed: needed, available: available)
+        }
+        do {
+            return try await install(manifest: manifest, progress: progress)
+        } catch where Self.isOutOfSpace(error) {
+            throw VZAssetError.notEnoughDiskSpace(needed: needed ?? 0, available: freeSpace(paths.root) ?? 0)
+        }
+    }
+
+    private func install(manifest: VZManifest, progress: @escaping @Sendable (VZSetupProgress) -> Void) async throws -> VZReadyAssets {
         let kernel = try await download(manifest, name: "kernel", progress: progress)
         let vminit = try await download(manifest, name: "vminit", progress: progress)
         let computer = try await download(manifest, name: "computer", progress: progress)
@@ -164,6 +212,27 @@ public actor VZAssetStore {
         do { images = try await store.load(from: scratch) } catch { throw VZAssetError.importFailed("\(archive.lastPathComponent): \(error)") }
         guard let image = images.first else { throw VZAssetError.importFailed("\(archive.lastPathComponent) has no image") }
         return image
+    }
+
+    /// Tira do ImageStore (`vz/store`) as imagens de versões antigas do runtime e os blobs que ficaram sem dono: cada atualização do
+    /// runtime carrega uma imagem nova (~0,5 GB) e a antiga ficava lá para sempre. Fica só a imagem do conjunto atual. A do vminit
+    /// também sai: depois de virar `initfs-<sha>.ext4` ninguém mais a lê.
+    ///
+    /// Não mexe em nada enquanto houver uma VM registrada por um processo vivo (outra instância do app pode estar rodando, ou prestes a
+    /// subir, um computador a partir da imagem antiga), nem quando a imagem atual não está no ImageStore (sem saber o que é atual, não
+    /// apaga). Devolve os bytes liberados.
+    @discardableResult
+    public func removeOldImages(
+        keeping ready: VZReadyAssets, registry: VZRegistry, isAlive: @Sendable (Int32) -> Bool = VZRegistry.processIsAlive
+    ) async -> UInt64 {
+        guard await !registry.entries.contains(where: { isAlive($0.hostPID) }) else { return 0 }
+        guard let store = try? ImageStore(path: paths.store), let images = try? await store.list(),
+              images.contains(where: { $0.reference == ready.imageReference }) else { return 0 }
+        for image in images where image.reference != ready.imageReference {
+            try? await store.delete(reference: image.reference)
+        }
+        // Os blobs só saem aqui, e só os que nenhuma imagem restante referencia; se a leitura de alguma falhar, nada é apagado.
+        return (try? await store.cleanUpOrphanedBlobs().freed) ?? 0
     }
 
     /// Apaga templates e downloads de versões antigas (só o que não é o conjunto atual).

@@ -9,6 +9,9 @@ struct MemoryCommand: AsyncParsableCommand {
         commandName: "memory", abstract: "Read and write an agent's memory.",
         subcommands: [Search.self, Read.self, Add.self, Index.self])
 
+    /// Texto para o stdout (o que o agente lê), como os outros comandos do `racky`.
+    static func write(_ text: String) { FileHandle.standardOutput.write(Data((text + "\n").utf8)) }
+
     struct Target: ParsableArguments {
         @Option(name: .long, help: "The agent name.") var agent: String
         func open() throws -> AgentMemoryStore {
@@ -30,8 +33,8 @@ struct MemoryCommand: AsyncParsableCommand {
         @Argument(help: "What to look for.") var query: [String]
         func run() async throws {
             let hits = try await target.open().search(query.joined(separator: " "), limit: limit)
-            if hits.isEmpty { print("No matches."); return }
-            for h in hits { print("#\(h.id) \(h.title)\n    \(h.snippet.replacingOccurrences(of: "\n", with: " "))") }
+            if hits.isEmpty { MemoryCommand.write("No matches."); return }
+            for h in hits { MemoryCommand.write("#\(h.id) \(h.title)\n    \(h.snippet.replacingOccurrences(of: "\n", with: " "))") }
         }
     }
 
@@ -42,7 +45,7 @@ struct MemoryCommand: AsyncParsableCommand {
         func run() async throws {
             guard let n = Int64(id.trimmingCharacters(in: CharacterSet(charactersIn: "#"))) else { throw ValidationError("Entry ids are numbers, like 12.") }
             let e = try await target.open().read(id: n)
-            print("#\(e.id) \(e.title)\n\(e.body)")
+            MemoryCommand.write("#\(e.id) \(e.title)\n\(e.body)")
         }
     }
 
@@ -54,13 +57,13 @@ struct MemoryCommand: AsyncParsableCommand {
         @Flag(name: .long, help: "Skip the compression of filler words.") var raw = false
         func run() async throws {
             let id = try await target.open().add(title: raw ? title : AgentMemoryText.compress(title), body: raw ? body : AgentMemoryText.compress(body))
-            print("Saved #\(id).")
+            MemoryCommand.write("Saved #\(id).")
         }
     }
 
     struct Index: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "The short index the task started with.")
         @OptionGroup var target: Target
-        func run() async throws { print(try await target.open().index()) }
+        func run() async throws { MemoryCommand.write(try await target.open().index()) }
     }
 }

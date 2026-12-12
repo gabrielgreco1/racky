@@ -7,6 +7,110 @@ import Testing
 /// Bancos dos agentes no Racky: o cluster que o smoke sobe no computador é achado pelo `postmaster.pid` no `/work` (que está no disco do
 /// Mac) e lido por uma porta do Mac que passa pela admin API do computador.
 struct ComputerDatabaseTests {
+    /// Uma tabela falsa: com chave, pagina pela posição como o conector de verdade; sem chave, só pulando linhas.
+    final class Table: PostgresBrowsing, @unchecked Sendable {
+        var ids: [Int]
+        var keyed = true
+        var requests: [String] = []
+        init(_ ids: [Int]) { self.ids = ids }
+
+        func check() async throws {}
+        func schemas() async throws -> [String] { ["public"] }
+        func tables(schema: String) async throws -> [PostgresTable] { [] }
+        func catalog() async throws -> [PostgresSchema] { [] }
+        func columns(schema: String, table: String) async throws -> [PostgresColumn] { [] }
+        func rowCount(schema: String, table: String) async throws -> PostgresRowCount { PostgresRowCount(value: ids.count, exact: true) }
+        func query(sql: String, limit: Int) async throws -> PostgresResult { PostgresResult(columns: [], rows: []) }
+        func rows(schema: String, table: String, limit: Int, offset: Int, orderBy: [String]) async throws -> PostgresResult {
+            try await page(schema: schema, table: table, limit: limit, position: .offset, offset: offset, orderBy: orderBy)
+        }
+        func page(schema: String, table: String, limit: Int, position: TablePosition, offset: Int, orderBy: [String]) async throws -> PostgresResult {
+            let sorted = keyed ? ids.sorted() : ids
+            var rest: [Int]
+            if keyed, case .after(let cursor) = position {
+                requests.append("after \(cursor[0])")
+                rest = sorted.filter { $0 > Int(cursor[0]) ?? 0 }
+            } else {
+                requests.append("offset \(offset)")
+                rest = Array(sorted.dropFirst(offset))
+            }
+            let slice = rest.prefix(limit)
+            var result = PostgresResult(columns: ["id", "note"], rows: slice.map { ["\($0)", $0 % 2 == 0 ? "NULL" : "n\($0)"] }, truncated: rest.count > limit)
+            if keyed { result.lastKey = slice.last.map { ["\($0)"] } }
+            return result
+        }
+    }
+
+    final class Sink: @unchecked Sendable {
+        var ids: [Int] = []
+        var fail = false
+    }
+
+    private func copy(_ table: Table, into sink: Sink, from progress: ComputerDatabaseWatcher.Progress?) async -> ComputerDatabaseWatcher.Progress? {
+        table.requests.removeAll()
+        sink.ids.removeAll()
+        return await ComputerDatabaseWatcher.copyRows(browser: table, schema: "public", table: "t", count: table.ids.count, from: progress) { rows in
+            if sink.fail { throw CocoaError(.fileWriteUnknown) }
+            for row in rows {
+                if case .string(let id)? = row["id"], let number = Int(id) { sink.ids.append(number) }
+            }
+        }
+    }
+
+    /// A cópia segue a chave da tabela, página por página, e quando a tabela cresce continua da última linha copiada em vez de
+    /// recomeçar do zero.
+    @Test func copyingATableFollowsItsKeyAndResumesWhereItStopped() async throws {
+        let table = Table(Array(1...2_500))
+        let sink = Sink()
+        let first = try #require(await copy(table, into: sink, from: nil))
+        #expect(table.requests == ["offset 0", "after 1000", "after 2000"] && sink.ids == Array(1...2_500))
+        #expect(first == ComputerDatabaseWatcher.Progress(count: 2_500, rows: 2_500, cursor: ["2500"]))
+
+        table.ids += Array(2_501...2_800)
+        let second = try #require(await copy(table, into: sink, from: first))
+        #expect(table.requests == ["after 2500"] && sink.ids == Array(2_501...2_800), "only the new rows are read: \(table.requests)")
+        #expect(second == ComputerDatabaseWatcher.Progress(count: 2_800, rows: 2_800, cursor: ["2800"]))
+    }
+
+    /// Linhas novas que não vêm depois do cursor (uma chave que não cresce), ou uma tabela que encolheu: lê tudo de novo, pela chave.
+    @Test func rowsThatLandBeforeTheCursorMakeAFullCopy() async throws {
+        let table = Table(Array(stride(from: 10, through: 12_000, by: 10)))
+        let sink = Sink()
+        let first = try #require(await copy(table, into: sink, from: nil))
+        #expect(first.rows == 1_200 && table.requests.count == 2)
+        table.ids += [5, 15, 12_010]
+        let second = try #require(await copy(table, into: sink, from: first))
+        #expect(table.requests == ["after 12000", "offset 0", "after 9980"], "\(table.requests)")
+        #expect(second.rows == 1_203 && Set(sink.ids).isSuperset(of: [5, 15, 12_010]))
+
+        table.ids.removeLast(600)
+        let third = try #require(await copy(table, into: sink, from: second))
+        #expect(table.requests.first == "offset 0" && third.rows == 603 && third.count == 603)
+    }
+
+    /// Sem chave não há cursor: pula linhas, como antes. Uma gravação que falha não conta como copiada. E o teto por tabela vale.
+    @Test func aTableWithNoKeyIsCopiedBySkippingAndAFailedWriteIsRetried() async throws {
+        let plain = Table(Array(1...1_500))
+        plain.keyed = false
+        let sink = Sink()
+        let first = try #require(await copy(plain, into: sink, from: nil))
+        #expect(plain.requests == ["offset 0", "offset 1000"] && first == ComputerDatabaseWatcher.Progress(count: 1_500, rows: 1_500, cursor: nil))
+        plain.ids.append(1_501)
+        _ = await copy(plain, into: sink, from: first)
+        #expect(plain.requests == ["offset 0", "offset 1000"] && sink.ids.count == 1_501)
+
+        sink.fail = true
+        #expect(await copy(plain, into: sink, from: first) == nil)
+
+        let huge = Table(Array(1...(ComputerDatabaseWatcher.maxRowsPerTable + 5_000)))
+        let capped = try #require(await copy(huge, into: Sink(), from: nil))
+        #expect(capped.rows == ComputerDatabaseWatcher.maxRowsPerTable && huge.requests.count == 20)
+        // Cresceu, mas o teto já foi atingido: nada mais é lido.
+        huge.ids.append(huge.ids.count + 1)
+        let again = try #require(await copy(huge, into: Sink(), from: capped))
+        #expect(again.rows == ComputerDatabaseWatcher.maxRowsPerTable && again.count == huge.ids.count && huge.requests.isEmpty)
+    }
+
     @Test func findsALiveClusterByItsPostmasterPidAndSkipsNoise() throws {
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("cdb-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: work) }

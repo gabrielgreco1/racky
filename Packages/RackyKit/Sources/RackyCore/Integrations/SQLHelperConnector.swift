@@ -1,4 +1,5 @@
 import Foundation
+import RackyPlatform
 
 /// Conector de MySQL/MariaDB, SQL Server e Oracle: um helper pequeno em Go (`racky-db`, em Contents/Helpers) que só roda enquanto
 /// há um pedido. Cada chamada é um processo: o pedido (com a connection string, que tem a senha) vai em JSON no stdin, a resposta
@@ -58,12 +59,25 @@ public struct SQLHelperConnector: PostgresBrowsing {
     public func rowCount(schema: String, table: String) async throws -> PostgresRowCount {
         let response = try await send(Request(op: "rowCount", schema: schema, table: table))
         guard let count = response.rowCount else { throw Failure.unreachable("the database helper answered without a count") }
-        return PostgresRowCount(value: Int(count.value), exact: count.exact)
+        return PostgresRowCount(value: Int(count.value), exact: count.exact, atLeast: count.atLeast ?? false, unknown: count.unknown ?? false)
     }
 
     public func rows(schema: String, table: String, limit: Int, offset: Int, orderBy: [String]) async throws -> PostgresResult {
         let response = try await send(Request(op: "rows", schema: schema, table: table, limit: limit, offset: offset, orderBy: orderBy))
         return try result(response)
+    }
+
+    /// A ordem quem escolhe é o helper (a chave primária ou um índice único, na ordem do índice), e é ele que diz se dá para ir
+    /// pela chave: por isso o pedido vai sem `orderBy`. `offset` segue junto para as tabelas em que não dá.
+    public func page(schema: String, table: String, limit: Int, position: TablePosition, offset: Int, orderBy: [String]) async throws -> PostgresResult {
+        var request = Request(op: "rows", schema: schema, table: table, limit: limit, offset: offset)
+        switch position {
+        case .offset: break
+        case .after(let cursor): request.seek = "after"; request.cursor = cursor
+        case .before(let cursor): request.seek = "before"; request.cursor = cursor
+        case .last: request.seek = "last"
+        }
+        return try result(try await send(request))
     }
 
     public func query(sql: String, limit: Int) async throws -> PostgresResult {
@@ -73,7 +87,14 @@ public struct SQLHelperConnector: PostgresBrowsing {
 
     private func result(_ response: Response) throws -> PostgresResult {
         guard let result = response.result else { throw Failure.unreachable("the database helper answered without rows") }
-        return PostgresResult(columns: result.columns, rows: result.rows, truncated: result.truncated)
+        // O helper corta as células do lado dele, marca com "…" e conta (`cutCells`); um helper antigo não conta, e aí vale a marca.
+        let cut = result.cutCells ?? result.rows.reduce(0) { $0 + $1.count(where: { PostgresCellText.looksCut($0) }) }
+        var page = PostgresResult(columns: result.columns, rows: result.rows, truncated: result.truncated, cutCells: cut)
+        page.orderedBy = result.orderedBy ?? []
+        page.unstableOrder = result.unstableOrder ?? false
+        page.keyset = result.keyset ?? false
+        if let first = result.firstKey, let last = result.lastKey, !first.isEmpty, !last.isEmpty { page.firstKey = first; page.lastKey = last }
+        return page
     }
 
     // MARK: Protocolo (o mesmo JSON de helpers/racky-db/protocol.go)
@@ -89,15 +110,27 @@ public struct SQLHelperConnector: PostgresBrowsing {
         var orderBy: [String]?
         var sql: String?
         var timeoutSeconds: Double?
+        /// Página pela chave: `after`, `before` ou `last`, com o cursor (`firstKey`/`lastKey`) de uma resposta anterior.
+        var seek: String?
+        var cursor: [String]?
     }
 
-    struct Response: Decodable {
-        struct ErrorBody: Decodable { var kind: String; var message: String }
-        struct Table: Decodable { var name: String; var isView: Bool; var estimatedRows: Int64? }
-        struct Schema: Decodable { var name: String; var tables: [Table] }
-        struct Column: Decodable { var name: String; var type: String; var nullable: Bool; var isKey: Bool }
-        struct Count: Decodable { var value: Int64; var exact: Bool }
-        struct Result: Decodable { var columns: [String]; var rows: [[String]]; var truncated: Bool }
+    struct Response: Decodable, Sendable {
+        struct ErrorBody: Decodable, Sendable { var kind: String; var message: String }
+        struct Table: Decodable, Sendable { var name: String; var isView: Bool; var estimatedRows: Int64? }
+        struct Schema: Decodable, Sendable { var name: String; var tables: [Table] }
+        struct Column: Decodable, Sendable { var name: String; var type: String; var nullable: Bool; var isKey: Bool }
+        // Os campos opcionais são os que o helper só manda quando têm o que dizer (e que um helper antigo nem conhece).
+        struct Count: Decodable, Sendable { var value: Int64; var exact: Bool; var unknown: Bool?; var atLeast: Bool? }
+        struct Result: Decodable, Sendable {
+            var columns: [String]; var rows: [[String]]; var truncated: Bool
+            var cutCells: Int?
+            var orderedBy: [String]?
+            var unstableOrder: Bool?
+            var keyset: Bool?
+            var firstKey: [String]?
+            var lastKey: [String]?
+        }
         var ok: Bool
         var error: ErrorBody?
         var schemas: [Schema]?
@@ -109,6 +142,12 @@ public struct SQLHelperConnector: PostgresBrowsing {
     /// O helper recebe um prazo um pouco menor que o do app, para ele mesmo responder "timeout" antes de o app desistir.
     static let helperDeadline = PostgresConnector.operationDeadline - 3
 
+    /// Quantos segundos uma consulta roda antes de ser encerrada: no MySQL/MariaDB o próprio servidor a interrompe (os 20 s de
+    /// `sessionSetup` em helpers/racky-db/ops.go); no SQL Server e no Oracle, o prazo do helper.
+    public static func queryDeadlineSeconds(_ engine: SQLHelperEngine) -> Int {
+        engine == .mysql ? 20 : Int(helperDeadline)
+    }
+
     private func send(_ request: Request) async throws -> Response {
         guard let helper = helperOverride ?? Self.locateHelper() else {
             throw Failure.invalidConnectionString("The database helper (racky-db) is missing from this build of Racky.")
@@ -118,10 +157,11 @@ public struct SQLHelperConnector: PostgresBrowsing {
         request.dsn = dsn
         request.timeoutSeconds = Self.helperDeadline
         let body = try JSONEncoder().encode(request)
-        let data = try await PostgresConnector.withDeadline(PostgresConnector.operationDeadline) {
-            try await HelperProcess.run(helper, stdin: body)
+        // A resposta (até megabytes de linhas) é decodificada dentro da tarefa do prazo, fora do ator de quem chamou (a tela).
+        let decoded = try await PostgresConnector.withDeadline(PostgresConnector.operationDeadline) {
+            try? JSONDecoder().decode(Response.self, from: try await HelperProcess.run(helper, stdin: body))
         }
-        guard let response = try? JSONDecoder().decode(Response.self, from: data) else {
+        guard let response = decoded else {
             throw Failure.unreachable("the database helper stopped without an answer")
         }
         if response.ok { return response }
@@ -141,62 +181,28 @@ public struct SQLHelperConnector: PostgresBrowsing {
     }
 }
 
-/// Roda o helper uma vez: stdin com o pedido, stdout lido até o fim. Cancelar (o prazo estourou) encerra o processo.
-private final class HelperProcess: @unchecked Sendable {
-    private let lock = NSLock()
-    private var process: Process?
-    private var cancelled = false
+/// Roda o helper uma vez pelo `ProcessRunner` (os pipes são dele): stdin com o pedido, stdout lido até o fim. Estourar o prazo ou
+/// cancelar encerra o processo (SIGTERM e, 1 s depois, SIGKILL); se o app sair no meio, o helper para sozinho no prazo que recebeu
+/// no pedido (`timeoutSeconds`) ou antes, ao escrever num stdout que ninguém mais lê.
+private enum HelperProcess {
+    /// Teto da resposta: 1.000 linhas com células de até 20.000 caracteres cabem com folga; acima disso o pedido falha com uma frase.
+    static let maxAnswerBytes = 256 * 1024 * 1024
 
     static func run(_ helper: URL, stdin: Data) async throws -> Data {
-        let run = HelperProcess()
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                DispatchQueue.global(qos: .userInitiated).async {
-                    do { continuation.resume(returning: try run.execute(helper, stdin: stdin)) } catch { continuation.resume(throwing: error) }
-                }
-            }
-        } onCancel: {
-            run.terminate()
-        }
-    }
-
-    private func terminate() {
-        lock.lock()
-        cancelled = true
-        let process = self.process
-        lock.unlock()
-        if process?.isRunning == true { process?.terminate() }
-    }
-
-    private func execute(_ helper: URL, stdin: Data) throws -> Data {
-        let process = Process()
-        process.executableURL = helper
-        process.arguments = []
         // Ambiente mínimo: o helper não precisa de nada do ambiente do app.
-        process.environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory()]
-        let input = Pipe(), output = Pipe()
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        lock.lock()
-        if cancelled { lock.unlock(); throw PostgresConnector.Failure.timeout }
-        self.process = process
-        lock.unlock()
-        do { try process.run() } catch {
+        var request = ProcessRequest(
+            executable: helper, arguments: [], environment: ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory()],
+            timeout: .seconds(PostgresConnector.operationDeadline), maxOutputBytes: maxAnswerBytes, stdin: stdin)
+        request.inheritsEnvironment = false
+        let output: ProcessOutput
+        do {
+            output = try await ProcessRunner.run(request)
+        } catch ProcessRunnerError.timedOut, ProcessRunnerError.cancelled {
+            throw PostgresConnector.Failure.timeout
+        } catch {
             throw PostgresConnector.Failure.unreachable("the database helper could not start")
         }
-        // O pedido pode passar do buffer do pipe: escrever fora desta thread evita travar se o helper responder antes de ler tudo.
-        let writer = input.fileHandleForWriting
-        DispatchQueue.global(qos: .userInitiated).async {
-            try? writer.write(contentsOf: stdin)
-            try? writer.close()
-        }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        lock.lock()
-        let wasCancelled = cancelled
-        lock.unlock()
-        if wasCancelled { throw PostgresConnector.Failure.timeout }
-        return data
+        if output.truncated { throw PostgresConnector.Failure.sql("The result is too large to show. Select fewer columns or rows.") }
+        return output.stdout
     }
 }

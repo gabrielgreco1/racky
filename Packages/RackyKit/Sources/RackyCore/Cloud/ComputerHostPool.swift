@@ -110,7 +110,7 @@ public actor ComputerHostPool: HostPlacement {
     /// Esquece os hosts que o gerente já não tem vivos (a VM se apagou, parou na tela ou o teto de gasto a encerrou): o próximo
     /// computador não reaproveita um host morto. Os computadores nele caem junto.
     private func dropDeadSlots() async {
-        let live = Set(await manager.activeHosts.map(\.id))
+        let live = Set(await manager.hostsInService.map(\.id))
         for id in slots.keys.sorted() where !live.contains(id) {
             timers.removeValue(forKey: id)?.cancel()
             slots.removeValue(forKey: id)
@@ -142,9 +142,11 @@ public actor ComputerHostPool: HostPlacement {
             guard slot.computers.isEmpty, let since = slot.idleSince, now.timeIntervalSince(since) >= grace else { continue }
             timers.removeValue(forKey: id)?.cancel()
             slots.removeValue(forKey: id)
-            do { try await manager.releaseHost(id: id) } catch { continue }  // falhou: o reaper por tag recolhe
+            // Falhou: o host sai do pool do mesmo jeito (túnel fechado, nenhum computador novo) e o gerente o deixa marcado, sem
+            // heartbeat e com nova tentativa a cada ciclo do supervisor.
+            let released = (try? await manager.releaseHost(id: id)) != nil
             await onHostClosed(id)
-            closed.append(id)
+            if released { closed.append(id) }
         }
         return closed
     }

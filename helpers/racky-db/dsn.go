@@ -114,16 +114,46 @@ func parseMySQL(raw string) (*target, error) {
 		}
 	}
 	cfg.Params = map[string]string{}
-	for _, key := range []string{"charset", "collation", "allowCleartextPasswords"} {
-		if v := q.Get(key); v != "" {
-			if key == "allowCleartextPasswords" {
-				cfg.AllowCleartextPasswords = v == "true"
-			} else {
-				cfg.Params[key] = v
-			}
+	if v := q.Get("allowCleartextPasswords"); v != "" {
+		cfg.AllowCleartextPasswords = v == "true"
+	}
+	// O guard lê a consulta como UTF-8, e o servidor tem de ler igual: num charset de um ou dois bytes (latin1, gbk, sjis)
+	// os mesmos bytes viram outros caracteres, e uma aspa ou um espaço aparece onde o guard não viu. Só passa charset e
+	// collation da família utf8; qualquer outro é ignorado e vale o padrão do driver (utf8mb4).
+	if v := q.Get("charset"); v != "" && isUTF8Charsets(v) {
+		cfg.Params["charset"] = v
+	}
+	if v := q.Get("collation"); v != "" && isUTF8Name(v) {
+		cfg.Params["collation"] = v
+	}
+	// Um comando por vez, sem interpolar parâmetros no texto e sem ler arquivo local a pedido do servidor. São os padrões
+	// do driver (conferido em dsn.go e packets.go da v1.10.1); ficam escritos aqui para uma troca de versão não mudar isso
+	// calada. Sem CLIENT_MULTI_STATEMENTS o próprio servidor recusa "SELECT 1; DROP …".
+	cfg.MultiStatements = false
+	cfg.InterpolateParams = false
+	cfg.AllowAllFiles = false
+	return &target{"mysql", cfg.FormatDSN(), secrets}, nil
+}
+
+// isUTF8Name: utf8, utf8mb3, utf8mb4 ou uma collation deles (utf8mb4_0900_ai_ci).
+func isUTF8Name(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	for _, base := range []string{"utf8mb4", "utf8mb3", "utf8"} {
+		if name == base || strings.HasPrefix(name, base+"_") {
+			return true
 		}
 	}
-	return &target{"mysql", cfg.FormatDSN(), secrets}, nil
+	return false
+}
+
+// isUTF8Charsets: a lista "utf8mb4,utf8" que o driver aceita (tenta um, depois o outro).
+func isUTF8Charsets(list string) bool {
+	for _, name := range strings.Split(list, ",") {
+		if !isUTF8Name(name) {
+			return false
+		}
+	}
+	return true
 }
 
 func hostPort(host, port string) string {

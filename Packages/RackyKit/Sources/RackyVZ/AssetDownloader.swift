@@ -68,6 +68,18 @@ public struct AssetDownloader: Sendable {
         let fm = FileManager.default
         try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         let part = destination.appendingPathExtension("part")
+        // O `.part` já tem o tamanho do manifesto (o app saiu depois do último byte, antes de conferir e renomear): não há o que pedir
+        // ao servidor. Antes ia um `Range: bytes=<tamanho>-`, voltava 416 e os 499 MB da imagem eram apagados e baixados de novo.
+        if let expected = spec.size, expected > 0, Self.size(of: part) == expected {
+            if (try? Self.sha256(of: part)) == spec.sha256.lowercased() {
+                try? fm.removeItem(at: destination)
+                try fm.moveItem(at: part, to: destination)
+                _ = isValid(destination, spec: spec)
+                progress(expected, expected)
+                return
+            }
+            try? fm.removeItem(at: part)  // tamanho certo, conteúdo errado: baixa do zero
+        }
         for attempt in 0..<2 {
             do {
                 if source.isFileURL {
@@ -95,6 +107,10 @@ public struct AssetDownloader: Sendable {
         try fm.moveItem(at: part, to: destination)
         _ = isValid(destination, spec: spec)  // grava o sidecar
         progress(size, size)
+    }
+
+    static func size(of url: URL) -> Int64? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
     }
 
     private func copyLocal(_ source: URL, to part: URL, spec: VZAssetSpec, progress: Progress) async throws {

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import RackyCore
 
@@ -111,10 +112,82 @@ private struct FakeRunner: GitCommandRunning {
     }
 
     @Test func missingGitIsTyped() async {
-        let runner = GitProcessRunner(executableURL: nil)
+        let runner = GitProcessRunner(executableURL: nil, lookup: { nil })
         await #expect(throws: GitError.gitNotInstalled) {
             _ = try await runner.run(["status"], in: nil, kind: .read, timeout: .seconds(1))
         }
+    }
+
+    /// Mac sem Xcode nem Command Line Tools: o `/usr/bin/git` existe e é executável, mas só abre o diálogo de instalação e sai
+    /// com erro. Ele não pode contar como git (um repositório viraria "pasta comum" e o diálogo voltaria a cada chamada).
+    @Test func appleShimWithoutDeveloperToolsIsNotGit() {
+        let search = ["/usr/bin", "/opt/homebrew/bin", "/usr/local/bin"]
+        func find(_ present: Set<String>) -> String? {
+            GitProcessRunner.findExecutable(directories: search) { present.contains($0) }?.path
+        }
+        #expect(find(["/usr/bin/git"]) == nil, "só o atalho da Apple: git não instalado")
+        #expect(find(["/usr/bin/git", "/opt/homebrew/bin/git"]) == "/opt/homebrew/bin/git", "o git do Homebrew serve mesmo sem as ferramentas da Apple")
+        #expect(find(["/usr/bin/git", "/Library/Developer/CommandLineTools/usr/bin/git"]) == "/usr/bin/git")
+        #expect(find(["/usr/bin/git", "/Applications/Xcode.app/Contents/Developer/usr/bin/git"]) == "/usr/bin/git")
+        #expect(find(["/usr/bin/git", "/var/db/xcode_select_link/usr/bin/git"]) == "/usr/bin/git", "Xcode noutro lugar, escolhido com xcode-select")
+        #expect(find(["/usr/local/bin/git"]) == "/usr/local/bin/git")
+        #expect(find([]) == nil)
+    }
+
+    /// Quem instala as Command Line Tools com o app aberto não precisa reabri-lo: sem executável, cada comando procura de novo.
+    @Test func gitInstalledWhileTheAppIsOpenIsFoundOnTheNextCommand() async throws {
+        let installed = Mutex<URL?>(nil)
+        let runner = GitProcessRunner(executableURL: nil, lookup: { installed.withLock { $0 } })
+        await #expect(throws: GitError.gitNotInstalled) { _ = try await runner.run(["--version"], in: nil, kind: .read, timeout: .seconds(5)) }
+        installed.withLock { $0 = URL(fileURLWithPath: "/bin/echo") }
+        let result = try await runner.run(["found"], in: nil, kind: .read, timeout: .seconds(5))
+        #expect(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "found")
+    }
+
+    /// O clone também: o clonador procurava o git uma vez só, ao ser montado, e quem o instalava depois do "Git isn't installed"
+    /// continuava sem clonar até reabrir o app.
+    @Test func gitInstalledWhileTheAppIsOpenIsFoundOnTheNextClone() async throws {
+        let installed = Mutex<URL?>(nil)
+        let runner = GitCloneProcessRunner(lookup: { installed.withLock { $0 } })
+        await #expect(throws: GitError.gitNotInstalled) { _ = try await runner.clone(arguments: ["clone"], environment: [:], onStderr: { _ in }) }
+        installed.withLock { $0 = URL(fileURLWithPath: "/bin/echo") }
+        let result = try await runner.clone(arguments: ["found"], environment: [:], onStderr: { _ in })
+        #expect(result.succeeded && result.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "found")
+    }
+
+    /// O texto de "sem git" diz o que fazer, e é o mesmo em clonar e em criar sessão (adicionar projeto usa a mesma frase na UI).
+    @Test func theMissingGitMessageSaysWhatToDo() {
+        let message = GitProcessRunner.notInstalledMessage
+        #expect(message.hasPrefix("Git isn't installed.") && message.contains("xcode-select --install") && message.contains("git-scm.com"))
+        #expect(CloneError.gitNotInstalled.errorDescription == message)
+    }
+
+    /// Files: um repositório num Mac sem git volta vazio e marcado, para o painel avisar; uma pasta comum não é marcada.
+    @Test func theFilesSnapshotSaysWhenARepositoryHasNoGit() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nogit-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = root.appendingPathComponent("repo/sub", isDirectory: true), plain = root.appendingPathComponent("plain", isDirectory: true)
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("repo/.git"), withIntermediateDirectories: true)
+        let service = FilesGitService(runner: GitProcessRunner(executableURL: nil, lookup: { nil }), timeout: .seconds(2))
+        let inRepo = await service.snapshot(at: repo.path)
+        #expect(inRepo.gitMissing && inRepo.repositoryRoot == nil && inRepo.branch == nil && inRepo.changes == .empty)
+        #expect(await !service.snapshot(at: plain.path).gitMissing, "a plain folder has nothing to say about git")
+        #expect(await service.repositoryRoot(at: repo.path) == nil)
+    }
+
+    @Test func repositoryShapeIsRecognisedWithoutRunningGit() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ab-shape-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let nested = root.appendingPathComponent("repo/deep/dir", isDirectory: true)
+        let plain = root.appendingPathComponent("notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("repo/.git"), withIntermediateDirectories: true)
+        #expect(GitProcessRunner.looksLikeRepository(nested))
+        #expect(GitProcessRunner.looksLikeRepository(root.appendingPathComponent("repo")))
+        #expect(!GitProcessRunner.looksLikeRepository(plain))
     }
 
     @Test func timeoutIsTypedWithOperation() async {

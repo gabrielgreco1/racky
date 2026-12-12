@@ -60,7 +60,7 @@ struct OnboardingView: View {
             }
             Spacer(minLength: DS.Space.s2)
             DSCombobox(
-                id: .onboardingItem("defaultAgent"), selection: settings.settings.agents.defaultAgent.rawValue, entries: entries,
+                id: .onboardingItem("defaultAgent"), selection: settings.effectiveDefaultAgent.rawValue, entries: entries,
                 action: .settingsAgentsDefaultAgent, searchPlaceholder: String(localized: "Search agents…", bundle: .module))
                 .frame(width: OnboardingMetrics.agentControlWidth)
         }

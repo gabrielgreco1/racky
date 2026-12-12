@@ -1,6 +1,7 @@
 import RackyProtocol
 import Darwin
 import Foundation
+import Synchronization
 import Testing
 
 @testable import RackyPlatform
@@ -172,6 +173,62 @@ import Testing
         try await Task.sleep(for: .milliseconds(100))
         #expect(!FileManager.default.fileExists(atPath: dir.socketPath))
         await #expect(throws: UDSError.self) { _ = try await UDSClient.connect(path: dir.socketPath) }
+    }
+
+    /// Sem descritores livres (`EMFILE`) o socket de escuta continua "pronto": sem espera, a fonte do GCD dispara de novo na
+    /// hora e o daemon gira a 100% de CPU sem aceitar ninguém. Com a espera são poucas tentativas, e a conexão entra assim que
+    /// volta a haver descritor.
+    @Test func acceptWithoutFreeDescriptorsBacksOffInsteadOfSpinning() async throws {
+        let dir = try TempSocketDir()
+        let calls = Mutex(0)
+        let exhausted = Mutex(true)
+        let listener = try await UDSListener.listen(path: dir.socketPath, requirePrivateDirectory: true, backlog: 16) { fd in
+            calls.withLock { $0 += 1 }
+            if exhausted.withLock({ $0 }) {
+                errno = EMFILE
+                return -1
+            }
+            return Darwin.accept(fd, nil, nil)
+        }
+        let client = try await UDSClient.connect(path: dir.socketPath)  // fica na fila de espera do `listen`
+        try await Task.sleep(for: .milliseconds(700))
+        let attempts = calls.withLock { $0 }
+        #expect(attempts >= 1 && attempts <= 8, "\(attempts) chamadas a accept em 700 ms: sem a espera são dezenas de milhares")
+        exhausted.withLock { $0 = false }
+        var iterator = listener.connections.makeAsyncIterator()
+        let server = try #require(await iterator.next(), "a conexão pendente é aceita quando volta a haver descritor")
+        try await client.send(Data("hi".utf8))
+        #expect(try await server.receive() == Data("hi".utf8))
+        client.close()
+        server.close()
+        listener.close()
+    }
+
+    /// Fechar o listener durante a espera ainda fecha o fd e apaga o socket (uma fonte suspensa não roda o cancel handler).
+    @Test func closingWhileBackingOffStillRemovesTheSocket() async throws {
+        let dir = try TempSocketDir()
+        let listener = try await UDSListener.listen(path: dir.socketPath, requirePrivateDirectory: true, backlog: 16) { _ in
+            errno = ENFILE
+            return -1
+        }
+        let client = try await UDSClient.connect(path: dir.socketPath)
+        try await Task.sleep(for: .milliseconds(50))
+        listener.close()
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(!FileManager.default.fileExists(atPath: dir.socketPath))
+        client.close()
+    }
+
+    @Test func descriptorLimitIsRaisedAndNeverLowered() {
+        var before = rlimit()
+        #expect(getrlimit(RLIMIT_NOFILE, &before) == 0)
+        let raised = FileDescriptorLimit.raise()
+        var after = rlimit()
+        #expect(getrlimit(RLIMIT_NOFILE, &after) == 0)
+        #expect(after.rlim_cur == raised)
+        #expect(after.rlim_cur >= min(FileDescriptorLimit.target, before.rlim_max), "o padrão do launchd (256) sobe até o alvo ou o limite hard")
+        #expect(after.rlim_cur >= before.rlim_cur)
+        #expect(FileDescriptorLimit.raise(to: 16) == after.rlim_cur, "nunca desce")
     }
 
     @Test func adoptedListeningDescriptorAcceptsWithoutBindOrUnlink() async throws {

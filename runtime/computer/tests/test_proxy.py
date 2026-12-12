@@ -23,6 +23,15 @@ async def origin_handler(reader, writer):
         writer.close()
         return
     line = head.split(b"\r\n", 1)[0].decode()
+    # Lê o corpo do pedido antes de responder, como um servidor de verdade. Fechar com o corpo ainda não lido faz o kernel mandar
+    # RST, e o proxy perdia a resposta já recebida (ECONNRESET) quando o corpo chegava logo antes do fechamento (máquina ocupada).
+    length = next((int(v) for k, _, v in (h.decode("latin-1").partition(":") for h in head.split(b"\r\n")[1:])
+                   if k.strip().lower() == "content-length" and v.strip().isdigit()), 0)
+    if length:
+        try:
+            await reader.readexactly(length)
+        except asyncio.IncompleteReadError:
+            pass
     body = json.dumps({"line": line, "secret": "sk-ant-api03-LEAKYTOKEN123456"}).encode()
     writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(body) + body)
     await writer.drain()
@@ -185,6 +194,54 @@ class DirectMode(unittest.TestCase):
                 self.assertNotIn("LEAKYTOKEN", text)
                 self.assertEqual(rl.verify_chain(h.proxy.reqlog.file), (True, None))
                 self.assertEqual(h.proxy.usage_snapshot()["total"]["requests"], 1)
+        run(body())
+
+    def test_plain_http_bodies_are_withheld_while_a_human_controls_the_browser(self):
+        """O proxy também vê corpos (HTTP sem TLS). O runtime publica o lease num arquivo; com o humano no controle, nada é gravado."""
+        async def body():
+            async with Harness() as h:
+                h.proxy.lease_file = Path(h.tmp.name) / "lease"
+                payload = b"note=typed+by+the+human&user=ana"
+                req = (f"POST http://127.0.0.1:{h.origin_port}/login HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                       f"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(payload)}\r\n\r\n").encode() + payload
+                for n, (lease, withheld) in enumerate((("human", True), ("revoking", True), ("agent", False), (None, False)), 1):
+                    if lease is None:
+                        h.proxy.lease_file.unlink()
+                    else:
+                        h.proxy.lease_file.write_text(lease)
+                    self.assertIn(b"200 OK", await raw_request(h.port, req))
+                    # O registro é gravado depois que o cliente já leu a resposta: espera o n-ésimo registro em vez de 0,1 s fixo
+                    # (com a máquina ocupada, o registro lido era o do pedido anterior ou ainda não existia).
+                    for _ in range(200):
+                        if len(h.records()) >= n:
+                            break
+                        await asyncio.sleep(0.025)
+                    rec = h.records()[-1]
+                    if withheld:
+                        self.assertEqual((rec["human"], rec["request_body_withheld"], rec["request_body_withheld_bytes"]),
+                                         (True, "human_lease", len(payload)), lease)
+                        self.assertEqual(rec["response_body_withheld"], "human_lease")
+                        self.assertGreater(rec["response_body_withheld_bytes"], 0)
+                        self.assertNotIn("request_body_file", rec)
+                        self.assertNotIn("response_body_file", rec)
+                    else:
+                        self.assertNotIn("human", rec)
+                        self.assertIn("typed+by+the+human", (Path(h.tmp.name) / rec["request_body_file"]).read_text())
+                        self.assertIn("response_body_file", rec)
+                self.assertEqual(len(list((Path(h.tmp.name) / "bodies").iterdir())), 4)  # só os dois pedidos do agente
+                self.assertEqual(rl.verify_chain(h.proxy.reqlog.file), (True, None))
+        run(body())
+
+    def test_plain_http_login_form_is_redacted_from_the_first_field(self):
+        async def body():
+            async with Harness() as h:
+                payload = b"password=hunter2&user=ana"
+                req = (f"POST http://127.0.0.1:{h.origin_port}/login HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                       f"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(payload)}\r\n\r\n").encode() + payload
+                await raw_request(h.port, req)
+                await asyncio.sleep(0.1)
+                rec = h.records()[-1]
+                self.assertEqual((Path(h.tmp.name) / rec["request_body_file"]).read_text(), "password=[redacted]&user=ana")
         run(body())
 
     def test_connect_tunnel_counts_bytes_and_logs_one_record(self):

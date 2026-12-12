@@ -51,7 +51,7 @@ struct ComposerView: View {
                     subagentComputers
                     if model.draft.subagentComputers.isOn { subagentHarness }
                 }
-                if model.draft.provider == .claude, !model.agentChoices().isEmpty { agentsField }
+                if model.draft.provider.isAgent, !model.agentChoices().isEmpty { agentsField }
                 if model.draft.provider != .shell { dataDestination }
                 advanced
                 if let issue = model.boxIssue { errorBox(issue) }
@@ -415,7 +415,7 @@ extension ComposerModel {
         func item(_ provider: TerminalProvider, _ kind: DSAgentKind) -> DSMenuEntry {
             let info = agentInfo(provider)
             let name = AgentInfo.displayName(provider)
-            if info?.isInstalled == false {
+            if info?.installedState == false {
                 return .item(DSMenuItem(provider.rawValue, name, icon: .agent(kind), disabledReason: String(localized: "Not installed", bundle: .module)))
             }
             if info?.isLoggedOut == true {

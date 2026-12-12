@@ -84,6 +84,11 @@ struct GeneralSettingsView: View {
                     DSButton(.settingsResetConfirmations, id: .settings("general", "resetConfirmations"), "Reset", variant: .outline)
                 }
             }
+            SettingsBlock(title: "Updates") {
+                switchRow("Check for updates automatically",
+                          help: "Asks api.github.com for Racky's release list when Racky opens and once a day. The request has no identifier, no version and no cookies.",
+                          key: "checkForUpdates", isOn: general.checkForUpdates, action: .settingsGeneralCheckForUpdates)
+            }
         }
     }
 

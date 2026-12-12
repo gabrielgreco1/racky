@@ -143,7 +143,12 @@ private struct FakeComputers: InsightsComputerSource {
         await service.start()
         #expect(await service.current.machine == nil)
         await service.setVisible(true)
-        try await Task.sleep(for: .milliseconds(700))
+        // Espera o primeiro tick (amostra da máquina e dos computadores), não 700 ms fixos: com a suíte em paralelo a amostra demorava mais.
+        for _ in 0 ..< 500 {
+            let now = await service.current
+            if now.machine != nil, !now.computers.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
         let visible = await service.current
         #expect(visible.machine?.memory != nil)
         #expect(visible.dockerAvailable)

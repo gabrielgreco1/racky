@@ -25,7 +25,7 @@ import Testing
             runtime = TerminalRuntime(
                 configuration: .init(
                     daemonHome: harness.home, daemonExecutable: rackydBinary(), stopDaemonOnQuit: false, appSocketPath: "/tmp/none.sock",
-                    loginEnvironment: { ["PATH": "\(binDirectory.path):/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8"] }),
+                    loginEnvironment: { ["PATH": "\(binDirectory.path):/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8"] }, daemonFollowsApp: true),
                 registry: nil, elements: nil)
             model = WorkspaceModel(runtime: runtime)
             area = PaneAreaView(model: model, registry: nil, elements: nil, router: nil)
@@ -94,6 +94,42 @@ import Testing
     }
 
     private static let echoer = ["/bin/sh", "-c", "echo MARK-$$; exec cat"]
+
+    // MARK: marcado como interrompido por engano
+
+    /// Uma abertura que não alcançou o daemon marca todo terminal `running` como `interrupted` (com o processo vivo). Nas
+    /// aberturas seguintes o banco não tem mais nenhum `running`; a sonda era pulada e a volta a `running` nunca acontecia: o
+    /// terminal ficava vivo e invisível, e um Resume manual abria uma segunda cópia.
+    @Test func terminalInterruptedByMistakeIsFoundAliveOnTheNextOpen() async throws {
+        let world = try await World()
+        let seeded = try await world.seed(spec: LaunchSpec(provider: .custom, customArgv: Self.echoer))
+        let id = seeded.terminal.id
+        let run1 = AppRun(harness: world.harness, session: world.session, binDirectory: world.binDirectory)
+        try await run1.open(store: world.store, session: world.session)
+        try await eventually("pane running with its marker", timeout: .seconds(30)) {
+            run1.model.terminal(id)?.state == .running && run1.screen(id).contains("MARK-")
+        }
+        await run1.model.settlePersistence()
+        let session = try #require(run1.model.terminal(id)?.ptySessionID)
+        await run1.die()
+
+        // A abertura que falhou: é exatamente o que `reconcile` grava quando a sonda devolve `nil`.
+        let failed = try await SessionReconciler.reconcile(store: world.store, daemonSessions: nil)
+        #expect(failed.interrupted.keys.contains(id))
+        #expect(try await world.store.terminals(in: .running).isEmpty)
+        #expect(try await world.store.terminals(in: .interrupted).map(\.ptySessionID) == [session])
+
+        let run2 = AppRun(harness: world.harness, session: world.session, binDirectory: world.binDirectory)
+        try await run2.open(store: world.store, session: world.session)
+        #expect(run2.report?.alive == [id], "o terminal vivo no daemon volta a running")
+        #expect(run2.report?.interrupted.isEmpty == true)
+        #expect(run2.model.terminal(id)?.state == .running)
+        #expect(run2.model.terminal(id)?.ptySessionID == session)
+        try await eventually("pane reattached to the same process", timeout: .seconds(30)) { run2.screen(id).contains("MARK-") }
+        let running = (try await run2.runtime.client.list()).filter { $0.state == .running }
+        #expect(running.map(\.sessionID.description) == [session], "o mesmo processo, sem segunda cópia")
+        await world.finish(run2)
+    }
 
     // MARK: kill do app e reabertura
 

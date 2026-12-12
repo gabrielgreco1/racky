@@ -43,13 +43,14 @@ private struct NotPublished: LocalizedError {
     var errorDescription: String? { "the computer runtime download isn't published yet" }
 }
 
-private func makeProvisioning(native: FakeNative?, forceDocker: Bool = false) -> AppComputerProvisioning {
+private func makeProvisioning(native: FakeNative?, forceDocker: Bool = false, dockerInstalled: Bool = true) -> AppComputerProvisioning {
     var config = AppComputerProvisioning.Config(
         runtimeRoot: nil, secretsRoot: FileManager.default.temporaryDirectory.appendingPathComponent("native-sel-\(UUID().uuidString)"), owner: "native-test")
     // Docker inalcançável de propósito: o teste não pode depender (nem tocar) no Docker da máquina.
     config.client = DockerClient(socketPath: "/nonexistent/racky-test-docker.sock", defaultTimeout: .milliseconds(200))
     config.native = native
     config.forceDocker = { forceDocker }
+    config.dockerInstalled = { dockerInstalled }  // não depende do que a máquina do teste tem instalado
     return AppComputerProvisioning(config: config)
 }
 
@@ -95,6 +96,33 @@ private func spec() -> ComputerSpec {
         let provisioning = makeProvisioning(native: nil)
         #expect(await provisioning.activeRuntime() == .docker)
         await #expect(throws: ComputerSetupError.dockerNotRunning) { try await provisioning.preflight() }
+    }
+
+    /// Mac sem nenhum Docker (pré-26 ou Intel, onde o runtime embutido não serve): o erro diz que falta instalar, não que está parado
+    /// (o "Open Docker" não teria o que abrir).
+    @Test func aMacWithNoDockerAtAllSaysItIsNotInstalled() async {
+        let provisioning = makeProvisioning(native: nil, dockerInstalled: false)
+        let problems = Mutex<[ComputerSetupError]>([])
+        await provisioning.setObserver(state: nil, problem: { problem in problems.withLock { $0.append(problem) } })
+        await #expect(throws: ComputerSetupError.dockerNotInstalled) { try await provisioning.preflight() }
+        #expect(problems.withLock { $0 } == [.dockerNotInstalled])
+        let text = ComputerSetupError.dockerNotInstalled.errorDescription ?? ""
+        #expect(text.hasPrefix("Docker isn't installed. "))
+        #expect(!text.hasPrefix(ComputerSetupError.dockerNotRunningMessage), "the row offers Open Docker only for the not-running message")
+    }
+
+    @Test func dockerCountsAsInstalledWhenThereIsASocketAnAppOrAColimaFolder() {
+        func detector(_ existing: Set<String>, environment: [String: String] = [:]) -> RuntimeDetector {
+            RuntimeDetector(
+                environment: environment, homeDirectory: URL(fileURLWithPath: "/Users/t"), fileExists: { existing.contains($0) }, readFile: { _ in nil },
+                listDirectory: { _ in [] })
+        }
+        #expect(!detector([]).isInstalled())
+        #expect(detector(["/Applications/Docker.app"]).isInstalled())
+        #expect(detector(["/Users/t/Applications/OrbStack.app"]).isInstalled())
+        #expect(detector(["/Users/t/.colima"]).isInstalled())
+        #expect(detector(["/var/run/docker.sock"]).isInstalled())
+        #expect(detector([], environment: ["DOCKER_HOST": "unix:///tmp/custom.sock"]).isInstalled(), "an explicit DOCKER_HOST is a runtime the user set up")
     }
 
     @Test func downloadProgressReachesTheObserverAsTheRowLabel() async throws {

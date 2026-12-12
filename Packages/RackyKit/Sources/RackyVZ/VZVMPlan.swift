@@ -66,6 +66,23 @@ public struct VZVMPlan: Sendable, Equatable {
     /// (que tenta o AAAA primeiro) falhava de forma intermitente; o computador do Docker também não tem IPv6.
     public var sysctl: [String: String] = ["net.ipv6.conf.all.disable_ipv6": "1", "net.ipv6.conf.default.disable_ipv6": "1"]
 
+    /// Disco ext4 extra (VM compartilhada: a imagem do computador só leitura em `/image`, a camada de baixo de cada computador).
+    public struct Block: Sendable, Equatable {
+        public var hostPath: String
+        public var guestPath: String
+        public var readOnly: Bool
+        public init(hostPath: String, guestPath: String, readOnly: Bool) { self.hostPath = hostPath; self.guestPath = guestPath; self.readOnly = readOnly }
+    }
+
+    public var blocks: [Block] = []
+    /// Disco raiz que sobrevive à parada da VM (VM compartilhada: as camadas graváveis dos computadores moram nele). `nil` = clone
+    /// descartado na parada, como sempre. Existindo, o backend o reaproveita; senão clona o template nele.
+    public var persistentRootfs: URL?
+    /// Processo inicial no lugar do da imagem (`nil` = o `ENTRYPOINT` da imagem, o supervisor do computador).
+    public var processArguments: [String]?
+    /// Usuário do processo inicial (`egress`, `uid[:gid]`; `nil` = o da imagem). Com usuário próprio, nenhuma capacidade.
+    public var processUser: String?
+
     public init(
         vmID: String, hostname: String, cpus: Int, memoryBytes: UInt64, environment: [String], workingDirectory: String, capabilities: [String],
         noNewPrivileges: Bool, useInit: Bool, pidsMax: Int?, tmpfs: [Tmpfs], shares: [Share], stopTimeoutSeconds: Int

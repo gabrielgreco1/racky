@@ -98,7 +98,9 @@ struct SchedulerRig {
     func states(_ result: JSON) -> [String] { (result["boxes"]?.array ?? []).compactMap { $0["state"]?.string } }
 
     /// Espera o estado de um computador (o provisionamento falso roda em tarefa própria).
-    func wait(_ name: String, _ state: BoxState, timeout: Duration = .seconds(5)) async -> Bool {
+    /// Volta assim que o computador chega ao estado; o prazo só evita travar (nenhum teste espera que ele *não* chegue). Com 5 s a
+    /// suíte em paralelo às vezes passava do prazo antes de o provisionamento falso terminar.
+    func wait(_ name: String, _ state: BoxState, timeout: Duration = .seconds(30)) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
             if let c = await hub.computer(named: name) {
@@ -181,7 +183,7 @@ struct SchedulerRig {
         // limite de tempo acima garante que a resposta não esperou as criações.
         #expect(rig.states(reply.json).allSatisfy { $0 == "provisioning" || $0 == "ready" })
         #expect(rig.states(reply.json).contains("provisioning"))
-        for n in names { #expect(await rig.wait(n, .ready, timeout: .seconds(10))) }
+        for n in names { #expect(await rig.wait(n, .ready)) }
         let peak = await rig.provisioning.peak
         #expect(peak > 1 && peak <= 4, "peak simultaneous creations: \(peak)")
     }
@@ -410,6 +412,96 @@ struct SchedulerRig {
         #expect(await rig.wait("builder", .ready))
         #expect(await rig.provisioning.provisioned.filter { $0 == "builder" }.count == 2)
         #expect(FileManager.default.fileExists(atPath: URL(fileURLWithPath: work).appendingPathComponent("notes.txt").path))
+    }
+
+    /// Um computador guardado (keep) e reivindicado de novo está em uso: o prazo de 24 h do keep antigo não o desmonta no meio do trabalho.
+    @Test func aKeptComputerClaimedAgainIsNotTornDownAtTheOld24hMark() async throws {
+        let clock = LockedDate(Date(timeIntervalSince1970: 2_000_000))
+        let rig = try await SchedulerRig.make(workers: 2, now: { clock.get() })
+        defer { rig.cleanup() }
+        let reply = await rig.parentCall("boxes_reserve", ["names": ["builder"]])
+        let child = try #require(reply.json["boxes"]?.array?.first?["child_id"]?.string)
+        #expect(await rig.wait("builder", .ready))
+        _ = await rig.parentCall("box_claim", ["name": "builder", "wait_s": 1], as: child)
+        _ = await rig.parentCall("box_release", ["keep": "24h"], as: child)
+        #expect(await rig.provisioning.tornDown == ["builder"])
+        // 23 h depois o worker retomado pega o computador de volta e segue trabalhando além da marca das 24 h.
+        clock.set(Date(timeIntervalSince1970: 2_000_000 + 23 * 3600))
+        #expect(!(await rig.parentCall("box_claim", ["name": "builder", "wait_s": 5], as: child)).isError)
+        #expect(await rig.wait("builder", .ready))
+        clock.set(Date(timeIntervalSince1970: 2_000_000 + 24 * 3600 + 60))
+        #expect(await rig.scheduler.sweep().released.isEmpty, "a computer in use is never expired by an old keep")
+        #expect(await rig.hub.computer(named: "builder")?.owner == child)
+        #expect(await rig.provisioning.tornDown == ["builder"], "the VM that booted again is still up")
+        // Solto de novo com keep, o prazo conta a partir deste release.
+        _ = await rig.parentCall("box_release", ["keep": "24h"], as: child)
+        clock.set(Date(timeIntervalSince1970: 2_000_000 + 47 * 3600))
+        #expect(await rig.scheduler.sweep().released.isEmpty)
+        clock.set(Date(timeIntervalSince1970: 2_000_000 + 49 * 3600))
+        #expect(await rig.scheduler.sweep().released == ["builder"])
+    }
+
+    /// O app saiu (ou caiu) com computadores de pé: as VMs morreram com ele, mas o `box.json` seguia `running` para sempre, o run nunca
+    /// entrava em "Left on this Mac" e o `work/` nunca era limpo. Na abertura seguinte esses runs são fechados; os que o scheduler
+    /// tem agora e os de um container que o Docker ainda mostra ficam como estão.
+    @Test func runsLeftRunningByAPreviousLaunchAreClosedSoTheirWorkFolderCanBeCleaned() async throws {
+        let clock = LockedDate(Date(timeIntervalSince1970: 2_000_000))
+        let rig = try await SchedulerRig.make(workers: 2, now: { clock.get() })
+        defer { rig.cleanup() }
+        _ = await rig.parentCall("boxes_reserve", ["names": ["current"]])
+        #expect(await rig.wait("current", .ready))
+        let started = Date(timeIntervalSince1970: 1_990_000)
+        func leftover(_ path: String, id: String, outcome: RunOutcome = .running) throws -> RunFolder {
+            let run = RunFolder(root: rig.root.appendingPathComponent(path, isDirectory: true))
+            try FileManager.default.createDirectory(at: run.work, withIntermediateDirectories: true)
+            try Data("scraped".utf8).write(to: run.work.appendingPathComponent("page.html"))
+            run.writeMetadata(RunMetadata(computer: run.root.lastPathComponent, computerID: id, display: "headless", parent: "old-parent", startedAt: started, outcome: outcome))
+            return run
+        }
+        let dead = try leftover("old-session/scout", id: "id-dead")
+        let archived = try leftover("old-session/_archive/scout-20261020-143005", id: "id-archived")
+        let adoptable = try leftover("old-session/docker-one", id: "ID-ALIVE")
+        let finished = try leftover("old-session/done", id: "id-done", outcome: .released)
+        // O último sinal de vida do run morto foi uma hora depois de começar.
+        let lastSeen = started.addingTimeInterval(3600)
+        try FileManager.default.setAttributes([.modificationDate: lastSeen], ofItemAtPath: dead.metadataFile.path)
+
+        let closed = await rig.scheduler.closeInterruptedRuns(runsRoot: rig.root, liveComputerIDs: ["id-alive"])
+        #expect(Set(closed.map(\.lastPathComponent)) == ["scout", "scout-20261020-143005"])
+        let meta = try #require(dead.readMetadata())
+        #expect(meta.outcome == .stopped)
+        #expect(meta.endedAt == lastSeen, "it ended when it was last heard from, not when the app reopened")
+        #expect(archived.readMetadata()?.outcome == .stopped)
+        #expect(adoptable.readMetadata()?.outcome == .running, "Docker still shows this container: adoption owns it")
+        #expect(finished.readMetadata()?.outcome == .released)
+        let current = RunFolder(root: rig.root.appendingPathComponent("\(rig.parent)/current", isDirectory: true))
+        #expect(current.readMetadata()?.outcome == .running, "a run this launch owns is never touched")
+        // Fechado, o run aparece entre as sobras e a limpeza passa a valer para ele.
+        let listed = RunLeftovers.list(runsRoot: rig.root, active: await rig.scheduler.activeRunRoots())
+        #expect(listed.contains { $0.root.lastPathComponent == "scout" })
+        // Segunda abertura: nada mais a fechar.
+        #expect(await rig.scheduler.closeInterruptedRuns(runsRoot: rig.root, liveComputerIDs: []).map(\.lastPathComponent) == ["docker-one"])
+        // Sem a lista de computadores vivos (Docker fora do ar) nada se conclui.
+        #expect(await rig.scheduler.closeInterruptedRuns(runsRoot: rig.root).isEmpty)
+    }
+
+    /// `boxes_release` com keep enquanto o computador ainda sobe: não há nada para guardar, então ele sai (antes a VM terminava de subir
+    /// sem dono e ficava ligada 24 h).
+    @Test func releasingWithKeepWhileStillProvisioningDiscardsTheComputer() async throws {
+        let rig = try await SchedulerRig.make(workers: 2)
+        defer { rig.cleanup() }
+        await rig.provisioning.setHolding(true)
+        _ = await rig.parentCall("boxes_reserve", ["names": ["slow"]])
+        var spins = 0
+        while await rig.provisioning.inFlight == 0, spins < 300 { try await Task.sleep(for: .milliseconds(10)); spins += 1 }
+        #expect(await rig.scheduler.phase(of: "slow") == .creating)
+        _ = await rig.parentCall("boxes_release", ["names": ["slow"], "keep": "24h"])
+        await rig.provisioning.openGates()
+        spins = 0
+        while await rig.provisioning.tornDown.isEmpty, spins < 300 { try await Task.sleep(for: .milliseconds(10)); spins += 1 }
+        #expect(await rig.provisioning.tornDown == ["slow"], "the VM that finished booting after the release is stopped")
+        #expect(await rig.hub.computer(named: "slow") == nil)
+        #expect(await rig.scheduler.activeCount == 0)
     }
 
     @Test func concurrentReserveCallsFromManyParentsStayConsistent() async throws {

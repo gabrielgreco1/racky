@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Leitura de um bucket do Amazon S3 pela API REST com assinatura SigV4. Só lê (ListBuckets, ListObjectsV2, HEAD, GET com Range):
 /// nenhuma chamada muda o bucket. As credenciais vêm de uma closure (chaves fixas ou o perfil do AWS CLI, que renova sozinho).
@@ -72,12 +73,11 @@ public struct S3Client: Sendable {
     }
 
     /// Região de cada bucket já descoberta (compartilhada entre cópias do client).
-    final class RegionCache: @unchecked Sendable {
-        private let lock = NSLock()
-        private var regions: [String: String] = [:]
+    final class RegionCache: Sendable {
+        private let regions = Mutex<[String: String]>([:])
         subscript(bucket bucket: String) -> String? {
-            get { lock.lock(); defer { lock.unlock() }; return regions[bucket] }
-            set { lock.lock(); regions[bucket] = newValue; lock.unlock() }
+            get { regions.withLock { $0[bucket] } }
+            set { regions.withLock { $0[bucket] = newValue } }
         }
     }
 

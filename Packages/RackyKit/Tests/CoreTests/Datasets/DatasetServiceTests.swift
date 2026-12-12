@@ -191,3 +191,60 @@ extension DatasetServiceTests {
         #expect(csv.hasPrefix("name,rating,url\r\nH0,4,\r\n"))
     }
 }
+
+extension DatasetServiceTests {
+    /// Achado 6: a exportação grava página por página e o arquivo sai igual, byte a byte, ao montado de uma vez na memória, em todo
+    /// formato e com a divisa de página caindo no meio (página de 7 em 23 linhas). Nada fica para trás além do arquivo pedido.
+    @Test func streamedExportMatchesTheInMemoryOneAcrossPages() async throws {
+        let rig = try await Rig.make(); defer { Task { await rig.cleanup() } }
+        _ = try await rig.service.define(session: rig.session, name: "hotels", columns: Self.columns, key: ["name"])
+        let rows: [[String: JSON]] = (0..<22).map { ["name": .string($0 == 3 ? "@handle, \"q\"" : "H\($0)"), "rating": .int($0)] } + [["rating": 1]]
+        _ = try await rig.service.append(session: rig.session, name: "hotels", rows: rows, provenance: .none)
+        let dataset = try #require(try await rig.store.dataset(sessionID: rig.session, name: "hotels"))
+        let all = try await rig.store.datasetRows(datasetID: dataset.id, limit: 1000, offset: 0)
+        #expect(all.count == 23 && all.filter(\.valid).count == 22)
+        let folder = rig.root.appendingPathComponent("out", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for format in DatasetExporter.Format.allCases {
+            let url = folder.appendingPathComponent("hotels.\(format.fileExtension)")
+            try Data("old".utf8).write(to: url)  // um arquivo que já existe é trocado de uma vez
+            let written = try await DatasetExporter.export(store: rig.store, dataset: dataset, format: format, to: url, pageSize: 7)
+            #expect(written == DatasetExporter.Written(rows: 22, skipped: 1))
+            #expect(try Data(contentsOf: url) == DatasetExporter.data(format, columns: dataset.columns, rows: all), "\(format)")
+        }
+        // Dataset vazio: o JSON continua um array válido.
+        _ = try await rig.service.define(session: rig.session, name: "empty", columns: Self.columns, key: ["name"])
+        let empty = try #require(try await rig.store.dataset(sessionID: rig.session, name: "empty"))
+        let url = folder.appendingPathComponent("empty.json")
+        #expect(try await DatasetExporter.export(store: rig.store, dataset: empty, format: .json, to: url).rows == 0)
+        #expect(try String(contentsOf: url, encoding: .utf8) == "[]\n")
+        let left = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        #expect(left == ["empty.json", "hotels.csv", "hotels.json", "hotels.jsonl"], "no partial file stays behind")
+    }
+
+    /// Achado 8: o CSV que vai para o notebook sai sem a guarda de fórmula e a célula diz quantas linhas inválidas ficaram de fora.
+    @Test func theNotebookGetsAnUnguardedCSVAndANoteAboutSkippedRows() async throws {
+        let rig = try await Rig.make(); defer { Task { await rig.cleanup() } }
+        _ = try await rig.service.define(session: rig.session, name: "leads-2026", columns: Self.columns, key: ["name"])
+        _ = try await rig.service.append(
+            session: rig.session, name: "leads-2026", rows: [["name": "@handle"], ["name": "+55 11 5555-0000"], ["name": "-12%"], ["rating": 1]], provenance: .none)
+        let dataset = try #require(try await rig.store.dataset(sessionID: rig.session, name: "leads-2026"))
+        let library = NotebookLibrary(root: rig.root.appendingPathComponent("notebooks", isDirectory: true))
+        let exported = try await library.export(store: rig.store, datasetIDs: [dataset.id, "missing"], into: "leads")
+        #expect(exported.map(\.datasetID) == [dataset.id])
+        let cell = try #require(exported.first?.cell)
+        #expect(cell == NotebookDatasetCell(variable: "leads_2026", file: "data/leads-2026.csv", name: "leads-2026", skipped: 1))
+        let csv = try String(contentsOf: library.folder("leads").appendingPathComponent(cell.file), encoding: .utf8)
+        #expect(csv == "name,rating,url\r\n@handle,,\r\n+55 11 5555-0000,,\r\n-12%,,\r\n", "pandas sees the values as they are")
+        #expect(library.exportedFiles("leads") == ["leads-2026.csv"])
+
+        // A célula nova entra uma vez; a de título avisa da linha que ficou de fora. Sem nada novo, o arquivo não é tocado.
+        #expect(await library.missing([cell], in: "leads") == [cell])
+        #expect(try await library.append(cells: [cell], outputs: [:], to: "leads"))
+        let first = try Data(contentsOf: library.file("leads"))
+        #expect(String(decoding: first, as: UTF8.self).contains("1 row that failed this dataset's checks is not in the CSV"))
+        #expect(await library.missing([cell], in: "leads").isEmpty)
+        #expect(try await library.append(cells: [cell], outputs: [:], to: "leads") == false)
+        #expect(try Data(contentsOf: library.file("leads")) == first)
+    }
+}

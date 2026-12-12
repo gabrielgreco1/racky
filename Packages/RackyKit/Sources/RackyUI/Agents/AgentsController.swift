@@ -16,6 +16,8 @@ final class AgentsController {
     private(set) var selectedName: String?
     private(set) var attachments = AgentAttachmentManifest()
     private(set) var memoryEntries: [AgentMemoryEntry] = []
+    /// De qual agente são `memoryEntries` (os ids são números pequenos que se repetem de um agente para outro).
+    private(set) var memoryOwner: String?
     private(set) var memoryHits: [AgentMemoryHit]?
     private(set) var memoryQuery = ""
     private(set) var secretNames: [String] = []
@@ -27,7 +29,12 @@ final class AgentsController {
     @ObservationIgnored var attachables: @MainActor () -> [AgentAttachable] = { [] }
     private(set) var loaded = false
     /// Agentes com site cuja sessão venceu: pedem você (ponto azul na sidebar).
-    var needsLogin: Set<String> { Set(agents.filter { $0.sites.contains { $0.isExpired(at: Date()) } }.map(\.name)) }
+    var needsLogin: Set<String> { Set(expiredLogins.map(\.agent)) }
+    /// Um aviso por login vencido (Inbox › Needs You), até o usuário salvar o login de novo ou tirar o site do agente.
+    var expiredLogins: [AgentExpiredLogin] {
+        let now = Date()
+        return agents.flatMap { a in a.sites.filter { $0.isExpired(at: now) }.map { AgentExpiredLogin(agent: a.name, host: $0.host) } }
+    }
 
     @ObservationIgnored let store: AgentStore
     @ObservationIgnored let home: URL
@@ -44,13 +51,18 @@ final class AgentsController {
     /// Cookies do site no navegador de um computador (depois do Take over), o cofre e o computador de destino; ligados pelo app.
     @ObservationIgnored var captureCookies: @MainActor (_ computer: String, _ host: String) async throws -> [AgentSiteSessions.Cookie] = { _, _ in [] }
     @ObservationIgnored var storeCookies: @MainActor (_ agent: String, _ host: String, _ cookies: [AgentSiteSessions.Cookie]) async throws -> Date? = { _, _, _ in nil }
-    @ObservationIgnored var loadCookies: @MainActor (_ agent: String, _ host: String) async -> [AgentSiteSessions.Cookie] = { _, _ in [] }
+    /// Lança quando o cofre não entrega o login (Keychain negado, valor que não decifra); sem login salvo devolve vazio.
+    @ObservationIgnored var loadCookies: @MainActor (_ agent: String, _ host: String) async throws -> [AgentSiteSessions.Cookie] = { _, _ in [] }
+    /// O Keychain não entregou a chave do cofre e um agente começou sem os logins salvos: o app avisa (uma vez por execução,
+    /// que é quanto dura a recusa do Keychain).
+    @ObservationIgnored var vaultKeyUnavailable: @MainActor (_ agent: String) -> Void = { _ in }
+    @ObservationIgnored private var vaultKeyWarned = false
     @ObservationIgnored var restoreCookies: @MainActor (_ computer: String, _ cookies: [AgentSiteSessions.Cookie]) async throws -> Void = { _, _ in }
     /// Agentes do Racky ligados numa sessão (para carregar os sites deles no computador dela).
     @ObservationIgnored var agentsInSession: @MainActor (_ session: UUID) async -> [String] = { _ in [] }
     @ObservationIgnored var openCreate: @MainActor (_ kind: AgentCreateKind, _ mode: AgentCreateMode) -> Void = { _, _ in }
 
-    init(home: URL = FileManager.default.homeDirectoryForCurrentUser, root: URL? = nil) {
+    init(home: URL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true), root: URL? = nil) {
         self.home = home
         store = AgentStore(root: root ?? AgentStore.defaultRoot(home: home))
     }
@@ -91,6 +103,8 @@ final class AgentsController {
         memoryHits = nil
         confirmingDelete = nil
         memory = (try? store.memoryURL(for: name)).flatMap { try? AgentMemoryStore(path: $0) }
+        memoryOwner = name
+        memoryEntries = []
         await refreshMemory()
         secretNames = await loadSecretNames()
     }
@@ -220,7 +234,20 @@ final class AgentsController {
         for name in await agentsInSession(session) {
             guard let a = agent(name) else { continue }
             for site in a.sites where site.savedAt != nil {
-                let cookies = await loadCookies(name, site.host)
+                let cookies: [AgentSiteSessions.Cookie]
+                do {
+                    cookies = try await loadCookies(name, site.host)
+                } catch where SecretReadFailure(error) == .keyUnavailable {
+                    // O login continua salvo; só não dá para lê-lo agora. Não é login vencido: o agente começa deslogado e o
+                    // app diz por quê, em vez de marcar o site como vencido e pedir um login que não falta.
+                    if !vaultKeyWarned {
+                        vaultKeyWarned = true
+                        vaultKeyUnavailable(name)
+                    }
+                    continue
+                } catch {
+                    cookies = []  // o valor salvo não volta (não decifra): vale como vencido, o login precisa ser refeito
+                }
                 if cookies.isEmpty {
                     try? mutate(name) { x in
                         if let i = x.sites.firstIndex(where: { $0.host == site.host }) { x.sites[i].expiresAt = Date(timeIntervalSince1970: 1) }
@@ -238,25 +265,40 @@ final class AgentsController {
 
     func refreshMemory() async {
         guard let memory else { memoryEntries = []; return }
-        memoryEntries = (try? await memory.all()) ?? []
+        let entries = (try? await memory.all()) ?? []
+        // Outro agente foi aberto enquanto esta leitura esperava: o resultado é do agente antigo e não entra na lista do novo.
+        guard self.memory === memory else { return }
+        memoryEntries = entries
         if !memoryQuery.isEmpty { await search(memoryQuery) }
     }
 
     func search(_ text: String) async {
         memoryQuery = text
         guard let memory, !text.trimmingCharacters(in: .whitespaces).isEmpty else { memoryHits = nil; return }
-        memoryHits = (try? await memory.search(text, limit: 30)) ?? []
+        let hits = (try? await memory.search(text, limit: 30)) ?? []
+        guard self.memory === memory else { return }
+        memoryHits = hits
     }
 
-    func addMemory(title: String, body: String) async throws {
-        guard let memory else { return }
-        try await memory.add(title: title, body: body)
-        await refreshMemory()
+    /// A memória de `name`: a que está aberta na página ou, para uma gravação que chega depois de o usuário trocar de agente, a do
+    /// arquivo daquele agente. `nil` = o agente não existe mais.
+    private func memoryStore(for name: String) -> AgentMemoryStore? {
+        if name == memoryOwner, let memory { return memory }
+        guard agent(name) != nil else { return nil }
+        return (try? store.memoryURL(for: name)).flatMap { try? AgentMemoryStore(path: $0) }
     }
 
-    func editMemory(id: Int64, title: String, body: String) async throws {
-        try await memory?.update(id: id, title: title, body: body)
-        await refreshMemory()
+    func addMemory(_ name: String, title: String, body: String) async throws {
+        guard let target = memoryStore(for: name) else { throw AgentStoreError.notFound(name) }
+        try await target.add(title: title, body: body)
+        if name == memoryOwner { await refreshMemory() }
+    }
+
+    /// Edita a entrada `id` da memória DE `name`, mesmo que outro agente esteja aberto agora.
+    func editMemory(_ name: String, id: Int64, title: String, body: String) async throws {
+        guard let target = memoryStore(for: name) else { throw AgentStoreError.notFound(name) }
+        try await target.update(id: id, title: title, body: body)
+        if name == memoryOwner { await refreshMemory() }
     }
 
     func deleteMemory(id: Int64) async throws {
@@ -286,7 +328,10 @@ final class AgentsController {
     var libraryEntries: [LibraryEntry] { agents.map(libraryEntry) }
 
     /// Skills do Racky (`~/Racky/skills`) como itens da Library: ligar na sessão copia a pasta para o plugin do lançamento.
-    func libraryEntries(skills store: SkillStore) -> [LibraryEntry] {
+    func libraryEntries(skills store: SkillStore) -> [LibraryEntry] { Self.skillEntries(store) }
+
+    /// Lê o disco: chame fora do main actor.
+    nonisolated static func skillEntries(_ store: SkillStore) -> [LibraryEntry] {
         store.list().compactMap { skill in
             guard let url = try? store.skillURL(skill.name) else { return nil }
             return LibraryEntry(
@@ -302,6 +347,13 @@ final class AgentsController {
     static func agentName(fromDrag text: String) -> String? { text.hasPrefix(dragPrefix) ? String(text.dropFirst(dragPrefix.count)) : nil }
 }
 
+/// Login de site vencido de um agente: o item do Inbox que pede para entrar de novo.
+struct AgentExpiredLogin: Identifiable, Equatable {
+    var agent: String
+    var host: String
+    var id: String { "login.\(agent).\(host)" }
+}
+
 enum AgentCreateKind: String, Sendable { case agent, skill }
 enum AgentCreateMode: String, Sendable, CaseIterable { case scratch, description, `import` }
 
@@ -312,6 +364,12 @@ struct AgentAttachable: Equatable {
 }
 
 extension AgentsController {
+    /// Itens do combobox "Vault secret…": o `id` é `<ENV>=<segredo>`, o que `agents.setVariable` lê (escolher o segredo já adiciona a
+    /// variável com o nome digitado ao lado).
+    func secretEntries(envName: String) -> [DSMenuEntry] {
+        secretNames.map { .item(DSMenuItem("\(envName.trimmingCharacters(in: .whitespaces))=\($0)", $0)) }
+    }
+
     /// Itens do combobox "Add session, computer or dataset…": o `id` é `<tipo>|<título>|<referência>`, o que `agents.addAttachment` lê.
     func attachableEntries() -> [DSMenuEntry] {
         attachables().map { item in

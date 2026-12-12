@@ -22,6 +22,12 @@ type Request struct {
 	Offset  int      `json:"offset,omitempty"`
 	OrderBy []string `json:"orderBy,omitempty"`
 	SQL     string   `json:"sql,omitempty"`
+	// Seek pede a página pela chave em vez de pular Offset linhas (op "rows"): "after" lê as linhas depois de Cursor,
+	// "before" as de antes, "last" a última página. Cursor é o firstKey/lastKey de uma resposta anterior, devolvido como
+	// veio. Offset continua no pedido: é o que o helper usa quando a tabela não tem uma chave que sirva (a resposta vem
+	// sem keyset).
+	Seek   string   `json:"seek,omitempty"`
+	Cursor []string `json:"cursor,omitempty"`
 	// TimeoutSeconds is the deadline for the whole operation (connect included). Default 25.
 	TimeoutSeconds float64 `json:"timeoutSeconds,omitempty"`
 }
@@ -44,15 +50,38 @@ type Column struct {
 	IsKey    bool   `json:"isKey"`
 }
 
+// RowCount é o total de uma tabela. Value e Exact existem sempre (o app os exige). Os dois campos seguintes são novos e
+// opcionais (só aparecem quando verdadeiros), e quem não os conhece continua lendo Value/Exact:
+//   - Unknown: a contagem não terminou a tempo e não há estimativa; Value é 0 e não quer dizer "vazia".
+//   - AtLeast: há mais linhas que Value (a contagem parou no teto).
 type RowCount struct {
-	Value int64 `json:"value"`
-	Exact bool  `json:"exact"`
+	Value   int64 `json:"value"`
+	Exact   bool  `json:"exact"`
+	Unknown bool  `json:"unknown,omitempty"`
+	AtLeast bool  `json:"atLeast,omitempty"`
 }
 
+// Result são as linhas lidas. Os campos depois de Truncated são opcionais (só aparecem quando têm o que dizer):
+//   - CutCells: quantas células foram cortadas em maxCell (terminam em "…").
+//
+// e, só na leitura de páginas (op "rows"):
+//   - OrderedBy: as colunas (ou "ROWID") que ordenaram a página, vindas do pedido ou escolhidas pelo helper.
+//   - UnstableOrder: não havia ordem estável barata (view, tabela sem chave única): entre páginas, linhas podem se
+//     repetir ou faltar, e o app pode avisar.
+//   - FirstKey, LastKey: a chave da primeira e da última linha, para pedir a página vizinha com Seek. Só existem
+//     quando a ordem é uma chave única com tipos que o helper sabe comparar; sem eles, a paginação é por Offset.
+//   - Keyset: esta página foi lida pela chave, como o pedido (Seek) queria. Com Seek "before" ou "last", Truncated
+//     quer dizer "há linhas antes desta página".
 type Result struct {
-	Columns   []string   `json:"columns"`
-	Rows      [][]string `json:"rows"`
-	Truncated bool       `json:"truncated"`
+	Columns       []string   `json:"columns"`
+	Rows          [][]string `json:"rows"`
+	Truncated     bool       `json:"truncated"`
+	CutCells      int        `json:"cutCells,omitempty"`
+	OrderedBy     []string   `json:"orderedBy,omitempty"`
+	UnstableOrder bool       `json:"unstableOrder,omitempty"`
+	Keyset        bool       `json:"keyset,omitempty"`
+	FirstKey      []string   `json:"firstKey,omitempty"`
+	LastKey       []string   `json:"lastKey,omitempty"`
 }
 
 type ErrorBody struct {
@@ -68,6 +97,13 @@ type Response struct {
 	RowCount *RowCount  `json:"rowCount,omitempty"`
 	Result   *Result    `json:"result,omitempty"`
 }
+
+// Os valores de Request.Seek.
+const (
+	seekAfter  = "after"
+	seekBefore = "before"
+	seekLast   = "last"
+)
 
 // Error kinds, the same ones the Swift side maps.
 const (
@@ -123,6 +159,15 @@ func ParseRequest(r io.Reader) (*Request, error) {
 	default:
 		return nil, invalid("unknown op \"" + req.Op + "\"")
 	}
+	switch req.Seek {
+	case "", seekLast:
+	case seekAfter, seekBefore:
+		if len(req.Cursor) == 0 {
+			return nil, invalid("the cursor is missing")
+		}
+	default:
+		return nil, invalid("unknown seek \"" + req.Seek + "\" (after, before or last)")
+	}
 	if strings.TrimSpace(req.Dsn) == "" {
 		return nil, invalid("the connection string is missing")
 	}
@@ -161,7 +206,8 @@ func classify(err error, secrets ...string) *ErrorBody {
 		kind = KindTLS
 	case containsAny(low, "access denied", "login failed", "ora-01017", "ora-28000", "ora-28001", "ora-01045", "authentication failed", "password"):
 		kind = KindAuth
-	case errors.As(err, &nerr) && nerr.Timeout(), containsAny(low, "i/o timeout", "timed out"):
+	// O teto de tempo do próprio servidor (MySQL 3024, MariaDB 1969) também é "não respondeu a tempo".
+	case errors.As(err, &nerr) && nerr.Timeout(), containsAny(low, "i/o timeout", "timed out", "maximum statement execution time exceeded", "max_statement_time exceeded"):
 		kind = KindTimeout
 	case errors.As(err, &nerr), containsAny(low, "connection refused", "no such host", "network is unreachable", "no route to host", "connection reset", "unexpected eof", "broken pipe", "ora-12514", "ora-12505", "ora-12541", "ora-12154", "ora-12170", "dial tcp", "lookup "):
 		kind = KindUnreachable

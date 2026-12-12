@@ -192,7 +192,10 @@ fi
 # String Catalog: o xcodebuild gera um símbolo por chave e falha quando duas viram o mesmo nome ("main"/"Main",
 # "Create Pull Request"/"Create Pull Request…"). O `swift build` não pega; este lint pega antes.
 python3 -I - "$ROOT/Packages/RackyKit/Sources/RackyUI/Resources/Localizable.xcstrings" <<'PY' || { echo "lint: FALHOU (String Catalog)" >&2; exit 1; }
-import json, re, sys
+import json, os, re, sys
+# Sem catálogo não há o que conferir (é o caso das árvores mínimas do --self-test, que só têm um arquivo Swift).
+if not os.path.exists(sys.argv[1]):
+    sys.exit(0)
 keys = json.load(open(sys.argv[1], encoding="utf-8"))["strings"].keys()
 seen, bad = {}, []
 for k in keys:

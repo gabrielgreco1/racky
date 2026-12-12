@@ -174,6 +174,50 @@ private func waitForFile(_ box: Sandbox, _ name: String, deadline: Duration = .s
         #expect(box.runDirIsClean())
     }
 
+    /// O `.zshrc` travou uma vez (aviso de atualização, assistente de primeira execução) e a captura caiu no `-l -c`, sem o PATH
+    /// do gerenciador de versões. Esse resultado ficava no cache pela vida do processo. Agora, passado o prazo, quem pede o env
+    /// recebe o do cache na hora e uma captura nova roda em segundo plano; a chamada seguinte já tem o env completo.
+    @Test func degradedCaptureIsRetriedInTheBackgroundAndHeals() async throws {
+        let box = Sandbox()
+        // Interativo só funciona depois que `unblocked` existe (o usuário respondeu o aviso num terminal de verdade).
+        let shell = box.script(
+            "moody", "if [ \"$2\" = \"-i\" ]; then [ -f \"\(box.path("unblocked"))\" ] || exit 3; export PATH=\"/opt/version-manager/bin:$PATH\"; fi\neval \"${@: -1}\"")
+        var config = box.config(shell: shell, interactive: .seconds(20))
+        config.degradedRetryAfter = .zero
+        let provider = LoginShellEnvProvider(config: config)
+
+        let first = await provider.environment()
+        guard case .nonInteractive = first else { Issue.record("esperado nonInteractive: \(first)"); return }
+        #expect(first.variables["PATH"]?.contains("/opt/version-manager/bin") == false)
+
+        // Ainda travado: a nova tentativa continua degradada e o env anterior segue valendo.
+        let stillDegraded = await provider.environment()
+        #expect(stillDegraded.isInteractive == false)
+
+        box.write("unblocked", "1")
+        let deadline = ContinuousClock.now + .seconds(30)
+        var healed = false
+        while !healed, ContinuousClock.now < deadline {
+            healed = await provider.environment().isInteractive  // devolve o cache na hora; a captura corre por fora
+            if !healed { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        #expect(healed, "a captura interativa deveria ter sido refeita em segundo plano")
+        #expect(await provider.environment().variables["PATH"]?.contains("/opt/version-manager/bin") == true)
+        #expect(box.runDirIsClean())
+    }
+
+    /// Com o prazo padrão (1 min, dobrando até 16 min) nada é refeito de imediato: duas chamadas seguidas são uma captura só.
+    @Test func degradedCaptureIsNotRetriedBeforeItsDeadline() async {
+        let box = Sandbox()
+        let shell = box.script("count-i", "echo run >> \"\(box.path("runs"))\"\nif [ \"$2\" = \"-i\" ]; then exit 3; fi\neval \"${@: -1}\"")
+        let provider = LoginShellEnvProvider(config: box.config(shell: shell))
+        _ = await provider.environment()
+        _ = await provider.environment()
+        _ = await provider.environment()
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(box.read("runs")?.split(separator: "\n").count == 2, "uma tentativa interativa e uma não interativa, mais nada")
+    }
+
     @Test func interactiveExitWithoutMarkerFallsBackToNonInteractive() async {
         let box = Sandbox()
         let shell = box.script("no-i", "if [ \"$2\" = \"-i\" ]; then exit 3; fi\nexport ONLY_NONINT=1\neval \"${@: -1}\"")
@@ -187,11 +231,13 @@ private func waitForFile(_ box: Sandbox, _ name: String, deadline: Duration = .s
     @Test func bothModesHangingYieldsFailedWithLaunchdFallbackAndNoOrphans() async throws {
         let box = Sandbox()
         let shell = box.script("hang", "sleep 60 &\necho $! >> \(box.path("pids"))\nwait")
-        let config = box.config(shell: shell, extra: ["KITTY_PANE_KEY": "leak"], interactive: .seconds(1), nonInteractive: .seconds(1))
+        // 4 s por modo: o teste confere que os dois shells subiram (cada um grava o pid) e que nenhum filho sobra. Com 1 s, na suíte
+        // em paralelo o segundo shell às vezes nem chegava a gravar o pid antes de ser morto.
+        let config = box.config(shell: shell, extra: ["KITTY_PANE_KEY": "leak"], interactive: .seconds(4), nonInteractive: .seconds(4))
         let result = await LoginShellEnvProvider(config: config).environment()
         guard case .failed(let interactive, let nonInteractive, let fallback) = result else { Issue.record("esperado failed: \(result)"); return }
-        #expect(interactive == .timedOut(milliseconds: 1000))
-        #expect(nonInteractive == .timedOut(milliseconds: 1000))
+        #expect(interactive == .timedOut(milliseconds: 4000))
+        #expect(nonInteractive == .timedOut(milliseconds: 4000))
         #expect(fallback.diagnostics.source == .launchdFallback)
         #expect(fallback.diagnostics.banner == "Using fallback environment")
         let path = try #require(fallback.variables["PATH"])
@@ -218,10 +264,14 @@ private func waitForFile(_ box: Sandbox, _ name: String, deadline: Duration = .s
         box.script("counting", "echo x >> \(box.path("count"))\nexport GEN=$(wc -l < \(box.path("count")) | tr -d ' ')\neval \"${@: -1}\"")
     }
     private func captures(_ box: Sandbox) -> Int { (box.read("count") ?? "").split(separator: "\n").count }
+    /// Estes testes contam capturas, uma execução do shell cada. Se a captura interativa passa do prazo, cai na não interativa
+    /// (o shell roda de novo) e a conta sobe sem nada errado no cache: com a suíte carregada isso acontecia com 5 s. O prazo aqui
+    /// só decide quando cair no outro modo; nada é medido por ele.
+    private static let countingInteractive = Duration.seconds(30)
 
     @Test func cacheServesRepeatedCallsAndReloadInvalidates() async {
         let box = Sandbox()
-        let provider = LoginShellEnvProvider(config: box.config(shell: counting(box)))
+        let provider = LoginShellEnvProvider(config: box.config(shell: counting(box), interactive: Self.countingInteractive))
         #expect(await provider.cachedResult() == nil)
         let first = await provider.environment()
         let second = await provider.environment()
@@ -238,9 +288,21 @@ private func waitForFile(_ box: Sandbox, _ name: String, deadline: Duration = .s
         #expect(captures(box) == 3)
     }
 
+    /// O PTY do macOS pode descartar o fim da saída quando o shell sai antes de o app ler tudo; o marcador final se perde com o env
+    /// já gravado. Aqui o shell joga fora a própria saída (nenhum marcador chega): o env gravado e o `.done` bastam.
+    @Test func aCaptureWhoseMarkerIsLostOnThePTYStillCountsAsInteractive() async {
+        let box = Sandbox()
+        let shell = box.script("quiet-shell", "export FOO=bar\nif [ \"$2\" = \"-i\" ]; then export FROM_INTERACTIVE=1; fi\neval \"${@: -1}\" > /dev/null")
+        let provider = LoginShellEnvProvider(config: box.config(shell: shell, interactive: Self.countingInteractive))
+        let result = await provider.environment()
+        guard case .interactive(let captured) = result else { Issue.record("esperado interactive: \(result)"); return }
+        #expect(captured.variables["FOO"] == "bar" && captured.variables["FROM_INTERACTIVE"] == "1")
+        #expect(box.runDirIsClean())
+    }
+
     @Test func concurrentCallsShareOneCapture() async {
         let box = Sandbox()
-        let provider = LoginShellEnvProvider(config: box.config(shell: counting(box)))
+        let provider = LoginShellEnvProvider(config: box.config(shell: counting(box), interactive: Self.countingInteractive))
         await withTaskGroup(of: LoginShellEnvResult.self) { group in
             for _ in 0..<8 { group.addTask { await provider.environment() } }
             for await _ in group {}
@@ -250,7 +312,7 @@ private func waitForFile(_ box: Sandbox, _ name: String, deadline: Duration = .s
 
     @Test func maxAgeExpiresTheCache() async throws {
         let box = Sandbox()
-        let provider = LoginShellEnvProvider(config: box.config(shell: counting(box), maxAge: .milliseconds(150)))
+        let provider = LoginShellEnvProvider(config: box.config(shell: counting(box), interactive: Self.countingInteractive, maxAge: .milliseconds(150)))
         _ = await provider.environment()
         try await Task.sleep(for: .milliseconds(300))
         _ = await provider.environment()

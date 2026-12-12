@@ -81,6 +81,53 @@ struct SQLHelperConnectorTests {
         #expect(!env.contains("s3cret-pw") && !env.contains("RACKY_"))
     }
 
+    /// O que o helper diz a mais da página e do total (opcional: um helper antigo não manda nada disso, como em `okScript`).
+    @Test func decodesWhatTheHelperSaysAboutOrderKeysAndCounts() async throws {
+        let (helper, dir) = try Self.fakeHelper("""
+            case "$req" in
+              *'"table":"capped"'*) echo '{"ok":true,"rowCount":{"value":100000,"exact":false,"atLeast":true}}' ;;
+              *'"op":"rowCount"'*) echo '{"ok":true,"rowCount":{"value":0,"exact":false,"unknown":true}}' ;;
+              *'"table":"v_recent"'*) echo '{"ok":true,"result":{"columns":["id"],"rows":[["1"]],"truncated":true,"unstableOrder":true}}' ;;
+              *'"op":"rows"'*) echo '{"ok":true,"result":{"columns":["id","note"],"rows":[["3","abc…"],["4","b"]],"truncated":true,"cutCells":1,"orderedBy":["id"],"keyset":true,"firstKey":["i:3"],"lastKey":["i:4"]}}' ;;
+            esac
+            """)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let connector = SQLHelperConnector(engine: .mysql, dsn: Self.dsn, helper: helper)
+        #expect(try await connector.rowCount(schema: "shop", table: "capped") == PostgresRowCount(value: 100_000, exact: false, atLeast: true))
+        #expect(try await connector.rowCount(schema: "shop", table: "orders") == PostgresRowCount(value: 0, exact: false, unknown: true))
+
+        let page = try await connector.page(schema: "shop", table: "orders", limit: 2, position: .after(["i:2"]), offset: 2, orderBy: ["id"])
+        #expect(page.keyset && page.orderedBy == ["id"] && !page.unstableOrder && page.cutCells == 1 && page.truncated)
+        #expect(page.firstKey == ["i:3"] && page.lastKey == ["i:4"] && page.rows == [["3", "abc…"], ["4", "b"]])
+        let view = try await connector.page(schema: "shop", table: "v_recent", limit: 1, position: .offset, offset: 0, orderBy: [])
+        #expect(view.unstableOrder && !view.keyset && view.firstKey == nil && view.lastKey == nil && view.orderedBy.isEmpty)
+    }
+
+    /// O pedido de uma página leva a posição (`seek` e o cursor) e o offset de reserva, e deixa a ordem para o helper escolher
+    /// (a chave, na ordem do índice dela).
+    @Test func aPageRequestCarriesTheSeekAndTheCursor() async throws {
+        let (helper, dir) = try Self.fakeHelper(Self.okScript)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let connector = SQLHelperConnector(engine: .sqlserver, dsn: Self.dsn, helper: helper)
+        func request(_ position: TablePosition, offset: Int) async throws -> [String: Any] {
+            // Um helper antigo responde sem `keyset`: a página vale como a do offset.
+            let page = try await connector.page(schema: "dbo", table: "orders", limit: 100, position: position, offset: offset, orderBy: ["id"])
+            #expect(!page.keyset && page.firstKey == nil && !page.unstableOrder)
+            let seen = try String(contentsOf: dir.appendingPathComponent("seen.requests"), encoding: .utf8)
+            let last = try #require(seen.split(separator: "\n").last)
+            return try #require(try JSONSerialization.jsonObject(with: Data(last.utf8)) as? [String: Any])
+        }
+        let after = try await request(.after(["i:100", "s:x"]), offset: 100)
+        #expect(after["seek"] as? String == "after" && after["cursor"] as? [String] == ["i:100", "s:x"] && after["offset"] as? Int == 100)
+        #expect(after["orderBy"] == nil && after["op"] as? String == "rows" && after["limit"] as? Int == 100)
+        let before = try await request(.before(["i:7"]), offset: 0)
+        #expect(before["seek"] as? String == "before" && before["cursor"] as? [String] == ["i:7"])
+        let last = try await request(.last, offset: 300)
+        #expect(last["seek"] as? String == "last" && last["cursor"] == nil && last["offset"] as? Int == 300)
+        let first = try await request(.offset, offset: 0)
+        #expect(first["seek"] == nil && first["cursor"] == nil && first["offset"] as? Int == 0)
+    }
+
     @Test func errorKindsBecomeFailures() async throws {
         func failure(_ kind: String, _ message: String) async throws -> PostgresConnector.Failure? {
             let (helper, dir) = try Self.fakeHelper("echo '{\"ok\":false,\"error\":{\"kind\":\"\(kind)\",\"message\":\"\(message)\"}}'")

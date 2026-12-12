@@ -7,14 +7,18 @@ import Security
 public protocol MasterKeyBackend: Sendable {
     /// `nil` quando ainda não existe item.
     func loadMasterKey() async throws -> Data?
+    /// Grava a chave SÓ se ainda não existe item. Com um item já presente lança `VaultError.masterKeyExists` e não toca nele:
+    /// trocar a chave mestra torna ilegível, para sempre, tudo o que foi cifrado com a anterior. Não existe operação de trocar
+    /// nem de apagar a chave: quem perde a corrida da primeira gravação relê e usa a chave que ficou.
     func storeMasterKey(_ key: Data) async throws
-    func deleteMasterKey() async throws
 }
 
 public enum VaultError: Error, Equatable, Sendable, CustomStringConvertible {
     case keychain(status: Int32)
     case masterKeyMissing
     case masterKeyCorrupt
+    /// `storeMasterKey` encontrou um item já gravado (outro keyring ou outro processo gravou antes): a chave existente fica.
+    case masterKeyExists
     case decryptionFailed
     case invalidKeyVersion(Int)
 
@@ -23,6 +27,7 @@ public enum VaultError: Error, Equatable, Sendable, CustomStringConvertible {
         case .keychain(let status): "Keychain error \(status)"
         case .masterKeyMissing: "The vault master key is missing from the Keychain"
         case .masterKeyCorrupt: "The vault master key in the Keychain is malformed"
+        case .masterKeyExists: "The vault master key already exists in the Keychain"
         case .decryptionFailed: "A secret could not be decrypted"
         case .invalidKeyVersion(let v): "Invalid vault key version \(v)"
         }
@@ -73,19 +78,12 @@ public struct SystemKeychainBackend: MasterKeyBackend {
             var attributes = Self.identity(service: service)
             attributes[kSecValueData as String] = key
             attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            let added = SecItemAdd(attributes as CFDictionary, nil)
-            if added == errSecDuplicateItem {
-                return SecItemUpdate(Self.identity(service: service) as CFDictionary, [kSecValueData as String: key] as CFDictionary)
-            }
-            return added
+            // Só `SecItemAdd`, nunca `SecItemUpdate`: um item que já existe (`errSecDuplicateItem`) é a chave de quem gravou antes
+            // e fica como está. Antes o duplicado caía num update, e duas primeiras gravações ao mesmo tempo trocavam a chave.
+            return SecItemAdd(attributes as CFDictionary, nil)
         }
+        if status == errSecDuplicateItem { throw VaultError.masterKeyExists }
         guard status == errSecSuccess else { throw VaultError.keychain(status: status) }
-    }
-
-    public func deleteMasterKey() async throws {
-        let service = serviceName
-        let status: OSStatus = await BlockingIOBridge.run { SecItemDelete(Self.identity(service: service) as CFDictionary) }
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw VaultError.keychain(status: status) }
     }
 }
 
@@ -98,6 +96,10 @@ public actor InMemoryMasterKeyBackend: MasterKeyBackend {
     public init(key: Data? = nil) { self.key = key }
 
     public func loadMasterKey() async throws -> Data? { loadCount += 1; return key }
-    public func storeMasterKey(_ key: Data) async throws { storeCount += 1; self.key = key }
-    public func deleteMasterKey() async throws { key = nil }
+    /// Como o Keychain: com uma chave já gravada, recusa (`masterKeyExists`) e não troca nada.
+    public func storeMasterKey(_ key: Data) async throws {
+        guard self.key == nil else { throw VaultError.masterKeyExists }
+        storeCount += 1
+        self.key = key
+    }
 }

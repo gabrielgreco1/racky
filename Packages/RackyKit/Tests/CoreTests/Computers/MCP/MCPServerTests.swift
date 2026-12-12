@@ -159,11 +159,13 @@ private func rpc(_ method: String, id: JSON? = 1, params: JSON? = nil) -> Data {
         let identity = McpIdentity(child: "child-1", capability: "cap-child-1")
         let request = try #require(await rig.call("help_request", ["kind": "captcha", "reason": "x"]).json["request_id"]?.string)
 
-        let waiting = Task { try await Self.exchange(socket: home.socket, identity: identity, message: rpc("tools/call", params: ["name": "help_wait", "arguments": ["request_id": .string(request), "wait_s": 3]])) }
+        // help_wait de 40 s e limite na metade: "respondeu na hora" e "esperou atrás do help_wait" (≥ 40 s) ficam longe um do outro.
+        // Com espera de 3 s e limite de 1 s, a suíte em paralelo passava do limite sem nada bloqueado.
+        let waiting = Task { try await Self.exchange(socket: home.socket, identity: identity, message: rpc("tools/call", params: ["name": "help_wait", "arguments": ["request_id": .string(request), "wait_s": 40]])) }
         try await Task.sleep(for: .milliseconds(200))
         let started = ContinuousClock.now
         let status = try #require(try await Self.exchange(socket: home.socket, identity: identity, message: rpc("tools/call", params: ["name": "box_status", "arguments": [:]])))
-        #expect(started.duration(to: .now) < .seconds(1), "box_status waited behind help_wait")
+        #expect(started.duration(to: .now) < .seconds(20), "box_status waited behind help_wait")
         #expect(try JSON.parse(status)["result"]?["isError"] == false)
         try await rig.computer.resolveHelp(request, note: "done")
         let done = try #require(try await waiting.value)

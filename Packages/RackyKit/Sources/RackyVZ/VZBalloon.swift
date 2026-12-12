@@ -100,13 +100,26 @@ enum VZBalloonPolicy {
 
     /// Próximo tamanho de memória da VM, dado o atual (`current`, com o balão ocupando `configured - current`).
     /// Com o balão cheio, as páginas dele aparecem como usadas no `MemAvailable`; o uso real desconta o balão.
-    static func next(current: UInt64, configured: UInt64, info: MemInfo) -> UInt64 {
-        let balloon = configured > current ? configured - current : 0
-        let usedWithBalloon = info.total > info.available ? info.total - info.available : 0
-        let used = (usedWithBalloon > balloon ? usedWithBalloon - balloon : 0) + info.swapUsed
-        let want = min(max(used + headroom, floor), configured)
+    /// `info == nil`: a leitura do `/proc/meminfo` falhou ou estourou o prazo. Sem saber o uso, a VM recebe a memória toda de volta
+    /// (uma VM sem memória é justamente a que não consegue responder à leitura; manter o balão cheio a deixava presa assim).
+    static func next(current: UInt64, configured: UInt64, info: MemInfo?) -> UInt64 {
+        guard let info else { return configured }
+        let want = min(max(used(current: current, configured: configured, info: info) + headroom, floor), configured)
         if want > current { return want }  // precisa de memória: esvazia já
         if current - want < hysteresis { return current }
         return max(want, current - maxInflateStep)
+    }
+
+    /// Uso real da VM: o que o `MemAvailable` dá como ocupado menos as páginas do balão, mais o swap em uso.
+    static func used(current: UInt64, configured: UInt64, info: MemInfo) -> UInt64 {
+        let balloon = configured > current ? configured - current : 0
+        let usedWithBalloon = info.total > info.available ? info.total - info.available : 0
+        return (usedWithBalloon > balloon ? usedWithBalloon - balloon : 0) + info.swapUsed
+    }
+
+    /// Tamanho para ter `extra` livre além da folga já (antes de um navegador subir). Sem leitura ainda, soma ao tamanho em vigor.
+    static func reserved(current: UInt64, configured: UInt64, info: MemInfo?, extra: UInt64) -> UInt64 {
+        guard let info else { return min(configured, current + extra) }
+        return min(max(used(current: current, configured: configured, info: info) + headroom + extra, floor), configured)
     }
 }

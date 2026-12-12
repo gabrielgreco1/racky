@@ -134,10 +134,13 @@ private struct AgentDraftColumn: View {
                         block("Skills") {
                             DSTextField("tdd, qa", text: binding("skills"), id: .agentsCreateSkills, compact: true, mono: true)
                         }
-                        block("Computer") {
-                            DSSegmented(
-                                [.init("computer=off", "No computer"), .init("computer=on", "With a computer")], selection: "computer=\(controller.draft.needsComputer ? "on" : "off")",
-                                action: .agentsCreateSetField, id: .agentsCreateComputer)
+                        // O computador pronto do agente ainda não é usado por lançamento nenhum: a escolha só aparece quando for.
+                        if AgentCLIGenerator.variablesReachComputers {
+                            block("Computer") {
+                                DSSegmented(
+                                    [.init("computer=off", "No computer"), .init("computer=on", "With a computer")], selection: "computer=\(controller.draft.needsComputer ? "on" : "off")",
+                                    action: .agentsCreateSetField, id: .agentsCreateComputer)
+                            }
                         }
                     }
                     attachments

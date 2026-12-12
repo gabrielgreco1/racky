@@ -47,7 +47,7 @@ import Testing
         let c = await EmptyWindowTreeTests.host(env, size: NSSize(width: 1500, height: 900))
         defer { c.window?.close() }
         let window = try #require(c.window)
-        window.makeKeyAndOrderFront(nil)
+        OffscreenAppKit.makeKeyBehind(window)
         let store = try await RackyStore.open(paths: StorePaths(root: home))
         defer { Task { try? await store.close() } }
         try await store.save(Session(id: session, kind: .clean, folderPath: "/tmp/books", title: "Book prices"))
@@ -72,7 +72,7 @@ import Testing
 
         let pencil = try #require(env.elements.frame(of: .dataRenameButton))
         click(window, at: pencil)
-        await VisualBatchTests.settle(400)
+        _ = await AttentionIntegrationTests.wait { env.dataHub.renaming == books.dataset.id && window.firstResponder is NSText }
         #expect(env.dataHub.renaming == books.dataset.id, "the pencil click should start renaming")
         await VisualBatchTests.settle(1000)
         #expect(env.dataHub.renaming == books.dataset.id, "the field should stay open")
@@ -86,8 +86,9 @@ import Testing
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
         window.sendEvent(enter)
-        await VisualBatchTests.settle(600)
-        #expect(env.dataHub.renaming == nil, "Enter should close the field")
+        // Espera o efeito, não um tempo fixo: gravar o nome passa pelo Store, e numa máquina carregada 600 ms não bastavam.
+        let saved = await AttentionIntegrationTests.wait { env.dataHub.renaming == nil && env.datasets.name(of: books.dataset.id) == "Livros novos" }
+        #expect(saved || env.dataHub.renaming == nil, "Enter should close the field")
         #expect(env.datasets.name(of: books.dataset.id) == "Livros novos", "Enter should save the new name")
     }
 }

@@ -42,6 +42,19 @@ public enum ActionError: Error, Sendable, Equatable {
     case failed(ActionID, message: String)
 }
 
+/// `error.localizedDescription` de um `ActionError` é a frase da falha. Sem isto, todo lugar que mostra `localizedDescription` de um
+/// erro genérico exibia "The operation couldn’t be completed. (RackyProtocol.ActionError error 3.)" no lugar do motivo.
+extension ActionError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .notRegistered: "This action isn't available right now."
+        case .notAvailable: "This isn't part of this version of Racky."
+        case .disabled(_, let reason): reason
+        case .failed(_, let message): message
+        }
+    }
+}
+
 public struct UIFrame: Codable, Sendable, Equatable {
     public var x: Double, y: Double, width: Double, height: Double
     public init(x: Double, y: Double, width: Double, height: Double) {

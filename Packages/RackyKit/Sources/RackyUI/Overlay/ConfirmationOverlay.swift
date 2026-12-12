@@ -197,10 +197,11 @@ struct ConfirmationOverlayContent: View {
 
 public extension OverlaySpec {
     /// Overlay de confirmação (M-103): 448 pt, sem stagger, Esc = Cancel, clique no scrim = Cancel (não há dados digitados).
-    static func confirmation(_ model: ConfirmationModel) -> OverlaySpec {
+    /// `dismissOnScrim: false` é do aviso que não pode sumir com um clique fora (o Store que não abriu).
+    static func confirmation(_ model: ConfirmationModel, dismissOnScrim: Bool = true) -> OverlaySpec {
         OverlaySpec(
             name: model.name, id: model.rootID, width: DS.Layout.confirmationWidth, cancelAction: model.cancelAction,
-            content: { AnyView(ConfirmationOverlayContent(model: model)) })
+            dismissOnScrim: { dismissOnScrim }, content: { AnyView(ConfirmationOverlayContent(model: model)) })
     }
 }
 

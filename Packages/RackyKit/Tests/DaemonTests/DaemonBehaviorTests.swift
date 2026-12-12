@@ -124,36 +124,52 @@ import Testing
             let connection = try await UDSClient.connect(path: harness.socketPath)
             let framed = FramedConnection(connection)
             _ = try await framed.performHandshake(ClientHandshake(client: ClientInfo(kind: .app, build: "slow")))
-            let create = makeCreate(["/bin/sh", "-c", "yes 'flood line of plain text 0123456789 abcdefghijklmnopqrstuvwxyz' | head -c 40000000; sleep 600"])
+            // Rajada de 8 MB (passa com folga da fila de 2 MiB do cliente) e depois `cat`. O fluxo voltou depois do novo attach quando
+            // chegam mais quadros da rajada ou, se ela já acabou, quando a linha que o teste digita volta no eco. Só contar quadros da
+            // rajada dependia de ela ainda estar saindo nessa hora: numa máquina ocupada ela acabava antes e nenhum quadro chegava.
+            let create = makeCreate(["/bin/sh", "-c", "yes 'flood line of plain text 0123456789 abcdefghijklmnopqrstuvwxyz' | head -c 8000000; cat"])
             try await framed.send(.control(.request(DaemonRequest(id: 2, command: .create(create)))))
             try await framed.send(.control(.request(DaemonRequest(id: 3, command: .attach(AttachRequest(sessionID: create.sessionID, cols: 100, rows: 30, mode: .snapshot))))))
             // Não lê por um tempo: o socket enche e a fila do daemon passa de 2 MiB.
             try await Task.sleep(for: .seconds(3))
             var sawResync = false
             var resyncAnswered = false
+            var markerSeen = false
             var framesAfterResync = 0
+            var afterResync = Data()
             var nextID: UInt64 = 4
-            let deadline = ContinuousClock.now + .seconds(30)
+            let marker = Data("after-resync-marker".utf8)
+            let deadline = ContinuousClock.now + .seconds(40)
             while ContinuousClock.now < deadline, let frame = try await framed.receive() {
                 switch frame {
                 case .control(.event(let event)) where event.payload == .resyncRequired:
-                    if !sawResync {
-                        sawResync = true
-                        let request = AttachRequest(sessionID: create.sessionID, cols: 100, rows: 30, mode: .snapshot)
-                        try await framed.send(.control(.request(DaemonRequest(id: RequestID(rawValue: nextID), command: .attach(request)))))
-                        nextID += 1
-                    }
+                    // A cada pedido de resync (o cliente pode transbordar de novo enquanto drena), um novo attach; só conta o que
+                    // vem depois da resposta mais recente.
+                    sawResync = true
+                    resyncAnswered = false
+                    framesAfterResync = 0
+                    let request = AttachRequest(sessionID: create.sessionID, cols: 100, rows: 30, mode: .snapshot)
+                    try await framed.send(.control(.request(DaemonRequest(id: RequestID(rawValue: nextID), command: .attach(request)))))
+                    nextID += 1
                 case .control(.reply(.attachSnapshot)):
-                    if sawResync { resyncAnswered = true }
-                case .output:
-                    if resyncAnswered { framesAfterResync += 1 }
+                    if sawResync, !resyncAnswered {
+                        resyncAnswered = true
+                        try await framed.send(.input(InputFrame(sessionID: create.sessionID, origin: .key, bytes: marker + Data("\n".utf8))))
+                    }
+                case .output(let output):
+                    if resyncAnswered {
+                        framesAfterResync += 1
+                        // Só a cauda: a linha marcada pode chegar partida entre dois quadros.
+                        afterResync = afterResync.suffix(marker.count) + output.bytes
+                        if afterResync.range(of: marker) != nil { markerSeen = true }
+                    }
                 default: break
                 }
-                if resyncAnswered, framesAfterResync > 20 { break }
+                if markerSeen || framesAfterResync > 20 { break }
             }
             #expect(sawResync, "daemon must send resyncRequired when the 2 MiB client queue overflows")
             #expect(resyncAnswered)
-            #expect(framesAfterResync > 20, "stream resumes after the snapshot attach")
+            #expect(markerSeen || framesAfterResync > 20, "stream resumes after the snapshot attach")
             // O daemon continua atendendo outro cliente enquanto o lento existia.
             let other = harness.makeClient()
             try await other.start()

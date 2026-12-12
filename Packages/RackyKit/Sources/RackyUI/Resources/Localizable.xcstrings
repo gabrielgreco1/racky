@@ -276,6 +276,17 @@
         }
       }
     },
+    "AWS didn't stop this machine. Racky keeps trying, and without Racky's signal the machine shuts itself down within %lld minutes. %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AWS didn't stop this machine. Racky keeps trying, and without Racky's signal the machine shuts itself down within %lld minutes. %@"
+          }
+        }
+      }
+    },
     "%@ in %lld finished runs": {
       "extractionState": "manual",
       "localizations": {
@@ -481,6 +492,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "Starting a computer in AWS…"
+          }
+        }
+      }
+    },
+    "Turning off computers before quitting…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turning off computers before quitting…"
+          }
+        }
+      }
+    },
+    "Stopping 1 AWS machine so it stops billing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopping 1 AWS machine so it stops billing."
+          }
+        }
+      }
+    },
+    "Stopping %lld AWS machines so they stop billing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopping %lld AWS machines so they stop billing."
           }
         }
       }
@@ -2465,6 +2509,17 @@
         }
       }
     },
+    "Racky couldn't open its data": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Racky couldn't open its data"
+          }
+        }
+      }
+    },
     "Agent Settings…": {
       "extractionState": "manual",
       "localizations": {
@@ -3994,6 +4049,72 @@
         }
       }
     },
+    "%@ didn't confirm the hand back. You still have control and %@ is still waiting. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ didn't confirm the hand back. You still have control and %@ is still waiting. Try again."
+          }
+        }
+      }
+    },
+    "%@ didn't answer the take over. %@ still has control. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ didn't answer the take over. %@ still has control. Try again."
+          }
+        }
+      }
+    },
+    "Handing back…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handing back…"
+          }
+        }
+      }
+    },
+    "%@ started logged out of its saved sites": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ started logged out of its saved sites"
+          }
+        }
+      }
+    },
+    "%@ isn't answering": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ isn't answering"
+          }
+        }
+      }
+    },
+    "Your control of it was released after 3 minutes without input, but %@ may not be able to continue there. Stop the computer if it stays this way.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your control of it was released after 3 minutes without input, but %@ may not be able to continue there. Stop the computer if it stays this way."
+          }
+        }
+      }
+    },
     "Convert to Project (use this folder as the project root)": {
       "extractionState": "manual",
       "localizations": {
@@ -4676,6 +4797,28 @@
         }
       }
     },
+    "Docker isn't installed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Docker isn't installed"
+          }
+        }
+      }
+    },
+    "On this Mac subagent computers run in Docker. Install Docker Desktop or OrbStack, open it once and ask Claude again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On this Mac subagent computers run in Docker. Install Docker Desktop or OrbStack, open it once and ask Claude again."
+          }
+        }
+      }
+    },
     "Docker isn't running, so there are no computers to show.": {
       "extractionState": "manual",
       "localizations": {
@@ -5017,6 +5160,17 @@
         }
       }
     },
+    "Finish logging in to %@ in the terminal.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish logging in to %@ in the terminal."
+          }
+        }
+      }
+    },
     "Finish logging in to GitHub in the new tab, then try again.": {
       "extractionState": "manual",
       "localizations": {
@@ -5160,13 +5314,24 @@
         }
       }
     },
-    "Git isn't installed.": {
+    "Git isn't installed": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Git isn't installed."
+            "value": "Git isn't installed"
+          }
+        }
+      }
+    },
+    "Git isn't installed. In Terminal, run xcode-select --install (Apple's developer tools include Git), or install Git from git-scm.com, then try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Git isn't installed. In Terminal, run xcode-select --install (Apple's developer tools include Git), or install Git from git-scm.com, then try again."
           }
         }
       }
@@ -6546,6 +6711,17 @@
         }
       }
     },
+    "Not installed · Install…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not installed · Install…"
+          }
+        }
+      }
+    },
     "Not logged in": {
       "extractionState": "manual",
       "localizations": {
@@ -6568,13 +6744,13 @@
         }
       }
     },
-    "Note for Claude Code (optional)": {
+    "Note for %@ (optional)": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Note for Claude Code (optional)"
+            "value": "Note for %@ (optional)"
           }
         }
       }
@@ -7191,6 +7367,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Queued · %lld"
+          }
+        }
+      }
+    },
+    "Quit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit"
           }
         }
       }
@@ -7866,6 +8053,7 @@
         }
       }
     },
+    "The worktree folder is in the Trash.": {},
     "Session name": {
       "extractionState": "manual",
       "localizations": {
@@ -7884,6 +8072,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sessions"
+          }
+        }
+      }
+    },
+    "Sessions and settings live in %@. Nothing can load or be saved until that folder opens; the logs have the details.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sessions and settings live in %@. Nothing can load or be saved until that folder opens; the logs have the details."
           }
         }
       }
@@ -9967,6 +10166,17 @@
         }
       }
     },
+    "Open setup again from Racky › Set Up Racky…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open setup again from Racky › Set Up Racky…"
+          }
+        }
+      }
+    },
     "Block in Racky": {
       "extractionState": "manual",
       "localizations": {
@@ -10990,6 +11200,160 @@
         }
       }
     },
+    "The copies of this item differ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The copies of this item differ"
+          }
+        }
+      }
+    },
+    "The instructions differ between copies. Each tool loads the copy in the folders it reads.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The instructions differ between copies. Each tool loads the copy in the folders it reads."
+          }
+        }
+      }
+    },
+    "Another item with this name has different instructions. Tools that read both folders pick one in their own order.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another item with this name has different instructions. Tools that read both folders pick one in their own order."
+          }
+        }
+      }
+    },
+    "Installed from %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed from %@"
+          }
+        }
+      }
+    },
+    "Installed in": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed in"
+          }
+        }
+      }
+    },
+    "Sees %lld versions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sees %lld versions"
+          }
+        }
+      }
+    },
+    "Sees %lld copies": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sees %lld copies"
+          }
+        }
+      }
+    },
+    "Copies": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copies"
+          }
+        }
+      }
+    },
+    "Linked from %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Linked from %@"
+          }
+        }
+      }
+    },
+    "Changed %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changed %@"
+          }
+        }
+      }
+    },
+    "Main copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Main copy"
+          }
+        }
+      }
+    },
+    "In sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In sync"
+          }
+        }
+      }
+    },
+    "Same instructions, other details differ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Same instructions, other details differ"
+          }
+        }
+      }
+    },
+    "Instructions differ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instructions differ"
+          }
+        }
+      }
+    },
     "Shadowed by %@": {
       "extractionState": "manual",
       "localizations": {
@@ -11228,6 +11592,270 @@
           "stringUnit": {
             "state": "translated",
             "value": "update pending"
+          }
+        }
+      }
+    },
+    "Update available": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update available"
+          }
+        }
+      }
+    },
+    "Racky %@ is available": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Racky %@ is available"
+          }
+        }
+      }
+    },
+    "You have %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You have %@."
+          }
+        }
+      }
+    },
+    "This release has no notes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This release has no notes."
+          }
+        }
+      }
+    },
+    "Update from Terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update from Terminal"
+          }
+        }
+      }
+    },
+    "It downloads the new version, checks its SHA-256, installs it in Applications and opens it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It downloads the new version, checks its SHA-256, installs it in Applications and opens it."
+          }
+        }
+      }
+    },
+    "Skip This Version": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip This Version"
+          }
+        }
+      }
+    },
+    "Open Release Page": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Release Page"
+          }
+        }
+      }
+    },
+    "Agents and terminals keep running in the background during the update and come back when Racky reopens; computers stop when Racky quits.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents and terminals keep running in the background during the update and come back when Racky reopens; computers stop when Racky quits."
+          }
+        }
+      }
+    },
+    "Updating quits Racky, and with \"Keep agents running when you quit\" turned off that stops your agents and terminals; computers stop too.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updating quits Racky, and with \"Keep agents running when you quit\" turned off that stops your agents and terminals; computers stop too."
+          }
+        }
+      }
+    },
+    "1 agent is running: first choose Quit Racky Completely from the Racky icon in the menu bar. A normal quit keeps Racky open in the background and the installer stops with \"Racky is still open\".": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 agent is running: first choose Quit Racky Completely from the Racky icon in the menu bar. A normal quit keeps Racky open in the background and the installer stops with \"Racky is still open\"."
+          }
+        }
+      }
+    },
+    "%lld agents are running: first choose Quit Racky Completely from the Racky icon in the menu bar. A normal quit keeps Racky open in the background and the installer stops with \"Racky is still open\".": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld agents are running: first choose Quit Racky Completely from the Racky icon in the menu bar. A normal quit keeps Racky open in the background and the installer stops with \"Racky is still open\"."
+          }
+        }
+      }
+    },
+    "This build has no version to compare.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This build has no version to compare."
+          }
+        }
+      }
+    },
+    "Already checking for updates.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already checking for updates."
+          }
+        }
+      }
+    },
+    "No update is known.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No update is known."
+          }
+        }
+      }
+    },
+    "Install command copied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install command copied"
+          }
+        }
+      }
+    },
+    "Paste it into Terminal.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste it into Terminal."
+          }
+        }
+      }
+    },
+    "You're up to date": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You're up to date"
+          }
+        }
+      }
+    },
+    "Racky %@ is the newest version.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Racky %@ is the newest version."
+          }
+        }
+      }
+    },
+    "Couldn't check for updates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't check for updates"
+          }
+        }
+      }
+    },
+    "GitHub didn't answer. Try again in a while.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub didn't answer. Try again in a while."
+          }
+        }
+      }
+    },
+    "Updates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updates"
+          }
+        }
+      }
+    },
+    "Check for updates automatically": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for updates automatically"
+          }
+        }
+      }
+    },
+    "Asks api.github.com for Racky's release list when Racky opens and once a day. The request has no identifier, no version and no cookies.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Asks api.github.com for Racky's release list when Racky opens and once a day. The request has no identifier, no version and no cookies."
           }
         }
       }
@@ -13064,13 +13692,13 @@
         }
       }
     },
-    "Connect a database, a bucket or a spreadsheet to browse it here and let agents write to it.": {
+    "Connect a database or a bucket to browse it here. Racky only reads from it.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connect a database, a bucket or a spreadsheet to browse it here and let agents write to it."
+            "value": "Connect a database or a bucket to browse it here. Racky only reads from it."
           }
         }
       }
@@ -13163,13 +13791,13 @@
         }
       }
     },
-    "Racky holds what your agents collected on this Mac. Connections are your own databases, storage and destinations: browse them here and let agents write to them.": {
+    "Racky holds what your agents collected on this Mac. Connections are your own databases and storage: browse them here. Racky only reads from them.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Racky holds what your agents collected on this Mac. Connections are your own databases, storage and destinations: browse them here and let agents write to them."
+            "value": "Racky holds what your agents collected on this Mac. Connections are your own databases and storage: browse them here. Racky only reads from them."
           }
         }
       }
@@ -13240,13 +13868,13 @@
         }
       }
     },
-    "A place outside Racky: browse it here, and let agents write to it.": {
+    "A place outside Racky, such as your database or a bucket: browse it here. Racky only reads from it.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A place outside Racky: browse it here, and let agents write to it."
+            "value": "A place outside Racky, such as your database or a bucket: browse it here. Racky only reads from it."
           }
         }
       }
@@ -13295,6 +13923,105 @@
         }
       }
     },
+    "No agent has written here yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No agent has written here yet."
+          }
+        }
+      }
+    },
+    "Racky only reads from this connection.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Racky only reads from this connection."
+          }
+        }
+      }
+    },
+    "%@ is stored on this Mac. Racky doesn't copy it anywhere else.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is stored on this Mac. Racky doesn't copy it anywhere else."
+          }
+        }
+      }
+    },
+    "This query only reads %@. SQL that changes data is refused.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This query only reads %@. SQL that changes data is refused."
+          }
+        }
+      }
+    },
+    "Agent in session %@ · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent in session %@ · %@"
+          }
+        }
+      }
+    },
+    "Rows %lld–%lld · page %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rows %lld–%lld · page %lld"
+          }
+        }
+      }
+    },
+    "Rows %lld–%lld of %@ · page %lld of %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rows %lld–%lld of %@ · page %lld of %@"
+          }
+        }
+      }
+    },
+    "Rows %lld–%lld of about %@ · page %lld of about %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rows %lld–%lld of about %@ · page %lld of about %@"
+          }
+        }
+      }
+    },
+    "values longer than %@ characters are cut (they end in …)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "values longer than %@ characters are cut (they end in …)"
+          }
+        }
+      }
+    },
     "Show Data list": {
       "extractionState": "manual",
       "localizations": {
@@ -13308,7 +14035,39 @@
     },
     "Copy…": {},
     "Your databases and services": {},
-    "Test: post 2 sample rows to this URL…": {},
+    "Sending to a webhook is not available in this version. Nothing was sent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending to a webhook is not available in this version. Nothing was sent."
+          }
+        }
+      }
+    },
+    "Copying data out of Racky is not available in this version.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copying data out of Racky is not available in this version."
+          }
+        }
+      }
+    },
+    "Pausing an agent's writes is not available in this version.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pausing an agent's writes is not available in this version."
+          }
+        }
+      }
+    },
     "More columns: scroll sideways": {},
     "Any Postgres (RDS, Neon, self-hosted)": {},
     "SQL Server or Azure SQL": {},
@@ -13404,14 +14163,72 @@
     "Changes ask you to confirm.": {},
     "1 record": {},
     "The connection string is not in the vault. Remove the connection and add it again.": {},
+    "The saved login of this connection is not in the vault. Remove the connection and add it again.": {},
+    "Racky can't read its vault key from the Keychain, so it can't load the saved logins into this computer. Nothing was lost. Quit and reopen Racky, then choose Always Allow when macOS asks for the login keychain password.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Racky can't read its vault key from the Keychain, so it can't load the saved logins into this computer. Nothing was lost. Quit and reopen Racky, then choose Always Allow when macOS asks for the login keychain password."
+          }
+        }
+      }
+    },
+    "Racky can't read its vault key from the Keychain, so it can't use this saved credential. Nothing was lost. Quit and reopen Racky, then choose Always Allow when macOS asks for the login keychain password.": {},
+    "The saved credential can't be decrypted with the vault key in this Mac's Keychain. Remove the connection and add it again.": {},
     "The secure vault is not available, so the connection string cannot be stored.": {},
+    "The secure vault is not available, so the password cannot be stored. Nothing was saved.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The secure vault is not available, so the password cannot be stored. Nothing was saved."
+          }
+        }
+      }
+    },
+    "The password could not be stored in this Mac's secure vault, so the connection was not saved. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The password could not be stored in this Mac's secure vault, so the connection was not saved. Try again."
+          }
+        }
+      }
+    },
+    "The secure vault is not available, so the keys cannot be stored. Nothing was saved.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The secure vault is not available, so the keys cannot be stored. Nothing was saved."
+          }
+        }
+      }
+    },
+    "The keys could not be stored in this Mac's secure vault, so the connection was not saved. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The keys could not be stored in this Mac's secure vault, so the connection was not saved. Try again."
+          }
+        }
+      }
+    },
     "The connection string could not be stored in the vault.": {},
     "Reading the table…": {},
     "Page %lld of %@ · about %@ rows": {},
     "Page %lld of %@ · %@ rows": {},
     "about %@ rows": {},
     "First %@ rows only · %lld ms": {},
-    "Running…": {},
+    "Running the query…": {},
     "Reading schemas…": {},
     "No tables in this database.": {},
     "Connection string (required)": {},
@@ -13843,13 +14660,13 @@
         }
       }
     },
-    "Install uv to open notebooks.": {
+    "Notebooks need uv, which is not installed on this Mac. Install it in a terminal with: curl -LsSf https://astral.sh/uv/install.sh | sh (or: brew install uv). Then open the notebook again.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Install uv to open notebooks."
+            "value": "Notebooks need uv, which is not installed on this Mac. Install it in a terminal with: curl -LsSf https://astral.sh/uv/install.sh | sh (or: brew install uv). Then open the notebook again."
           }
         }
       }
@@ -13865,13 +14682,79 @@
         }
       }
     },
-    "Jupyter did not start.": {
+    "Jupyter stopped while starting and left no message. Open the notebook again.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jupyter did not start."
+            "value": "Jupyter stopped while starting and left no message. Open the notebook again."
+          }
+        }
+      }
+    },
+    "Jupyter stopped while starting: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jupyter stopped while starting: %@"
+          }
+        }
+      }
+    },
+    "Jupyter could not be downloaded: this Mac seems to be offline. The first notebook needs the internet once, to download JupyterLab and pandas. Connect and open the notebook again. (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jupyter could not be downloaded: this Mac seems to be offline. The first notebook needs the internet once, to download JupyterLab and pandas. Connect and open the notebook again. (%@)"
+          }
+        }
+      }
+    },
+    "Jupyter could not start because another program took its port. Open the notebook again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jupyter could not start because another program took its port. Open the notebook again."
+          }
+        }
+      }
+    },
+    "Jupyter did not answer after %lld minutes. Open the notebook again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jupyter did not answer after %lld minutes. Open the notebook again."
+          }
+        }
+      }
+    },
+    "Jupyter did not answer after %lld minutes. Its last message: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jupyter did not answer after %lld minutes. Its last message: %@"
+          }
+        }
+      }
+    },
+    "Jupyter could not be started: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jupyter could not be started: %@"
           }
         }
       }
@@ -14239,6 +15122,17 @@
         }
       }
     },
+    "The login to %@ expired. Log in on a computer and save it again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The login to %@ expired. Log in on a computer and save it again."
+          }
+        }
+      }
+    },
     "Add File…": {
       "extractionState": "manual",
       "localizations": {
@@ -14389,6 +15283,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Log in once with Take over on the agent's computer. Racky keeps the cookies encrypted in the vault and loads them before the agent starts."
+          }
+        }
+      }
+    },
+    "Log in to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Log in to %@"
           }
         }
       }
@@ -15163,6 +16068,17 @@
         }
       }
     },
+    "Files can't show the branch or mark changed files in this repository. In Terminal, run xcode-select --install (Apple's developer tools include Git), or install Git from git-scm.com.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files can't show the branch or mark changed files in this repository. In Terminal, run xcode-select --install (Apple's developer tools include Git), or install Git from git-scm.com."
+          }
+        }
+      }
+    },
     "Files that go with it": {
       "extractionState": "manual",
       "localizations": {
@@ -15269,6 +16185,237 @@
           "stringUnit": {
             "state": "translated",
             "value": "Log in once with Take over on a computer, then choose Save login. Racky keeps the cookies encrypted in the vault and loads them into the agent's computers before it starts."
+          }
+        }
+      }
+    },
+    "Rows %lld–%lld of at least %@ · page %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rows %lld–%lld of at least %@ · page %lld"
+          }
+        }
+      }
+    },
+    "Rows %lld–%lld of %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rows %lld–%lld of %@"
+          }
+        }
+      }
+    },
+    "Rows %lld–%lld from the end": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rows %lld–%lld from the end"
+          }
+        }
+      }
+    },
+    "The last row": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The last row"
+          }
+        }
+      }
+    },
+    "The last %lld rows": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The last %lld rows"
+          }
+        }
+      }
+    },
+    "%@ of at least %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ of at least %@"
+          }
+        }
+      }
+    },
+    "%@ of about %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ of about %@"
+          }
+        }
+      }
+    },
+    "no stable order, so pages may repeat or skip rows": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "no stable order, so pages may repeat or skip rows"
+          }
+        }
+      }
+    },
+    "This table has no key to jump by. Use Next, or run a query with a filter.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This table has no key to jump by. Use Next, or run a query with a filter."
+          }
+        }
+      }
+    },
+    "row count unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "row count unknown"
+          }
+        }
+      }
+    },
+    "at least %@ rows": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "at least %@ rows"
+          }
+        }
+      }
+    },
+    "First page": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "First page"
+          }
+        }
+      }
+    },
+    "Last page": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last page"
+          }
+        }
+      }
+    },
+    "Previous result": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous result"
+          }
+        }
+      }
+    },
+    "You stopped the query.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You stopped the query."
+          }
+        }
+      }
+    },
+    "The query was stopped after %lld seconds. A sort or filter on a column with no index reads the whole table: add a LIMIT, filter on an indexed column, or sort by the key.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The query was stopped after %lld seconds. A sort or filter on a column with no index reads the whole table: add a LIMIT, filter on an indexed column, or sort by the key."
+          }
+        }
+      }
+    },
+    "The rows below are from the previous run.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The rows below are from the previous run."
+          }
+        }
+      }
+    },
+    "Running. It stops by itself after %lld seconds: a sort or filter on a column with no index reads the whole table.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running. It stops by itself after %lld seconds: a sort or filter on a column with no index reads the whole table."
+          }
+        }
+      }
+    },
+    "facets, column values and fill are based on the newest %@ rows": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "facets, column values and fill are based on the newest %@ rows"
+          }
+        }
+      }
+    },
+    "this search took more than %lld seconds and was stopped, so the rows are from before it": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "this search took more than %lld seconds and was stopped, so the rows are from before it"
+          }
+        }
+      }
+    },
+    "based on the newest %@ rows": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "based on the newest %@ rows"
           }
         }
       }

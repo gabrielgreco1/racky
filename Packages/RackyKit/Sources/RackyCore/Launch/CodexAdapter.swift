@@ -120,7 +120,9 @@ public struct CodexAdapter: ProviderAdapter {
 
         // Fatia 2 (P18): hooks por `-c` com trust inline; nada gravado em `~/.codex`. `--no-daemon` já está em `profile`.
         let injection = try context.injection?.codexInjection(launchDirectory: context.launchDirectory) ?? (injected: [], files: [])
-        let injected = injection.injected
+        let gated = AdapterKit.gateInjected(injection.injected, adapter: self, capabilities: capabilities)
+        let injected = gated.kept
+        warnings += gated.warnings
 
         var prompt: [String] = []
         var files: [LaunchFile] = injection.files

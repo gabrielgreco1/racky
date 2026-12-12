@@ -3,13 +3,29 @@ import RackyProtocol
 import RackyStore
 import Foundation
 
-public enum ProxyServiceError: Error, Sendable, Equatable {
+public enum ProxyServiceError: Error, Sendable, Equatable, LocalizedError {
     case nameInUse(String)
     case secretMissing(proxy: String)
+    /// O Keychain negou ou falhou ao ler a chave do cofre: a credencial do proxy está intacta, só não pôde ser lida agora.
+    case vaultKeyUnavailable(proxy: String)
     case importNotConfirmed
     case cliEnvNotFound(String)
     case cliKeyNotFound
     case unknownProxy(String)
+
+    /// O texto chega ao agente (erro de `boxes_reserve(proxy:)` e `proxy_set`) e à tela de proxies.
+    public var errorDescription: String? {
+        switch self {
+        case .nameInUse(let name): "a proxy named \(name) already exists"
+        case .secretMissing(let proxy): "the saved credential of proxy \(proxy) is missing or can't be decrypted; enter it again in Settings > Computers"
+        case .vaultKeyUnavailable(let proxy):
+            "Racky can't read its vault key from the Keychain, so the credential of proxy \(proxy) can't be used. Nothing was lost: quit and reopen Racky, and choose Always Allow when macOS asks"
+        case .importNotConfirmed: "the import was not confirmed"
+        case .cliEnvNotFound(let file): "\(file) was not found"
+        case .cliKeyNotFound: "ZYTE_API_KEY was not found in the CLI's .env"
+        case .unknownProxy(let name): "no proxy named \(name) is saved in Settings > Computers"
+        }
+    }
 }
 
 /// Resultado de `importZyteFromCLI`. Nunca carrega o valor da chave.
@@ -67,10 +83,15 @@ public struct ProxyService: Sendable {
         }
         var secret: String?
         if let secretID = profile.secretID {
-            guard let id = UUID(uuidString: secretID), let value = try? await vault.reveal(id: id) else {
+            guard let id = UUID(uuidString: secretID) else { throw ProxyServiceError.secretMissing(proxy: profile.name) }
+            do {
+                secret = try await vault.reveal(id: id).text
+            } catch where SecretReadFailure(error) == .keyUnavailable {
+                // O Keychain negou: a credencial está no cofre. Dizer "ausente" mandava o usuário recadastrar o que não sumiu.
+                throw ProxyServiceError.vaultKeyUnavailable(proxy: profile.name)
+            } catch {
                 throw ProxyServiceError.secretMissing(proxy: profile.name)
             }
-            secret = value.text
         }
         return (EgressConfigFile.make(profile: profile, secret: secret, allowCIDRs: allowCIDRs, allowHosts: allowHosts), profile.caPEM)
     }
@@ -79,7 +100,7 @@ public struct ProxyService: Sendable {
 
     /// Caminho padrão do `.env` do CLI: `~/.racky/.env`.
     public static func defaultCLIEnvFile(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
-        home.appendingPathComponent(".racky/.env")
+        home.appendingPathComponent(".racky/.env", isDirectory: false)
     }
 
     /// `Import from racky CLI…` (08 AR-343, 07 CS-160): lê SÓ `ZYTE_API_KEY` (e os preços informativos) do `.env` do CLI antigo,

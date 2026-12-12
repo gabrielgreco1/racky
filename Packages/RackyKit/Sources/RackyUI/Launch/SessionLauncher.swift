@@ -233,7 +233,16 @@ final class SessionLauncher {
     }
 
     private func run(_ pendingID: UUID) {
-        guard let job = jobs[pendingID], let service else { return }
+        guard let job = jobs[pendingID] else { return }
+        guard let service else {
+            // Sem Store (ainda abrindo, ou não abriu): a linha "Preparing…" ficava para sempre e só o Cancel a tirava.
+            fail(
+                pendingID,
+                SessionCreationFailure(
+                    message: "The store isn't open yet", detail: "Racky hasn't finished opening its data. Try again in a moment.",
+                    recoveries: [.tryAgain]))
+            return
+        }
         tasks[pendingID]?.cancel()
         tasks[pendingID] = Task { @MainActor [weak self] in
             guard let self else { return }

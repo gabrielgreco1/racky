@@ -5,7 +5,9 @@ import Testing
 
 @testable import RackyCore
 
-private func wait(timeout: Duration = .seconds(10), _ condition: @MainActor () -> Bool) async -> Bool {
+/// Espera a condição; o prazo só existe para o teste não travar. Na fase paralela centenas de testes `@MainActor` disputam o
+/// MainActor e um salto até ele já levou mais de 10 s: com prazo curto o teste falhava sem o coordenador ter errado.
+private func wait(timeout: Duration = .seconds(60), _ condition: @MainActor () -> Bool) async -> Bool {
     let clock = ContinuousClock()
     let deadline = clock.now.advanced(by: timeout)
     while clock.now < deadline {

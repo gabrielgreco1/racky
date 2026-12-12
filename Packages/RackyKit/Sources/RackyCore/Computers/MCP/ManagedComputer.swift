@@ -59,6 +59,18 @@ public struct HandBack: Sendable, Equatable {
     public var state: JSON?
 }
 
+/// O que uma passada do retorno por ociosidade fez (F28).
+public enum IdleReturn: Sendable, Equatable {
+    /// Nada a fazer agora: o agente já tem o controle, o humano mexeu há pouco, ou ainda corre o recuo de uma falha.
+    case notDue
+    /// O controle voltou ao agente.
+    case returned
+    /// O runtime não respondeu; outra tentativa depois do recuo.
+    case failed
+    /// O runtime não respondeu vezes demais: o espelho foi liberado aqui, sem a confirmação dele.
+    case released
+}
+
 /// Evento para a UI e para o app (Inbox, sidebar, notificação).
 public enum ComputerEvent: Sendable, Equatable {
     case control(computer: String, phase: ControlPhase)
@@ -196,10 +208,11 @@ public actor ManagedComputer {
         lease = .human
         controlPhase = .human
         humanActivityAt = Date()
+        resetIdleReturn()
         for id in helps.keys where helps[id]?.status == .open { helps[id]?.status = .takenOver }
     }
 
-    public func handBack() { lease = .agent; controlPhase = .agent; humanActivityAt = nil }
+    public func handBack() { lease = .agent; controlPhase = .agent; humanActivityAt = nil; resetIdleReturn() }
 
     /// F28: o viewer avisa que o humano mexeu (mouse, teclado) para o prazo de ociosidade recomeçar.
     public func noteHumanActivity(at date: Date = Date()) { if lease == .human { humanActivityAt = date } }
@@ -208,13 +221,97 @@ public actor ManagedComputer {
     /// Devolve `true` quando devolveu. Quem chama (o app, a cada segundo) mostra o aviso `Control returned to <Agent>`.
     @discardableResult
     public func returnIdleControl(now: Date = Date(), after timeout: TimeInterval = ManagedComputer.humanIdleTimeout) async -> Bool {
-        guard lease == .human else { return false }
+        await attemptIdleReturn(now: now, after: timeout) == .returned
+    }
+
+    /// Uma passada do retorno por ociosidade. Nunca roda duas vezes ao mesmo tempo para o mesmo computador e, quando o runtime não
+    /// responde, espera o recuo antes de tentar de novo: quem chama a cada segundo não fica preso aos 15 s de cada `lease give`.
+    /// Depois de `idleReturnAttempts` falhas o espelho é liberado aqui (`released`): o runtime sumiu, e manter "You have control"
+    /// num computador que não responde só deixa o agente esperando sem ninguém saber. Parado ou com falha, o computador não tem
+    /// runtime a quem pedir e sobe de novo com o lease no agente: o espelho volta direto (`returned`).
+    public func attemptIdleReturn(now: Date = Date(), after timeout: TimeInterval = ManagedComputer.humanIdleTimeout) async -> IdleReturn {
+        guard !idleReturnInFlight else { return .notDue }
+        guard lease == .human else {
+            await settleOwedGive(now: now)
+            return .notDue
+        }
         let last = humanActivityAt ?? now
         humanActivityAt = last
-        guard now.timeIntervalSince(last) >= timeout else { return false }
+        guard now.timeIntervalSince(last) >= timeout else { return .notDue }
         let minutes = max(1, Int((timeout / 60).rounded()))
-        do { try await handBack(note: "Control returned automatically after \(minutes) min without input.") } catch { return false }
-        return lease == .agent
+        if state == .stopped || state == .failed {
+            await releaseLeaseLocally(note: "Control returned automatically after \(minutes) min without input (the computer was not running).")
+            return .returned
+        }
+        if let idleReturnRetryAt, now < idleReturnRetryAt { return .notDue }
+        idleReturnInFlight = true
+        defer { idleReturnInFlight = false }
+        do {
+            try await handBack(note: "Control returned automatically after \(minutes) min without input.")
+        } catch {
+            guard lease == .human else { return .notDue }  // o humano devolveu (ou o computador saiu) enquanto o runtime não respondia
+            idleReturnFailures += 1
+            guard idleReturnFailures < Self.idleReturnAttempts else {
+                await releaseLeaseLocally(note: "Control returned automatically after \(minutes) min without input (the computer was not answering).")
+                giveOwed = true
+                idleReturnRetryAt = now.addingTimeInterval(Self.owedGiveInterval)
+                return .released
+            }
+            idleReturnRetryAt = now.addingTimeInterval(Self.idleReturnBackoff * Double(idleReturnFailures))
+            return .failed
+        }
+        return lease == .agent ? .returned : .failed
+    }
+
+    /// Tentativas de devolver ao runtime antes de liberar o espelho, o recuo entre elas (30 s, 60 s) e o intervalo do `give` devido.
+    public static let idleReturnAttempts = 3
+    public static let idleReturnBackoff: TimeInterval = 30
+    public static let owedGiveInterval: TimeInterval = 60
+    private var idleReturnInFlight = false
+    private var idleReturnFailures = 0
+    private var idleReturnRetryAt: Date?
+    /// O espelho foi liberado sem o runtime confirmar. Se ele voltar a responder ainda com o lease `human`, ninguém mais devolveria
+    /// (a UI já mostra o agente no controle): o `lease give` continua devido e é repetido em segundo plano até passar.
+    public private(set) var giveOwed = false
+
+    private func resetIdleReturn() {
+        idleReturnFailures = 0
+        idleReturnRetryAt = nil
+        giveOwed = false
+    }
+
+    /// Libera o espelho sem o runtime. Os pedidos com o humano no controle fecham com a nota (sem reconciliar: não há a quem
+    /// perguntar), senão a nota segue na próxima chamada do filho.
+    private func releaseLeaseLocally(note: String) async {
+        let taken = helps.values.filter { $0.status == .takenOver }.sorted { $0.createdAt < $1.createdAt }
+        lease = .agent
+        controlPhase = .agent
+        humanActivityAt = nil
+        takeOverBaseline = nil
+        resetIdleReturn()
+        if taken.isEmpty { pendingHandBack = HandBack(note: note, at: Date(), state: nil) }
+        for var request in taken {
+            request.status = .resolved
+            request.humanNote = note
+            helps[request.id] = request
+            _ = try? await helpLog.append(["id": .string(request.id), "event": "resolved", "note": .string(note)])
+            emit(.helpResolved(computer: name, requestID: request.id, status: .resolved))
+        }
+        _ = try? await helpLog.append(["event": "handed_back", "note": .string(note), "runtime": false])
+        await logEvent("lease", "human lease released without the runtime")
+        emit(.control(computer: name, phase: .agent))
+    }
+
+    /// Repete o `lease give` que ficou devido, no máximo a cada `owedGiveInterval`, enquanto o agente segue no controle aqui.
+    private func settleOwedGive(now: Date) async {
+        guard giveOwed else { return }
+        guard display != .http, state != .stopped, state != .failed else { giveOwed = false; return }
+        if let idleReturnRetryAt, now < idleReturnRetryAt { return }
+        idleReturnRetryAt = now.addingTimeInterval(Self.owedGiveInterval)
+        idleReturnInFlight = true
+        defer { idleReturnInFlight = false }
+        guard (try? await backend.runtime("lease", ["action": "give", "note": .null], timeout: 15)) != nil else { return }
+        if lease == .agent { resetIdleReturn() }
     }
 
     /// `"Take Over"`: pede ao runtime `revoke(agent)` e só devolve `true` com o ACK (a escrita em curso terminou). Sem ACK em
@@ -252,6 +349,7 @@ public actor ManagedComputer {
         let taken = helps.values.filter { $0.status == .takenOver }.sorted { $0.createdAt < $1.createdAt }
         lease = .agent
         controlPhase = .agent
+        resetIdleReturn()
         if taken.isEmpty {
             let before = takeOverBaseline
             let state = await reconcileState(cookiesBefore: before?.cookies, downloadsBefore: before?.downloads ?? downloads())
@@ -264,13 +362,18 @@ public actor ManagedComputer {
         emit(.control(computer: name, phase: .agent))
     }
 
-    /// Reconcilia o espelho com o runtime (reabertura do app: CS-415, o lease `human` continua até o Hand Back).
+    /// Reconcilia o espelho com o runtime na reabertura do app (CS-415): o lease `human` continua, e o prazo de ociosidade conta
+    /// dali. Um `revoking` é um Take Over que o app antigo pediu e não viu terminar: ninguém mais espera por ele, e o runtime
+    /// recusaria as escritas do agente para sempre; volta para o agente.
     public func syncLease() async {
         guard display != .http, let out = try? await backend.runtime("lease", ["action": "status"], timeout: 10),
               let value = out["lease"]?.string else { return }
         switch value {
         case "human": lease = .human; controlPhase = .human; humanActivityAt = humanActivityAt ?? Date()
-        case "revoking": controlPhase = .revoking
+        case "revoking":
+            _ = try? await backend.runtime("lease", ["action": "give", "note": .null], timeout: 10)
+            lease = .agent
+            controlPhase = .agent
         default: lease = .agent; controlPhase = .agent
         }
         emit(.control(computer: name, phase: controlPhase))
@@ -280,6 +383,8 @@ public actor ManagedComputer {
 
     /// Pedido de ajuda aberto (ou com o humano no controle), para banner, Inbox e miniatura.
     public var openHelp: HelpRequest? { helps.values.filter(\.isOpen).sorted { $0.createdAt < $1.createdAt }.first }
+    /// A VM deste computador não pode parar por ociosidade: humano no controle (ou devolvendo) ou pedido de ajuda esperando o usuário.
+    public var holdsVMAwake: Bool { lease == .human || controlPhase != .agent || helps.values.contains(where: \.isOpen) }
     public var allHelp: [HelpRequest] { helps.values.sorted { $0.createdAt < $1.createdAt } }
 
     /// Miniatura (CS-403): JPEG da página via runtime. `nil` quando o computador não tem tela ou não responde.

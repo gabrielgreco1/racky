@@ -32,25 +32,70 @@ public protocol GitCommandRunning: Sendable {
 public struct GitProcessRunner: GitCommandRunning {
     public let executableURL: URL?
     private let extraEnvironment: [String: String]
+    private let lookup: @Sendable () -> URL?
 
-    /// - Parameter extraEnvironment: variáveis extras (testes isolam HOME e a config global).
-    public init(executableURL: URL? = GitProcessRunner.findExecutable(), extraEnvironment: [String: String] = [:]) {
+    /// - Parameters:
+    ///   - extraEnvironment: variáveis extras (testes isolam HOME e a config global).
+    ///   - lookup: sem `executableURL`, cada comando procura de novo: quem instala as Command Line Tools com o app aberto não
+    ///     precisa reabri-lo para o "Try Again" funcionar.
+    public init(
+        executableURL: URL? = GitProcessRunner.findExecutable(), extraEnvironment: [String: String] = [:],
+        lookup: @escaping @Sendable () -> URL? = { GitProcessRunner.findExecutable() }
+    ) {
         self.executableURL = executableURL
         self.extraEnvironment = extraEnvironment
+        self.lookup = lookup
     }
 
+    /// O que dizer quando não há git neste Mac: o problema e o que fazer. O mesmo texto em adicionar projeto, criar sessão,
+    /// clonar e no painel Files.
+    public static let notInstalledMessage = "Git isn't installed. In Terminal, run xcode-select --install (Apple's developer tools include Git), or install Git from git-scm.com, then try again."
+
+    /// O `/usr/bin/git` da Apple é um atalho para o git das ferramentas de desenvolvedor.
+    static let appleShim = "/usr/bin/git"
+    /// Onde o atalho procura o git de verdade: o diretório escolhido com `xcode-select`, as Command Line Tools e o Xcode.
+    static let developerGits = [
+        "/var/db/xcode_select_link/usr/bin/git", "/Library/Developer/CommandLineTools/usr/bin/git",
+        "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
+    ]
+
+    /// Primeiro `git` utilizável: `/usr/bin`, Homebrew, `/usr/local` e o `PATH` do app.
+    ///
+    /// Num Mac sem Xcode nem Command Line Tools o `/usr/bin/git` existe e é executável, mas só abre o diálogo "install the
+    /// command line developer tools" e sai com erro a cada chamada. Sem um git de verdade por trás dele, ele não conta: o
+    /// resultado é `nil` e quem chama recebe `GitError.gitNotInstalled` em vez de tratar um repositório como pasta comum.
     public static func findExecutable() -> URL? {
         let extra = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
-        for directory in ["/usr/bin", "/opt/homebrew/bin", "/usr/local/bin"] + extra {
+        return findExecutable(directories: ["/usr/bin", "/opt/homebrew/bin", "/usr/local/bin"] + extra) {
+            FileManager.default.isExecutableFile(atPath: $0)
+        }
+    }
+
+    static func findExecutable(directories: [String], isExecutable: (String) -> Bool) -> URL? {
+        for directory in directories {
             let candidate = URL(fileURLWithPath: directory).appendingPathComponent("git")
-            if FileManager.default.isExecutableFile(atPath: candidate.path) { return candidate }
+            guard isExecutable(candidate.path) else { continue }
+            if candidate.path == appleShim, !developerGits.contains(where: isExecutable) { continue }
+            return candidate
         }
         return nil
     }
 
+    /// A pasta (ou uma acima dela) tem `.git`? Resposta sem rodar o git, para quando ele não está instalado: um repositório
+    /// de verdade merece o aviso "Git isn't installed"; uma pasta comum continua sendo só uma pasta.
+    public static func looksLikeRepository(_ directory: URL) -> Bool {
+        var path = directory.standardizedFileURL.path
+        while true {
+            if FileManager.default.fileExists(atPath: (path as NSString).appendingPathComponent(".git")) { return true }
+            let parent = (path as NSString).deletingLastPathComponent
+            if parent == path || parent.isEmpty { return false }  // chegou em "/"
+            path = parent
+        }
+    }
+
     public func run(_ arguments: [String], in directory: URL?, kind: GitCommandKind,
                     timeout: Duration) async throws -> GitCommandResult {
-        guard let executableURL else { throw GitError.gitNotInstalled }
+        guard let executableURL = executableURL ?? lookup() else { throw GitError.gitNotInstalled }
         var environment = extraEnvironment
         environment["GIT_TERMINAL_PROMPT"] = "0"
         environment["LC_ALL"] = "C"

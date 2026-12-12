@@ -7,6 +7,8 @@ import Foundation
 
 public enum ComputerSetupError: Error, LocalizedError, Equatable, Sendable {
     case dockerNotRunning
+    /// Nenhum Docker neste Mac (nem socket, nem app): não há o que abrir, só instalar.
+    case dockerNotInstalled
     case runtimeFilesMissing(String)
     /// `runOn == .cloud` sem um provedor implementado (BK-12): o computador falha, não cai para o Mac.
     case cloudUnavailable
@@ -17,10 +19,13 @@ public enum ComputerSetupError: Error, LocalizedError, Equatable, Sendable {
 
     /// Prefixo estável: a UI mostra o botão "Open Docker" quando o detalhe do computador começa por ele.
     public static let dockerNotRunningMessage = "Docker isn't running"
+    public static let dockerNotInstalledMessage = "Docker isn't installed"
 
     public var errorDescription: String? {
         switch self {
         case .dockerNotRunning: "\(Self.dockerNotRunningMessage). Open Docker, then reserve the computer again."
+        case .dockerNotInstalled:
+            "\(Self.dockerNotInstalledMessage). On this Mac computers run in Docker: install Docker Desktop or OrbStack, open it once, then reserve the computer again."
         case .runtimeFilesMissing(let path): "The computer image files are missing (\(path))."
         case .cloudUnavailable: Self.cloudUnavailableMessage
         case .nativeRuntime(let detail): "The computer runtime isn't ready: \(detail)"
@@ -84,6 +89,8 @@ public actor AppComputerProvisioning: ComputerProvisioning {
         public var native: (any NativeComputerRuntime)?
         /// Settings › Computers › "Use Docker instead": força o Docker mesmo onde o runtime nativo serviria.
         public var forceDocker: @Sendable () async -> Bool = { false }
+        /// Há um Docker instalado neste Mac (ligado ou não)? Sem nenhum, o erro é "Docker isn't installed", não "isn't running".
+        public var dockerInstalled: @Sendable () -> Bool = { RuntimeDetector().isInstalled() }
         /// Settings › General › Storage › Old computer images: com a imagem nova pronta, as tags antigas do mesmo repositório saem.
         public var removeOldImages: @Sendable () async -> Bool = { false }
 
@@ -150,9 +157,12 @@ public actor AppComputerProvisioning: ComputerProvisioning {
             cachedClient = client
             return client
         } catch {
-            throw ComputerSetupError.dockerNotRunning
+            throw dockerUnreachable
         }
     }
+
+    /// Docker sem resposta: parado (há o que abrir) ou nem instalado (só resta instalar).
+    private var dockerUnreachable: ComputerSetupError { config.dockerInstalled() ? .dockerNotRunning : .dockerNotInstalled }
 
     public func preflight() async throws {
         if let cloud = await cloudTarget() {
@@ -175,8 +185,9 @@ public actor AppComputerProvisioning: ComputerProvisioning {
             try await client().ping()
         } catch {
             cachedClient = config.client
-            problem?(.dockerNotRunning)
-            throw ComputerSetupError.dockerNotRunning
+            let cause = dockerUnreachable
+            problem?(cause)
+            throw cause
         }
     }
 

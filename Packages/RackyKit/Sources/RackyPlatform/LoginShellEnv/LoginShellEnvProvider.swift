@@ -14,6 +14,9 @@ public struct LoginShellEnvConfig: Sendable {
     public var filter: EnvFilter
     /// Idade máxima do cache; `nil` = só invalida por `invalidate()`/`reload()`.
     public var maxAge: Duration?
+    /// Depois de quanto tempo uma captura não interativa (o `.zshrc` travou ou passou do prazo no PTY oculto) é refeita em
+    /// segundo plano; a espera dobra a cada nova tentativa que continua degradada (até 16×). `nil` desliga.
+    public var degradedRetryAfter: Duration?
 
     public init(
         shellPath: String? = nil,
@@ -22,7 +25,8 @@ public struct LoginShellEnvConfig: Sendable {
         interactiveTimeout: Duration = .seconds(5),
         nonInteractiveTimeout: Duration = .seconds(3),
         filter: EnvFilter = .default,
-        maxAge: Duration? = nil
+        maxAge: Duration? = nil,
+        degradedRetryAfter: Duration? = .seconds(60)
     ) {
         self.shellPath = shellPath
         self.baseEnvironment = baseEnvironment
@@ -31,6 +35,7 @@ public struct LoginShellEnvConfig: Sendable {
         self.nonInteractiveTimeout = nonInteractiveTimeout
         self.filter = filter
         self.maxAge = maxAge
+        self.degradedRetryAfter = degradedRetryAfter
     }
 }
 
@@ -41,6 +46,8 @@ public actor LoginShellEnvProvider {
     private let log = LogFacade(.app, category: "login-shell-env")
     private var cached: (result: LoginShellEnvResult, at: ContinuousClock.Instant)?
     private var inflight: Task<LoginShellEnvResult, Never>?
+    /// Tentativas seguidas de refazer uma captura degradada que continuaram degradadas.
+    private var degradedRetries = 0
 
     public init(config: LoginShellEnvConfig = LoginShellEnvConfig()) {
         self.config = config
@@ -48,7 +55,10 @@ public actor LoginShellEnvProvider {
 
     /// Env do cache ou uma captura nova (uma só por vez, mesmo com chamadas concorrentes).
     public func environment() async -> LoginShellEnvResult {
-        if let cached, !isExpired(cached.at) { return cached.result }
+        if let cached, !isExpired(cached.at) {
+            refreshDegradedIfDue()
+            return cached.result
+        }
         if let inflight { return await inflight.value }
         let config = self.config
         let task = Task { await Self.capture(config: config) }
@@ -57,9 +67,42 @@ public actor LoginShellEnvProvider {
         if inflight == task { // não foi invalidada durante a captura
             inflight = nil
             if case .failed = result {} else { cached = (result, ContinuousClock.now) }
+            degradedRetries = 0
             report(result)
         }
         return result
+    }
+
+    /// Uma captura não interativa não tem o que o `.zshrc` põe no PATH (nvm, asdf, volta) e ficava no cache pela vida do
+    /// processo: um aviso de atualização do shell na hora errada e o CLI instalado por gerenciador de versão aparecia como
+    /// não instalado por dias. Passado o prazo, quem pede o env recebe o do cache na hora e uma captura nova roda em segundo
+    /// plano; a chamada seguinte já vê o resultado. Sem espera extra em nenhum lançamento.
+    private func refreshDegradedIfDue() {
+        guard let cached, case .nonInteractive = cached.result, inflight == nil, let base = config.degradedRetryAfter else { return }
+        guard ContinuousClock.now - cached.at >= base * (1 << min(degradedRetries, 4)) else { return }
+        let config = self.config
+        let task = Task { await Self.capture(config: config) }
+        inflight = task
+        Task { await self.finishRefresh(task) }
+    }
+
+    private func finishRefresh(_ task: Task<LoginShellEnvResult, Never>) async {
+        let result = await task.value
+        guard inflight == task else { return }  // invalidada durante a captura
+        inflight = nil
+        switch result {
+        case .interactive:
+            cached = (result, ContinuousClock.now)
+            degradedRetries = 0
+        case .nonInteractive:
+            cached = (result, ContinuousClock.now)
+            degradedRetries += 1
+        case .failed:
+            // Pior que o que já havia: fica com o env anterior e só adia a próxima tentativa.
+            if let previous = cached { cached = (previous.result, ContinuousClock.now) }
+            degradedRetries += 1
+        }
+        report(result)
     }
 
     /// "Reload Shell Environment": descarta o cache (e mata uma captura em curso) e captura de novo.
@@ -70,6 +113,7 @@ public actor LoginShellEnvProvider {
 
     public func invalidate() {
         cached = nil
+        degradedRetries = 0
         inflight?.cancel()
         inflight = nil
     }
@@ -125,7 +169,11 @@ public actor LoginShellEnvProvider {
         let outURL: URL
         do { outURL = try makeOutputFile(in: config.runDirectory, nonce: nonce) }
         catch { return .failure(.outputUnreadable("cannot create output file")) }
-        defer { unlink(outURL.path) }
+        // O PTY do macOS pode descartar a saída que o pai ainda não leu quando o shell sai: o marcador final se perdia com o env já
+        // gravado, e a captura interativa caía à toa na não interativa (sem o PATH do `.zshrc`). O `.done`, criado só depois de o
+        // env ser gravado por inteiro, prova o fim mesmo sem o marcador.
+        let doneURL = URL(fileURLWithPath: outURL.path + ".done")
+        defer { unlink(outURL.path); unlink(doneURL.path) }
 
         var mutableEnv = config.baseEnvironment
         let passwd = getpwuid(getuid())
@@ -138,7 +186,8 @@ public actor LoginShellEnvProvider {
         let env = mutableEnv
 
         // O env sai por arquivo (o PTY troca \n por \r\n); o marcador final só sinaliza o fim.
-        let command = "printf '\\n\(beginMarker)\\n'; /usr/bin/env -0 > \"$AB_ENV_OUT\"; printf '\\n\(endMarker)\\n'"
+        let command = "printf '\\n\(beginMarker)\\n'; /usr/bin/env -0 > \"$AB_ENV_OUT\" && : > \"$AB_ENV_OUT.done\"; "
+            + "printf '\\n\(endMarker)\\n'"
         let arguments = interactive ? ["-l", "-i", "-c", command] : ["-l", "-c", command]
         let timeout = interactive ? config.interactiveTimeout : config.nonInteractiveTimeout
         let timeoutMillis = Int(timeout.components.seconds) * 1000 + Int(timeout.components.attoseconds / 1_000_000_000_000_000)
@@ -165,8 +214,9 @@ public actor LoginShellEnvProvider {
         case .cancelled: return .failure(.cancelled)
         case .timedOut: return .failure(.timedOut(milliseconds: timeoutMillis))
         case .spawnFailed(let code): return .failure(.spawnFailed(errno: code))
-        case .exitedWithoutMarker(let status): return .failure(.exitedWithoutMarker(status: status))
-        case .markerSeen:
+        case .exitedWithoutMarker(let status) where status != 0 || access(doneURL.path, F_OK) != 0:
+            return .failure(.exitedWithoutMarker(status: status))
+        case .exitedWithoutMarker, .markerSeen:
             guard let data = try? Data(contentsOf: outURL) else { return .failure(.outputUnreadable("file missing")) }
             let vars = LoginShellEnvParser.parse(data)
             return vars.isEmpty ? .failure(.emptyEnvironment) : .success(vars)

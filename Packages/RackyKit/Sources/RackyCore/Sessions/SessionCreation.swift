@@ -90,7 +90,7 @@ public struct SessionCreationFailure: Error, Sendable, Equatable {
         case .invalidDestination(let text):
             return .init(message: short, detail: text, recoveries: [.tryAgain])
         case .gitNotInstalled:
-            return .init(message: short, detail: "Git isn't installed.", recoveries: [.tryAgain])
+            return .init(message: short, detail: GitProcessRunner.notInstalledMessage, recoveries: [.tryAgain])
         case .notARepository(let path):
             return .init(message: short, detail: "\(path) isn't a Git repository anymore.", recoveries: [.tryAgain])
         case .creationFailed(let text, let incomplete):

@@ -57,9 +57,7 @@ final class SidebarModel {
             + snapshot.sessions.filter { $0.archivedAt == nil && $0.lifecycle != .archived }.map(\.folderPath))
         folderCheck?.cancel()
         folderCheck = Task { [weak self] in
-            let missing = await Task.detached(priority: .utility) {
-                Set(paths.filter { !$0.isEmpty && !FileManager.default.fileExists(atPath: $0) })
-            }.value
+            let missing = await SessionFolderProbe.missing(among: paths)
             guard !Task.isCancelled, let self, missing != self.missingFolders else { return }
             self.missingFolders = missing
         }
@@ -101,6 +99,8 @@ final class SidebarModel {
     @ObservationIgnored var helpInbox: ComputersModel?
     /// "Subagent computers" (F12): ícone do card, `Restart to apply` e as linhas filhas dos computadores.
     @ObservationIgnored var subagent: SubagentComputersController?
+    /// Aviso de versão nova no rodapé (`sidebar.footer.update`). `nil` em previews e testes da sidebar.
+    @ObservationIgnored var updates: UpdateController?
     var inboxFilter: InboxFilter = .all
     var inboxFilterMenuOpen = false
     /// Sessão em edição inline (03 §2.11): no máximo uma.
@@ -200,6 +200,10 @@ final class SidebarModel {
 
     /// Pedidos de computador esperando você no modo Ask (F12): primeiro em `Needs You`.
     var approvalItems: [ComputerApprovalRequest] { helpInbox?.approvals ?? [] }
+
+    /// Logins de site vencidos dos agentes do Racky: em `Needs You` do mesmo Inbox. Clicar abre o agente. Não têm lido/não lido:
+    /// ficam até o login ser salvo de novo, então o filtro `Unread` não os mostra.
+    var expiredLogins: [AgentExpiredLogin] { inboxFilter == .unread ? [] : (agents?.expiredLogins ?? []) }
 
     /// "Lote concluído" (07 CS-326, AC-429): um item por lote, em `Done` do mesmo Inbox. Clicar abre o painel `Batch`.
     var batchItems: [AttentionItem] { (attention?.center.batchItems ?? []).sorted { $0.createdAt > $1.createdAt } }

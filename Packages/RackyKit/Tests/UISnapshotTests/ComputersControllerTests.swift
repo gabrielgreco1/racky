@@ -10,11 +10,26 @@ import Testing
 actor LeaseBackend: ComputerBackend {
     var calls: [String] = []
     var ack = true
+    /// Chamadas (`lease:give`, `lease:force_take`) que o runtime não responde: falham, ou ficam presas até `release()`.
+    var failing: Set<String> = []
+    var holding: Set<String> = []
+    private var held: [CheckedContinuation<Void, Never>] = []
 
     func setAck(_ value: Bool) { ack = value }
+    func fail(_ calls: Set<String>) { failing = calls }
+    func hold(_ calls: Set<String>) { holding = calls }
+    func release() {
+        holding = []
+        for waiter in held { waiter.resume() }
+        held = []
+    }
+    var heldCount: Int { held.count }
 
     func runtime(_ operation: String, _ args: JSON, timeout: TimeInterval) async throws -> JSON {
-        calls.append(operation + (args["action"]?.string.map { ":" + $0 } ?? ""))
+        let call = operation + (args["action"]?.string.map { ":" + $0 } ?? "")
+        calls.append(call)
+        if holding.contains(call) { await withCheckedContinuation { held.append($0) } }
+        if failing.contains(call) { throw ToolError(.timeout, "the runtime did not answer in \(Int(timeout)) s") }
         if operation == "lease" { return ["lease": .string(ack ? "human" : "revoking"), "ack": .bool(ack)] }
         if operation == "frame" { return ["jpeg_b64": .string(Data([0xFF, 0xD8, 9]).base64EncodedString()), "url": "http://aca.example.test/search"] }
         return ["ok": true, "url": "http://aca.example.test/search", "title": "t", "cookies": [], "tabs": []]
@@ -271,9 +286,13 @@ struct ComputersControllerTests {
         await f.controller.model.refresh()
         #expect(f.controller.model.rows.first?.snapshot.control == .human)  // a linha do subagente mostra "You have control"
         // 3 min sem input: volta sozinho e avisa
-        let returned = await f.controller.model.returnIdleControl(now: Date().addingTimeInterval(181))
-        #expect(returned == ["phoenix-az"] && f.controller.agentName(forComputer: "phoenix-az") == "Claude")
+        var returned: [String] = []
+        f.controller.onControlReturned = { computer, agent in returned.append("\(computer) -> \(agent)") }
+        f.controller.model.startIdleReturns(now: Date().addingTimeInterval(181)) { f.controller.idleControlEnded($0, $1) }
+        await f.controller.model.idleReturnsSettled()
+        #expect(returned == ["phoenix-az -> Claude"])
         #expect(await f.computer.lease == .agent)
+        #expect(f.controller.model.rows.first?.snapshot.control == .agent)
         // Hand Back direto (linha do subagente) quando o humano pegou de novo
         _ = try await f.registry.perform(.computerTakeOver, .select("phoenix-az"))
         f.controller.show(.workspace)
@@ -282,5 +301,241 @@ struct ComputersControllerTests {
         let back = try await f.registry.perform(.computerHandBack, .select("now:phoenix-az"))
         #expect(back.message == "agent")
         #expect(await f.computer.lease == .agent)
+    }
+
+    // MARK: Take Over e Hand Back que o computador não confirma
+
+    private func failure(_ body: () async throws -> ActionResult) async -> String? {
+        do {
+            _ = try await body()
+            return nil
+        } catch ActionError.failed(_, let message) {
+            return message
+        } catch {
+            return "\(error)"
+        }
+    }
+
+    /// Bug real: o `Hand Back` do diálogo de saída esperava o runtime, falhava e saía assim mesmo: viewer e nota descartados, lease
+    /// ainda humano, agente bloqueado e nenhuma mensagem.
+    @Test func aFailedHandBackOnExitStaysOnTheViewerKeepsTheNoteAndSaysSo() async throws {
+        let f = try await make()
+        defer { try? FileManager.default.removeItem(at: f.folder) }
+        await f.controller.add(f.computer)
+        _ = try await f.registry.perform(.computerTakeOver, .select("phoenix-az"))
+        let viewer = try #require(f.controller.viewers["phoenix-az"])
+        viewer.model.handBackNote = "continue from page 3"
+        await f.backend.fail(["lease:give"])
+        f.controller.show(.computers)
+        #expect(f.controller.pendingExit?.target == .computers)
+        let message = await failure { try await f.registry.perform(.computerHandBack, .select("exit-handback")) }
+        #expect(message?.contains("phoenix-az didn't confirm the hand back") == true && message?.contains("Claude is still waiting") == true)
+        #expect(f.controller.page == .viewer("phoenix-az") && f.controller.pendingExit == nil, "fica no viewer, sem o diálogo")
+        #expect(f.controller.viewers["phoenix-az"] === viewer)
+        #expect(viewer.model.control == .human && viewer.model.controlFailure != nil)
+        #expect(viewer.model.handBackNote == "continue from page 3" && viewer.model.handBackNoteVisible)
+        #expect(await f.computer.lease == .human)
+        // O computador voltou a responder: o Try Again do aviso devolve com a mesma nota, e sair não pergunta mais.
+        await f.backend.fail([])
+        let back = try await f.registry.perform(.computerHandBack, ViewerCommand.argument(.confirm, "phoenix-az"))
+        #expect(back.message == "agent" && viewer.model.controlFailure == nil)
+        #expect(await f.computer.lease == .agent)
+        f.controller.show(.computers)
+        #expect(f.controller.page == .computers)
+    }
+
+    /// Bug real: o `Hand Back` da linha do subagente engolia o erro (`try?`) e a linha seguia em "You have control".
+    @Test func aFailedHandBackFromTheSubagentRowSaysSo() async throws {
+        let f = try await make()
+        defer { try? FileManager.default.removeItem(at: f.folder) }
+        await f.controller.add(f.computer)
+        _ = try await f.registry.perform(.computerTakeOver, .select("phoenix-az"))
+        f.controller.show(.workspace)
+        await f.controller.resolveExit(handBack: false)  // sai com o controle: não há mais viewer
+        #expect(f.controller.viewers.isEmpty)
+        await f.controller.model.refresh()  // a linha do subagente mostra "You have control" e o Hand Back
+        await f.backend.fail(["lease:give"])
+        let message = await failure { try await f.registry.perform(.computerHandBack, ViewerCommand.argument(.now, "phoenix-az")) }
+        #expect(message?.contains("didn't confirm the hand back") == true)
+        #expect(f.controller.model.rows.first?.snapshot.control == .human && f.controller.handingBack.isEmpty)
+        await f.backend.fail([])
+        let back = try await f.registry.perform(.computerHandBack, .select("now:phoenix-az"))
+        #expect(back.message == "agent")
+        #expect(await f.computer.lease == .agent)
+    }
+
+    /// Bug real: o Take Over mostrava "Requesting control…" por uns 17 s e voltava a "Take Over" sem dizer nada.
+    @Test func aFailedTakeOverSaysSo() async throws {
+        let f = try await make()
+        defer { try? FileManager.default.removeItem(at: f.folder) }
+        await f.controller.add(f.computer)
+        await f.backend.fail(["lease:force_take"])
+        let message = await failure { try await f.registry.perform(.computerTakeOver, .select("phoenix-az")) }
+        #expect(message?.contains("phoenix-az didn't answer the take over") == true && message?.contains("Claude still has control") == true)
+        let viewer = try #require(f.controller.viewers["phoenix-az"])
+        #expect(viewer.model.control == .agent && viewer.model.controlFailure == .takeOver("the runtime did not answer in 17 s"))
+        #expect(await f.computer.lease == .agent)
+        await f.backend.fail([])
+        let taken = try await f.registry.perform(.computerTakeOver, .select("phoenix-az"))
+        #expect(taken.message == "human" && viewer.model.controlFailure == nil)
+    }
+
+    // MARK: Duas telas abertas
+
+    /// Bug real: com dois panes de computador abertos não havia viewer "ativo" antes do primeiro Take Over (botões desabilitados
+    /// com "Open a computer first.") e, depois de assumir A e B, o Hand Back do header de A abria a nota em B e devolvia B.
+    @Test func withTwoScreensOpenEveryButtonActsOnItsOwnComputer() async throws {
+        let f = try await make()
+        defer { try? FileManager.default.removeItem(at: f.folder) }
+        let otherBackend = LeaseBackend()
+        let other = try ManagedComputer(
+            name: "tulsa-ok", display: .headless, run: RunFolder(root: f.folder.appendingPathComponent("tulsa", isDirectory: true)), backend: otherBackend)
+        await f.controller.add(f.computer)
+        await f.controller.add(other)
+        let a = try #require(f.controller.ensureViewer("phoenix-az"))
+        let b = try #require(f.controller.ensureViewer("tulsa-ok"))
+        f.controller.paneAppeared(a)
+        f.controller.paneAppeared(b)
+        for id in [ActionID.computerReconnect, .computerDeclineHelp, .computerPopOut, .computerCopySelection] {
+            #expect(f.registry.availability(of: id).isEnabled, "\(id.rawValue) fica habilitado: o botão manda o nome do computador")
+        }
+        _ = try await f.registry.perform(.computerTakeOver, .select("phoenix-az"))
+        _ = try await f.registry.perform(.computerTakeOver, .select("tulsa-ok"))
+        #expect(a.model.control == .human && b.model.control == .human)
+        // Hand Back do header de A: a nota abre em A e só A volta ao agente.
+        _ = try await f.registry.perform(.computerHandBack, ViewerCommand.argument(.show, "phoenix-az"))
+        #expect(a.model.handBackNoteVisible && !b.model.handBackNoteVisible)
+        _ = try await f.registry.perform(.computerHandBack, ViewerCommand.argument(.cancel, "phoenix-az"))
+        #expect(!a.model.handBackNoteVisible)
+        a.model.handBackNote = "A is signed in"
+        let back = try await f.registry.perform(.computerHandBack, ViewerCommand.argument(.confirm, "phoenix-az"))
+        #expect(back.message == "agent")
+        #expect(await f.computer.lease == .agent)
+        #expect(await other.lease == .human && b.model.control == .human)
+        #expect(await otherBackend.calls.contains("lease:give") == false)
+        // Um nome que não está aberto nunca cai no outro viewer.
+        let missing = await failure { try await f.registry.perform(.computerHandBack, ViewerCommand.argument(.confirm, "gone")) }
+        #expect(missing == "Open a computer first.")
+        #expect(await other.lease == .human)
+        // O formulário de recusa também vai pelo nome.
+        _ = try await f.registry.perform(.computerDeclineHelp, ViewerCommand.argument(.cancel, "tulsa-ok"))
+        _ = try await f.registry.perform(.computerReconnect, .select("tulsa-ok"))
+    }
+
+    @Test func viewerCommandsCarryAnyComputerName() {
+        for name in ["phoenix-az", "a:b", "now:x", "a|b", "confirm"] {
+            for verb in ViewerCommand.Verb.allCases {
+                let parsed = ViewerCommand(ViewerCommand.argument(verb, name).value)
+                #expect(parsed == ViewerCommand(verb: verb, computer: name))
+            }
+        }
+        #expect(ViewerCommand(nil) == ViewerCommand(verb: .show, computer: nil))
+        #expect(ViewerCommand("confirm") == ViewerCommand(verb: .confirm, computer: nil))  // ⌘↵ e `ctl ui action` antigos: viewer ativo
+        #expect(ViewerCommand("cancel") == ViewerCommand(verb: .cancel, computer: nil))
+        #expect(ViewerCommand("phoenix-az") == ViewerCommand(verb: .show, computer: "phoenix-az"))
+    }
+
+    /// Fechar o pane tira o viewer do registro; trocar de tab só o pausa.
+    @Test func closingASessionPaneDropsItsViewerAndSwitchingTabsKeepsIt() async throws {
+        let f = try await make()
+        defer { try? FileManager.default.removeItem(at: f.folder) }
+        await f.controller.add(f.computer)
+        let paneID = UUID()
+        var inLayout = true
+        f.controller.sessionPane = { _ in inLayout ? paneID : nil }
+        let pane = try #require(f.controller.ensureViewer("phoenix-az"))
+        f.controller.paneAppeared(pane)
+        f.controller.paneDisappeared(pane)  // tab trocada: o pane continua no layout
+        #expect(f.controller.viewers["phoenix-az"] === pane)
+        f.controller.paneAppeared(pane)
+        inLayout = false
+        f.controller.paneDisappeared(pane)  // pane fechado
+        #expect(f.controller.viewers.isEmpty && f.controller.activeViewer == nil)
+        #expect(await f.computer.lease == .agent)  // CS-405
+        #expect(await f.computer.state == .ready)
+        // O mesmo pane de volta (sessão recarregada com a view guardada) entra de novo no registro.
+        inLayout = true
+        f.controller.paneAppeared(pane)
+        #expect(f.controller.viewers["phoenix-az"] === pane)
+    }
+
+    // MARK: Janela própria
+
+    /// Bug real: a janela levava o mesmo viewer do pane da sessão; o pane ficava em branco e, ao sumir da tela, parava o stream da
+    /// janela, que seguia dizendo "ao vivo".
+    @Test func openInNewWindowGetsItsOwnViewerAndThePaneGoingAwayNeverStopsIt() async throws {
+        let f = try await make()
+        defer { try? FileManager.default.removeItem(at: f.folder) }
+        ViewerPopOut.orderingEnabled = false
+        defer { ViewerPopOut.orderingEnabled = true }
+        await f.controller.add(f.computer)
+        let paneID = UUID()
+        var closed: [UUID] = []
+        f.controller.sessionPane = { _ in closed.isEmpty ? paneID : nil }
+        f.controller.closeSessionPane = { closed.append($0) }
+        let pane = try #require(f.controller.ensureViewer("phoenix-az"))
+        f.controller.paneAppeared(pane)
+        pane.model.handBackNote = "half-typed note"
+        let opened = try await f.registry.perform(.computerPopOut, .select("phoenix-az"))
+        #expect(opened.message == "phoenix-az" && closed == [paneID], "o pane da sessão fecha: a tela agora é da janela")
+        #expect(f.controller.poppedOut == ["phoenix-az"] && f.controller.viewers.isEmpty)
+        let window = try #require(f.controller.viewer(named: "phoenix-az"))
+        #expect(window !== pane && window.web !== pane.web && window.model.handBackNote == "half-typed note")
+        await window.start()
+        f.controller.paneDisappeared(pane)  // o `onDisappear` do pane que fechou
+        #expect(window.isStarted && !pane.isStarted)
+        // Abrir de novo traz a janela, sem um segundo viewer; os botões pelo nome agem no da janela.
+        f.controller.openViewer("phoenix-az")
+        #expect(f.controller.viewers.isEmpty && f.controller.ensureViewer("phoenix-az") === window && f.controller.page == .workspace)
+        let taken = try await f.registry.perform(.computerTakeOver, .select("phoenix-az"))
+        #expect(taken.message == "human" && window.model.control == .human && f.controller.activeViewer === window)
+        // O computador sai: a janela fecha e nada fica para trás.
+        f.controller.computerRemoved("phoenix-az")
+        #expect(f.controller.poppedOut.isEmpty && f.controller.viewer(named: "phoenix-az") == nil && !window.isStarted)
+    }
+
+    // MARK: Retorno por ociosidade com o runtime sem responder
+
+    /// Bug real: cada passada do laço de 1 Hz esperava os 15 s do `lease give` que falhava; linhas, miniaturas, resultados e lotes de
+    /// todos os computadores passavam a atualizar a cada ~16 s, sem fim e sem mensagem.
+    @Test func idleReturnAgainstADeadRuntimeNeverStallsTheRefreshAndEndsTellingTheUser() async throws {
+        let f = try await make()
+        defer { try? FileManager.default.removeItem(at: f.folder) }
+        await f.controller.add(f.computer)
+        _ = try await f.registry.perform(.computerTakeOver, .select("phoenix-az"))
+        f.controller.show(.workspace)
+        await f.controller.resolveExit(handBack: false)  // Keep control
+        let start = Date()
+        await f.computer.noteHumanActivity(at: start)
+        await f.backend.fail(["lease:give"])
+        await f.backend.hold(["lease:give"])
+        var released: [String] = []
+        var returned: [String] = []
+        f.controller.onControlReleased = { computer, agent in released.append("\(computer) -> \(agent)") }
+        f.controller.onControlReturned = { computer, _ in returned.append(computer) }
+        func pass(_ seconds: TimeInterval) { f.controller.model.startIdleReturns(now: start.addingTimeInterval(seconds)) { f.controller.idleControlEnded($0, $1) } }
+
+        pass(180)  // não espera: o `give` fica pendurado no runtime
+        var waited = 0
+        while await f.backend.heldCount == 0, waited < 300 { try await Task.sleep(for: .milliseconds(10)); waited += 1 }
+        #expect(await f.backend.heldCount == 1)
+        // Com o `give` pendurado o laço segue: as linhas atualizam e as passadas seguintes não abrem outra chamada.
+        for second in 181...185 { pass(Double(second)) }
+        await f.controller.model.refresh()
+        #expect(f.controller.model.rows.first?.snapshot.control == .human)
+        #expect(await f.backend.heldCount == 1)
+        await f.backend.release()
+        await f.controller.model.idleReturnsSettled()
+        #expect(released.isEmpty && returned.isEmpty, "uma falha ainda não é notícia")
+        #expect(await f.computer.lease == .human)
+        // Recuo, mais duas falhas, e o controle é liberado aqui com o aviso.
+        for seconds in [209.0, 210, 269, 270] {
+            pass(seconds)
+            await f.controller.model.idleReturnsSettled()
+        }
+        #expect(released == ["phoenix-az -> Claude"] && returned.isEmpty)
+        #expect(await f.backend.calls.filter { $0 == "lease:give" }.count == 3)
+        #expect(await f.computer.lease == .agent)
+        #expect(f.controller.model.rows.first?.snapshot.control == .agent, "a linha deixa de dizer You have control")
     }
 }

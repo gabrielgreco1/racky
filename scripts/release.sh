@@ -135,7 +135,9 @@ SIZE="$(stat -f %z "$DMG")"
 echo "release: OK -> $DMG ($SIZE bytes)"
 cat "$DMG.sha256"
 
-PRERELEASE=""
+# "Latest" precisa ser sempre a release do APP: o site, o README e o install.sh baixam de releases/latest/download/Racky.dmg.
+# Uma release do runtime publicada depois roubaria o rótulo (e o link viraria 404), por isso aqui é --latest e lá --latest=false.
+PRERELEASE=" --latest"
 case "$VERSION" in *-*) PRERELEASE=" --prerelease" ;; esac
 
 cat <<EOF

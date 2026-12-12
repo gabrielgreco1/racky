@@ -510,6 +510,12 @@ extension A11yID {
     public static let dataTablePagePrev = A11yID(unchecked: "data.table.page.prev")
     /// `data.table.page.next`
     public static let dataTablePageNext = A11yID(unchecked: "data.table.page.next")
+    /// `data.table.page.first`
+    public static let dataTablePageFirst = A11yID(unchecked: "data.table.page.first")
+    /// `data.table.page.last`
+    public static let dataTablePageLast = A11yID(unchecked: "data.table.page.last")
+    /// `data.query.status`
+    public static let dataQueryStatus = A11yID(unchecked: "data.query.status")
     /// `data.moreColumns`
     public static let dataMoreColumns = A11yID(unchecked: "data.moreColumns")
     /// `data.rename.field`
@@ -876,6 +882,18 @@ extension A11yID {
     public static let menuBarStopAll = A11yID(unchecked: "menuBar.stopAll")
     /// `menuBar.quitCompletely`
     public static let menuBarQuitCompletely = A11yID(unchecked: "menuBar.quitCompletely")
+    /// `sidebar.footer.update`
+    public static let sidebarFooterUpdate = A11yID(unchecked: "sidebar.footer.update")
+    /// `overlay.update`
+    public static let overlayUpdate = A11yID(unchecked: "overlay.update")
+    /// `overlay.update.copyCommand`
+    public static let overlayUpdateCopyCommand = A11yID(unchecked: "overlay.update.copyCommand")
+    /// `overlay.update.openRelease`
+    public static let overlayUpdateOpenRelease = A11yID(unchecked: "overlay.update.openRelease")
+    /// `overlay.update.skip`
+    public static let overlayUpdateSkip = A11yID(unchecked: "overlay.update.skip")
+    /// `overlay.update.close`
+    public static let overlayUpdateClose = A11yID(unchecked: "overlay.update.close")
     /// `overlay.composer.agents`
     public static let overlayComposerAgents = A11yID(unchecked: "overlay.composer.agents")
     /// `sidebar.agents`
@@ -2827,6 +2845,9 @@ extension A11yID {
         A11yIDSpec(pattern: "data.openInSession", surface: "Páginas"),
         A11yIDSpec(pattern: "data.table.page.prev", surface: "Páginas"),
         A11yIDSpec(pattern: "data.table.page.next", surface: "Páginas"),
+        A11yIDSpec(pattern: "data.table.page.first", surface: "Páginas"),
+        A11yIDSpec(pattern: "data.table.page.last", surface: "Páginas"),
+        A11yIDSpec(pattern: "data.query.status", surface: "Páginas"),
         A11yIDSpec(pattern: "data.moreColumns", surface: "Páginas"),
         A11yIDSpec(pattern: "data.rename.field", surface: "Páginas"),
         A11yIDSpec(pattern: "data.path", surface: "Páginas"),
@@ -3039,6 +3060,12 @@ extension A11yID {
         A11yIDSpec(pattern: "menu.<group>.<actionId>", surface: "Menus do app"),
         A11yIDSpec(pattern: "toast.<kind>", surface: "Toasts"),
         A11yIDSpec(pattern: "toast.<kind>.action", surface: "Toasts"),
+        A11yIDSpec(pattern: "sidebar.footer.update", surface: "Aviso de versão nova"),
+        A11yIDSpec(pattern: "overlay.update", surface: "Aviso de versão nova"),
+        A11yIDSpec(pattern: "overlay.update.copyCommand", surface: "Aviso de versão nova"),
+        A11yIDSpec(pattern: "overlay.update.openRelease", surface: "Aviso de versão nova"),
+        A11yIDSpec(pattern: "overlay.update.skip", surface: "Aviso de versão nova"),
+        A11yIDSpec(pattern: "overlay.update.close", surface: "Aviso de versão nova"),
         A11yIDSpec(pattern: "overlay.composer.agents", surface: "Agents"),
         A11yIDSpec(pattern: "sidebar.agents", surface: "Agents"),
         A11yIDSpec(pattern: "sidebar.agents.toggle", surface: "Agents"),

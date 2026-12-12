@@ -46,6 +46,9 @@ public struct ComputerSpec: Sendable {
     public var computerID = UUID()
     /// Git e PR de dentro do computador (o repositório do projeto da sessão), quando o dono liga em Settings › Computers.
     public var github: EgressGitHub?
+    /// VM compartilhada (RackyVZ): `true` enquanto o app precisa da VM deste computador ligada mesmo sem comando em curso (humano no
+    /// controle, pedido de ajuda esperando o usuário). `nil` = nada a segurar.
+    public var keepAwake: (@Sendable () async -> Bool)?
 
     public init(
         name: String, parent: String, display: ComputerDisplay, profile: String?, proxy: String, proxiesAllowed: [String], allowHosts: [String],
@@ -252,6 +255,11 @@ public actor ComputerScheduler: ComputerLifecycle, ParentOrchestrating {
     /// A escolha que um computador novo deste pai receberia (o card de aprovação mostra isto). Sem app: Keep, nada sai sozinho.
     public func leftovers(parent: String) async -> LeftoversPolicy { await leftoversPolicy?(parent) ?? .keep }
     /// Pastas de run ainda ligadas a um computador do scheduler (a limpeza não toca nelas).
+    /// Ids dos computadores que o runtime ainda mostra (`nil` = não deu para saber: Docker fora do ar ou computadores na nuvem).
+    func liveComputerIDs() async -> Set<String>? {
+        (await provisioning.liveComputers()).map { Set($0.map { $0.computerID.lowercased() }) }
+    }
+
     public func activeRunRoots() -> Set<String> { Set(entries.values.map { $0.spec.run.root.standardizedFileURL.path }) }
 
     public init(
@@ -412,6 +420,7 @@ public actor ComputerScheduler: ComputerLifecycle, ParentOrchestrating {
             }
             childID = free
         }
+        spec0.keepAwake = { [computer] in await computer.holdsVMAwake }
         var entry = Entry(spec: spec0, id: spec0.computerID, computer: computer, lazy: lazy, childID: childID, phase: .queued, requestedAt: now())
         if request.keep24h { entry.keepUntil = .distantFuture }  // marcado; a data real nasce no release
         entries[name] = entry
@@ -486,7 +495,7 @@ public actor ComputerScheduler: ComputerLifecycle, ParentOrchestrating {
             await persist(name)
         } catch {
             perf.end(tags: ["result": "failed"])
-            log.error("computer \(name) failed to start: \(error)")
+            log.error("computer \(name) failed to start: \(Self.logKind(error))")
             guard var current = entries[name] else { return }
             current.phase = .failed
             current.failure = Self.describe(error)
@@ -527,7 +536,9 @@ public actor ComputerScheduler: ComputerLifecycle, ParentOrchestrating {
         guard var entry = entries[computer.name] else { return }
         await closeRun(entry, outcome: .released)
         await workerReleased(childID: entry.childID, run: entry.spec.run)
-        if keep24h || entry.keepUntil == .distantFuture {
+        // Keep só guarda o que existe: um computador que ainda está subindo não tem nada para estacionar (o `park` não o pegava e a VM
+        // terminava de subir sem dono, ligada pelas 24 h do keep). Sai como um release comum; o `create` desmonta o que subir.
+        if (keep24h || entry.keepUntil == .distantFuture), entry.phase == .active {
             entry.keepUntil = now().addingTimeInterval(Self.keepDuration)
             entries[computer.name] = entry
             try? await store?.updateOrchestrationChild(id: entry.childID, state: .released, at: now())
@@ -560,6 +571,9 @@ public actor ComputerScheduler: ComputerLifecycle, ParentOrchestrating {
     private func unpark(_ name: String) async {
         guard var entry = entries[name], entry.parked else { return }
         entry.parked = false
+        // O prazo de 24 h era do período estacionado. De volta ao uso, o computador segue marcado como "keep" e a data nasce de novo no
+        // próximo release (antes o prazo antigo seguia valendo e o `sweep` desmontava a VM com o worker trabalhando nela).
+        entry.keepUntil = .distantFuture
         entries[name] = entry
         await entry.computer.setState(.queued)
         queue.append(name)
@@ -594,6 +608,10 @@ public actor ComputerScheduler: ComputerLifecycle, ParentOrchestrating {
         for name in entries.keys.sorted() {
             guard var entry = entries[name] else { continue }
             if let keepUntil = entry.keepUntil, keepUntil != .distantFuture, moment >= keepUntil {
+                // O keep só expira o que está parado: estacionado, ou de pé sem dono (readotado depois de um release com keep). Um
+                // computador reivindicado ou subindo nunca é desmontado por um prazo antigo.
+                let idle = entry.phase == .active ? await entry.computer.owner == nil : false
+                guard entry.parked || idle else { continue }
                 await discard(name, childState: .released)
                 released.append(name)
                 continue
@@ -667,6 +685,10 @@ public actor ComputerScheduler: ComputerLifecycle, ParentOrchestrating {
             if spec.run.readMetadata() == nil { await writeStartMetadata(entry) }
             await hub.register(computer)
             if child.state == .claimed { _ = try? await hub.claim(name: row.name, child: child.id) }
+            // CS-415: o lease vive no runtime e sobrevive ao app. Sem reler, o espelho novo dizia "agente" com o runtime ainda em
+            // `human`: as escritas do agente eram recusadas e a UI não mostrava "You have control" nem o Hand Back. Fora da fila da
+            // adoção, para um runtime lento não atrasar os outros computadores.
+            Task { await computer.syncLease() }
             await persist(row.name)
             adopted.append(row.name)
         }
@@ -757,6 +779,21 @@ public actor ComputerScheduler: ComputerLifecycle, ParentOrchestrating {
     /// Texto legível de uma falha de criação: o do próprio erro quando ele sabe se explicar (Docker parado), senão o genérico.
     nonisolated static func describe(_ error: any Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? "\(error)"
+    }
+
+    /// O que vai para o log de um erro de provisionamento: o tipo e o caso, nunca o texto nem os valores. O texto pode trazer o
+    /// nome que o usuário deu a um proxy ("unknown proxy <nome>") e o log sai no pacote de diagnóstico. A mensagem inteira
+    /// continua no detalhe do computador, na tela de quem escolheu o nome.
+    nonisolated static func logKind(_ error: any Error) -> String {
+        let type = String(describing: type(of: error))
+        let mirror = Mirror(reflecting: error)
+        if mirror.displayStyle == .enum {
+            // Caso com valores: o rótulo do filho é o nome do caso. Sem valores não há filho, e não há o que vazar.
+            if let label = mirror.children.first?.label { return "\(type).\(label)" }
+            return mirror.children.isEmpty ? "\(type).\(String(reflecting: error).split(separator: ".").last ?? "")" : type
+        }
+        let ns = error as NSError
+        return mirror.displayStyle == .class ? "\(ns.domain) \(ns.code)" : type
     }
 
     /// `racky-worker-3` para o filho `<id>-w3` (a ordem do slot está no sufixo; ver `WorkerSlot`).

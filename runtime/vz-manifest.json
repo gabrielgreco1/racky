@@ -1,23 +1,23 @@
 {
   "schema": 1,
-  "version": "1-e9994cd837e6",
+  "version": "1-0037965b9a9c",
   "kernel": {
-    "url": "https://github.com/gabrielgreco1/racky/releases/download/runtime-1-e9994cd837e6/vmlinux",
+    "url": "https://github.com/gabrielgreco1/racky/releases/download/runtime-1-0037965b9a9c/vmlinux",
     "sha256": "f437320bab94f19105d12b932aa29735f0d54d2588218872254367f312c1027c",
     "size": 18815488,
     "license": "GPL-2.0-only",
     "sourceURL": "https://github.com/kata-containers/kata-containers/tree/3.32.0/tools/packaging/kernel"
   },
   "vminit": {
-    "url": "https://github.com/gabrielgreco1/racky/releases/download/runtime-1-e9994cd837e6/vminit.oci.tar",
+    "url": "https://github.com/gabrielgreco1/racky/releases/download/runtime-1-0037965b9a9c/vminit.oci.tar",
     "sha256": "0a8431c659b1d9532801a6c399c76762b9fe5680f70dbe3bc1428707fd485589",
     "size": 69424640,
     "reference": "ghcr.io/apple/containerization/vminit:0.52.1"
   },
   "computer": {
-    "url": "https://github.com/gabrielgreco1/racky/releases/download/runtime-1-e9994cd837e6/computer.oci.tar",
-    "sha256": "63bb324faa94463d683b1abb2d4c076ef360176235731df611ccebdcac08913f",
-    "size": 498677760,
-    "reference": "racky-computer:vz-e9994cd837e6"
+    "url": "https://github.com/gabrielgreco1/racky/releases/download/runtime-1-0037965b9a9c/computer.oci.tar",
+    "sha256": "e759ae50c19990006563e9e72d234b770de805e855d17cd16fa08e3e9061131c",
+    "size": 504049152,
+    "reference": "racky-computer:vz-0037965b9a9c"
   }
 }

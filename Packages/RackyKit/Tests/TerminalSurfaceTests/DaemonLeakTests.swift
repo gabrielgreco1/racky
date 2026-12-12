@@ -39,7 +39,7 @@ import Testing
         let runtime = TerminalRuntime(
             configuration: .init(
                 daemonHome: home, daemonExecutable: rackydBinary(), stopDaemonOnQuit: false, appSocketPath: "/tmp/none.sock",
-                loginEnvironment: { ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory()] }),
+                loginEnvironment: { ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory()] }, daemonFollowsApp: true),
             registry: nil, elements: nil)
         #expect(await runtime.connect())
         let pid = runtime.daemonPID

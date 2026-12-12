@@ -98,6 +98,7 @@ public final class ComputersModel {
     private var notified: Set<String> = []
     private var thumbnails: [String: (data: Data, at: Date)] = [:]
     private var thumbnailInFlight: Set<String> = []
+    private var idleReturns: [String: Task<Void, Never>] = [:]
 
     public init() {}
 
@@ -164,14 +165,28 @@ public final class ComputersModel {
         await refresh()
     }
 
-    /// F28: devolve ao agente os computadores cujo humano ficou sem input pelo prazo; devolve os nomes (o app mostra o aviso).
-    public func returnIdleControl(now: Date = Date(), after timeout: TimeInterval = ManagedComputer.humanIdleTimeout) async -> [String] {
-        var returned: [String] = []
-        for (name, computer) in computers {
-            if await computer.returnIdleControl(now: now, after: timeout) { returned.append(name) }
+    /// F28: devolve ao agente os computadores cujo humano ficou sem input pelo prazo. Não espera: cada computador tem no máximo uma
+    /// tentativa em curso, fora do laço de refresh (um runtime que não responde segura o `lease give` por 15 s, e o laço serial
+    /// deixava linhas, miniaturas e lotes de todos os computadores parados nesse tempo). `ended` recebe só os desfechos que o
+    /// usuário precisa ver: `returned` (voltou ao agente) e `released` (o runtime não respondeu e o espelho foi liberado).
+    public func startIdleReturns(
+        now: Date = Date(), after timeout: TimeInterval = ManagedComputer.humanIdleTimeout,
+        ended: @escaping @MainActor (_ computer: String, _ outcome: IdleReturn) -> Void
+    ) {
+        for (name, computer) in computers where idleReturns[name] == nil {
+            idleReturns[name] = Task { @MainActor [weak self] in
+                let outcome = await computer.attemptIdleReturn(now: now, after: timeout)
+                self?.idleReturns[name] = nil
+                guard outcome == .returned || outcome == .released else { return }
+                await self?.refresh()
+                ended(name, outcome)
+            }
         }
-        if !returned.isEmpty { await refresh() }
-        return returned.sorted()
+    }
+
+    /// Espera as tentativas em curso (testes).
+    public func idleReturnsSettled() async {
+        for task in Array(idleReturns.values) { await task.value }
     }
 
     public func markRead(_ id: String) { if let i = inbox.firstIndex(where: { $0.id == id }) { inbox[i].read = true } }

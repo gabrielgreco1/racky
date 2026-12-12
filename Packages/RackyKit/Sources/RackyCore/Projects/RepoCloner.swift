@@ -104,7 +104,7 @@ public enum CloneError: Error, Sendable, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .gitNotInstalled: "Git isn't installed."
+        case .gitNotInstalled: GitProcessRunner.notInstalledMessage
         case .invalidReference: "That doesn't look like a repository URL or owner/repo."
         case .notFound: "Repository not found. If it is private, log in to GitHub."
         case .authenticationRequired: "GitHub needs you to log in to clone this repository."
@@ -133,14 +133,21 @@ public protocol GitCloneRunning: Sendable {
 public struct GitCloneProcessRunner: GitCloneRunning {
     public let executableURL: URL?
     public let timeout: Duration
+    private let lookup: @Sendable () -> URL?
 
-    public init(executableURL: URL? = GitProcessRunner.findExecutable(), timeout: Duration = .seconds(3600)) {
+    /// - Parameter lookup: sem `executableURL`, cada clone procura o git de novo: quem o instala com o app aberto (o diálogo
+    ///   "Git isn't installed" manda fazer isso) clona em seguida sem reabrir o app. Antes a procura era uma só, ao montar o clonador.
+    public init(
+        executableURL: URL? = nil, timeout: Duration = .seconds(3600),
+        lookup: @escaping @Sendable () -> URL? = { GitProcessRunner.findExecutable() }
+    ) {
         self.executableURL = executableURL
         self.timeout = timeout
+        self.lookup = lookup
     }
 
     public func clone(arguments: [String], environment: [String: String], onStderr: @escaping @Sendable (String) -> Void) async throws -> GitCommandResult {
-        guard let executableURL else { throw GitError.gitNotInstalled }
+        guard let executableURL = executableURL ?? lookup() else { throw GitError.gitNotInstalled }
         let request = ProcessRequest(
             executable: executableURL, arguments: arguments, environment: environment, timeout: timeout,
             maxOutputBytes: 256 * 1024, onStderrChunk: { onStderr(String(decoding: $0, as: UTF8.self)) })

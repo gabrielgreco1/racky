@@ -189,7 +189,10 @@ public final class ComputerOrchestrator: Sendable {
     @discardableResult
     public func adoptRunning() async -> [String] {
         await restoreIdentities()
-        return await scheduler.adoptRunning()
+        let adopted = await scheduler.adoptRunning()
+        // O que não voltou (VMs que morreram com o app, containers removidos) deixa de constar como "running" no disco.
+        await scheduler.closeInterruptedRuns(runsRoot: runsRoot)
+        return adopted
     }
 
     /// Agente pai do computador (`Claude`, `Codex`, `OpenCode`), para "<Agent> is using" e "Hand back to <Agent>?".

@@ -36,8 +36,9 @@ final class CleanSessionController {
     private let runsRoot: () -> URL
     private let automationEnabled: Bool
     var picker: any FolderPicking = CleanFolderPicker(base: { OpenPanelSessionFolderPicker() })
-    /// Move para o Lixo do macOS (recuperável); os testes trocam por um destino temporário.
-    var trashItem: (URL) throws -> Void = CleanSessionFolders.systemTrash
+    /// Move para o Lixo do macOS (recuperável); os testes trocam por um destino temporário. Vale para a pasta de uma sessão limpa e
+    /// para a pasta de um worktree apagado.
+    var trashItem: @MainActor (URL) throws -> Void = CleanSessionFolders.systemTrash
     /// Checagem prévia e remoção de worktree (06 §5.2); os testes trocam pelo serviço de um sandbox.
     var removal = SessionRemovalService()
     private var store: RackyStore?
@@ -73,12 +74,17 @@ final class CleanSessionController {
 
     // MARK: Criar
 
-    /// Agente padrão pronto para uso? `nil` = pode usar; senão o motivo (03 §24.2).
-    private func defaultAgentBlockReason() -> String? {
-        let agent = settings.settings.agents.defaultAgent
+    /// Agente pronto para uso? `nil` = pode usar; senão o motivo (03 §24.2). O padrão é o efetivo: com o configurado ausente e
+    /// outro instalado, vale o instalado.
+    private func blockReason(for agent: TerminalProvider, isDefault: Bool) -> String? {
         guard settings.agent(agent)?.installedState == false else { return nil }
-        return String(localized: "Install \(AgentInfo.displayName(agent)) or choose another default agent.", bundle: .module)
+        let name = AgentInfo.displayName(agent)
+        return isDefault
+            ? String(localized: "Install \(name) or choose another default agent.", bundle: .module)
+            : String(localized: "\(name) isn't installed.", bundle: .module)
     }
+
+    private func defaultAgentBlockReason() -> String? { blockReason(for: settings.effectiveDefaultAgent, isDefault: true) }
 
     /// ⇧⌘N e o `+` de "Sessions": pasta nova gerenciada + agente padrão, sem diálogo (AC-1101). `set(<json>)` troca o agente, o modelo,
     /// os argumentos ou o prompt (automação e testes; é o mesmo pedido de `session.launch`).
@@ -114,9 +120,14 @@ final class CleanSessionController {
 
     private func start(_ original: SessionLaunchRequest, action: ActionID) async throws -> String? {
         var request = original
-        if request.provider == nil {
+        if let raw = request.provider {
+            // Agente pedido (card da tela inicial, automação): vale o estado dele, não o do padrão.
+            if let agent = TerminalProvider(rawValue: raw), let reason = blockReason(for: agent, isDefault: false) {
+                throw ActionError.failed(action, message: reason)
+            }
+        } else {
             if let reason = defaultAgentBlockReason() { throw ActionError.failed(action, message: reason) }
-            request.provider = settings.settings.agents.defaultAgent.rawValue
+            request.provider = settings.effectiveDefaultAgent.rawValue
         }
         if request.origin == nil, let frame = elements.frame(of: .sidebarCleanSessionsNew), frame.width > 0 {
             request.origin = [Double(frame.midX), Double(frame.midY)]
@@ -219,7 +230,7 @@ final class CleanSessionController {
         var trashedFolder = false
         if state.managedFolder, state.trashFolder {
             do {
-                try CleanSessionFolders.trash(folder: session.folderPath, managed: session.managedFolder, sessionsRoot: sessionsRoot(), mover: trashItem)
+                try CleanSessionFolders.trash(folder: session.folderPath, managed: session.managedFolder, sessionsRoot: sessionsRoot(), mover: { try trashItem($0) })
                 trashedFolder = true
             } catch {
                 log.error("could not trash session folder: \(error)")
@@ -242,6 +253,7 @@ final class CleanSessionController {
 
     /// Remove o worktree da sessão pelo `GitService`. Relê o estado antes: se surgiu trabalho novo desde que o diálogo listou o que se
     /// perde, não apaga (a confirmação não cobre o que o usuário não viu). `force` só vale para o que o diálogo mostrou.
+    /// A pasta vai para o Lixo (recuperável: leva junto o que o Git não guarda); se o volume não tem Lixo, o Git a apaga.
     private func removeWorktree(of session: Session, state: DeleteSessionState) async throws -> String? {
         let action = ActionID.dialogDeleteSessionConfirm
         guard let worktree = sidebar.worktree(of: session), let project = sidebar.project(session.projectID ?? UUID()), let shown = state.preview else {
@@ -251,17 +263,21 @@ final class CleanSessionController {
         let path = URL(fileURLWithPath: worktree.path, isDirectory: true)
         do {
             let fresh = try await removal.preview(repositoryURL: repository, worktreePath: path)
-            if fresh.uncommittedFiles > shown.uncommittedFiles || fresh.unpublished > shown.unpublished {
+            if fresh.localOnlyFiles > shown.localOnlyFiles || fresh.unpublished > shown.unpublished {
                 toasts.show(kind: .error, title: String(localized: "The worktree changed.", bundle: .module),
-                            detail: String(localized: "Review what will be lost and delete again.", bundle: .module))
+                            detail: String(localized: "It has more files or commits than this dialog listed. Review them and delete again.", bundle: .module))
                 throw ActionError.failed(action, message: "The worktree changed")
             }
+            let trash = trashItem
             let outcome = try await removal.remove(
-                repositoryURL: repository, worktreePath: path, deleteBranch: !state.keepBranch && state.showsKeepBranch, force: shown.hasUncommittedChanges)
+                repositoryURL: repository, worktreePath: path, deleteBranch: !state.keepBranch && state.showsKeepBranch, force: shown.hasLocalOnlyFiles,
+                trash: { url in try await trash(url) })
+            var notes: [String] = []
+            if outcome.movedToTrash { notes.append(String(localized: "The worktree folder is in the Trash.", bundle: .module)) }
             if outcome.branchNotMerged, let branch = outcome.branch {
-                return String(localized: "The branch \"\(branch)\" isn't merged, so it was kept.", bundle: .module)
+                notes.append(String(localized: "The branch \"\(branch)\" isn't merged, so it was kept.", bundle: .module))
             }
-            return nil
+            return notes.isEmpty ? nil : notes.joined(separator: " ")
         } catch let error as ActionError {
             throw error
         } catch {

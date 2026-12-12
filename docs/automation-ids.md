@@ -546,6 +546,9 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 - `data.openInSession`
 - `data.table.page.prev`
 - `data.table.page.next`
+- `data.table.page.first`
+- `data.table.page.last`
+- `data.query.status`
 - `data.moreColumns`
 - `data.rename.field`
 - `data.path`
@@ -780,6 +783,15 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 - `toast.<kind>`
 - `toast.<kind>.action`
 
+### Aviso de versão nova
+
+- `sidebar.footer.update`
+- `overlay.update`
+- `overlay.update.copyCommand`
+- `overlay.update.openRelease`
+- `overlay.update.skip`
+- `overlay.update.close`
+
 ### Agents
 
 - `overlay.composer.agents`
@@ -861,6 +873,8 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 | `app.settings` | Settings… | ⌘, | slice1 |
 | `app.setup` | Set Up Racky… / Run Diagnostics | — | slice1 |
 | `app.checkProblems` | Check for Problems | — | slice1 |
+| `app.checkForUpdates` | Check for Updates… | — | slice1 |
+| `app.showUpdate` | Update Available | — | slice1 |
 | `app.hideAppName` | Hide App Name | — | slice1 |
 | `app.quit` | Quit Racky | ⌘Q | slice1 |
 | `app.quitCompletely` | Quit Racky Completely | — | slice1 |
@@ -1252,6 +1266,7 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 | `settings.general.allowLoginItems` | Allow in Login Items | — | slice1 |
 | `settings.general.askBeforeQuit` | Ask before quitting with running agents | — | slice1 |
 | `settings.general.resumeAgentsOnOpen` | Resume agents automatically when Racky opens | — | slice1 |
+| `settings.general.checkForUpdates` | Check for updates automatically | — | slice1 |
 | `settings.general.confirmCloseTerminal` | Confirm before closing a running terminal | — | slice1 |
 | `settings.general.confirmDeleteSession` | Confirm before deleting a session | — | slice1 |
 | `settings.general.branchPrefix` | Branch prefix | — | slice1 |
@@ -1380,6 +1395,10 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 | `dialog.quit.stopAllConfirm` | Stop All and Quit (segunda confirmação, §16.10) | — | slice1 |
 | `dialog.quit.cancel` | Cancel (§16.10) | Esc | slice1 |
 | `dialog.quit.dontAsk` | Don't ask again (§16.10) | — | slice1 |
+| `dialog.update.copyCommand` | Copy Install Command | — | slice1 |
+| `dialog.update.openRelease` | Open Release Page | — | slice1 |
+| `dialog.update.skip` | Skip This Version | — | slice1 |
+| `dialog.update.close` | Not Now | — | slice1 |
 | `dialog.skipPermissions.confirm` | Use Skip Permissions (§16.11) | — | slice1 |
 | `dialog.pasteToAgent.confirm` | Paste (§16.12) | — | slice1 |
 | `dialog.renameBranch.confirm` | Rename Branch (§16.13) | — | slice1 |

@@ -55,7 +55,7 @@ struct ComputersSettingsView: View {
                     HStack(spacing: DS.Space.s2) {
                         Text(verbatim: model.dockerStatus.text)
                             .dsFont(DS.Font.small)
-                            .foregroundStyle(model.dockerStatus.stopped ? DS.Color.warning : DS.Color.textSecondary)
+                            .foregroundStyle(model.dockerStatus.stopped || model.dockerStatus.missing ? DS.Color.warning : DS.Color.textSecondary)
                             .lineLimit(1)
                         if model.dockerStatus.stopped {
                             DSButton(.dockerStart, id: .settings("computers", "openDocker"), "Open Docker", variant: .outline)
@@ -104,4 +104,6 @@ struct ComputerRuntimeInfo: Equatable {
 struct DockerStatusInfo: Equatable {
     var text = String(localized: "Starts when a subagent needs a computer.", bundle: .module)
     var stopped = false
+    /// Não há Docker neste Mac: o aviso aparece sem o "Open Docker" (não há o que abrir).
+    var missing = false
 }

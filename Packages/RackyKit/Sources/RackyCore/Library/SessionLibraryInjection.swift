@@ -128,7 +128,9 @@ public enum SessionLibraryBuilder {
         guard parsed.error == nil else { return nil }
         let body = FrontmatterParser.body(of: text).trimmingCharacters(in: .whitespacesAndNewlines)
         var fields: [String: LibraryJSON] = ["prompt": .string(body)]
-        fields["description"] = .string(parsed.fields["description"]?.text ?? url.deletingPathExtension().lastPathComponent)
+        // `description:` presente mas vazia também cai no nome: o Claude Code recusa descrição vazia em `--agents`.
+        let description = (parsed.fields["description"]?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        fields["description"] = .string(description.isEmpty ? url.deletingPathExtension().lastPathComponent : description)
         if let model = parsed.fields["model"]?.text, !model.isEmpty { fields["model"] = .string(model) }
         for key in ["tools", "skills"] {
             guard let value = parsed.fields[key] else { continue }

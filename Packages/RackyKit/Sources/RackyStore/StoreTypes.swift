@@ -69,6 +69,8 @@ public enum StoreError: Error, Sendable, Equatable {
     case invalidRow(table: String, detail: String)
     case invalidModel(String)
     case migrationFailed(String)
+    /// Uma leitura passou do prazo e foi interrompida (as consultas de dataset têm prazo; ver `RackyStore.readBounded`).
+    case timedOut
 }
 
 /// Fotografia imutável do estado persistido, entregue à UI pelas observações.

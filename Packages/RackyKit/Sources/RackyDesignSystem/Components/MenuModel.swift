@@ -80,7 +80,8 @@ public enum DSMenuEntry: Identifiable, Equatable, Sendable {
 
 /// Logos de agentes (02 §2.10) usados nos itens.
 public enum DSAgentKind: Sendable, Equatable {
-    case claude, codex, opencode, shell
+    /// `cursor`: só a Library usa (o Racky não lança o Cursor; o logo diz que a ferramenta carrega a skill).
+    case claude, codex, opencode, cursor, shell
 }
 
 /// Teclas que o painel entende (já traduzidas dos seletores de comando do AppKit).

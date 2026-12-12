@@ -18,6 +18,7 @@ public actor ContainerizationBackend: VZBackend {
     private let vmm: VZVirtualMachineManager
     /// A alocação de IPs é do actor (sem passar pelo `ContainerManager`, que copiaria o estado através de awaits): sempre síncrona.
     private var network: VmnetNetwork
+    private let cursor: VZAddressCursor
     private let paths: VZPaths
     private let subnetText: String
     private var live: [String: ContainerizationVM] = [:]
@@ -29,9 +30,22 @@ public actor ContainerizationBackend: VZBackend {
         // linhas no bootlog. `warning` mantém erros e as mensagens do kernel (o OOM de 02/11 foi achado por elas).
         var commandLine = Kernel.CommandLine(debug: false, panic: 0)
         commandLine.setAgentLogLevel(level: .warning)
+        // O swap só entra quando precisa (cache de arquivo sai antes da memória dos programas). Tem de ser pela linha de comando do
+        // kernel: dentro do computador o /proc/sys é montado só leitura, e o `echo 30 > /proc/sys/vm/swappiness` que o `VZSwap` fazia
+        // nunca valeu (medido em 12/2026: a VM ficava em 60).
+        commandLine.kernelArgs.append("sysctl.vm.swappiness=30")
         let kernel = Kernel(path: assets.kernel, platform: .linuxArm, commandline: commandLine)
         let initfs = Mount.block(format: "ext4", source: assets.initfs.path, destination: "/", options: ["ro"])
-        let network = try VmnetNetwork()
+        var network = try VmnetNetwork()
+        // A primeira VM deste processo não pode herdar o IP que a última do processo anterior acabou de largar (ver VZAddressCursor).
+        let size = Int(network.subnet.upper.value - network.subnet.lower.value) - 3
+        let cursor = VZAddressCursor(file: paths.addressCursorFile, size: size)
+        if ProcessInfo.processInfo.environment["RACKY_VZ_DEV_NET_REUSE"] != "1" {
+            let skip = cursor.start()
+            for index in 0..<skip { _ = try? network.createInterface("racky-skip-\(index)") }
+            for index in 0..<skip { try? network.releaseInterface("racky-skip-\(index)") }
+        }
+        self.cursor = cursor
         self.network = network
         subnetText = "\(network.subnet)"
         manager = try ContainerManager(kernel: kernel, initfs: initfs, root: paths.store, network: nil)
@@ -46,16 +60,22 @@ public actor ContainerizationBackend: VZBackend {
         let directory = paths.containerDirectory(plan.vmID)
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         do {
-            let rootfsURL = directory.appendingPathComponent("rootfs.ext4")
-            try Self.clone(image.templateRootfs, to: rootfsURL)
+            // VM compartilhada: o disco raiz fica fora da pasta da VM e sobrevive à parada (camadas graváveis dos computadores).
+            let rootfsURL = plan.persistentRootfs ?? directory.appendingPathComponent("rootfs.ext4")
+            if plan.persistentRootfs == nil || !fm.fileExists(atPath: rootfsURL.path) { try Self.clone(image.templateRootfs, to: rootfsURL) }
             let rootfs = Mount.block(format: "ext4", source: rootfsURL.path, destination: "/", options: [])
             let containerImage = try await manager.imageStore.get(reference: image.reference)
             let imageEnvironment = (try await containerImage.config(for: .current).config?.env) ?? []
             let environment = Self.merge(imageEnvironment, plan.environment)
             let capabilities = try plan.capabilities.map { try CapabilityName(rawValue: $0) }
+            let processUser = try plan.processUser.map { name in
+                guard let user = VZUser.resolve(name) else { throw VZError.bootFailed("unknown user \(name)") }
+                return user
+            }
             let resources = VMResources(cpus: plan.cpus, memoryInBytes: plan.memoryBytes + VMResources.guestMemoryOverhead)
             interface = try network.createInterface(plan.vmID)
             guard let nic = interface, let gateway = nic.ipv4Gateway else { throw VZError.bootFailed("no vmnet interface") }
+            cursor.used(index: Int(nic.ipv4Address.address.value) - Int(network.subnet.lower.value) - 2)
             let imageConfig = try await containerImage.config(for: .current).config
             let balloon = VZBalloonHandle()
             let container = try LinuxContainer(plan.vmID, rootfs: rootfs, vmm: VZBalloonVMM(base: vmm, handle: balloon), vm: resources) { config in
@@ -72,7 +92,15 @@ public actor ContainerizationBackend: VZBackend {
                 config.process.environmentVariables = environment
                 config.process.noNewPrivileges = plan.noNewPrivileges
                 if !plan.capabilities.isEmpty { config.process.capabilities = LinuxCapabilities(capabilities: capabilities) }
+                if let arguments = plan.processArguments { config.process.arguments = arguments }
+                if let processUser {
+                    config.process.user = ContainerizationOCI.User(uid: processUser.uid, gid: processUser.gid, umask: nil, additionalGids: [], username: "")
+                    config.process.capabilities = LinuxCapabilities(capabilities: [])
+                }
                 if let pids = plan.pidsMax { config.unified["pids.max"] = "\(pids)" }
+                for block in plan.blocks {
+                    config.mounts.append(.block(format: "ext4", source: block.hostPath, destination: block.guestPath, options: block.readOnly ? ["ro"] : []))
+                }
                 for tmpfs in plan.tmpfs {
                     config.mounts.append(.any(type: "tmpfs", source: "tmpfs", destination: tmpfs.destination, options: tmpfs.options))
                 }
@@ -111,7 +139,11 @@ public actor ContainerizationBackend: VZBackend {
 
     /// Para todas as VMs (fim do app).
     public func stopAll() async {
-        for vm in Array(live.values) { await vm.stop() }
+        // Todas ao mesmo tempo: cada parada educada pode levar até 30 s, e em fila a saída do app só alcançava a primeira.
+        let vms = Array(live.values)
+        await withTaskGroup(of: Void.self) { group in
+            for vm in vms { group.addTask { await vm.stop() } }
+        }
     }
 
     // MARK: Utilitários
@@ -139,7 +171,7 @@ public actor ContainerizationBackend: VZBackend {
 
 /// Uma VM de computador em execução sobre `LinuxContainer`.
 @available(macOS 26, *)
-final class ContainerizationVM: RunningVM {
+final class ContainerizationVM: RunningVM, VZBalloonControl {
     let vmID: String
     let ipAddress: String?
     private let container: LinuxContainer
@@ -178,6 +210,8 @@ final class ContainerizationVM: RunningVM {
                 // Como `docker exec -u agent`: sem capacidade nenhuma e sem ganhar privilégio.
                 config.capabilities = LinuxCapabilities(capabilities: [])
                 config.noNewPrivileges = true
+            } else if request.podAdmin {
+                config.capabilities = LinuxCapabilities(capabilities: Self.podAdminCapabilities)
             } else if request.systemAdmin {
                 config.capabilities = LinuxCapabilities(capabilities: [.sysAdmin, .dacOverride, .chown, .fowner])
             }
@@ -201,6 +235,13 @@ final class ContainerizationVM: RunningVM {
         return ContainerizationProcess(frames: stream, stdin: stdin, process: process, exit: exit, done: done)
     }
 
+    /// O exec de administração da VM compartilhada (`VZExecRequest.podAdmin`): montar (overlay, proc, tmpfs, bind), criar namespaces
+    /// e entrar neles, `pivot_root`, veth e iptables, `chroot` do `nsenter --root`, trocar de usuário e reduzir capacidades (`setpriv`),
+    /// apagar a camada gravável de um computador e encerrar os processos dele. Sem MKNOD, SYS_MODULE, SYS_RAWIO, SYS_PTRACE e BPF.
+    static let podAdminCapabilities: [CapabilityName] = [
+        .sysAdmin, .netAdmin, .sysChroot, .setuid, .setgid, .setpcap, .kill, .dacOverride, .chown, .fowner, .fsetid,
+    ]
+
     func dialVsock(port: UInt32) async throws -> FileHandle { try await container.dialVsock(port: port) }
 
     func copyIn(from source: URL, to guestPath: String) async throws {
@@ -214,26 +255,62 @@ final class ContainerizationVM: RunningVM {
     /// Ajusta o balão a cada poucos segundos (VZBalloonPolicy). Lê o `/proc/meminfo` da VM por um exec curto de root.
     func startReclaiming(every interval: Duration = .seconds(3)) {
         let task = Task { [weak self] in
-            var current: UInt64?
             while !Task.isCancelled {
                 try? await Task.sleep(for: interval)
                 guard let self, !Task.isCancelled else { return }
-                current = await self.adjustBalloon(current: current ?? self.memoryBytes)
+                _ = await self.adjustBalloon(current: self.balloonState.withLock { $0.current ?? self.memoryBytes })
             }
         }
         reclaimer.withLock { $0?.cancel(); $0 = task }
     }
 
+    /// Tamanho em vigor, última leitura e reserva antecipada (`reserve`) do balão.
+    private struct BalloonState {
+        var current: UInt64?
+        var info: VZBalloonPolicy.MemInfo?
+        var hold: (bytes: UInt64, until: ContinuousClock.Instant)?
+    }
+    private let balloonState = Mutex(BalloonState())
+
+    /// Antes de um navegador subir (VM compartilhada): esvazia o balão já em `bytes` além do uso, em vez de esperar o pico ir para o
+    /// swap e a próxima leitura (o ajuste devolve no máximo 512 MiB a cada 3 s; quatro navegadores subindo juntos levaram 600 MB ao
+    /// swap no spike). A reserva vale por `hold`: o ajuste não volta a encher abaixo dela enquanto o navegador ainda está subindo.
+    func reserve(bytes: UInt64) async { await reserve(bytes: bytes, hold: .seconds(30)) }
+
+    func reserve(bytes: UInt64, hold: Duration) async {
+        guard balloon.isAttached else { return }
+        let target: UInt64? = balloonState.withLock { state in
+            let current = state.current ?? memoryBytes
+            let want = VZBalloonPolicy.reserved(current: current, configured: memoryBytes, info: state.info, extra: bytes)
+            let until = ContinuousClock.now + hold
+            state.hold = (max(state.hold?.bytes ?? 0, want), until)
+            guard want > current else { return nil }
+            state.current = want
+            return want
+        }
+        if let target { await balloon.setTarget(bytes: target) }
+    }
+
     /// Um passo do ajuste; devolve o tamanho em vigor depois dele.
     func adjustBalloon(current: UInt64) async -> UInt64 {
-        guard balloon.isAttached,
-              let out = try? await run(VZExecRequest(command: ["cat", "/proc/meminfo"], user: "root"), timeout: .seconds(10)),
-              let info = VZBalloonPolicy.parse(out.stdoutString) else { return current }
-        let next = VZBalloonPolicy.next(current: current, configured: memoryBytes, info: info)
-        if next != current {
+        guard balloon.isAttached else { return current }
+        // Leitura que falha ou não volta em 10 s conta como "não sei": o balão esvazia e a próxima volta tenta de novo.
+        let out = try? await run(VZExecRequest(command: ["cat", "/proc/meminfo"], user: "root"), timeout: .seconds(10))
+        let info = out.flatMap { VZBalloonPolicy.parse($0.stdoutString) }
+        let floor: UInt64 = balloonState.withLock { state in
+            state.info = info
+            guard let hold = state.hold else { return 0 }
+            if ContinuousClock.now > hold.until { state.hold = nil; return 0 }
+            return hold.bytes
+        }
+        // Uma reserva feita durante a leitura já mudou o tamanho em vigor: o passo parte dele.
+        let base = balloonState.withLock { max($0.current ?? current, current) }
+        let next = max(VZBalloonPolicy.next(current: base, configured: memoryBytes, info: info), min(floor, memoryBytes))
+        balloonState.withLock { $0.current = next }
+        if next != base {
             await balloon.setTarget(bytes: next)
             if ProcessInfo.processInfo.environment["RACKY_VZ_DEV_BALLOON_LOG"] == "1" {
-                FileHandle.standardError.write(Data("balloon \(vmID): \(current >> 20) -> \(next >> 20) MiB of \(memoryBytes >> 20)\n".utf8))
+                FileHandle.standardError.write(Data("balloon \(vmID): \(base >> 20) -> \(next >> 20) MiB of \(memoryBytes >> 20)\n".utf8))
             }
         }
         return next

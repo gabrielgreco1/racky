@@ -631,12 +631,12 @@ Verbos canônicos de UI: **`"Take Over"`** e **`"Hand Back"`** (Title Case, R1 K
 
 | ID | Requisito | P | Versão |
 |---|---|---|---|
-| CS-410 | O lease (`agent`/`human`) vive **só no runtime**. Não há `ControlBroker` persistido (audit/02 §2.11). `"Take Over"` = o app pede `revoke(agent)` ao runtime (estado `revoking`, `"Requesting control…"`), que espera a escrita em curso terminar e só então devolve ACK; em seguida o VNC sai do view-only. Do clique ao input liberado: < 500 ms quando não há escrita em curso. Sem ACK em 10 s, aparece `"Force Take Over"`, que cancela a escrita em curso | P0 | v1 |
+| CS-410 | O lease (`agent`/`human`) vive **só no runtime**. Não há `ControlBroker` persistido (audit/02 §2.11). `"Take Over"` é imediato: o app manda sempre `force_take` ao runtime (estado `revoking`, `"Requesting control…"`, só enquanto o pedido está em trânsito), que cancela a escrita em curso do agente (a chamada dele devolve `human_in_control`), passa o lease para `human` e devolve ACK sem esperar a escrita terminar; em seguida o VNC sai do view-only. Do clique ao input liberado: < 500 ms, com ou sem escrita em curso. `"Force Take Over"` só aparece se o runtime não responder em 10 s, e repete o mesmo pedido. Se o pedido falha (erro do runtime ou sem resposta em ~17 s), o controle continua com o agente e o viewer mostra `"<computer> didn't answer the take over. <Agent> still has control. Try again."` com `"Try Again"` | P0 | v1 |
 | CS-411 | Erro numa escrita do agente **não** revoga o lease (corrige audit/02 #7). Escritas concorrentes entram numa fila FIFO por computador, com timeout, em vez de falhar com `transitionInProgress` (audit/02 #8) | P0 | v1 |
 | CS-412 | Durante o controle humano, o viewer e a linha do filho mostram a pill `"You're in control"` com `"Hand Back ⇧⌘R"` (02 §2.8, borda branca de 2 pt). Os irmãos continuam (audit/01 O5). As ferramentas de escrita do filho devolvem `human_in_control` com `retry_after_s` | P0 | v1 |
-| CS-413 | `"Hand Back"` abre um campo opcional de nota (`"Signed in, continue from page 3"`). O runtime reconcilia URL, abas, cookies alterados e downloads novos, e o próximo `help_wait`/chamada do filho recebe esse estado e a nota (audit/01 O3, audit/10 R4.9) | P0 devolver / P1 nota | v1 |
+| CS-413 | `"Hand Back"` abre um campo opcional de nota (`"Note for <Agent> (optional)"`, placeholder `"e.g. Logged in, continue from page 3"`; 03 §11.5). O runtime reconcilia URL, abas, cookies alterados e downloads novos, e o próximo `help_wait`/chamada do filho recebe esse estado e a nota (audit/01 O3, audit/10 R4.9) | P0 devolver / P1 nota | v1 |
 | CS-414 | O humano pode assumir **sem pedido** do agente (`"Take Over"` sempre disponível). O filho é avisado na próxima chamada (`human_in_control`) e, na devolução, recebe a nota da mesma forma | P0 | v1 |
-| CS-415 | Ao reiniciar o app, todo computador com lease `human` continua `human` até alguém clicar em `"Hand Back"`. O agente nunca recebe o controle de volta sozinho (audit/01 O8) | P1 | v1 |
+| CS-415 | Ao reiniciar o app, todo computador com lease `human` continua `human`: o app relê o lease do runtime ao adotar o computador, e a linha do filho volta a mostrar `"You're in control"` e `"Hand Back"`. Reiniciar o app nunca devolve o controle (audit/01 O8). Depois disso vale a regra de sempre do lease esquecido: 3 min sem input do humano, contados a partir da reabertura, devolvem o controle ao agente com o aviso `"Control returned to <Agent>"` | P1 | v1 |
 
 ### 5.3 Teclado e clipboard
 
@@ -679,7 +679,7 @@ Superfícies novas desta revisão que ainda **não estão** em 03 §22 e precisa
 
 **Aceite (§5)**
 - CA-401. Com o viewer aberto numa página com animação contínua: ≥ 20 fps e p95 de input < 100 ms (signposts e contador de frames no noVNC).
-- CA-402. `"Take Over"` durante um `browser_wait` de 20 s do agente: o input humano é liberado em < 500 ms depois do fim da escrita em curso, e a chamada do agente devolve `human_in_control` sem perder o lease para ele.
+- CA-402. `"Take Over"` durante um `browser_wait` de 20 s do agente: o input humano é liberado em < 500 ms depois do clique (a escrita em curso é cancelada, não esperada), e a chamada do agente devolve `human_in_control` (`the write was cancelled by a forced Take Over`); o lease fica com o humano e não volta para o agente.
 - CA-403. Digitar `ação ç ã é` num campo do computador com teclado ABNT2 produz exatamente esse texto.
 - CA-404. Com 15 computadores, `"Take Over"` de um: os outros 14 continuam gerando requests no reqlog durante o controle humano.
 - CA-405. Uma escrita do agente que falha (URL inválida, 409) não muda o lease nem desconecta um humano que esteja assistindo.

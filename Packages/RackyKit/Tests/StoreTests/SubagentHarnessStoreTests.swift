@@ -8,7 +8,7 @@ import Testing
 /// Spec subagent-harness: migração `v11_subagent_harness`, harness por sessão e por filho, terminal do worker.
 @Suite struct SubagentHarnessStoreTests {
     @Test func migrationIsLast() {
-        #expect(StoreMigrations.all.last?.id == "v11_subagent_harness")
+        #expect(StoreMigrations.all.last?.id == "v12_library_identity")
     }
 
     @Test func harnessDefaultsToClaudeAndPersists() async throws {

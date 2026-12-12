@@ -58,7 +58,7 @@ extension AppEnvironment {
             config.allowCIDRs = (environmentVariables["RACKY_ALLOW_CIDRS"] ?? "").split(separator: ",").map { String($0) }
         }
         // F29: `boxes_reserve(proxy:)` e `proxy_set` resolvem o nome para o ProxyProfile salvo (segredo no Vault, só para o egress).
-        let proxyService = ProxyService(store: store, vault: SecretVault(store: store, keyring: VaultKeyring(backend: SystemKeychainBackend.system())))
+        let proxyService = ProxyService(store: store, vault: SecretVault(store: store, keyring: userHome.keyring))
         config.resolver = { name, country in
             guard let profile = try await store.proxy(named: name) else { throw ProxyServiceError.unknownProxy(name) }
             var resolved = try await proxyService.egressConfig(for: profile.id)
@@ -138,6 +138,7 @@ extension AppEnvironment {
         await orchestrator.databases.observe { [weak dataHub] list in
             Task { @MainActor in await dataHub?.setComputerDatabases(list) }
         }
+        // DETACHED: laço da vida inteira do app que só conversa com o actor do watcher; não herda o main actor nem a prioridade deste wiring.
         Task.detached { [databases = orchestrator.databases] in
             while !Task.isCancelled {
                 await databases.tick()
@@ -183,6 +184,16 @@ extension AppEnvironment {
                     }
                     return
                 }
+                if problem == .dockerNotInstalled {
+                    // Nenhum Docker neste Mac: "Open Docker" não teria o que abrir; o aviso diz o que instalar.
+                    Task { @MainActor in
+                        settings.dockerStatus = DockerStatusInfo(text: problem.localizedDescription, missing: true)
+                        toasts.show(
+                            kind: .error, title: String(localized: "Docker isn't installed", bundle: .module),
+                            detail: String(localized: "On this Mac subagent computers run in Docker. Install Docker Desktop or OrbStack, open it once and ask Claude again.", bundle: .module))
+                    }
+                    return
+                }
                 Task { @MainActor in
                     settings.dockerStatus = DockerStatusInfo(text: problem.localizedDescription, stopped: true)
                     toasts.show(
@@ -218,16 +229,19 @@ extension AppEnvironment {
 /// leitura avulsa (só sonda o socket; nunca inicia o Docker) e devolve `nil` quando ele não responde.
 struct LazyDockerComputerSource: InsightsComputerSource {
     let owner: String
+    /// Onde procurar o socket e o contexto do Docker (`~/.docker`, `~/.colima`, `~/.orbstack`). Home trocada (testes): a pasta do
+    /// teste e o ambiente fixo, nunca a configuração do Docker de quem roda os testes.
+    var home: UserHome = .real
 
     func computerSamples() async -> [ContainerSample]? {
-        guard let detected = try? await RuntimeDetector().detect() else { return nil }
+        guard let detected = try? await AppEnvironment.dockerDetector(userHome: home).detect() else { return nil }
         let client = DockerClient(runtime: detected.runtime, defaultTimeout: .seconds(5))
         return await DockerComputerSource(client: client, owner: owner).computerSamples()
     }
 }
 
 extension AppEnvironment {
-    nonisolated static func computerSource(environment: [String: String]) -> LazyDockerComputerSource {
-        LazyDockerComputerSource(owner: computerOwner(environment))
+    nonisolated static func computerSource(environment: [String: String], userHome: UserHome = .real) -> LazyDockerComputerSource {
+        LazyDockerComputerSource(owner: computerOwner(environment), home: userHome)
     }
 }

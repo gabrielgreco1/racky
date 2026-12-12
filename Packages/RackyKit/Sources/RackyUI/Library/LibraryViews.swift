@@ -12,6 +12,9 @@ enum LibraryMetrics {
     static let separator: CGFloat = 1
     static let detailMaxWidth: CGFloat = 720
     static let codeMinHeight: CGFloat = 160
+    static let dot: CGFloat = 6
+    /// Logo de ferramenta que não carrega o item (aceso = carrega).
+    static let unlitOpacity: Double = 0.16
 }
 
 extension LibraryClient {
@@ -21,6 +24,50 @@ extension LibraryClient {
         case .codex: .codex
         case .opencode: .opencode
         }
+    }
+}
+
+extension LibraryTool {
+    var agentKind: DSAgentKind {
+        switch self {
+        case .claude: .claude
+        case .codex: .codex
+        case .cursor: .cursor
+        case .opencode: .opencode
+        }
+    }
+}
+
+/// Os quatro logos de ferramenta, acesos os que carregam o item.
+struct LibraryToolMarks: View {
+    let reach: [LibraryTool]
+    var size: CGFloat = LibraryMetrics.chipLogo
+
+    var body: some View {
+        HStack(spacing: DS.Space.s1) {
+            ForEach(LibraryTool.allCases, id: \.rawValue) { tool in
+                DSAgentLogo(tool.agentKind, size: size).saturation(reach.contains(tool) ? 1 : 0)
+                    .opacity(reach.contains(tool) ? 1 : LibraryMetrics.unlitOpacity)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: reach.map(\.displayName).joined(separator: ", ")))
+    }
+}
+
+enum LibraryPathFormat {
+    /// `~/.claude/skills/x` em vez do caminho inteiro.
+    static func short(_ path: String) -> String {
+        let home = NSHomeDirectory()
+        return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+    }
+
+    /// A pasta da tabela onde o caminho está (`~/.codex`, `~/.config/opencode`): rótulo das linhas de um nome em conflito.
+    static func topFolder(_ path: String) -> String {
+        let short = short(path)
+        let parts = short.split(separator: "/")
+        let depth = parts.count > 2 && parts[1] == ".config" ? 3 : 2
+        return parts.prefix(depth).joined(separator: "/")
     }
 }
 
@@ -116,32 +163,27 @@ struct LibraryListView: View {
             : String(localized: "No skills found in ~/.claude/skills or ~/.agents/skills.", bundle: .module)
     }
 
-    /// A pasta de topo (`~/.codex`) quando outro item da lista tem o mesmo nome; senão nada.
-    private func duplicateFolder(_ item: LibraryEntry) -> String? {
-        guard controller.visibleItems.contains(where: { $0.name == item.name && $0.id != item.id }) else { return nil }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let path = item.path.hasPrefix(home) ? "~" + item.path.dropFirst(home.count) : item.path
-        return path.split(separator: "/").prefix(2).joined(separator: "/")
-    }
-
-    private func row(_ item: LibraryEntry) -> some View {
+    /// Uma linha por item: nome (com a pasta quando outro item briga pelo mesmo nome), descrição, ponto azul quando as cópias
+    /// diferem e os logos das ferramentas que carregam o item. Nada aqui percorre a lista (a linha era O(n) por render).
+    private func row(_ item: LibraryEntity) -> some View {
         DSListRow(.librarySelectItem, id: .libraryRow(item.kind.rawValue, item.id), selected: item.id == controller.selectedID, argument: .select(item.id)) {
             HStack(spacing: DS.Space.s2) {
-                if let first = item.clients.first { DSAgentLogo(first.agentKind, size: LibraryMetrics.logo) }
                 VStack(alignment: .leading, spacing: DS.Space.s0_5) {
                     HStack(spacing: DS.Space.s1) {
                         Text(verbatim: item.name).dsFont(DS.Font.label).foregroundStyle(DS.Color.textPrimary).lineLimit(1)
-                        // Mesmo nome em duas pastas (~/.claude e ~/.codex, ~/.agents): a lista mostrava duas linhas iguais.
-                        if let folder = duplicateFolder(item) {
-                            Text(verbatim: folder).dsFont(DS.Font.monoMicro).foregroundStyle(DS.Color.textTertiary).lineLimit(1).fixedSize()
+                        if !item.clashesWith.isEmpty {
+                            Text(verbatim: LibraryPathFormat.topFolder(item.primary.path)).dsFont(DS.Font.monoMicro).foregroundStyle(DS.Color.textTertiary)
+                                .lineLimit(1).fixedSize()
                         }
                     }
                     Text(verbatim: item.summary ?? item.category.label).dsFont(DS.Font.small).foregroundStyle(DS.Color.textTertiary).lineLimit(1)
                 }
                 Spacer(minLength: DS.Space.s1)
-                HStack(spacing: DS.Space.s1) {
-                    ForEach(item.clients, id: \.rawValue) { DSAgentLogo($0.agentKind, size: LibraryMetrics.chipLogo, dimmed: true) }
+                if item.needsAttention {
+                    Circle().fill(DS.Color.unread).frame(width: LibraryMetrics.dot, height: LibraryMetrics.dot)
+                        .dsTooltip(String(localized: "The copies of this item differ", bundle: .module))
                 }
+                LibraryToolMarks(reach: item.reach)
             }
             .padding(.horizontal, DS.Space.s2)
             .frame(maxWidth: .infinity, minHeight: LibraryMetrics.rowHeight, alignment: .leading)
@@ -225,13 +267,13 @@ struct LibraryDetailView: View {
         Group {
             if controller.section == .profiles {
                 if let profile = controller.selectedProfile { LibraryProfileDetail(controller: controller, profile: profile) } else { placeholder }
-            } else if let item = controller.selectedItem {
-                LibraryItemDetail(controller: controller, item: item, preview: controller.preview)
+            } else if let detail = controller.detail {
+                // O item anterior fica até o novo estar pronto; sem animação (trocar um corpo grande animado era o soluço).
+                LibraryItemDetail(controller: controller, libraryItem: detail.item, preview: detail.preview)
             } else {
                 placeholder
             }
         }
-        .animation(MotionPolicy.shared.animation(MotionTokens.Easing.standard, MotionTokens.Duration.base), value: controller.selectedID)
     }
 
     private var placeholder: some View {
@@ -297,9 +339,10 @@ private struct MetaRow<Content: View>: View {
 
 struct LibraryItemDetail: View {
     let controller: LibraryController
-    let item: LibraryEntry
+    let libraryItem: LibraryEntity
     let preview: LibraryPreview?
 
+    private var item: LibraryEntry { libraryItem.primary }
     private var activation: LibraryActivation { controller.activation(of: item) }
 
     var body: some View {
@@ -307,7 +350,10 @@ struct LibraryItemDetail: View {
             VStack(alignment: .leading, spacing: DS.Space.s4) {
                 header
                 if controller.hasPendingChange, activation == .thisSession || controller.added.isEmpty == false { pendingBanner }
+                if libraryItem.needsAttention { differBanner }
                 meta
+                LibraryInstalledIn(item: libraryItem)
+                if libraryItem.copies.count > 1 || !libraryItem.copies.allSatisfy({ $0.linkedPaths.isEmpty }) { LibraryCopiesList(item: libraryItem) }
                 actions
                 if item.kind == .skill, let preview, !preview.files.isEmpty { files(preview) }
                 content
@@ -322,7 +368,7 @@ struct LibraryItemDetail: View {
         VStack(alignment: .leading, spacing: DS.Space.s1_5) {
             HStack(spacing: DS.Space.s2) {
                 Text(verbatim: item.name).dsFont(DS.Font.pageTitle).foregroundStyle(DS.Color.textPrimary).lineLimit(2)
-                if let shadow = item.shadowedBy.flatMap({ id in controller.items.first { $0.id == id } }) {
+                if let shadow = item.shadowedBy.flatMap({ id in controller.entries.first { $0.id == id } }) {
                     DSBadge(String(localized: "Shadowed by \(shadow.category.label)", bundle: .module), variant: .neutral)
                 }
             }
@@ -345,6 +391,20 @@ struct LibraryItemDetail: View {
         .background(RoundedRectangle(cornerRadius: DS.Radius.md).fill(DS.Color.fg5))
     }
 
+    /// As cópias diferem (instruções) ou outra skill briga pelo nome. Só texto: escolher a cópia que vale é do passo 2.
+    private var differBanner: some View {
+        HStack(alignment: .firstTextBaseline, spacing: DS.Space.s2) {
+            Circle().fill(DS.Color.unread).frame(width: LibraryMetrics.dot, height: LibraryMetrics.dot)
+            Text(verbatim: libraryItem.clashesWith.isEmpty
+                ? String(localized: "The instructions differ between copies. Each tool loads the copy in the folders it reads.", bundle: .module)
+                : String(localized: "Another item with this name has different instructions. Tools that read both folders pick one in their own order.", bundle: .module))
+                .dsFont(DS.Font.small).foregroundStyle(DS.Color.textSecondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(DS.Space.s2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: DS.Radius.md).fill(DS.Color.fg5))
+    }
+
     private var meta: some View {
         VStack(alignment: .leading, spacing: DS.Space.s1_5) {
             MetaRow(label: "Source") {
@@ -352,19 +412,8 @@ struct LibraryItemDetail: View {
                     Text(verbatim: item.category.label).dsFont(DS.Font.small).foregroundStyle(DS.Color.textPrimary)
                     Text(verbatim: item.path).dsFont(DS.Font.monoMicro).foregroundStyle(DS.Color.textTertiary).lineLimit(2).truncationMode(.middle)
                         .textSelection(.enabled)
-                    ForEach(item.otherPaths, id: \.self) { other in
-                        Text(verbatim: other).dsFont(DS.Font.monoMicro).foregroundStyle(DS.Color.textTertiary).lineLimit(2).truncationMode(.middle)
-                            .textSelection(.enabled)
-                    }
-                }
-            }
-            MetaRow(label: "Works with") {
-                HStack(spacing: DS.Space.s2) {
-                    ForEach(item.clients, id: \.rawValue) { client in
-                        HStack(spacing: DS.Space.s1) {
-                            DSAgentLogo(client.agentKind, size: LibraryMetrics.chipLogo)
-                            Text(verbatim: client.displayName).dsFont(DS.Font.small).foregroundStyle(DS.Color.textPrimary)
-                        }
+                    if let origin = libraryItem.provenance?.summary {
+                        Text(verbatim: String(localized: "Installed from \(origin)", bundle: .module)).dsFont(DS.Font.small).foregroundStyle(DS.Color.textTertiary)
                     }
                 }
             }
@@ -443,6 +492,7 @@ struct LibraryItemDetail: View {
         if let preview {
             VStack(alignment: .leading, spacing: DS.Space.s1) {
                 Text(verbatim: item.isSkillFolder ? "SKILL.md" : item.url.lastPathComponent).dsFont(DS.Font.sectionLabel).foregroundStyle(DS.Color.textSecondary)
+                // No máximo `LibraryPreviewLoader.bodyLimit` caracteres: o renderizador por blocos chega no passo 2.
                 Text(verbatim: preview.body.isEmpty ? " " : preview.body)
                     .font(DS.Font.monoMicro.font)
                     .foregroundStyle(DS.Color.textPrimary)
@@ -461,6 +511,85 @@ struct LibraryItemDetail: View {
                 DSSpinner(size: DS.Space.s4, delayed: true)
                 Text("Loading…", bundle: .module).dsFont(DS.Font.small).foregroundStyle(DS.Color.textTertiary)
             }
+        }
+    }
+}
+
+/// "Installed in": uma linha por ferramenta, acesa quando ela carrega o item, com a pasta que ela lê e quantas cópias vê.
+struct LibraryInstalledIn: View {
+    let item: LibraryEntity
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.s1) {
+            Text("Installed in", bundle: .module).dsFont(DS.Font.sectionLabel).foregroundStyle(DS.Color.textSecondary)
+            ForEach(LibraryTool.allCases, id: \.rawValue) { tool in
+                let seen = item.copies(readBy: tool)
+                HStack(alignment: .firstTextBaseline, spacing: DS.Space.s2) {
+                    DSAgentLogo(tool.agentKind, size: LibraryMetrics.chipLogo).saturation(seen.isEmpty ? 0 : 1)
+                        .opacity(seen.isEmpty ? LibraryMetrics.unlitOpacity : 1)
+                    VStack(alignment: .leading, spacing: DS.Space.s0_5) {
+                        Text(verbatim: tool.displayName).dsFont(DS.Font.small).foregroundStyle(seen.isEmpty ? DS.Color.textTertiary : DS.Color.textPrimary)
+                        Text(verbatim: paths(seen, tool)).dsFont(seen.isEmpty ? DS.Font.small : DS.Font.monoMicro).foregroundStyle(DS.Color.textTertiary)
+                            .lineLimit(2).truncationMode(.middle)
+                    }
+                    Spacer(minLength: DS.Space.s2)
+                    if let status = status(seen) {
+                        Text(verbatim: status).dsFont(DS.Font.small).foregroundStyle(seen.contains { $0.state != .inSync } ? DS.Color.unread : DS.Color.textTertiary)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Os caminhos pelos quais a ferramenta chega ao item.
+    private func paths(_ seen: [LibraryCopy], _ tool: LibraryTool) -> String {
+        guard !seen.isEmpty else { return String(localized: "Not installed", bundle: .module) }
+        let paths = seen.flatMap { copy in copy.locations.filter { $0.reach.contains(tool) }.map { LibraryPathFormat.short($0.isSkillFolder ? $0.folderURL.path : $0.path) } }
+        return paths.joined(separator: ", ")
+    }
+
+    private func status(_ seen: [LibraryCopy]) -> String? {
+        guard seen.count > 1 else { return nil }
+        return seen.contains { $0.state == .differs }
+            ? String(localized: "Sees \(seen.count) versions", bundle: .module)
+            : String(localized: "Sees \(seen.count) copies", bundle: .module)
+    }
+}
+
+/// As cópias físicas do item: onde cada uma vive, os symlinks que levam a ela e como ela se compara com a principal.
+struct LibraryCopiesList: View {
+    let item: LibraryEntity
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.s1_5) {
+            Text("Copies", bundle: .module).dsFont(DS.Font.sectionLabel).foregroundStyle(DS.Color.textSecondary)
+            ForEach(item.copies) { copy in
+                VStack(alignment: .leading, spacing: DS.Space.s0_5) {
+                    HStack(alignment: .firstTextBaseline, spacing: DS.Space.s2) {
+                        Text(verbatim: LibraryPathFormat.short(copy.realPath)).dsFont(DS.Font.monoMicro).foregroundStyle(DS.Color.textPrimary)
+                            .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                        Spacer(minLength: DS.Space.s2)
+                        Text(verbatim: state(copy)).dsFont(DS.Font.small).foregroundStyle(copy.state == .differs ? DS.Color.unread : DS.Color.textTertiary)
+                    }
+                    ForEach(copy.locations.filter { copy.isLinked($0) }, id: \.id) { link in
+                        Text(verbatim: String(localized: "Linked from \(LibraryPathFormat.short(link.isSkillFolder ? link.folderURL.path : link.path))", bundle: .module))
+                            .dsFont(DS.Font.small).foregroundStyle(DS.Color.textTertiary).lineLimit(1).truncationMode(.middle)
+                    }
+                    if let mtime = copy.mtime {
+                        Text(verbatim: String(localized: "Changed \(mtime.formatted(date: .abbreviated, time: .omitted))", bundle: .module))
+                            .dsFont(DS.Font.small).foregroundStyle(DS.Color.textTertiary)
+                    }
+                }
+            }
+        }
+    }
+
+    private func state(_ copy: LibraryCopy) -> String {
+        if copy.isPrimary { return String(localized: "Main copy", bundle: .module) }
+        switch copy.state {
+        case .inSync: return String(localized: "In sync", bundle: .module)
+        case .metaDiffers: return String(localized: "Same instructions, other details differ", bundle: .module)
+        case .differs, .clash: return String(localized: "Instructions differ", bundle: .module)
         }
     }
 }

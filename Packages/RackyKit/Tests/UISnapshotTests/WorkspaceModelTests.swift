@@ -125,9 +125,12 @@ import Testing
         _ = rig.model.split(.horizontal)
         await rig.model.settlePersistence()
         let before = await rig.store.debouncedWriteCount
+        // Um arrasto manda os passos mais rápido que o debounce (300 ms). Antes cada passo dormia 5 ms: 60 passos já davam 300 ms, e
+        // numa máquina carregada um único sono passava do debounce e virava uma escrita a mais. `yield` mantém os passos assíncronos
+        // sem depender do relógio.
         for i in 0 ..< 60 {
             rig.model.setRatio(at: SplitPath(), ratio: 0.3 + Double(i) * 0.005, final: false)
-            try await Task.sleep(for: .milliseconds(5))
+            await Task.yield()
         }
         rig.model.setRatio(at: SplitPath(), ratio: 0.62, final: true)
         try await Task.sleep(for: .milliseconds(500))

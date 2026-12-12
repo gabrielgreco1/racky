@@ -153,6 +153,15 @@ final class PaletteController {
             if let reason = row.disabledReason { throw ActionError.failed(.paletteOpenRow, message: reason) }
             return try await activate(row)
         }
+        // ⌘↵ (03 §8, "sempre disponível"): fecha a palette e abre o composer; o que estava digitado vai como prompt.
+        try registry.register(.paletteNewSessionWithText, enablement: { [unowned self] in isOpen ? .enabled : .disabled(reason: String(localized: "Open the palette first.", bundle: .module)) }) { [unowned self] _ in
+            let text = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            overlays.dismiss(.action)
+            guard let registry = self.registry() else { return text }
+            _ = try await registry.perform(.sessionNew, .press)
+            if !text.isEmpty { _ = try await registry.perform(.composerSetPrompt, .set(text)) }
+            return text
+        }
     }
 
     private func activate(_ row: PaletteRow) async throws -> String {
@@ -171,7 +180,7 @@ final class PaletteController {
                 _ = open(insertMode: true)
                 return "insert"
             }
-            Task { _ = try? await registry.perform(action, .press) }
+            Task { await registry.performFromUI(action, .press, explainingRefusal: true) }
             return "command"
         default:
             // Skill ou agente (modo de inserção): cola sem Enter e devolve o foco ao terminal.

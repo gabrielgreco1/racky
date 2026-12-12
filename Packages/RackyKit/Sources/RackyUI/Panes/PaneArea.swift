@@ -543,6 +543,29 @@ final class PaneAreaView: NSView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }  // required init?(coder:) não usado
 
+    private var clickMonitor: Any?
+
+    /// Os panes sem terminal são SwiftUI e não viram first responder ao clique: um monitor local anota em qual deles o clique caiu,
+    /// para o ⌘W fechar o pane que o usuário está usando (numa tab mista ele sempre fechava o terminal). Só com a view numa janela.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor); self.clickMonitor = nil }
+        guard window != nil else { return }
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            if let self, event.window === self.window { self.noteClick(atWindowPoint: event.locationInWindow) }
+            return event
+        }
+    }
+
+    /// Clique dentro da área de panes: num pane sem terminal, ele vira o alvo do ⌘W; num terminal (ou no vazio), o alvo volta ao
+    /// terminal focado. Clique que caiu em outra parte da janela (overlay, sidebar, tab row) não muda nada.
+    func noteClick(atWindowPoint point: NSPoint) {
+        guard let content = window?.contentView else { return }
+        let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+        guard let hit, hit === self || hit.isDescendant(of: self) else { return }
+        model.noteClick(onOtherPane: otherHosts.first { $0.value.superview === self && (hit === $0.value || hit.isDescendant(of: $0.value)) }?.key)
+    }
+
     private func modelChanged() {
         reconcile()
         needsLayout = true

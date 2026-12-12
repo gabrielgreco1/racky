@@ -71,7 +71,7 @@ public struct CtlServiceProvider: AppSockServiceProvider {
     public func admit() -> CtlError? {
         isEnabled() ? nil : CtlError(
             code: "ctl_disabled",
-            message: "automation channel is off (enable it in Settings > Advanced or launch with RACKY_AUTOMATION=1)")
+            message: "automation channel is off: quit Racky and start it with RACKY_AUTOMATION=1 in its environment (there is no setting for it)")
     }
 
     public func makeHandler() -> AppSockServer.Handler {
