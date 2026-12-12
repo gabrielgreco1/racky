@@ -136,7 +136,12 @@ fi
 FAIL=0
 if [ "$MODE" = "unit" ] || [ "$MODE" = "all" ]; then
   T0=$SECONDS
-  run_phase unit "$UNIT_LIMIT" --skip "$FILTER_RE"; status=$?
+  # AB_TEST_SKIP (regex, opcional): pula mais testes na fase unit; a CI usa para o que o runner do GitHub não consegue rodar.
+  if [ -n "${AB_TEST_SKIP:-}" ]; then
+    run_phase unit "$UNIT_LIMIT" --skip "$FILTER_RE" --skip "$AB_TEST_SKIP"; status=$?
+  else
+    run_phase unit "$UNIT_LIMIT" --skip "$FILTER_RE"; status=$?
+  fi
   echo "test: unit (fora das $SUITE_COUNT suítes de integração) exit=$status em $((SECONDS - T0))s"
   summarize "$PHASE_LOG" "$status"
   [ "$status" -eq 0 ] || FAIL=1

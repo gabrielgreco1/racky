@@ -47,16 +47,22 @@ jobs:
           scripts/lint-ui.sh --self-test
           scripts/lint-ui.sh
 
-      # Mesmo caminho dos runs verdes locais: unit em paralelo, integração em série (o `swift test` cru roda tudo junto e,
-      # nos 3 núcleos do runner, os testes de relógio e o daemon disputam a máquina). Tetos maiores: o runner é mais lento.
       - name: Build tests (RackyKit)
         run: swift build --package-path Packages/RackyKit --build-tests -Xswiftc -warnings-as-errors
 
-      - name: Tests (RackyKit, unit parallel + integration serial)
+      # O runner do GitHub não consegue rodar quatro grupos, que ficam para o gate local `scripts/test.sh all` num Mac
+      # Apple silicon antes de cada merge:
+      #   UISnapshotTests      - imagens de referência gravadas em macOS 26.3 / M-series; o runner rasteriza diferente.
+      #   VZTests              - VMs de verdade (Virtualization.framework), sem virtualização aninhada no runner.
+      #   DockerTests          - Docker e túneis SSH reais.
+      #   TerminalSurfaceTests - zsh interativo e o daemon com orçamentos de tempo da máquina local.
+      # E quatro testes de orçamento de relógio do CoreTests que o runner de 3 núcleos não cumpre.
+      # As suítes `.integration` (daemon, shell, launchd) também ficam só no gate local.
+      - name: Tests (RackyKit, unit; machine-bound suites run in the local gate)
         env:
-          AB_TEST_UNIT_LIMIT: "900"
-          AB_TEST_INTEGRATION_LIMIT: "1800"
-        run: scripts/test.sh all --no-build
+          AB_TEST_UNIT_LIMIT: "1200"
+          AB_TEST_SKIP: '^(UISnapshotTests|VZTests|DockerTests|TerminalSurfaceTests)\.|/(aStuckItemTimesOutWithTryAgainAndDoesNotDelayTheOthers|burstOfRequestsCoalescesIntoOneStatus|immediateSkipsDebounceAndNeverRunsInParallel|kqueueWatcherDrainsSpoolFilesWrittenWhileTheAppRuns)\('
+        run: scripts/test.sh unit --no-build
 
       # Sem a identidade "Racky Local Signing" no runner, o build assina ad-hoc (aviso esperado).
       - name: Build, sign and verify app
