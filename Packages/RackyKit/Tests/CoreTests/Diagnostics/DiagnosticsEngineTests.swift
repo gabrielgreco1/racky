@@ -125,7 +125,7 @@ import Testing
         #expect(collected.last(.docker) == nil && collected.last(.image) == nil, "nenhum item Docker nem imagem")
         let item = collected.last(.runtime)
         #expect(item?.title == "Computer runtime" && item?.state == .ok && item?.fix == nil)
-        #expect(item?.detail == "Downloads automatically on first use (~470 MB)")
+        #expect(item?.detail == "Downloads automatically on first use (~600 MB)")
         for key in DiagnosticKey.allCases {
             if let text = collected.last(key).map({ "\($0.title) \($0.detail)" }) { #expect(!text.localizedCaseInsensitiveContains("docker"), "\(key): \(text)") }
         }

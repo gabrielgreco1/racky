@@ -18,7 +18,7 @@ jobs:
         # macos-15 = mínimo declarado (00 T3); macos-latest = o mais novo disponível (08 AR-815).
         runner: [macos-15, macos-latest]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
 
@@ -47,8 +47,16 @@ jobs:
           scripts/lint-ui.sh --self-test
           scripts/lint-ui.sh
 
-      - name: Unit tests (RackyKit)
-        run: swift test --package-path Packages/RackyKit -Xswiftc -warnings-as-errors
+      # Mesmo caminho dos runs verdes locais: unit em paralelo, integração em série (o `swift test` cru roda tudo junto e,
+      # nos 3 núcleos do runner, os testes de relógio e o daemon disputam a máquina). Tetos maiores: o runner é mais lento.
+      - name: Build tests (RackyKit)
+        run: swift build --package-path Packages/RackyKit --build-tests -Xswiftc -warnings-as-errors
+
+      - name: Tests (RackyKit, unit parallel + integration serial)
+        env:
+          AB_TEST_UNIT_LIMIT: "900"
+          AB_TEST_INTEGRATION_LIMIT: "1800"
+        run: scripts/test.sh all --no-build
 
       # Sem a identidade "Racky Local Signing" no runner, o build assina ad-hoc (aviso esperado).
       - name: Build, sign and verify app
