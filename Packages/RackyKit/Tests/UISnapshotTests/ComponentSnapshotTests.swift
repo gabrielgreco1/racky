@@ -37,7 +37,7 @@ import Testing
         host.appearance = NSAppearance(named: .darkAqua)
         host.layoutSubtreeIfNeeded()
         withSnapshotTesting(record: Self.recording) {
-            assertSnapshot(of: host, as: .image(precision: 0.98, perceptualPrecision: 0.97), named: name, testName: "component", line: line)
+            assertPixelSnapshot(of: host, as: .image(precision: 0.98, perceptualPrecision: 0.97), named: name, testName: "component", line: line)
         }
     }
 

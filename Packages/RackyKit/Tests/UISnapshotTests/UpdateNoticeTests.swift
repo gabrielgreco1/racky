@@ -392,7 +392,7 @@ struct UpdateNoticeTests {
         host.appearance = NSAppearance(named: .darkAqua)
         host.layoutSubtreeIfNeeded()
         withSnapshotTesting(record: ComponentSnapshotTests.recording) {
-            assertSnapshot(of: host, as: .image(precision: 0.98, perceptualPrecision: 0.97), named: name, testName: "update", line: line)
+            assertPixelSnapshot(of: host, as: .image(precision: 0.98, perceptualPrecision: 0.97), named: name, testName: "update", line: line)
         }
     }
 

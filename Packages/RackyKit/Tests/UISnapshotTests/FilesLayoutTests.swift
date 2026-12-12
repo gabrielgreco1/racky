@@ -95,7 +95,7 @@ import Testing
         for size in [CGSize(width: 260, height: 220), CGSize(width: 380, height: 400), CGSize(width: 600, height: 320)] {
             let (host, _) = try render(files, size: size)
             withSnapshotTesting(record: ComponentSnapshotTests.recording) {
-                assertSnapshot(of: host, as: .image(precision: 0.98, perceptualPrecision: 0.97), named: "few-\(Int(size.width))x\(Int(size.height))", testName: "filesLayout")
+                assertPixelSnapshot(of: host, as: .image(precision: 0.98, perceptualPrecision: 0.97), named: "few-\(Int(size.width))x\(Int(size.height))", testName: "filesLayout")
             }
         }
     }

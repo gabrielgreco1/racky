@@ -33,7 +33,7 @@ import Testing
 
     private func snap(_ zone: PaneDropZone, outcome: DropOutcome = .applied, name: String, line: UInt = #line) {
         withSnapshotTesting(record: ComponentSnapshotTests.recording) {
-            assertSnapshot(of: canvas(zone: zone, outcome: outcome), as: .image(precision: 0.98, perceptualPrecision: 0.97), named: name, testName: "paneDrop", line: line)
+            assertPixelSnapshot(of: canvas(zone: zone, outcome: outcome), as: .image(precision: 0.98, perceptualPrecision: 0.97), named: name, testName: "paneDrop", line: line)
         }
     }
 
