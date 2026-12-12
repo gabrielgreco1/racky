@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
-# release.sh - gera o Racky.dmg para distribuição (app em Release, assinado, verificado, DMG UDZO com atalho para Applications). NÃO publica.
+# release.sh - gera o Racky.dmg para distribuição (app em Release, assinado, verificado, DMG com janela desenhada e atalho para Applications). NÃO publica.
 #
 # Contrato
 #   Entrada : versão semântica (ex.: 0.2.0, 1.0.0-rc1). Env: RACKY_SIGN_IDENTITY (nome do certificado, p.ex. "Developer ID Application: ...";
 #             padrão "-" = ad-hoc), RACKY_NOTARY_PROFILE (perfil do `xcrun notarytool store-credentials`; sem ele a notarização é PULADA),
 #             RACKY_BUILD_NUMBER (CFBundleVersion; padrão contagem de commits), RACKY_RELEASE_DIR (padrão build/release),
-#             RACKY_REPO (padrão gabrielgreco1/racky; só aparece no comando impresso), RACKY_DMG_FINDER_LAYOUT=1 (pede ao Finder, por
-#             AppleScript, o fundo e a posição dos ícones; exige permissão de Automação, por isso fica desligado por padrão).
+#             RACKY_REPO (padrão gabrielgreco1/racky; só aparece no comando impresso), RACKY_DMG_FORMAT (ULMO padrão, ULFO ou UDZO),
+#             RACKY_DMG_VENV (venv do dmgbuild; padrão .tools/dmgbuild-venv), RACKY_DMG_PLAIN=1 (DMG simples, sem a janela desenhada).
 #   Efeitos : scripts/build.sh (Release arm64, o runtime sem Docker só existe em Apple silicon) com CFBundleShortVersionString=<versão>,
 #             hardened runtime e o entitlement de virtualização (App/Racky.entitlements); `codesign --verify --deep --strict`; confere
 #             versão, entitlement e que o manifesto do runtime embutido já aponta para uma release (scripts/vz/stage-release.sh);
-#             cria <RELEASE_DIR>/Racky.dmg (app + atalho /Applications, UDZO) e Racky.dmg.sha256. Com Developer ID usa carimbo de tempo
-#             seguro e assina o DMG. Notariza e grampeia (stapler) se RACKY_NOTARY_PROFILE estiver definido.
+#             cria <RELEASE_DIR>/Racky.dmg (volume "Racky <versão>": app + atalho /Applications) e Racky.dmg.sha256. Com Developer ID
+#             usa carimbo de tempo seguro e assina o DMG. Notariza e grampeia (stapler) se RACKY_NOTARY_PROFILE estiver definido.
+#   Janela  : o dmgbuild (Python; scripts/dmg/requirements.txt, fixado por hash) escreve o .DS_Store direto, sem Finder nem AppleScript:
+#             janela de tamanho fixo sem barras, fundo scripts/dmg/background.tiff (commitado; refaça com
+#             `swift scripts/dmg/background.swift`), ícones de 128 pt (scripts/dmg/settings.py) e ícone do volume. Cria ou reaproveita a
+#             venv com /usr/bin/python3 (vem com as Command Line Tools); na primeira vez baixa os pacotes do PyPI. Sem python3, sem
+#             rede ou com o dmgbuild falhando, AVISA e gera o DMG simples de antes (hdiutil, mesma compressão), que funciona igual.
 #   Saída   : imprime o comando `gh release create v<versão> ...` (NÃO é executado). Sem push, sem upload, sem /Applications.
 #   Aviso   : ad-hoc só serve para testar: o Gatekeeper pede "Abrir Mesmo Assim" (Ajustes › Privacidade e Segurança) e o daemon aceita
 #             peers por uid (-DRACKY_ALLOW_ADHOC_PEERS, veja build.sh). Para distribuir de verdade, use Developer ID + notarização.
@@ -42,7 +47,6 @@ IDENTITY="${RACKY_SIGN_IDENTITY:--}"
 BUILD_OUT="$REL/build"
 APP="$BUILD_OUT/Racky.app"
 DMG="$REL/Racky.dmg"
-VOLNAME="Racky"
 mkdir -p "$REL"
 
 # O manifesto do runtime vai DENTRO do app: com placeholders, o primeiro computador de quem baixou o DMG não teria de onde baixar.
@@ -78,42 +82,74 @@ echo "release: assinatura verificada (--deep --strict), hardened runtime e entit
 cmp -s "$MANIFEST" "$APP/Contents/Resources/runtime/vz-manifest.json" || fail "o manifesto dentro do app difere de runtime/vz-manifest.json (rebuild sem --skip-build)"
 
 # --- DMG ----------------------------------------------------------------------------------------------------------------------
+# O nome do volume leva a versão (é o título da janela e o nome em /Volumes), como "Racky 0.3.0".
+VOLNAME="Racky $GOT_VERSION"
+FORMAT="${RACKY_DMG_FORMAT:-ULMO}"
+case "$FORMAT" in ULMO|ULFO|UDZO) ;; *) fail "RACKY_DMG_FORMAT inválido: $FORMAT (use ULMO, ULFO ou UDZO)" ;; esac
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/racky-dmg.XXXXXX")"
-trap 'rm -rf "$STAGE"; hdiutil detach "/Volumes/$VOLNAME" -quiet >/dev/null 2>&1 || true' EXIT
-ditto "$APP" "$STAGE/Racky.app"
-ln -s /Applications "$STAGE/Applications"
-rm -f "$DMG" "$DMG.sha256" "$REL/rw.dmg"
-if [ "${RACKY_DMG_FINDER_LAYOUT:-0}" = 1 ]; then
-  echo "release: layout do Finder (pode pedir permissão de Automação)"
-  mkdir "$STAGE/.background"
-  swift "$ROOT/scripts/dmg-background.swift" "$STAGE/.background/background.png" "$ROOT/App/Racky.icns"
-  hdiutil create -srcfolder "$STAGE" -volname "$VOLNAME" -fs HFS+ -format UDRW -ov "$REL/rw.dmg" >/dev/null
-  hdiutil attach "$REL/rw.dmg" -readwrite -noverify -noautoopen -mountpoint "/Volumes/$VOLNAME" >/dev/null
-  perl -e 'alarm 40; exec @ARGV' osascript <<OSA || echo "AVISO: o Finder não arrumou a janela; o DMG segue sem fundo." >&2
-tell application "Finder"
-  tell disk "$VOLNAME"
-    open
-    set current view of container window to icon view
-    set toolbar visible of container window to false
-    set statusbar visible of container window to false
-    set the bounds of container window to {200, 120, 860, 520}
-    set opts to the icon view options of container window
-    set arrangement of opts to not arranged
-    set icon size of opts to 112
-    set background picture of opts to file ".background:background.png"
-    set position of item "Racky.app" of container window to {170, 210}
-    set position of item "Applications" of container window to {490, 210}
-    close
-  end tell
-end tell
-OSA
-  sync
-  hdiutil detach "/Volumes/$VOLNAME" -quiet
-  hdiutil convert "$REL/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$DMG" >/dev/null
-  rm -f "$REL/rw.dmg"
-else
-  hdiutil create -srcfolder "$STAGE" -volname "$VOLNAME" -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$DMG" >/dev/null
+trap 'hdiutil detach "$STAGE/check" -quiet >/dev/null 2>&1 || true; rm -rf "$STAGE"' EXIT
+rm -f "$DMG" "$DMG.sha256"
+
+# venv do dmgbuild: criada uma vez e reaproveitada; refeita se os pins de requirements.txt mudarem.
+dmgbuild_venv() {
+  local venv="${RACKY_DMG_VENV:-$ROOT/.tools/dmgbuild-venv}" req="$ROOT/scripts/dmg/requirements.txt"
+  if [ -x "$venv/bin/dmgbuild" ] && cmp -s "$req" "$venv/requirements.txt"; then echo "$venv"; return 0; fi
+  [ -x /usr/bin/python3 ] && /usr/bin/python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null || return 1
+  echo "release: preparando o dmgbuild em ${venv#$ROOT/} (só na primeira vez)" >&2
+  rm -rf "$venv"
+  /usr/bin/python3 -m venv "$venv" >&2 || return 1
+  "$venv/bin/python3" -m pip install -q --disable-pip-version-check --require-hashes --only-binary :all: -r "$req" >&2 || { rm -rf "$venv"; return 1; }
+  cp "$req" "$venv/requirements.txt"
+  echo "$venv"
+}
+
+LAYOUT=plain
+if [ "${RACKY_DMG_PLAIN:-0}" != 1 ]; then
+  if VENV="$(dmgbuild_venv)"; then
+    echo "release: DMG com janela desenhada (dmgbuild, $FORMAT)"
+    if "$VENV/bin/dmgbuild" -s "$ROOT/scripts/dmg/settings.py" \
+        -D app="$APP" -D background="$ROOT/scripts/dmg/background.tiff" -D icon="$ROOT/App/Racky.icns" -D format="$FORMAT" \
+        "$VOLNAME" "$DMG" > "$STAGE/dmgbuild.log" 2>&1; then
+      LAYOUT=dmgbuild
+    else
+      sed 's/^/  dmgbuild: /' "$STAGE/dmgbuild.log" >&2
+      rm -f "$DMG"
+      echo "AVISO: o dmgbuild falhou; o DMG sai simples (sem fundo nem posições), mas instala igual." >&2
+    fi
+  else
+    echo "AVISO: não deu para preparar o dmgbuild (/usr/bin/python3 >= 3.8 e acesso ao PyPI na primeira vez); o DMG sai simples (sem fundo nem posições), mas instala igual." >&2
+  fi
 fi
+if [ "$LAYOUT" = plain ]; then
+  ditto "$APP" "$STAGE/root/Racky.app"
+  ln -s /Applications "$STAGE/root/Applications"
+  IMAGEKEY=(); [ "$FORMAT" = UDZO ] && IMAGEKEY=(-imagekey zlib-level=9)
+  hdiutil create -srcfolder "$STAGE/root" -volname "$VOLNAME" -fs HFS+ -format "$FORMAT" ${IMAGEKEY[@]+"${IMAGEKEY[@]}"} -ov "$DMG" >/dev/null
+fi
+# O DMG tem de trazer o app e o atalho, seja qual for o caminho (é o que site/install.sh e scripts/clean-install.sh esperam).
+CHECK="$STAGE/check"; mkdir "$CHECK"
+hdiutil attach "$DMG" -nobrowse -readonly -noautoopen -mountpoint "$CHECK" >/dev/null || fail "não consegui montar $DMG para conferir"
+OK=1
+[ -d "$CHECK/Racky.app" ] && [ "$(readlink "$CHECK/Applications")" = /Applications ] || OK=0
+cmp -s "$APP/Contents/Info.plist" "$CHECK/Racky.app/Contents/Info.plist" || OK=0
+codesign --verify --deep --strict "$CHECK/Racky.app" 2>/dev/null || OK=0
+# Janela desenhada: fundo e ícone do volume presentes, fundo por alias e SEM o bookmark pBBk (com ele o Finder do macOS 26
+# mostra a janela lisa; scripts/dmg/settings.py o desliga).
+LAYOUT_OK=1
+if [ "$LAYOUT" = dmgbuild ]; then
+  [ -f "$CHECK/.background.tiff" ] && [ -f "$CHECK/.VolumeIcon.icns" ] || LAYOUT_OK=0
+  "$VENV/bin/python3" -I -c '
+import sys
+from ds_store import DSStore
+with DSStore.open(sys.argv[1] + "/.DS_Store", "r") as d:
+    codes = {e.code for e in d if e.filename == "."}
+    ok = b"icvp" in codes and b"pBBk" not in codes and d["."]["icvp"].get("backgroundType") == 2
+sys.exit(0 if ok else 1)' "$CHECK" || LAYOUT_OK=0
+fi
+hdiutil detach "$CHECK" -quiet || hdiutil detach "$CHECK" -force -quiet || true
+[ "$OK" = 1 ] || fail "o DMG não tem Racky.app (igual ao construído, com assinatura válida) e o atalho Applications -> /Applications"
+[ "$LAYOUT_OK" = 1 ] || fail "o .DS_Store do DMG não tem o fundo como o Finder do macOS 26 exige (icvp com fundo, sem pBBk); veja scripts/dmg/settings.py"
+echo "release: DMG ($LAYOUT, $FORMAT) com Racky.app e o atalho para Applications"
 if [ "$IDENTITY" != "-" ]; then
   codesign --force --timestamp --sign "$IDENTITY" "$DMG"
 fi
