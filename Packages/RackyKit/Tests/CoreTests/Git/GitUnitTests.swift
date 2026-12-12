@@ -192,8 +192,10 @@ private struct FakeRunner: GitCommandRunning {
 
     @Test func timeoutIsTypedWithOperation() async {
         let runner = GitProcessRunner(executableURL: URL(fileURLWithPath: "/bin/sleep"))
-        await #expect(throws: GitError.timedOut(operation: "30")) {
-            _ = try await runner.run(["30"], in: nil, kind: .read, timeout: .milliseconds(200))
+        // `sleep 600`, não 30: num runner de 3 núcleos com a suíte inteira em paralelo, o timer de 200 ms pode disparar só
+        // dezenas de segundos depois; com 30 s o processo terminava antes e o teste via sucesso em vez do timeout tipado.
+        await #expect(throws: GitError.timedOut(operation: "600")) {
+            _ = try await runner.run(["600"], in: nil, kind: .read, timeout: .milliseconds(200))
         }
     }
 
