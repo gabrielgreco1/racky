@@ -28,6 +28,13 @@ jobs:
           [ -n "$XC" ] || { echo "Xcode 26.x não encontrado"; ls /Applications | grep -i xcode; exit 1; }
           echo "DEVELOPER_DIR=$XC/Contents/Developer" >> "$GITHUB_ENV"
 
+      # O build do app compila o helper de banco (helpers/racky-db), que é Go; o runner não traz Go.
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: helpers/racky-db/go.mod
+          cache-dependency-path: helpers/racky-db/go.sum
+
       - name: Install ripgrep
         run: command -v rg >/dev/null || brew install ripgrep
 
