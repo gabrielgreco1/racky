@@ -95,9 +95,9 @@ public protocol LaunchDaemonGateway: Sendable {
 ///
 /// Toda closure async que o coordenador espera é `@concurrent` (esta, as da `Configuration`, o `attach` e o `ensureConnected`).
 /// Com `NonisolatedNonsendingByDefault` (Swift 6.3.2) uma closure `nonisolated(nonsending)` com lista de captura (o `[weak self]`
-/// do `TerminalRuntime`) cujo corpo espera um método de ator volta sem pular de volta para o ator de quem chamou: o `launch` seguia
-/// fora do coordenador e corria com `finish(runID:)` ou outro `launch` em `sinks` (crash em `sinks[runID] = nil`). Com `@concurrent`
-/// quem pula de volta é o chamador, e isso o compilador faz certo. O teste `theCoordinatorStaysIsolatedAfterAClosureThatHopsToAnotherActor`
+/// do `TerminalRuntime`) que suspende em qualquer ponto volta sem pular de volta para o ator de quem chamou: o `launch` seguia
+/// fora do coordenador e corria com `finish(runID:)` ou outro `launch` em `sinks` (crash em `sinks[runID] = nil`). Sem lista de
+/// captura o compilador acerta. Com `@concurrent` quem pula de volta é o chamador, e isso também sai certo. O teste `theCoordinatorStaysIsolatedAfterAClosureThatHopsToAnotherActor`
 /// cobre cada ponto.
 public typealias LaunchWorkspaceStep = @Sendable @concurrent (_ emit: @Sendable (LaunchStepKey, LaunchStepStatus, String?) -> Void) async throws -> Void
 
