@@ -92,7 +92,14 @@ public protocol LaunchDaemonGateway: Sendable {
 }
 
 /// Etapa opcional de Git/worktree (T1-18) que roda antes do terminal. Recebe um emissor para `git.fetch` e `git.worktree`.
-public typealias LaunchWorkspaceStep = @Sendable (_ emit: @Sendable (LaunchStepKey, LaunchStepStatus, String?) -> Void) async throws -> Void
+///
+/// Toda closure async que o coordenador espera é `@concurrent` (esta, as da `Configuration`, o `attach` e o `ensureConnected`).
+/// Com `NonisolatedNonsendingByDefault` (Swift 6.3.2) uma closure `nonisolated(nonsending)` com lista de captura (o `[weak self]`
+/// do `TerminalRuntime`) que suspende em qualquer ponto volta sem pular de volta para o ator de quem chamou: o `launch` seguia
+/// fora do coordenador e corria com `finish(runID:)` ou outro `launch` em `sinks` (crash em `sinks[runID] = nil`). Sem lista de
+/// captura o compilador acerta. Com `@concurrent` quem pula de volta é o chamador, e isso também sai certo. O teste `theCoordinatorStaysIsolatedAfterAClosureThatHopsToAnotherActor`
+/// cobre cada ponto.
+public typealias LaunchWorkspaceStep = @Sendable @concurrent (_ emit: @Sendable (LaunchStepKey, LaunchStepStatus, String?) -> Void) async throws -> Void
 
 /// "Subagent computers" da sessão dona do terminal (F12): com Ask ou Full o lançamento do Claude leva o MCP do app, a skill de
 /// orquestração e os slots de worker (`LaunchCoordinator.Configuration.prepareOrchestration`).
@@ -172,9 +179,9 @@ public actor LaunchCoordinator {
         public var launchRoot: URL
         public var appSocketPath: String
         public var appVersion: String
-        public var loginEnvironment: @Sendable () async -> [String: String]
+        public var loginEnvironment: @Sendable @concurrent () async -> [String: String]
         public var resolveExecutable: @Sendable (_ name: String, _ searchPath: String?) -> String?
-        public var capabilities: @Sendable (_ provider: TerminalProvider, _ executable: String) async -> CLICapabilities?
+        public var capabilities: @Sendable @concurrent (_ provider: TerminalProvider, _ executable: String) async -> CLICapabilities?
         public var capturer: NativeIDCapturer
         public var codexRoot: URL
         public var clock: @Sendable () -> Date
@@ -184,23 +191,23 @@ public actor LaunchCoordinator {
         public var injection: @Sendable (TerminalProvider) -> LaunchInjection?
         /// F12: gera e registra as peças de orquestração do pai (`--mcp-config`, `--plugin-dir`, `--agents`, deny) quando a sessão tem
         /// "Subagent computers" ligado. `nil` = o app não tem orquestrador (testes da Fatia 1).
-        public var prepareOrchestration: (@Sendable (ParentInfo) async -> OrchestrationBundle?)?
+        public var prepareOrchestration: (@Sendable @concurrent (ParentInfo) async -> OrchestrationBundle?)?
         /// O pai terminou (saiu, restart, fechou): solta o que ele reservou.
-        public var endOrchestration: (@Sendable (String) async -> Void)?
+        public var endOrchestration: (@Sendable @concurrent (String) async -> Void)?
         /// T4-02: plugin e agentes que a Library ligou só nesta sessão (regerado a cada start e resume). `nil` = sem Library.
-        public var sessionLibrary: (@Sendable (UUID) async -> SessionLibraryInjection?)?
+        public var sessionLibrary: (@Sendable @concurrent (UUID) async -> SessionLibraryInjection?)?
 
         public init(
             launchRoot: URL, appSocketPath: String, appVersion: String = "0.1.0",
-            loginEnvironment: @escaping @Sendable () async -> [String: String],
+            loginEnvironment: @escaping @Sendable @concurrent () async -> [String: String],
             resolveExecutable: @escaping @Sendable (String, String?) -> String? = { CLIExecutableResolver.resolve(name: $0, searchPath: $1) },
-            capabilities: @escaping @Sendable (TerminalProvider, String) async -> CLICapabilities? = { _, _ in nil },
+            capabilities: @escaping @Sendable @concurrent (TerminalProvider, String) async -> CLICapabilities? = { _, _ in nil },
             capturer: NativeIDCapturer = NativeIDCapturer(), codexRoot: URL = CodexRolloutScanner.defaultRoot(),
             clock: @escaping @Sendable () -> Date = { Date() }, slice: LaunchSlice = .slice1,
             injection: @escaping @Sendable (TerminalProvider) -> LaunchInjection? = { _ in nil },
-            prepareOrchestration: (@Sendable (ParentInfo) async -> OrchestrationBundle?)? = nil,
-            endOrchestration: (@Sendable (String) async -> Void)? = nil,
-            sessionLibrary: (@Sendable (UUID) async -> SessionLibraryInjection?)? = nil
+            prepareOrchestration: (@Sendable @concurrent (ParentInfo) async -> OrchestrationBundle?)? = nil,
+            endOrchestration: (@Sendable @concurrent (String) async -> Void)? = nil,
+            sessionLibrary: (@Sendable @concurrent (UUID) async -> SessionLibraryInjection?)? = nil
         ) {
             self.sessionLibrary = sessionLibrary
             self.prepareOrchestration = prepareOrchestration; self.endOrchestration = endOrchestration
@@ -232,7 +239,7 @@ public actor LaunchCoordinator {
     public func launch(
         _ job: LaunchJob,
         onEvent: @escaping @Sendable (LaunchEvent) -> Void,
-        attach: @escaping @Sendable (SessionSummary, UUID) async throws -> Void = { _, _ in }
+        attach: @escaping @Sendable @concurrent (SessionSummary, UUID) async throws -> Void = { _, _ in }
     ) async throws -> LaunchResult {
         let runID = UUID.v7()
         sinks[runID] = onEvent
@@ -452,11 +459,12 @@ public actor LaunchCoordinator {
 }
 
 /// `LaunchDaemonGateway` sobre o `PTYClient` real. `ensureConnected` sobe/aguarda o daemon (o app o inicia como filho).
+/// `ensureConnected` é `@concurrent` pelo mesmo motivo das closures do coordenador (ver `LaunchWorkspaceStep`).
 public struct PTYLaunchGateway: LaunchDaemonGateway {
     public let client: PTYClient
-    public let ensureConnected: @Sendable () async -> Bool
+    public let ensureConnected: @Sendable @concurrent () async -> Bool
 
-    public init(client: PTYClient, ensureConnected: @escaping @Sendable () async -> Bool) {
+    public init(client: PTYClient, ensureConnected: @escaping @Sendable @concurrent () async -> Bool) {
         self.client = client
         self.ensureConnected = ensureConnected
     }
