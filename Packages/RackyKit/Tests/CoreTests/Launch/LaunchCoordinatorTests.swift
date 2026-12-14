@@ -307,8 +307,8 @@ private final class HopProbe: Sendable {
 }
 
 /// Isolamento do coordenador depois de cada closure async que ele espera (Swift 6.3.2 + `NonisolatedNonsendingByDefault`: uma
-/// closure nonsending que espera outro ator voltava sem pular de volta e o `launch` seguia fora do ator, em corrida com
-/// `finish(runID:)`). O run B segura o ator por 300 ms enquanto a closure do run A está no outro ator; isolado, A só emite a
+/// closure nonsending com lista de captura que suspende voltava sem pular de volta e o `launch` seguia fora do ator, em corrida
+/// com `finish(runID:)`). O run B segura o ator por 300 ms enquanto a closure do run A está no outro ator; isolado, A só emite a
 /// etapa seguinte depois que B solta.
 @Suite struct LaunchCoordinatorIsolationTests {
     enum HopPoint: String, CaseIterable, Sendable {
@@ -329,8 +329,8 @@ private final class HopProbe: Sendable {
     func theCoordinatorStaysIsolatedAfterAClosureThatHopsToAnotherActor(_ point: HopPoint) async throws {
         let probe = HopProbe()
         let target = HopTarget()
-        // Cada closure tem lista de captura e espera o ator direto no corpo, como as do `TerminalRuntime` (`[weak self]`): sem lista de
-        // captura, ou por uma função intermediária, o defeito não aparece.
+        // Cada closure tem lista de captura e suspende, como as do `TerminalRuntime` (`[weak self]`): sem lista de captura o defeito
+        // não aparece.
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lc-iso-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let coordinator = LaunchCoordinator(
