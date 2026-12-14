@@ -269,3 +269,93 @@ final class AskedSessions: @unchecked Sendable {  // SAFETY: estado sob `lock`.
         #expect(json.contains("\"qa-engineer\"") && json.contains("Be QA."))
     }
 }
+
+/// Ator à parte para as closures do lançamento pularem: o defeito só aparece quando o corpo da closure espera outro ator.
+private actor HopTarget {
+    func nap(_ duration: Duration) async { try? await Task.sleep(for: duration) }
+}
+
+/// Estado do teste de isolamento: qual closure deve pular, se ela já entrou, se o ator está seguro e o que o run A viu.
+private final class HopProbe: Sendable {
+    private struct State {
+        var armed = false
+        var entered = false
+        var holding = false
+        var sawHold: Bool?
+    }
+    private let state = Mutex(State())
+
+    func arm() { state.withLock { $0.armed = true } }
+    /// Quanto a closure de `here` fica no outro ator: só a armada demora (a do run B, que roda antes de armar, passa direto).
+    func delay(at here: LaunchCoordinatorIsolationTests.HopPoint, testing point: LaunchCoordinatorIsolationTests.HopPoint) -> Duration {
+        state.withLock { s in
+            guard here == point, s.armed else { return .zero }
+            s.armed = false
+            s.entered = true
+            return .milliseconds(60)
+        }
+    }
+    var entered: Bool { state.withLock { $0.entered } }
+    /// Segura o coordenador sem suspender (roda dentro de `noteFirstOutput`, isolado nele).
+    func holdActor() {
+        state.withLock { $0.holding = true }
+        usleep(300_000)
+        state.withLock { $0.holding = false }
+    }
+    func observe() { state.withLock { $0.sawHold = $0.holding } }
+    var sawHold: Bool? { state.withLock { $0.sawHold } }
+}
+
+/// Isolamento do coordenador depois de cada closure async que ele espera (Swift 6.3.2 + `NonisolatedNonsendingByDefault`: uma
+/// closure nonsending que espera outro ator voltava sem pular de volta e o `launch` seguia fora do ator, em corrida com
+/// `finish(runID:)`). O run B segura o ator por 300 ms enquanto a closure do run A está no outro ator; isolado, A só emite a
+/// etapa seguinte depois que B solta.
+@Suite struct LaunchCoordinatorIsolationTests {
+    enum HopPoint: String, CaseIterable, Sendable {
+        case workspace, loginEnvironment, capabilities, attach
+
+        /// Primeiro evento que o `launch` emite depois que a closure volta.
+        var nextStep: (LaunchStepKey, LaunchStepStatus) {
+            switch self {
+            case .workspace: (.envLogin, .running)
+            case .loginEnvironment: (.envLogin, .done)
+            case .capabilities: (.launchConfig, .done)
+            case .attach: (.ptySpawn, .done)
+            }
+        }
+    }
+
+    @Test(arguments: HopPoint.allCases)
+    func theCoordinatorStaysIsolatedAfterAClosureThatHopsToAnotherActor(_ point: HopPoint) async throws {
+        let probe = HopProbe()
+        let target = HopTarget()
+        // Cada closure tem lista de captura e espera o ator direto no corpo, como as do `TerminalRuntime` (`[weak self]`): sem lista de
+        // captura, ou por uma função intermediária, o defeito não aparece.
+        let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lc-iso-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let coordinator = LaunchCoordinator(
+            daemon: FakeGateway(),
+            configuration: .init(
+                launchRoot: root, appSocketPath: "/tmp/app.sock",
+                loginEnvironment: { [target, probe] in await target.nap(probe.delay(at: .loginEnvironment, testing: point)); return ["PATH": "/usr/bin:/bin"] },
+                resolveExecutable: { name, _ in name == "zsh" ? "/bin/zsh" : nil },
+                capabilities: { [target, probe] _, _ in await target.nap(probe.delay(at: .capabilities, testing: point)); return nil }))
+        // B: um run com exec iniciado, para `noteFirstOutput` chegar ao sink dele (que segura o ator).
+        let b = try await coordinator.launch(
+            LaunchJob(terminalID: UUID(), spec: LaunchSpec(provider: .shell), cwd: "/tmp"),
+            onEvent: { if case .firstOutput = $0 { probe.holdActor() } })
+        let workspace: LaunchWorkspaceStep = { [target, probe] _ in await target.nap(probe.delay(at: .workspace, testing: point)) }
+        probe.arm()
+        async let a = coordinator.launch(
+            LaunchJob(terminalID: UUID(), spec: LaunchSpec(provider: .shell), cwd: "/tmp", workspace: point == .workspace ? workspace : nil),
+            onEvent: { event in
+                if case .step(let p) = event, p.step == point.nextStep.0, p.status == point.nextStep.1 { probe.observe() }
+            },
+            attach: { [target, probe] _, _ in await target.nap(probe.delay(at: .attach, testing: point)) })
+        for _ in 0 ..< 500 where !probe.entered { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(probe.entered, "a closure armada não rodou")
+        await coordinator.noteFirstOutput(runID: b.runID)
+        _ = try await a
+        #expect(probe.sawHold == false, "\(point.rawValue): o launch seguiu enquanto outro método isolado segurava o coordenador")
+    }
+}
