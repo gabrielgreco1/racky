@@ -139,7 +139,8 @@ enum Backups {
     /// último (o backup de antes ainda existe e o banco tem a mesma assinatura), nem se faltaria disco (sobra < 2× o banco).
     @discardableResult
     static func dailyIfNeeded(
-        _ writer: any DatabaseWriter, paths: StorePaths, now: Date, freeBytes: (URL) -> Int64? = availableBytes
+        _ writer: any DatabaseWriter, paths: StorePaths, now: Date, freeBytes: (URL) -> Int64? = availableBytes,
+        lowDisk: () -> Void = {}
     ) throws -> URL? {
         let target = paths.backupsDirectory.appendingPathComponent("daily-\(dayStamp(now)).sqlite")
         guard !FileManager.default.fileExists(atPath: target.path) else { return nil }
@@ -149,6 +150,7 @@ enum Backups {
         }
         guard hasRoomForBackup(paths, freeBytes: freeBytes) else {
             log.publicError("daily backup skipped: less than twice the database size would be left on disk")
+            lowDisk()
             return nil
         }
         forgetUnchangedSinceDaily(paths)
@@ -163,10 +165,12 @@ enum Backups {
     /// ele, com aviso no log.
     @discardableResult
     static func preMigration(
-        _ writer: any DatabaseWriter, paths: StorePaths, migrationID: String, now: Date, freeBytes: (URL) -> Int64? = availableBytes
+        _ writer: any DatabaseWriter, paths: StorePaths, migrationID: String, now: Date, freeBytes: (URL) -> Int64? = availableBytes,
+        lowDisk: () -> Void = {}
     ) throws -> URL? {
         guard hasRoomForBackup(paths, freeBytes: freeBytes) else {
             log.publicError("pre-migration backup skipped: less than twice the database size would be left on disk")
+            lowDisk()
             return nil
         }
         let target = paths.backupsDirectory.appendingPathComponent("pre-migration-\(migrationID)-\(stamp(now)).sqlite")

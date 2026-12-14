@@ -36,6 +36,7 @@ extension ActionID {
     public static let appErrorTryAgain = ActionID(unchecked: "app.errorTryAgain")
     public static let appCopyDetails = ActionID(unchecked: "app.copyDetails")
     public static let appRevealCorruptFile = ActionID(unchecked: "app.revealCorruptFile")
+    public static let appDismissDatabaseNotice = ActionID(unchecked: "app.dismissDatabaseNotice")
     public static let sessionNew = ActionID(unchecked: "session.new")
     public static let sessionNewClean = ActionID(unchecked: "session.newClean")
     public static let sessionNewCleanInFolder = ActionID(unchecked: "session.newCleanInFolder")
@@ -615,6 +616,7 @@ extension ActionID {
         ActionSpec(id: ActionID(unchecked: "app.errorTryAgain"), label: "Try Again", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "app.copyDetails"), label: "Copy Details (região com erro)", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "app.revealCorruptFile"), label: "Reveal Corrupt File", shortcut: "", slice: .slice1),
+        ActionSpec(id: ActionID(unchecked: "app.dismissDatabaseNotice"), label: "Dismiss Database Notice", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "session.new"), label: "New Session…", shortcut: "⌘N", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "session.newClean"), label: "New Clean Session", shortcut: "⇧⌘N", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "session.newCleanInFolder"), label: "New Clean Session in Folder…", shortcut: "⌥⇧⌘N", slice: .slice1),

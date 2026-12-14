@@ -178,9 +178,11 @@ import Testing
         for i in 0..<40 { try await store.save(Fixture.project(i)) }
         let before = home.backups
 
-        #expect(try Backups.dailyIfNeeded(store.writer, paths: home.paths, now: TempHome.date(day: 1), freeBytes: { _ in 0 }) == nil)
+        var lowDisk = 0
+        #expect(try Backups.dailyIfNeeded(store.writer, paths: home.paths, now: TempHome.date(day: 1), freeBytes: { _ in 0 }, lowDisk: { lowDisk += 1 }) == nil)
         #expect(try Backups.preMigration(store.writer, paths: home.paths, migrationID: "v_x", now: TempHome.date(day: 1),
-                                         freeBytes: { _ in 0 }) == nil)
+                                         freeBytes: { _ in 0 }, lowDisk: { lowDisk += 1 }) == nil)
+        #expect(lowDisk == 2, "cada backup pulado avisa (a faixa do banco mostra `backupSkippedLowDisk`)")
         #expect(home.backups == before, "nenhuma cópia sem espaço")
 
         #expect(try Backups.dailyIfNeeded(store.writer, paths: home.paths, now: TempHome.date(day: 1), freeBytes: { _ in 1 << 40 }) != nil)

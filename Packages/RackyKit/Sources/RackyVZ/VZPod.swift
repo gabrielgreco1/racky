@@ -347,9 +347,9 @@ public actor VZPod {
     }
 
     /// Diagnóstico (autoteste): um script como root no host da VM. `nil` com a VM parada.
-    public func diagnose(_ script: String) async -> String? {
+    public func diagnose(_ script: String, timeout: Duration = .seconds(30)) async -> String? {
         guard state == .running, let host else { return nil }
-        guard let result = try? await host.run(VZExecRequest(command: ["/bin/bash", "-c", script], user: "root", podAdmin: true), timeout: .seconds(30)) else {
+        guard let result = try? await host.run(VZExecRequest(command: ["/bin/bash", "-c", script], user: "root", podAdmin: true), timeout: timeout) else {
             return nil
         }
         return result.stdoutString + result.stderrString

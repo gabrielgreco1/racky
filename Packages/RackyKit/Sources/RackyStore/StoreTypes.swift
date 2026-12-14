@@ -59,6 +59,8 @@ public enum StoreNotice: Sendable, Equatable {
     case migrationFailed(message: String)
     /// `SQLITE_CORRUPT`/`NOTADB` em tempo de execução: modo somente leitura até o próximo boot.
     case runtimeCorruption
+    /// Backup (diário ou pré-migração) pulado: depois da cópia sobraria menos que 2× o banco livre no disco.
+    case backupSkippedLowDisk
 
     public var bannerText: String {
         switch self {
@@ -68,6 +70,7 @@ public enum StoreNotice: Sendable, Equatable {
         case .newerDatabase: "Database was created by a newer Racky"
         case .migrationFailed: "The database could not be upgraded. Racky is running in read-only mode."
         case .runtimeCorruption: "The database was damaged while running. Changes are not being saved."
+        case .backupSkippedLowDisk: "Racky skipped its backup because the disk is almost full."
         }
     }
 }

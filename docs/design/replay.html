@@ -1,0 +1,881 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440">
+<title>Replay</title>
+<style>
+  /* Cores: design/tokens/colors.json (Racky v5, dark), as mesmas de docs/design/library.html. Sem degradê, sem emoji.
+     Vermelho só para erro e para o ponto de gravação; azul só para "precisa de você"; âmbar só para "parado". */
+  :root {
+    --canvas: #0e0f11; --chrome: #141518; --sidebar: #141518; --sel: #23252a; --accent: #2c2e33;
+    --overlay: rgba(22,23,26,.98); --hover: rgba(35,37,42,.4);
+    --t1: #ecedef; --t2: #a4a7ae; --t3: rgba(164,167,174,.6); --t4: rgba(164,167,174,.45);
+    --nav: rgba(236,237,239,.6); --navi: rgba(236,237,239,.3);
+    --fg5: rgba(236,237,239,.05); --fg6: rgba(236,237,239,.06); --fg8: rgba(236,237,239,.08); --fg10: rgba(236,237,239,.1); --fg14: rgba(236,237,239,.14);
+    --line: rgba(255,255,255,.07); --line2: rgba(255,255,255,.14); --input: rgba(255,255,255,.15);
+    --primary: #e6e8ec; --on-primary: #171717; --blue: #8ab4ff; --warning: #eab308; --amber-bg: rgba(234,179,8,.13); --amber-line: rgba(234,179,8,.45);
+    --red: #e0634b; --red-bg: rgba(199,78,57,.16); --green: #81b88b; --green-bg: rgba(129,184,139,.14);
+    --r-sm: 6px; --r-md: 8px; --r-card: 10px; --r-lg: 14px;
+    --ui: "Geist", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    --mono: "SF Mono", ui-monospace, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #08090a; }
+  body { font: 13px/18px var(--ui); letter-spacing: .01em; color: var(--t1); -webkit-font-smoothing: antialiased; }
+  a { color: inherit; text-decoration: none; cursor: pointer; }
+  #stage { position: relative; width: 1440px; height: 900px; overflow: hidden; background: var(--canvas); display: flex; }
+  .mono { font-family: var(--mono); font-size: 11.5px; letter-spacing: 0; }
+  .t2 { color: var(--t2); } .t3 { color: var(--t3); } .t4 { color: var(--t4); }
+  .num { font-variant-numeric: tabular-nums; }
+  .red { color: var(--red); } .green { color: var(--green); } .amber { color: var(--warning); } .blue { color: var(--blue); }
+
+  /* sidebar do app (igual à Library) */
+  #side { width: 264px; flex: none; background: var(--sidebar); padding: 0 8px; display: flex; flex-direction: column; overflow: hidden; }
+  .tlb { height: 44px; display: flex; align-items: center; gap: 8px; padding-left: 10px; flex: none; }
+  .tlb i { width: 12px; height: 12px; border-radius: 50%; background: #3a3c41; display: block; }
+  .nav { height: 30px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border-radius: var(--r-md); color: var(--nav); font-size: 13.5px; }
+  .nav svg { color: var(--navi); }
+  .nav .k { margin-left: auto; font-size: 10px; color: var(--t4); }
+  .sec { height: 28px; margin-top: 14px; display: flex; align-items: center; gap: 6px; padding: 0 10px; color: var(--t4); font-size: 12px; }
+  .sec .r { margin-left: auto; color: var(--t4); font-size: 14px; }
+  .chev { width: 10px; font-size: 8px; color: var(--t4); text-align: center; flex: none; }
+  .srow { height: 30px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border-radius: var(--r-md); color: var(--t1); font-size: 13px; white-space: nowrap; }
+  .srow.on { background: var(--sel); }
+  .srow.sub { padding-left: 30px; height: 28px; font-size: 12.5px; }
+  .srow .t { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  .srow .m { color: var(--t4); font-size: 11.5px; }
+  .srow.dim .t { color: var(--t2); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--blue); flex: none; }
+  .rec { width: 7px; height: 7px; border-radius: 50%; background: var(--red); flex: none; }
+  .spin { width: 11px; height: 11px; border-radius: 50%; border: 1.6px solid var(--t4); border-top-color: var(--t1); flex: none; }
+  .av { width: 18px; height: 18px; border-radius: 50%; flex: none; overflow: hidden; display: block; }
+  .av svg { width: 100%; height: 100%; display: block; }
+  .logo { width: 14px; height: 14px; border-radius: 3px; flex: none; display: block; }
+
+  /* centro */
+  #main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+  .tabs { height: 38px; flex: none; display: flex; align-items: flex-end; gap: 2px; padding: 0 10px; border-bottom: 1px solid var(--line); }
+  .tab { height: 30px; padding: 0 12px; color: var(--t3); border-radius: 8px 8px 0 0; white-space: nowrap; font-size: 12.5px; display: flex; gap: 7px; align-items: center; }
+  .tab.on { color: var(--t1); background: var(--chrome); }
+  .ph { height: 46px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px 0 18px; border-bottom: 1px solid var(--line); }
+  .ph .title { font-size: 13px; font-weight: 600; }
+  .ph .crumb { color: var(--t3); font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
+  .ph .grow { flex: 1; }
+  .seg { height: 28px; border-radius: var(--r-md); background: var(--fg6); padding: 2px; display: flex; gap: 2px; }
+  .seg > a { padding: 0 11px; display: flex; align-items: center; gap: 6px; border-radius: 6px; font-size: 12px; font-weight: 500; color: var(--t2); white-space: nowrap; }
+  .seg > a.on { background: var(--accent); color: var(--t1); }
+  .seg .n { color: var(--t4); font-weight: 400; }
+  .seg.sm { height: 24px; } .seg.sm > a { padding: 0 8px; font-size: 11.5px; }
+  .btn { height: 28px; padding: 0 12px; border-radius: var(--r-md); font-size: 12px; font-weight: 500; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; border: 1px solid var(--input); color: var(--t1); background: transparent; }
+  .btn.ghost { border-color: transparent; color: var(--t2); }
+  .btn.primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+  .btn.sm { height: 24px; padding: 0 9px; font-size: 11.5px; }
+  .btn.danger { color: var(--red); border-color: rgba(224,99,75,.4); }
+  .btn .kc, .kc { font-size: 10px; color: var(--t4); font-weight: 400; }
+  .btn.primary .kc { color: rgba(23,23,23,.5); }
+  .x { width: 24px; height: 24px; display: grid; place-items: center; color: var(--t3); border-radius: var(--r-sm); }
+  .pill { display: inline-flex; align-items: center; gap: 7px; height: 24px; border: 1px solid var(--line); border-radius: 999px; padding: 0 10px; font-size: 11.5px; color: var(--t2); white-space: nowrap; }
+  .pill.recp { border-color: rgba(224,99,75,.35); color: var(--t1); }
+
+  /* replay: corpo */
+  .rp { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 422px; }
+  .left { min-width: 0; display: flex; flex-direction: column; padding: 14px 16px 0 18px; gap: 10px; min-height: 0; }
+  .viewer { width: 720px; flex: none; }
+  .vbar { height: 30px; display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-bottom: 0; border-radius: var(--r-md) var(--r-md) 0 0; background: var(--chrome); padding: 0 8px 0 10px; }
+  .vbar .url { flex: 1; height: 20px; border-radius: 5px; background: var(--fg5); color: var(--t2); font-family: var(--mono); font-size: 11px; display: flex; align-items: center; padding: 0 8px; letter-spacing: 0; overflow: hidden; white-space: nowrap; }
+  .vbar .tabn { color: var(--t4); font-size: 11px; }
+  .frame { position: relative; width: 720px; height: 450px; overflow: hidden; border: 1px solid var(--line); border-radius: 0 0 var(--r-md) var(--r-md); background: #fff; }
+  .frame .pg { width: 1440px; height: 900px; transform: scale(.5); transform-origin: 0 0; position: absolute; left: 0; top: 0; }
+  .fcap { display: flex; align-items: center; gap: 10px; font-size: 11.5px; color: var(--t3); height: 20px; }
+  .fcap b { color: var(--t2); font-weight: 500; }
+  .fcap .grow { flex: 1; }
+  .side-l { display: flex; gap: 14px; min-height: 0; flex: 1; }
+  .meta-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; padding-top: 2px; }
+  .right > .meta-col { flex: none; padding: 12px 14px 12px; border-bottom: 1px solid var(--line); gap: 12px; background: var(--chrome); }
+  .h { color: var(--t2); font-size: 12px; font-weight: 600; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; }
+  .h .r { margin-left: auto; font-weight: 400; color: var(--t3); font-size: 11.5px; }
+  .kv { display: grid; grid-template-columns: 78px 1fr; row-gap: 5px; font-size: 12px; }
+  .kv .k { color: var(--t3); }
+  .kv .v { color: var(--t1); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .detail { border-top: 1px solid var(--line); padding: 10px 0 0; flex: 1; min-height: 0; overflow: hidden; }
+  .out { font-family: var(--mono); font-size: 11px; line-height: 16px; color: var(--t2); background: var(--chrome); border: 1px solid var(--line); border-radius: var(--r-md); padding: 8px 10px; white-space: pre; overflow: hidden; letter-spacing: 0; }
+  .out .e { color: var(--red); } .out .g { color: var(--green); } .out .d { color: var(--t4); }
+
+  /* lista de eventos */
+  .right { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: var(--canvas); }
+  .rhead { padding: 10px 12px 8px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--line); }
+  .ctl { height: 28px; border-radius: var(--r-md); border: 1px solid var(--input); background: var(--fg5); padding: 0 10px; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--t1); }
+  .ctl .ph2 { color: var(--t4); } .ctl .k { margin-left: auto; font-size: 10.5px; color: var(--t4); }
+  .chips { display: flex; gap: 2px; flex-wrap: nowrap; }
+  .chip { height: 22px; padding: 0 7px; border-radius: 999px; font-size: 11.5px; color: var(--t2); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .chip.on { background: var(--fg8); color: var(--t1); }
+  .chip .n { color: var(--t4); }
+  .evs { flex: 1; overflow: hidden; padding: 4px 6px; }
+  .ev { display: flex; gap: 8px; align-items: flex-start; padding: 5px 6px; border-radius: var(--r-sm); font-size: 12px; line-height: 16px; }
+  .ev.on { background: var(--sel); box-shadow: inset 2px 0 0 var(--t2); }
+  .ev .tm { width: 40px; flex: none; color: var(--t4); font-family: var(--mono); font-size: 10.5px; letter-spacing: 0; padding-top: 1px; }
+  .ev .gi { width: 14px; flex: none; color: var(--t4); display: grid; place-items: center; padding-top: 1px; }
+  .ev .tx { flex: 1; min-width: 0; color: var(--t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ev .tx.wrap { white-space: normal; color: var(--t2); }
+  .ev .tx .mono { font-size: 11px; }
+  .ev .mt { color: var(--t3); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .ev.err .gi, .ev.err .mt { color: var(--red); }
+  .ev.you .gi { color: var(--blue); }
+  .ev.ok .mt { color: var(--green); }
+  .ev.dim .tx { color: var(--t3); }
+  .gap { margin: 3px 6px; padding: 5px 8px; border-radius: var(--r-sm); font-size: 11.5px; color: var(--warning); background: var(--amber-bg); display: flex; gap: 8px; }
+  .gap.you { color: var(--blue); background: rgba(138,180,255,.08); }
+  .rfoot { height: 30px; flex: none; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 14px; padding: 0 12px; color: var(--t4); font-size: 11px; }
+  .rfoot b { color: var(--t3); font-weight: 500; font-family: var(--mono); font-size: 10.5px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-right: 3px; }
+
+  /* barra de tempo */
+  .scrub { flex: none; border-top: 1px solid var(--line); background: var(--chrome); padding: 8px 18px 10px; }
+  .ctrls { display: flex; align-items: center; gap: 8px; height: 30px; margin-bottom: 6px; }
+  .ctrls .time { font-family: var(--mono); font-size: 12px; color: var(--t1); letter-spacing: 0; }
+  .ctrls .time span { color: var(--t4); }
+  .ctrls .grow { flex: 1; }
+  .ib { width: 28px; height: 28px; display: grid; place-items: center; border-radius: var(--r-md); color: var(--t2); }
+  .ib.play { background: var(--fg8); color: var(--t1); }
+  .tog { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--t2); }
+  .sw { width: 24px; height: 14px; border-radius: 7px; background: var(--fg14); position: relative; flex: none; }
+  .sw::after { content: ""; position: absolute; width: 10px; height: 10px; border-radius: 50%; background: var(--t2); left: 2px; top: 2px; }
+  .sw.on { background: #4b4e55; } .sw.on::after { left: 12px; background: var(--t1); }
+  .lanes { position: relative; display: grid; grid-template-columns: 74px 1fr; }
+  .ln-names { display: flex; flex-direction: column; }
+  .ln-names div, .ln { height: 19px; }
+  .ln-names div { font-size: 11px; color: var(--t3); display: flex; align-items: center; }
+  .ruler { height: 16px; position: relative; font-family: var(--mono); font-size: 9.5px; color: var(--t4); letter-spacing: 0; }
+  .ruler span { position: absolute; top: 0; transform: translateX(-50%); }
+  .track { position: relative; }
+  .ln { position: relative; border-top: 1px solid var(--line); }
+  .mk { position: absolute; top: 5px; width: 3px; height: 9px; border-radius: 1px; background: var(--t3); }
+  .mk.thin { width: 1px; background: var(--t4); }
+  .mk.err { background: var(--red); width: 4px; }
+  .mk.ok { background: var(--green); width: 4px; }
+  .mk.you { background: var(--blue); width: 4px; }
+  .mk.frame { background: var(--t2); width: 2px; }
+  .mk.msg { background: var(--t2); width: 5px; height: 5px; border-radius: 50%; top: 7px; }
+  .band { position: absolute; top: 16px; bottom: 0; pointer-events: none; }
+  .band.stuck { background: rgba(234,179,8,.07); border-left: 1px solid var(--amber-line); border-right: 1px solid var(--amber-line); }
+  .band.human { background: rgba(138,180,255,.12); border-left: 1px solid rgba(138,180,255,.45); border-right: 1px solid rgba(138,180,255,.45); }
+  .band.sel { background: rgba(236,237,239,.07); border-left: 1px solid var(--t3); border-right: 1px solid var(--t3); }
+  .band-l { position: absolute; top: 3px; font-size: 10.5px; white-space: nowrap; line-height: 13px; }
+  .head { position: absolute; top: -2px; bottom: -2px; width: 1px; background: var(--t1); }
+  .head::before { content: ""; position: absolute; top: -5px; left: -4px; width: 9px; height: 9px; border-radius: 2px; background: var(--t1); }
+  .hover-tip { position: absolute; background: var(--overlay); border: 1px solid var(--line2); border-radius: var(--r-md); padding: 6px; box-shadow: 0 10px 30px rgba(0,0,0,.5); font-size: 11.5px; width: 196px; z-index: 3; }
+  .hover-tip .th { width: 184px; height: 115px; border-radius: 4px; overflow: hidden; position: relative; background: #fff; margin-bottom: 5px; }
+  .hover-tip .th .pg { transform: scale(.1278); }
+  .th .pg, .c .pg, .vid .pg { width: 1440px; height: 900px; position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+
+  /* banners e caixas */
+  .banner { display: flex; align-items: flex-start; gap: 10px; border-radius: var(--r-card); padding: 9px 12px; font-size: 12.5px; line-height: 17px; }
+  .banner .t { flex: 1; }
+  .banner .s { color: var(--t3); display: block; font-size: 11.5px; margin-top: 1px; }
+  .banner.amber { border: 1px solid var(--amber-line); background: var(--amber-bg); }
+  .banner.blue { border: 1px solid rgba(138,180,255,.3); background: rgba(138,180,255,.06); }
+  .banner.plain { border: 1px solid var(--line); background: var(--chrome); }
+  .box { border: 1px solid var(--line); border-radius: var(--r-card); background: var(--chrome); padding: 10px 12px; }
+  .quote { border-left: 2px solid var(--blue); padding: 2px 0 2px 10px; color: var(--t1); font-size: 12.5px; line-height: 18px; }
+
+  /* tela sem gravação */
+  .noframe { width: 720px; height: 450px; border: 1px solid var(--line); border-radius: 0 0 var(--r-md) var(--r-md); background: var(--chrome); display: flex; flex-direction: column; justify-content: center; padding: 0 64px; gap: 10px; }
+  .noframe .a { font-size: 15px; font-weight: 600; }
+  .noframe .b { color: var(--t2); font-size: 13px; line-height: 19px; max-width: 520px; }
+  .gapframe { position: absolute; inset: 0; background: #17191d; display: flex; flex-direction: column; justify-content: center; padding: 0 60px; gap: 8px; }
+
+  /* folhas */
+  .scrim { position: absolute; inset: 0; background: rgba(0,0,0,.55); }
+  .sheet { position: absolute; left: 50%; top: 70px; width: 560px; margin-left: -280px; background: var(--overlay); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: 0 24px 64px rgba(0,0,0,.5); padding: 20px; }
+  .sheet h2 { margin: 0 0 4px; font-size: 16px; line-height: 22px; font-weight: 600; }
+  .sheet .sub { margin: 0 0 14px; color: var(--t2); font-size: 12.5px; line-height: 18px; }
+  .sheet .foot { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 16px; }
+  .sheet .foot .grow { flex: 1; }
+  .fl { display: grid; grid-template-columns: 96px minmax(0, 1fr); column-gap: 14px; row-gap: 10px; align-items: start; font-size: 12.5px; }
+  .fl > .k { color: var(--t3); padding-top: 4px; }
+  .chk { display: flex; gap: 9px; align-items: flex-start; padding: 3px 0; font-size: 12.5px; line-height: 17px; }
+  .chk .b { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid var(--t3); flex: none; margin-top: 1px; display: grid; place-items: center; }
+  .chk.on .b { background: var(--t1); border-color: var(--t1); }
+  .chk.on .b::after { content: ""; width: 7px; height: 4px; border-left: 1.6px solid #111; border-bottom: 1.6px solid #111; transform: rotate(-45deg) translate(1px, -1px); }
+  .chk > span:nth-child(2) { flex: 1; min-width: 0; }
+  .chk .m { color: var(--t3); margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; padding-left: 10px; }
+  .chk .s { display: block; color: var(--t3); font-size: 11.5px; }
+  .opt { display: flex; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--r-md); margin-bottom: 6px; }
+  .opt.on { border-color: var(--line2); background: var(--fg5); }
+  .radio { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--t3); flex: none; margin-top: 2px; display: grid; place-items: center; }
+  .opt.on .radio::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--t1); }
+  .opt .a { font-size: 12.5px; font-weight: 500; } .opt .b2 { font-size: 11.5px; color: var(--t3); margin-top: 1px; line-height: 16px; }
+  .red-l { display: flex; gap: 8px; align-items: center; font-size: 12px; line-height: 22px; color: var(--t1); }
+  .red-l svg { color: var(--t3); flex: none; }
+  .red-l .m { margin-left: auto; color: var(--t3); font-size: 11.5px; }
+  .path { font-family: var(--mono); font-size: 11px; color: var(--t2); background: var(--fg5); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 6px 8px; letter-spacing: 0; line-height: 16px; white-space: pre-wrap; word-break: break-all; }
+  .facts { display: grid; grid-template-columns: 20px 1fr; row-gap: 10px; column-gap: 10px; font-size: 12.5px; line-height: 18px; margin: 4px 0 6px; }
+  .facts .i { color: var(--t3); padding-top: 1px; }
+  .facts b { font-weight: 600; color: var(--t1); }
+  .facts .s { color: var(--t2); }
+
+  /* popover do indicador */
+  .pop { position: absolute; background: var(--overlay); border: 1px solid var(--line2); border-radius: var(--r-card); box-shadow: 0 16px 40px rgba(0,0,0,.5); padding: 6px; width: 290px; z-index: 4; }
+  .pop .hd { padding: 8px 10px 8px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+  .pop .mi { height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: var(--r-sm); font-size: 12.5px; }
+  .pop .mi.on { background: var(--sel); }
+  .pop .mi .k { margin-left: auto; color: var(--t4); font-size: 11px; }
+  .pop .sepl { height: 1px; background: var(--line); margin: 4px 0; }
+
+  /* Settings */
+  .set { flex: 1; display: grid; grid-template-columns: 210px 1fr; min-height: 0; }
+  .setnav { border-right: 1px solid var(--line); padding: 12px 8px; display: flex; flex-direction: column; gap: 1px; }
+  .setnav a { height: 30px; display: flex; align-items: center; gap: 9px; padding: 0 10px; border-radius: var(--r-md); color: var(--t2); font-size: 13px; }
+  .setnav a.on { background: var(--sel); color: var(--t1); }
+  .setbody { padding: 20px 30px; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 30px; align-content: start; }
+  .group { margin-bottom: 18px; }
+  .gt { font-size: 12px; font-weight: 600; color: var(--t2); margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+  .gt .r { margin-left: auto; font-weight: 400; color: var(--t3); }
+  .srow2 { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; min-height: 40px; }
+  .srow2:last-child { border-bottom: 0; }
+  .srow2 .t { flex: 1; min-width: 0; }
+  .srow2 .t .s { display: block; color: var(--t3); font-size: 11.5px; line-height: 16px; margin-top: 1px; }
+  .srow2 .v { color: var(--t2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .pop-btn { height: 24px; border: 1px solid var(--input); border-radius: 6px; padding: 0 8px; font-size: 12px; display: inline-flex; align-items: center; gap: 6px; color: var(--t1); white-space: nowrap; }
+  .meter { height: 6px; border-radius: 3px; background: var(--fg8); overflow: hidden; display: flex; }
+  .meter i { display: block; height: 100%; background: var(--t2); }
+  .meter i + i { background: var(--t4); }
+
+  /* GitHub (só o desenho do comentário; sem marca) */
+  .gh { flex: 1; background: #0d1117; color: #e6edf3; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; overflow: hidden; display: flex; flex-direction: column; }
+  .gh .top { height: 56px; background: #010409; border-bottom: 1px solid #30363d; display: flex; align-items: center; padding: 0 24px; gap: 10px; color: #e6edf3; font-size: 14px; }
+  .gh .top .o { width: 26px; height: 26px; border-radius: 50%; border: 1px solid #30363d; }
+  .gh .wrap { width: 1012px; margin: 0 auto; padding: 18px 0; }
+  .gh .prt { font-size: 26px; line-height: 34px; font-weight: 400; margin: 0 0 6px; }
+  .gh .prt span { color: #9198a1; font-weight: 300; }
+  .gh .prs { display: flex; align-items: center; gap: 8px; color: #9198a1; font-size: 14px; padding-bottom: 14px; border-bottom: 1px solid #30363d; }
+  .gh .state { background: #238636; color: #fff; border-radius: 999px; padding: 4px 12px; font-size: 14px; font-weight: 500; }
+  .gh .br { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: rgba(56,139,253,.15); color: #4493f8; border-radius: 6px; padding: 1px 6px; }
+  .gh .ptabs { display: flex; gap: 2px; border-bottom: 1px solid #30363d; margin: 12px 0 16px; font-size: 14px; }
+  .gh .ptabs span { padding: 8px 14px; color: #9198a1; }
+  .gh .ptabs span.on { color: #e6edf3; border: 1px solid #30363d; border-bottom-color: #0d1117; border-radius: 6px 6px 0 0; margin-bottom: -1px; }
+  .gh .cmt { display: flex; gap: 14px; }
+  .gh .cav { width: 40px; height: 40px; border-radius: 50%; overflow: hidden; flex: none; }
+  .gh .cbox { flex: 1; border: 1px solid #30363d; border-radius: 6px; overflow: hidden; }
+  .gh .chd { background: #151b23; border-bottom: 1px solid #30363d; padding: 8px 16px; font-size: 14px; color: #9198a1; display: flex; gap: 6px; align-items: center; }
+  .gh .chd b { color: #e6edf3; font-weight: 600; }
+  .gh .chd .lab { margin-left: auto; border: 1px solid #30363d; border-radius: 999px; padding: 0 7px; font-size: 12px; }
+  .gh .cbd { padding: 14px 16px; font-size: 14px; }
+  .gh .cbd p { margin: 0 0 12px; }
+  .gh .cbd h3 { font-size: 16px; margin: 0 0 10px; font-weight: 600; }
+  .gh .cbd code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: rgba(101,108,118,.2); border-radius: 6px; padding: 2px 5px; }
+  .gh table { border-collapse: collapse; font-size: 13px; margin: 0 0 12px; width: 100%; }
+  .gh th, .gh td { border: 1px solid #3d444d; padding: 5px 10px; text-align: left; vertical-align: top; }
+  .gh th { font-weight: 600; }
+  .gh tr:nth-child(2n) td { background: #151b23; }
+  .gh .sheetimg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; background: #151b23; border: 1px solid #30363d; border-radius: 6px; padding: 4px; margin: 0 0 12px; width: 640px; }
+  .gh .sheetimg .c { position: relative; height: 96px; overflow: hidden; border-radius: 3px; background: #fff; }
+  .gh .sheetimg .c .pg { transform: scale(.1063); }
+  .gh .sheetimg .c .tc { position: absolute; left: 3px; bottom: 3px; background: rgba(0,0,0,.72); color: #fff; font: 10px/14px ui-monospace, Menlo, monospace; padding: 0 4px; border-radius: 3px; }
+  .gh .vid { width: 640px; height: 120px; border: 1px solid #30363d; border-radius: 6px; background: #000; display: flex; align-items: flex-end; margin: 0 0 12px; position: relative; overflow: hidden; }
+  .gh .vid .pg { transform: scale(.4444); opacity: .55; }
+  .gh .vid .bar { position: relative; z-index: 1; width: 100%; height: 34px; background: rgba(0,0,0,.65); display: flex; align-items: center; gap: 10px; padding: 0 12px; font: 12px/1 ui-monospace, Menlo, monospace; color: #e6edf3; }
+  .gh .vid .bar i { flex: 1; height: 4px; border-radius: 2px; background: rgba(255,255,255,.25); display: block; }
+  .gh details { border: 1px solid #30363d; border-radius: 6px; padding: 6px 12px; margin: 0 0 8px; font-size: 13px; color: #9198a1; }
+  .gh details b { color: #e6edf3; font-weight: 500; }
+  .gh .att { color: #4493f8; }
+  .gh .sm { font-size: 12px; color: #9198a1; }
+  .gh .ok { color: #3fb950; } .gh .bad { color: #f85149; }
+
+  /* arquivo exportado */
+  .xfile { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .xhead { height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 18px; border-bottom: 1px solid var(--line); background: var(--chrome); }
+
+  /* área abaixo do palco */
+  .below { width: 1440px; padding: 22px 28px 60px; color: var(--t2); font-size: 14px; line-height: 21px; }
+  .states { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+  .states a { border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px; font-size: 12.5px; color: var(--t2); }
+  .states a.on { background: var(--sel); color: var(--t1); }
+  .cap { max-width: 900px; }
+
+  /* ---------- página de teste dentro do quadro (a loja inventada) ---------- */
+  .pg { background: #f6f5f2; color: #1d232b; font: 15px/1.4 -apple-system, Helvetica, Arial, sans-serif; letter-spacing: 0; }
+  .pg header { height: 64px; background: #fff; border-bottom: 1px solid #e4e1da; display: flex; align-items: center; padding: 0 40px; gap: 30px; }
+  .pg header b { font-size: 22px; letter-spacing: -.01em; }
+  .pg header span { color: #69707a; }
+  .pg .mn { display: grid; grid-template-columns: 1fr 440px; gap: 48px; padding: 36px 48px; }
+  .pg h1 { font-size: 28px; margin: 0 0 20px; font-weight: 600; }
+  .pg label { display: block; font-size: 13px; color: #59606a; margin: 14px 0 6px; }
+  .pg .in { height: 44px; border: 1px solid #cfcac0; border-radius: 6px; padding: 0 12px; font-size: 16px; background: #fff; display: flex; align-items: center; }
+  .pg .in.f { border-color: #2f5d50; box-shadow: 0 0 0 3px rgba(47,93,80,.18); }
+  .pg .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .pg .pay { margin-top: 24px; height: 52px; border-radius: 6px; background: #2f5d50; color: #fff; font-size: 17px; display: grid; place-items: center; font-weight: 500; }
+  .pg .card { background: #fff; border: 1px solid #e4e1da; border-radius: 8px; padding: 22px; }
+  .pg .it { display: flex; gap: 14px; padding: 12px 0; border-bottom: 1px solid #eee; font-size: 15px; }
+  .pg .th2 { width: 64px; height: 64px; border-radius: 6px; background: #d9cbb0; flex: none; }
+  .pg .th2.b { background: #b9c9b0; } .pg .th2.c { background: #e0b9a8; }
+  .pg small { color: #69707a; font-size: 13px; }
+  .pg .toast { position: absolute; left: 48px; right: 536px; top: 760px; border: 1px solid #e2a397; background: #fbeae6; color: #8b2b1b; border-radius: 6px; padding: 14px 16px; font-size: 15px; }
+  .pg .mask { background: #1b1d21; color: #8d9199; border-radius: 6px; height: 44px; display: flex; align-items: center; padding: 0 12px; font: 12px/1 ui-monospace, Menlo, monospace; letter-spacing: .02em; }
+  .pg .cur { position: absolute; width: 18px; height: 18px; border: 2px solid #e0634b; border-radius: 50%; background: rgba(224,99,75,.18); }
+  .pg .verify { width: 560px; margin: 120px auto 0; background: #fff; border: 1px solid #e4e1da; border-radius: 10px; padding: 32px; }
+  .pg .verify h2 { margin: 0 0 8px; font-size: 22px; font-weight: 600; }
+  .pg .vbox { margin-top: 22px; height: 74px; border: 1px solid #d5d1c8; border-radius: 6px; display: flex; align-items: center; gap: 14px; padding: 0 18px; background: #fafaf8; font-size: 16px; }
+  .pg .vbox i { width: 28px; height: 28px; border: 2px solid #8c8f95; border-radius: 4px; display: block; background: #fff; }
+  .pg .vbox .sp2 { width: 28px; height: 28px; border-radius: 50%; border: 3px solid #d0d0d0; border-top-color: #2f5d50; }
+  .pg .ok { width: 720px; margin: 90px auto 0; background: #fff; border: 1px solid #e4e1da; border-radius: 10px; padding: 36px 40px; }
+  .pg .ok .ck { width: 44px; height: 44px; border-radius: 50%; background: #2f5d50; color: #fff; display: grid; place-items: center; font-size: 24px; margin-bottom: 14px; }
+  .pg .tbl { display: grid; grid-template-columns: 1fr auto; row-gap: 10px; margin-top: 18px; font-size: 16px; }
+  .pg .cartl { padding: 36px 48px; display: grid; grid-template-columns: 1fr 440px; gap: 48px; }
+  .pg .row3 { display: flex; gap: 18px; align-items: center; background: #fff; border: 1px solid #e4e1da; border-radius: 8px; padding: 16px; margin-bottom: 12px; font-size: 16px; }
+  .pg .row3 .th2 { width: 84px; height: 84px; }
+  .pg .qty { margin-left: auto; border: 1px solid #cfcac0; border-radius: 6px; padding: 6px 12px; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="side"></div><div id="main"></div></div>
+<div class="below"><div class="states" id="states"></div><div class="cap" id="cap"></div></div>
+
+<script>
+// ---------- utilitários ----------
+const $ = s => document.querySelector(s);
+function fnv(s) { let h = 2166136261; for (const b of new TextEncoder().encode(s)) { h ^= b; h = Math.imul(h, 16777619) >>> 0; } return h; }
+function avatar(name, v) {
+  v = v || 0; let h = fnv(name + "#" + v); let s = h || 1;
+  const next = () => { s ^= (s << 13) >>> 0; s >>>= 0; s ^= s >>> 17; s ^= (s << 5) >>> 0; s >>>= 0; return s; };
+  next(); next(); next(); const pick = n => next() % n;
+  const BG = ["#4a4038", "#3c4a41", "#4a3c42", "#46463a", "#3a4348", "#4d4338", "#40384a", "#44403c"], SKIN = ["#e8d9c4", "#d9c3a5", "#c9b79c", "#e4cfc0", "#b8a58f", "#d6d0c4"], INK = "#22201e";
+  const bg = BG[pick(8)], skin = SKIN[pick(6)], shoulders = pick(3), head = pick(4), eyes = pick(4), acc = pick(6), mouth = pick(3), cx = 32 + pick(5) - 2;
+  let o = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="' + bg + '"/>';
+  if (shoulders === 0) o += '<ellipse cx="32" cy="68" rx="26" ry="20" fill="' + skin + '"/>'; else if (shoulders === 1) o += '<rect x="8" y="50" width="48" height="30" rx="14" fill="' + skin + '"/>'; else o += '<path d="M4 64L12 53Q32 45 52 53L60 64Z" fill="' + skin + '"/>';
+  if (head === 0) o += '<circle cx="' + cx + '" cy="28" r="13" fill="' + skin + '"/>'; else if (head === 1) o += '<rect x="' + (cx - 12) + '" y="15" width="24" height="28" rx="9" fill="' + skin + '"/>'; else if (head === 2) o += '<ellipse cx="' + cx + '" cy="29" rx="11" ry="15" fill="' + skin + '"/>'; else o += '<path d="M' + (cx - 12) + ' 43V27a12 12 0 0 1 24 0V43Z" fill="' + skin + '"/>';
+  if (eyes === 0) o += '<circle cx="' + (cx - 5) + '" cy="29" r="2" fill="' + INK + '"/><circle cx="' + (cx + 5) + '" cy="29" r="2" fill="' + INK + '"/>'; else if (eyes === 1) o += '<rect x="' + (cx - 8) + '" y="28" width="5" height="2" rx="1" fill="' + INK + '"/><rect x="' + (cx + 3) + '" y="28" width="5" height="2" rx="1" fill="' + INK + '"/>'; else if (eyes === 2) o += '<rect x="' + (cx - 9) + '" y="27" width="18" height="4" rx="2" fill="' + INK + '"/>'; else o += '<circle cx="' + (cx - 5) + '" cy="29" r="2" fill="' + INK + '"/><circle cx="' + (cx + 5) + '" cy="29" r="3" fill="' + INK + '"/>';
+  if (mouth === 1) o += '<rect x="' + (cx - 3) + '" y="37" width="6" height="2" rx="1" fill="' + INK + '"/>'; else if (mouth === 2) o += '<path d="M' + (cx - 4) + ' 36Q' + cx + ' 40 ' + (cx + 4) + ' 36" fill="none" stroke="' + INK + '" stroke-width="2"/>';
+  if (acc === 1) o += '<circle cx="' + (cx - 5) + '" cy="29" r="4" fill="none" stroke="' + INK + '" stroke-width="2"/><circle cx="' + (cx + 5) + '" cy="29" r="4" fill="none" stroke="' + INK + '" stroke-width="2"/>'; else if (acc === 3) o += '<ellipse cx="' + cx + '" cy="19" rx="14" ry="7" fill="' + INK + '"/>'; else if (acc === 5) o += '<path d="M' + (cx - 13) + ' 26V20Q' + cx + ' 8 ' + (cx + 13) + ' 20V24Q' + cx + ' 18 ' + (cx - 13) + ' 26Z" fill="' + INK + '"/>';
+  return o + '</svg>';
+}
+const av = (n, px) => `<span class="av" style="width:${px}px;height:${px}px">${avatar(n)}</span>`;
+const ic = (p, s = 14) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+const I = {
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>', computer: '<rect x="3.5" y="5" width="17" height="11" rx="2"/><path d="M9 20h6M12 16v4"/>',
+  data: '<ellipse cx="12" cy="6.5" rx="7" ry="2.5"/><path d="M5 6.5v11c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-11"/>', lib: '<path d="M5 4.5v15M9.5 4.5v15M14 5l4.5 14"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>', more: '<circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/>',
+  play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>', pause: '<path d="M8 5v14M16 5v14"/>', prev: '<path d="M6 5v14M18 6l-9 6 9 6z"/>', next: '<path d="M18 5v14M6 6l9 6-9 6z"/>',
+  nav: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c2.5 2.6 2.5 13.4 0 16M12 4c-2.5 2.6-2.5 13.4 0 16"/>',
+  click: '<path d="M7 4l11 6.5-5 1.3-2.2 5z"/>', type: '<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 11h1M11 11h1M15 11h2M7 14h10"/>',
+  req: '<path d="M5 9h12l-3-3M19 15H7l3 3"/>', term: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M7.5 10l2.5 2-2.5 2M12.5 15h4"/>',
+  msg: '<path d="M5 6.5h14v9H10l-4 3v-3H5z"/>', tool: '<path d="M14.5 5.5a4 4 0 0 0-5 5L4 16l4 4 5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-2.5-.5-.5-2.5z"/>',
+  file: '<path d="M7 3.5h7l4 4V20.5H7z"/><path d="M14 3.5V8h4"/>', commit: '<circle cx="12" cy="12" r="3.5"/><path d="M3 12h5.5M15.5 12H21"/>',
+  help: '<circle cx="12" cy="12" r="8"/><path d="M9.8 9.6a2.3 2.3 0 0 1 4.4.9c0 1.6-2.2 2-2.2 3.3M12 16.8v.2"/>', hand: '<path d="M8 12V6.5a1.5 1.5 0 0 1 3 0V11M11 10V5a1.5 1.5 0 0 1 3 0v6M14 10.5V7a1.5 1.5 0 0 1 3 0v6.5c0 3.6-2.4 6-6 6-2.6 0-4-1.2-5.6-3.4L4 14a1.4 1.4 0 0 1 2.2-1.7L8 14"/>',
+  back: '<path d="M10 8l-5 4 5 4M5 12h10a4 4 0 0 1 0 8h-2"/>', check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', warn: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>',
+  down: '<path d="M12 4v12M7 11l5 5 5-5M5 20h14"/>', lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', disk: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 4v5h8V4M8 20v-6h8v6"/>',
+  eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>', trash: '<path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
+  film: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 9h17M3.5 15h17M8 5v14M16 5v14"/>', link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>', branch: '<circle cx="7" cy="6" r="2"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="8" r="2"/><path d="M7 8v8M17 10c0 4-6 3-9.5 6.5"/>',
+};
+const L = { claude: "logos/claude@2x.png", codex: "logos/codex@2x.png" };
+
+// ---------- a loja inventada (o que o Chromium do computador mostra), desenhada a 1440×900 e reduzida ----------
+const HDR = '<header><b>Larder</b><span>Produce</span><span>Pantry</span><span>Dairy</span><span>Bakery</span><span style="margin-left:auto">Cart (3)</span></header>';
+const SUMMARY = `<div class="card"><div style="font-size:19px;font-weight:600;margin-bottom:6px">Order summary</div>
+  <div class="it"><div class="th2"></div><div>Sourdough loaf<br><small>1 × $7.50</small></div></div>
+  <div class="it"><div class="th2 b"></div><div>Heirloom tomatoes, 1 lb<br><small>2 × $6.40</small></div></div>
+  <div class="it"><div class="th2 c"></div><div>Aged cheddar, 200 g<br><small>1 × $9.90</small></div></div>
+  <div style="display:flex;justify-content:space-between;margin-top:14px;color:#59606a"><span>Subtotal</span><span>$30.20</span></div>
+  <div style="display:flex;justify-content:space-between;margin-top:6px;color:#59606a"><span>Tax</span><span>$2.62</span></div>
+  <div style="display:flex;justify-content:space-between;margin-top:6px;color:#59606a"><span>Delivery</span><span>$15.38</span></div>
+  <div style="display:flex;justify-content:space-between;margin-top:14px;font-size:20px;font-weight:600"><span>Total</span><span>$48.20</span></div></div>`;
+function form(fill, focus) {
+  const f = (id, v, ph) => `<div class="in${focus === id ? " f" : ""}">${v || `<span style="color:#a4a29c">${ph}</span>`}</div>`;
+  const v = fill ? { em: "qa+e2e@larder.test", fn: "Ada", ln: "Lovelace", ad: "12 Market St", ci: "Portland", zp: "97201" } : {};
+  const card = fill === "full" ? '<div class="mask">card number · masked by Racky</div>' : f("card", "", "1234 1234 1234 1234");
+  const cvc = fill === "full" ? '<div class="mask">masked</div>' : f("cvc", "", "CVC");
+  return `<h1>Checkout</h1><label>Email</label>${f("em", v.em, "you@example.com")}
+    <div class="two"><div><label>First name</label>${f("fn", v.fn, "")}</div><div><label>Last name</label>${f("ln", v.ln, "")}</div></div>
+    <label>Address</label>${f("ad", v.ad, "")}<div class="two"><div><label>City</label>${f("ci", v.ci, "")}</div><div><label>Postal code</label>${f("zp", v.zp, "")}</div></div>
+    <label>Card number</label>${card}<div class="two"><div><label>Expiry</label>${f("ex", fill === "full" ? "12 / 29" : "", "MM / YY")}</div><div><label>CVC</label>${cvc}</div></div>`;
+}
+const PAGES = {
+  cart: () => `${HDR}<div class="cartl"><div><h1>Your cart</h1>
+    <div class="row3"><div class="th2"></div><div>Sourdough loaf<br><small>Baked this morning</small></div><span class="qty">1</span><b style="width:70px;text-align:right">$7.50</b></div>
+    <div class="row3"><div class="th2 b"></div><div>Heirloom tomatoes, 1 lb<br><small>Local farm</small></div><span class="qty">2</span><b style="width:70px;text-align:right">$12.80</b></div>
+    <div class="row3"><div class="th2 c"></div><div>Aged cheddar, 200 g<br><small>18 months</small></div><span class="qty">1</span><b style="width:70px;text-align:right">$9.90</b></div></div>
+    <div><div class="card"><div style="font-size:19px;font-weight:600">Subtotal $30.20</div><div style="color:#59606a;margin-top:6px">Tax and delivery at checkout</div><div class="pay">Checkout</div></div></div></div>`,
+  empty: () => `${HDR}<div class="mn"><div>${form(false, "em")}<div class="pay">Pay $48.20</div></div><div>${SUMMARY}</div></div>`,
+  typing: () => `${HDR}<div class="mn"><div>${form("part", "ad")}<div class="pay">Pay $48.20</div></div><div>${SUMMARY}</div></div>`,
+  filled: () => `${HDR}<div class="mn"><div>${form("full")}<div class="pay">Pay $48.20</div></div><div>${SUMMARY}</div></div><span class="cur" style="left:462px;top:680px"></span>`,
+  error: () => `${HDR}<div class="mn"><div>${form("full")}<div class="pay" style="opacity:.55">Pay $48.20</div></div><div>${SUMMARY}</div></div>
+    <div class="toast" style="top:842px"><b>We couldn't place your order.</b> Please try again in a moment. (Error 500)</div>`,
+  verify: (spin) => `${HDR}<div class="verify"><h2>Checking your browser</h2><div style="color:#59606a">This step protects our checkout from automated orders. It usually takes a few seconds.</div>
+    <div class="vbox">${spin ? '<span class="sp2"></span>Verifying…' : '<i></i>Verify you are human'}<span style="margin-left:auto;font-size:12px;color:#8c8f95">Human check</span></div>
+    <div style="margin-top:18px;font-size:13px;color:#8c8f95">Order #— · ${spin ? "attempt 3 of 3" : "staging"}</div></div>`,
+  ok: () => `${HDR}<div class="ok"><div class="ck">✓</div><div style="font-size:26px;font-weight:600">Order confirmed</div><div style="color:#59606a;margin-top:4px">Order #1042 · we'll text you when it's packed.</div>
+    <div class="tbl"><span>Sourdough loaf × 1</span><span>$7.50</span><span>Heirloom tomatoes × 2</span><span>$12.80</span><span>Aged cheddar × 1</span><span>$9.90</span><span style="color:#59606a">Tax</span><span>$2.62</span><span style="color:#59606a">Delivery</span><span>$15.38</span><b>Total</b><b>$48.20</b></div></div>`,
+};
+const page = (k, ...a) => `<div class="pg">${PAGES[k](...a)}</div>`;
+
+// ---------- sessão inventada: amber-finch, agente qa-engineer (Claude Code), projeto storefront, computador qa-1 ----------
+// Tempo em segundos desde o início da sessão (14:02:10). Raias: agent, browser, net, shell, files, you.
+const DUR = 645;
+const EV = [
+  [0, "agent", "msg", "Testing checkout on the dev server with the seeded cart, then the e2e spec.", ""],
+  [6, "shell", "term", '<span class="mono">npm run dev</span>', "running"],
+  [21, "browser", "computer", "Computer qa-1 started", "3.1 s"],
+  [25, "browser", "nav", 'Opened <span class="mono">localhost:5173/cart</span>', "200", "cart"],
+  [31, "browser", "click", "Clicked “Checkout”", "", "empty"],
+  [31, "net", "req", '<span class="mono">GET /checkout</span>', "200 · 41 ms"],
+  [38, "browser", "type", "Typed into Email, First name, Last name, Address", "4 fields", "typing"],
+  [58, "browser", "type", "Typed into Card number, Expiry, CVC", "masked", "filled"],
+  [72, "browser", "click", "Clicked “Pay $48.20”", "", "filled"],
+  [72, "net", "req", '<span class="mono">POST /api/orders</span>', "500 · 212 ms", "error", "err"],
+  [74, "browser", "frame", "Page shows “We couldn't place your order.”", "", "error"],
+  [76, "agent", "msg", "POST /api/orders returned 500. Reading the dev server log.", ""],
+  [78, "shell", "term", '<span class="mono">tail -n 40 .dev/server.log</span>', "exit 0"],
+  [100, "files", "file", '<span class="mono">src/api/tax.ts</span>', "+1 −1"],
+  [125, "shell", "term", '<span class="mono">npm test -- tax</span>', "exit 1", "", "err"],
+  [160, "files", "file", '<span class="mono">src/api/tax.ts</span>, <span class="mono">tax.test.ts</span>', "+15 −1"],
+  [178, "shell", "term", '<span class="mono">npm test -- tax</span>', "12 passed", "", "ok"],
+  [190, "browser", "nav", 'Reloaded <span class="mono">/checkout</span>, filled the form again', "200", "filled"],
+  [214, "net", "req", '<span class="mono">POST /api/orders</span>', "302 → /verify"],
+  [216, "browser", "nav", 'Redirected to <span class="mono">/verify</span>', "human check", "verify"],
+  [226, "browser", "click", "Clicked “Verify you are human”", "attempt 1", "verify"],
+  [240, "net", "req", '<span class="mono">POST /verify/challenge</span>', "403", "", "err"],
+  [244, "browser", "click", "Clicked “Verify you are human”", "attempt 2", "verify"],
+  [258, "browser", "click", "Clicked “Verify you are human”", "attempt 3", "verifyspin"],
+  [262, "you", "help", "Asked for help: human check on /verify", "captcha", "verifyspin", "you"],
+  [514, "you", "hand", "You took over", "", "", "you"],
+  [545, "you", "back", "You handed back", "with a note", "", "you"],
+  [548, "agent", "msg", "Thanks. Adding the bypass header to the Playwright config so the spec does not hit the check.", ""],
+  [560, "files", "file", '<span class="mono">e2e/playwright.config.ts</span>', "+4"],
+  [580, "net", "req", '<span class="mono">POST /api/orders</span>', "201 · 188 ms", "", "ok"],
+  [581, "browser", "nav", 'Opened <span class="mono">/orders/1042</span>', "200", "ok"],
+  [592, "shell", "term", '<span class="mono">npx playwright test e2e/checkout.spec.ts</span>', "3 passed", "", "ok"],
+  [630, "files", "commit", 'Commit <span class="mono">a1c9e04</span> Round tax per line before summing', "2 files"],
+  [641, "files", "commit", 'Pushed <span class="mono">fix/checkout-tax-rounding</span> · PR #482', ""],
+  [645, "agent", "msg", "Checkout passes: 3 of 3 e2e tests, order #1042 placed at $48.20.", ""],
+];
+// marcas finas: requisições de fundo (assets e XHR) e quadros de intervalo, só para dar densidade real à barra
+const NETFILL = [24, 25, 26, 26.5, 27, 31.5, 32, 33, 40, 52, 66, 71, 73, 191, 192, 193, 195, 205, 215, 217, 218, 227, 245, 259, 300, 360, 420, 480, 549, 581.5, 582, 583, 584, 596, 600, 605, 612];
+const FRAMES = [25, 31, 36, 42, 48, 54, 58, 66, 72, 74, 84, 190, 200, 214, 216, 226, 244, 258, 262, 545, 548, 581, 592];
+const LANES = [["agent", "Agent"], ["browser", "Browser"], ["net", "Network"], ["shell", "Shell"], ["files", "Files, git"], ["you", "You"]];
+const STUCK = [216, 514], HUMAN = [514, 545];
+const fmt = s => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const clock = s => { const t = 14 * 3600 + 2 * 60 + 10 + s; return `${String(Math.floor(t / 3600)).padStart(2, "0")}:${String(Math.floor(t / 60) % 60).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
+
+// ---------- sidebar ----------
+function side(sel = "amber") {
+  let h = '<div class="tlb"><i></i><i></i><i></i></div>';
+  h += `<div class="nav">${ic(I.search, 15)}Search<span class="k">⌘K</span></div>`;
+  h += `<div class="nav">${ic(I.computer, 15)}Computers</div><div class="nav">${ic(I.data, 15)}Data</div><div class="nav">${ic(I.lib, 15)}Library</div>`;
+  h += '<div class="sec"><span class="chev">▾</span>Agents<span class="r">+</span></div>';
+  h += `<div class="srow">${av("qa-engineer", 18)}<span class="t">qa-engineer</span><span class="m">11m</span></div>`;
+  h += `<div class="srow dim">${av("data-wrangler", 18)}<span class="t">data-wrangler</span><span class="rec" title="Recording"></span><span class="spin"></span></div>`;
+  h += `<div class="srow dim">${av("release-captain", 18)}<span class="t">release-captain</span><span class="m">2h</span></div>`;
+  h += '<div class="sec"><span class="chev">▾</span>Projects</div>';
+  h += '<div class="srow"><span class="chev">▾</span><span class="t">storefront</span><span class="m">3</span></div>';
+  h += `<a class="srow sub${sel === "amber" ? " on" : ""}" href="#replay"><img class="logo" src="${L.claude}" alt=""><span class="t">amber-finch</span><span class="m">PR #482</span></a>`;
+  h += `<a class="srow sub${sel === "copper" ? " on" : " dim"}" href="#live"><img class="logo" src="${L.claude}" alt=""><span class="t">copper-wren</span><span class="rec" title="Recording"></span><span class="spin"></span></a>`;
+  h += `<div class="srow sub dim"><img class="logo" src="${L.codex}" alt=""><span class="t">slate-heron</span><span class="m">3d</span></div>`;
+  h += '<div class="srow dim"><span class="chev">▸</span><span class="t">ledger-api</span><span class="m">2</span></div>';
+  h += '<div class="sec"><span class="chev">▸</span>Sessions<span class="r" style="font-size:12px">14</span></div>';
+  $("#side").innerHTML = h;
+}
+function tabs(on) {
+  const t = (k, label, extra = "") => `<div class="tab${on === k ? " on" : ""}">${label}${extra}</div>`;
+  return `<div class="tabs">${t("term", `<img class="logo" src="${L.claude}" alt="">amber-finch`)}${t("diff", "Changes <span class='t4'>2</span>")}${t("comp", "qa-1")}${t("replay", `${ic(I.film, 13)}Replay`)}</div>`;
+}
+
+// ---------- barra de tempo ----------
+function scrubber(opts) {
+  const W = 1060; // largura útil da trilha
+  const x = t => (t / DUR * W).toFixed(1);
+  const sel = opts.sel || 0;
+  let ruler = "";
+  for (let t = 0; t <= DUR; t += 60) ruler += `<span style="left:${x(t)}px">${fmt(t)}</span>`;
+  let lanes = "";
+  for (const [k] of LANES) {
+    let m = "";
+    if (k === "net") for (const t of NETFILL) m += `<i class="mk thin" style="left:${x(t)}px"></i>`;
+    if (k === "browser" && opts.frames !== false) for (const t of FRAMES) m += `<i class="mk frame" style="left:${x(t)}px"></i>`;
+    for (const e of EV) if (e[1] === k) {
+      if (k === "browser" && opts.frames !== false && e[5]) continue;
+      const cls = e[7] === "err" ? "err" : e[7] === "ok" ? "ok" : e[7] === "you" ? "you" : e[2] === "msg" ? "msg" : "";
+      m += `<i class="mk ${cls}" style="left:${x(e[0])}px"></i>`;
+    }
+    lanes += `<div class="ln">${m}</div>`;
+  }
+  const band = (a, b, cls, label, lc) => `<div class="band ${cls}" style="left:${x(a)}px;width:${(x(b) - x(a)).toFixed(1)}px">${label ? `<span class="band-l ${lc || ""}" style="left:2px">${label}</span>` : ""}</div>`;
+  const bands = band(STUCK[0], STUCK[1], "stuck", "Stuck 4 min 58 s", "amber") + band(HUMAN[0], HUMAN[1], "human", "You", "blue") + (opts.range ? band(opts.range[0], opts.range[1], "sel", "") : "");
+  const tip = opts.tip ? `<div class="hover-tip" style="left:${Math.min(W - 200, +x(opts.tip[0]) - 60)}px;top:-150px"><div class="th">${page(opts.tip[1], opts.tip[3])}</div><div class="num"><span class="mono t3">${fmt(opts.tip[0])}</span> ${opts.tip[2]}</div></div>` : "";
+  const play = opts.playing ? ic(I.pause, 14) : ic(I.play, 13);
+  return `<div class="scrub">
+    <div class="ctrls">
+      <a class="ib play">${play}</a><a class="ib" title="Previous event  ←">${ic(I.prev, 13)}</a><a class="ib" title="Next event  →">${ic(I.next, 13)}</a>
+      <span class="time num">${fmt(sel)}<span> / ${fmt(DUR)}</span></span><span class="t4" style="font-size:11.5px;margin-left:4px">${clock(sel)}</span>
+      <span class="grow"></span>
+      ${opts.problems === false ? "" : `<a class="btn sm" href="#stuck">${ic(I.warn, 12)}Where it got stuck <span class="kc">⌘↓</span></a><a class="btn sm" href="#request">Next error <span class="kc">E</span></a>`}
+      <span class="tog"><span class="sw on"></span>Skip waits</span>
+      <div class="seg sm"><a>1×</a><a class="on">4×</a><a>16×</a></div>
+    </div>
+    <div class="lanes"><div class="ln-names"><div style="height:16px"></div>${LANES.map(l => `<div>${l[1]}</div>`).join("")}</div>
+      <div class="track"><div class="ruler">${ruler}</div>${lanes}${bands}<div class="head" style="left:${x(sel)}px;top:14px"></div>${tip}</div></div>
+  </div>`;
+}
+// as faixas ficam sobre as raias (posição absoluta dentro de .track, abaixo da régua)
+function fixBands() {
+  document.querySelectorAll(".track .band").forEach(b => { b.style.top = "16px"; });
+}
+
+// ---------- lista de eventos ----------
+const GLYPH = { msg: I.msg, term: I.term, computer: I.computer, nav: I.nav, click: I.click, type: I.type, req: I.req, frame: I.eye, file: I.file, commit: I.commit, help: I.help, hand: I.hand, back: I.back };
+function evRow(e, on) {
+  const cls = [on ? "on" : "", e[7] === "err" ? "err" : "", e[7] === "you" ? "you" : "", e[7] === "ok" ? "ok" : "", e[1] === "net" ? "" : ""].join(" ");
+  return `<div class="ev ${cls}"><span class="tm">${fmt(e[0])}</span><span class="gi">${ic(GLYPH[e[2]] || I.nav, 12)}</span><span class="tx">${e[3]}</span><span class="mt">${e[4]}</span></div>`;
+}
+function eventList(selT, chip, opts = {}) {
+  let rows = "";
+  for (const e of EV) {
+    if (opts.filter && !opts.filter(e)) continue;
+    if (e[0] === 262) { rows += evRow(e, selT === 262); rows += `<div class="gap">${ic(I.clock, 12)}<span>Waited for you 4 min 12 s</span></div>`; continue; }
+    if (e[0] === 514) { rows += evRow(e, selT === 514); rows += `<div class="gap you">${ic(I.lock, 12)}<span>Your 31 s of control were not recorded</span></div>`; continue; }
+    rows += evRow(e, selT === e[0] && (!opts.selLane || opts.selLane === e[1]));
+  }
+  const c = (k, label, n) => `<span class="chip${chip === k ? " on" : ""}">${label} <span class="n">${n}</span></span>`;
+  return `<div class="right"><div class="rhead"><div style="display:flex;gap:6px"><div class="ctl" style="flex:1">${ic(I.search, 13)}<span class="ph2">Filter events, URLs, commands</span><span class="k">⌘F</span></div><a class="btn sm${chip === "err" ? " on" : ""}" style="height:28px"><span class="rec" style="width:6px;height:6px"></span>Errors 3</a></div>
+    <div class="chips">${c("all", "All", 35)}${c("agent", "Agent", 4)}${c("browser", "Browser", 12)}${c("net", "Network", 214)}${c("shell", "Shell", 5)}${c("you", "You", 3)}</div></div>
+    <div class="evs">${rows}</div>
+    <div class="rfoot"><span><b>←→</b>event</span><span><b>space</b>play</span><span><b>⌘↓</b>stuck</span><span><b>⌘E</b>export</span></div></div>`;
+}
+
+// ---------- cabeçalho da replay ----------
+function rhead(opts = {}) {
+  const scope = `<div class="seg"><a class="${opts.scope === "session" ? "" : "on"}">Session</a><a class="${opts.scope === "qa-1" ? "on" : ""}">qa-1</a></div>`;
+  const rec = opts.recLabel || `<span class="pill">${ic(I.film, 12)}41 frames · 1.6 MB</span>`;
+  return `<div class="ph"><span class="title">Replay</span><span class="crumb">${av("qa-engineer", 16)}qa-engineer · amber-finch · <span class="mono" style="font-size:11.5px">fix/checkout-tax-rounding</span></span><span class="grow"></span>
+    ${scope}${rec}<a class="btn" href="#pr">${ic(I.branch, 13)}PR #482</a><a class="btn primary" href="#export">Export… <span class="kc">⌘E</span></a></div>`;
+}
+
+function viewer(url, pg, cap, extra = "") {
+  return `<div class="viewer"><div class="vbar"><span class="tabn">qa-1</span><span class="url">${url}</span><span class="tabn">1 tab</span></div>
+    <div class="frame">${pg}${extra}</div></div>`;
+}
+
+// ---------- estados ----------
+const S = {};
+
+S.replay = () => {
+  side();
+  const sel = 72;
+  $("#main").innerHTML = tabs("replay") + rhead() + `<div class="rp"><div class="left">
+    <div class="side-l" style="flex:none">
+      ${viewer("http://localhost:5173/checkout", page("filled"))}
+      <div class="meta-col">
+        <div><div class="h">This frame</div><div class="kv">
+          <span class="k">Time</span><span class="v num">01:12.4 · 14:03:22</span>
+          <span class="k">Cause</span><span class="v">click on “Pay $48.20”</span>
+          <span class="k">Selector</span><span class="v mono" style="font-size:11px">button[type=submit]</span>
+          <span class="k">Frame</span><span class="v">9 of 41 · 39 KB</span>
+          <span class="k">Masked</span><span class="v">card number, CVC</span></div></div>
+        <div><div class="h">Agent, just before</div><div class="box" style="font-size:12px;line-height:17px;color:var(--t2)">Form is filled with the test card. Submitting the order and watching the network for the POST.</div>
+          <div class="t4" style="font-size:11px;margin-top:5px">tool call <span class="mono">browser_click</span> · 01:12.1</div></div>
+      </div>
+    </div>
+    <div class="detail"><div class="h">Request at 01:12<span class="r"><a>Open in Traffic</a> · <a>Copy as cURL</a></span></div>
+      <div class="out"><span class="e">POST http://localhost:5173/api/orders  →  500 Internal Server Error  ·  212 ms  ·  browser</span>
+<span class="d">request </span> {"cart_id":"c_7f3a","email":"qa+e2e@larder.test","card":"[redacted]","cvc":"[redacted]"}
+<span class="d">response</span> {"error":"TypeError: Cannot read properties of null (reading 'value')","at":"taxFor (src/api/tax.ts:31)"}</div></div>
+  </div>${eventList(sel, "all")}</div>` + scrubber({ sel, tip: null });
+  fixBands();
+};
+
+S.stuck = () => {
+  side();
+  const sel = 262;
+  $("#main").innerHTML = tabs("replay") + rhead() + `<div class="rp"><div class="left">
+    <div class="side-l" style="flex:none">
+      ${viewer("http://localhost:5173/verify?next=/checkout", page("verify", true))}
+      <div class="meta-col">
+    <div class="banner amber">${ic(I.warn, 15)}<span class="t"><b>Stuck for 4 min 58 s.</b> Three clicks on the human check got the same page back (403 on /verify/challenge), then the agent asked for help and waited 4 min 12 s for you.<span class="s">From 03:36 to 08:34 · ended when you took over</span></span></div>
+        <div><div class="h">Help request</div><div class="kv">
+          <span class="k">Kind</span><span class="v">captcha</span>
+          <span class="k">Asked</span><span class="v num">04:22 · 14:06:32</span>
+          <span class="k">Answered</span><span class="v num">08:34 · Take Over</span>
+          <span class="k">Waited</span><span class="v amber">4 min 12 s</span></div>
+          <div class="box" style="margin-top:8px;font-size:12px;line-height:17px;color:var(--t2)">“Staging checkout shows a human check after the second order from the same session. Three clicks did not pass it. Can you solve it, or tell me how tests should skip it?”</div></div>
+      </div>
+    </div>
+    <div class="detail"><div class="h">Why Racky marked this as stuck</div>
+      <div style="font-size:12px;line-height:18px;color:var(--t2)">The same URL and the same frame came back after 3 agent actions in a row, and a help request stayed open. Other rules that mark a stretch: no agent output for 2 min while the computer is busy, the same command failing 3 times, a help request waiting. The amber band on the timeline is the whole stretch; <span class="mono" style="font-size:11px">⌘↓</span> jumps between them.</div></div>
+  </div>${eventList(sel, "all")}</div>` + scrubber({ sel });
+  fixBands();
+};
+
+S.request = () => {
+  side();
+  const sel = 125;
+  $("#main").innerHTML = tabs("replay") + rhead() + `<div class="rp"><div class="left">
+    <div class="side-l" style="flex:none">
+      ${viewer("http://localhost:5173/checkout", page("error"), "", "")}
+      <div class="meta-col">
+        <div><div class="h">Shell · agent's worktree</div><div class="kv">
+          <span class="k">Command</span><span class="v mono" style="font-size:11px">npm test -- tax</span>
+          <span class="k">Started</span><span class="v num">02:05 · 14:04:15</span>
+          <span class="k">Took</span><span class="v num">3.8 s</span>
+          <span class="k">Exit</span><span class="v red">1 · 1 failed, 11 passed</span>
+          <span class="k">Where</span><span class="v">Mac, ~/Racky/worktrees/amber-finch</span></div></div>
+        <div><div class="h">Browser at that time</div><div style="font-size:12px;line-height:17px;color:var(--t2)">The frame is the last one before the command: the error toast from 01:14. The browser did nothing until 03:10.</div></div>
+        <div><div class="h">Change it was testing</div>
+          <div class="ev"><span class="tm">01:40</span><span class="gi">${ic(I.file, 12)}</span><span class="tx"><span class="mono">src/api/tax.ts</span></span><span class="mt">+1 −1</span></div>
+          <div class="out" style="margin-top:4px;font-size:10.5px;line-height:15px"><span class="d">31</span> <span class="e">-  return Number((line.price * line.rate.value).toFixed(2))</span>
+<span class="d">31</span> <span class="g">+  return Math.round(line.price * line.rate?.value * 100) / 100</span></div></div>
+      </div>
+    </div>
+    <div class="detail"><div class="h">Output<span class="r">48 lines · <a>Open full output</a></span></div>
+      <div class="out">  <span class="g">✓</span> taxFor › rounds per line (4 ms)
+  <span class="g">✓</span> taxFor › zero rate for exempt items (1 ms)
+  <span class="e">✕</span> taxFor › line without a rate does not throw (3 ms)
+    <span class="e">Expected: 0   Received: NaN</span>      <span class="d">at src/api/tax.test.ts:44:22</span>
+<span class="d">Tests:</span> <span class="e">1 failed</span>, <span class="g">11 passed</span>, 12 total</div></div>
+  </div>${eventList(sel, "all", { selLane: "shell" })}</div>` + scrubber({ sel });
+  fixBands();
+};
+
+S.takeover = () => {
+  side();
+  const sel = 545;
+  const gap = `<div class="gapframe"><div style="font-size:15px;font-weight:600;color:var(--t1)">You had control from 08:34 to 09:05</div><div style="color:var(--t2);font-size:13px;line-height:19px;max-width:520px">Nothing is recorded while you have the computer: no frames, no typed text, no request bodies. The requests still appear in Traffic with their bodies left out, as they always do during Take Over.</div><div style="display:flex;gap:8px;margin-top:6px"><a class="btn sm">Frame before · 08:34</a><a class="btn sm">Frame after · 09:05</a></div></div>`;
+  $("#main").innerHTML = tabs("replay") + rhead() + `<div class="rp"><div class="left">
+    <div class="side-l" style="flex:none">
+      ${viewer("http://localhost:5173/checkout", "", "", gap)}
+      <div class="meta-col">
+        <div><div class="h">Hand back note</div><div class="quote">Solved it. Staging lets orders through with the header <span class="mono">X-Test-Bypass</span> from this computer; add it to the e2e config so the check doesn't come back.</div>
+          <div class="t4" style="font-size:11px;margin-top:6px">09:05 · the agent read it at 09:08 · also saved to qa-engineer's memory</div></div>
+        <div><div class="h">During your control</div><div class="kv">
+          <span class="k">Requests</span><span class="v">9, bodies left out</span>
+          <span class="k">Cookies</span><span class="v">2 changed on larder.test</span>
+          <span class="k">Downloads</span><span class="v">none</span>
+          <span class="k">Frames</span><span class="v t3">not recorded</span></div></div>
+        <div><div class="h">Then</div>
+          <div class="ev"><span class="tm">09:08</span><span class="gi">${ic(I.msg, 12)}</span><span class="tx">Adding the bypass header to the config</span></div>
+          <div class="ev"><span class="tm">09:20</span><span class="gi">${ic(I.file, 12)}</span><span class="tx"><span class="mono">e2e/playwright.config.ts</span></span><span class="mt">+4</span></div>
+          <div class="ev ok"><span class="tm">09:40</span><span class="gi">${ic(I.req, 12)}</span><span class="tx"><span class="mono">POST /api/orders</span></span><span class="mt">201</span></div></div>
+      </div>
+    </div>
+    <div class="detail"><div class="h">Why there is a hole here</div><div style="font-size:12px;line-height:18px;color:var(--t2)">Take Over is mostly logins, two-factor codes and human checks: the moments a frame is most likely to hold something private. Racky records the start, the end, your note and the requests without bodies, and keeps no pixels from that stretch. This is fixed, not a setting.</div></div>
+  </div>${eventList(sel, "all")}</div>` + scrubber({ sel });
+  fixBands();
+};
+
+S.off = () => {
+  side();
+  const sel = 72;
+  const panel = `<div class="viewer"><div class="vbar"><span class="tabn">qa-1</span><span class="url">http://localhost:5173/checkout</span><span class="tabn">from the log</span></div>
+    <div class="noframe"><div class="a">No frames for this session</div><div class="b">Replay recording was off, so there are no pictures of the screen. Everything below comes from logs Racky keeps for every computer anyway: the agent's messages and tool calls, commands with exit codes, each request, help requests, Take Over and your notes, edits and commits.</div>
+      <div style="display:flex;gap:8px;margin-top:6px"><a class="btn primary" href="#enable">Turn on recording…</a><a class="btn ghost" href="#settings">Replay settings</a></div></div></div>`;
+  $("#main").innerHTML = tabs("replay") + rhead({ recLabel: '<span class="pill">' + ic(I.film, 12) + 'Recording off</span>' }) + `<div class="rp"><div class="left">
+    <div class="side-l" style="flex:none">${panel}
+      <div class="meta-col">
+        <div><div class="h">At 01:12</div><div class="kv">
+          <span class="k">Page</span><span class="v mono" style="font-size:11px">/checkout</span>
+          <span class="k">Action</span><span class="v">click on “Pay $48.20”</span>
+          <span class="k">Request</span><span class="v red">POST /api/orders · 500</span>
+          <span class="k">Agent</span><span class="v">reads the server log</span></div></div>
+        <div><div class="h">What you still get</div><div style="font-size:12px;line-height:18px;color:var(--t2)">Scrubbing, stuck stretches, jump to errors, the PR comment as text with the step table. Without frames there is no picture strip and no video clip.</div></div>
+      </div></div>
+    <div class="detail"><div class="h">Request at 01:12<span class="r"><a>Open in Traffic</a> · <a>Copy as cURL</a></span></div>
+      <div class="out"><span class="e">POST http://localhost:5173/api/orders  →  500 Internal Server Error  ·  212 ms  ·  browser</span>
+<span class="d">response</span> {"error":"TypeError: Cannot read properties of null (reading 'value')","at":"taxFor (src/api/tax.ts:31)"}</div></div>
+  </div>${eventList(sel, "all")}</div>` + scrubber({ sel, frames: false });
+  fixBands();
+};
+
+// computador ao vivo com o indicador de gravação aberto
+function liveView(withPop) {
+  const pop = withPop ? `<div class="pop" style="right:118px;top:92px">
+      <div class="hd"><div style="font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:7px"><span class="rec"></span>Recording this session</div>
+        <div class="t3" style="font-size:11.5px;line-height:16px;margin-top:3px">12 min · 118 frames · 4.6 MB on this Mac. Turned on for every data-wrangler session.</div></div>
+      <a class="mi on">${ic(I.pause, 13)}Pause recording<span class="k">⇧⌘R</span></a>
+      <a class="mi" href="#replay">${ic(I.film, 13)}Open replay</a>
+      <a class="mi">${ic(I.x, 13)}Stop for this session</a>
+      <div class="sepl"></div>
+      <a class="mi red">${ic(I.trash, 13)}Stop and delete these frames…</a>
+      <a class="mi" href="#settings">${ic(I.gear, 13)}Replay settings…</a></div>` : "";
+  const sheetPg = `<div class="pg"><header><b>Northwind Wholesale</b><span>Orders</span><span>Reports</span><span>Exports</span><span style="margin-left:auto">Signed in</span></header>
+    <div style="padding:36px 48px"><h1>Reports › Monthly orders</h1><div style="display:grid;grid-template-columns:repeat(6,1fr);gap:1px;background:#e4e1da;border:1px solid #e4e1da;border-radius:6px;overflow:hidden">
+    ${Array.from({ length: 66 }, (_, i) => `<div style="background:#fff;padding:10px 12px;font-size:14px;color:${i < 6 ? "#59606a" : "#1d232b"}">${i < 6 ? ["Month", "Region", "Orders", "Units", "Revenue", "Returns"][i] : [["Nov", "Dec", "Oct"][i % 3], ["West", "East", "North", "South"][i % 4], 1200 + i * 17, 9000 + i * 131, "$" + (41000 + i * 977).toLocaleString("en-US"), (i % 9) + 3][i % 6]}</div>`).join("")}</div></div></div>`;
+  return `<div class="tabs"><div class="tab"><img class="logo" src="${L.claude}" alt="">copper-wren</div><div class="tab on">wh-2</div></div>
+    <div class="ph"><span class="title">wh-2</span><span class="crumb">${av("data-wrangler", 16)}data-wrangler · copper-wren · agent has control</span><span class="grow"></span>
+      <a class="pill recp" href="#live"><span class="rec"></span>Recording · 12:31 · 4.6 MB</a><a class="btn">Take Over</a><a class="btn ghost">${ic(I.more, 14)}</a></div>
+    <div style="flex:1;padding:16px 18px;display:flex;gap:16px;min-height:0">
+      <div style="width:800px;flex:none"><div class="vbar"><span class="tabn">wh-2</span><span class="url">https://portal.northwind.example/reports/monthly</span><span class="tabn">live · view only</span></div>
+        <div class="frame" style="width:800px;height:500px"><div class="pg" style="transform:scale(.5556);width:1440px;height:900px;position:absolute">${sheetPg.replace('<div class="pg">', "<div>")}</div></div></div>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:10px">
+        <div class="h">Computer</div><div class="kv"><span class="k">Memory</span><span class="v">612 MB</span><span class="k">Requests</span><span class="v">1,284</span><span class="k">Proxy</span><span class="v">direct</span><span class="k">Recording</span><span class="v"><span class="red">on</span> · frames only, 1 per event</span></div>
+        <div class="h" style="margin-top:6px">Last actions</div>
+        <div class="ev"><span class="tm">12:28</span><span class="gi">${ic(I.click, 12)}</span><span class="tx">Clicked “Next page”</span></div>
+        <div class="ev"><span class="tm">12:22</span><span class="gi">${ic(I.req, 12)}</span><span class="tx"><span class="mono">GET /api/reports?page=7</span></span><span class="mt">200</span></div>
+        <div class="ev"><span class="tm">12:20</span><span class="gi">${ic(I.term, 12)}</span><span class="tx"><span class="mono">python merge.py</span></span><span class="mt">exit 0</span></div>
+      </div></div>${pop}`;
+}
+
+S.live = () => { side("copper"); $("#main").innerHTML = liveView(true); };
+
+S.enable = () => {
+  S.off();
+  $("#main").insertAdjacentHTML("beforeend", `<div class="scrim"></div>
+  <div class="sheet" style="top:56px">
+    <h2>Record replays?</h2><div class="sub">Off until you turn it on. Racky already keeps the event log (commands, requests, help requests, Take Over); recording adds pictures of the computer's screen.</div>
+    <div class="facts">
+      <span class="i">${ic(I.eye, 15)}</span><span><b>What is recorded.</b> <span class="s">A still frame of the computer's browser when the agent opens a page, clicks, types or asks for help, and one every 10 s while the page keeps changing. No video, no sound, nothing from your Mac's own screen.</span></span>
+      <span class="i">${ic(I.lock, 15)}</span><span><b>What is never in a frame.</b> <span class="s">Password, card number, CVC and one-time-code fields are painted over before the frame is saved. Nothing at all while you have control. Text the agent types into those fields shows as dots in the timeline.</span></span>
+      <span class="i">${ic(I.disk, 15)}</span><span><b>Where and how much.</b> <span class="s">Only on this Mac, next to the computer's logs in <span class="mono">~/Racky/runs</span>. About 15 to 50 MB per hour while the browser is in use, nothing while it sits idle. At most 500 MB per session and 5 GB in total; deleted after 14 days. The computer itself pays nothing extra in memory.</span></span>
+      <span class="i">${ic(I.link, 15)}</span><span><b>Who sees it.</b> <span class="s">Nobody until you export. Exports leave out request bodies, cookies and the values of your saved secrets, and show you each redaction first.</span></span>
+    </div>
+    <div class="h" style="margin-top:12px">Turn on for</div>
+    <div class="opt on"><span class="radio"></span><div><div class="a">The rest of amber-finch</div><div class="b2">The session is still open; frames start with the next browser action. Other qa-engineer sessions stay off.</div></div></div>
+    <div class="opt"><span class="radio"></span><div><div class="a">Every qa-engineer session</div><div class="b2">This one and the next. Change it on the agent's page.</div></div></div>
+    <div class="opt"><span class="radio"></span><div><div class="a">Every session in Racky</div><div class="b2">The default in Settings › Replay becomes On.</div></div></div>
+    <div class="foot"><span class="t4" style="font-size:11.5px">Stop any time from the red Recording pill.</span><span class="grow"></span><a class="btn" href="#off">Not now</a><a class="btn primary" href="#replay">Start recording</a></div>
+  </div>`);
+};
+
+S.settings = () => {
+  side();
+  const nav = ["General", "Sessions", "Computers", "Replay", "Data", "GitHub", "Secrets", "Diagnostics"];
+  const agentRow = (n, mode, sess, size) => `<div class="srow2">${av(n, 22)}<span class="t">${n}<span class="s">${sess}</span></span><span class="v">${size}</span><span class="pop-btn">${mode} <span class="t4">▾</span></span></div>`;
+  $("#main").innerHTML = `<div class="ph"><span class="title">Settings</span><span class="grow"></span><span class="x">${ic(I.x, 14)}</span></div>
+  <div class="set"><div class="setnav">${nav.map(n => `<a class="${n === "Replay" ? "on" : ""}">${n}</a>`).join("")}</div>
+  <div class="setbody"><div>
+    <div class="group"><div class="gt">Recording</div>
+      <div class="srow2"><span class="t">Record replays by default<span class="s">For agents and sessions without their own choice. Off means nothing is captured until you turn it on somewhere.</span></span><div class="seg sm"><a class="on">Off</a><a>On</a></div></div>
+      <div class="srow2"><span class="t">Frame on each action<span class="s">Open, click, type, scroll, help request, the frame after you hand back.</span></span><span class="v">always</span></div>
+      <div class="srow2"><span class="t">Frame while the page changes<span class="s">Skipped when the picture is the same as the last one.</span></span><span class="pop-btn">every 10 s <span class="t4">▾</span></span></div>
+      <div class="srow2"><span class="t">Frame size<span class="s">Full keeps small text readable (about 39 KB a frame); small is about 15 KB.</span></span><div class="seg sm"><a class="on">Full 1440×900</a><a>Small 720×450</a></div></div>
+      <div class="srow2"><span class="t">While you have control<span class="s">Logins, codes and human checks happen here.</span></span><span class="v t3">never recorded</span></div>
+    </div>
+    <div class="group"><div class="gt">Agents<span class="r">overrides the default</span></div>
+      ${agentRow("qa-engineer", "On", "9 sessions recorded", "184 MB")}
+      ${agentRow("data-wrangler", "On", "recording copper-wren now", "61 MB")}
+      ${agentRow("release-captain", "Default (Off)", "no computer use", "")}
+      ${agentRow("ui-polisher", "Off", "never records", "")}
+      <div class="t4" style="font-size:11.5px;margin-top:6px">A single session can still be turned on or off from its Replay tab or the Recording pill.</div>
+    </div>
+  </div><div>
+    <div class="group"><div class="gt">Disk<span class="r">312 MB of 5 GB</span></div>
+      <div class="meter" style="margin-bottom:8px"><i style="width:5.3%"></i><i style="width:0.9%"></i></div>
+      <div class="srow2"><span class="t">Keep recordings</span><span class="pop-btn">14 days <span class="t4">▾</span></span></div>
+      <div class="srow2"><span class="t">Most per session<span class="s">Past this, interval frames thin out first; action frames stay.</span></span><span class="pop-btn">500 MB <span class="t4">▾</span></span></div>
+      <div class="srow2"><span class="t">Most in total</span><span class="pop-btn">5 GB <span class="t4">▾</span></span></div>
+    </div>
+    <div class="group"><div class="gt">Largest recordings</div>
+      <div class="srow2"><span class="t">amber-finch<span class="s">qa-engineer · storefront · 2 days ago</span></span><span class="v">1.6 MB</span><a class="x">${ic(I.trash, 13)}</a></div>
+      <div class="srow2"><span class="t">quiet-otter<span class="s">qa-engineer · storefront · 6 days ago</span></span><span class="v">71 MB</span><a class="x">${ic(I.trash, 13)}</a></div>
+      <div class="srow2"><span class="t">copper-wren<span class="s">data-wrangler · recording now</span></span><span class="v">4.6 MB</span><a class="x">${ic(I.trash, 13)}</a></div>
+      <div style="display:flex;gap:8px;margin-top:10px"><a class="btn sm">Show in Finder</a><a class="btn sm danger">Delete all recordings…</a></div>
+      <div class="t4" style="font-size:11.5px;margin-top:8px;line-height:16px">Deleting removes the frames only. The event log stays with the computer's other logs until the run itself is cleaned up.</div>
+    </div>
+  </div></div></div>`;
+};
+
+S.export = () => {
+  side();
+  const sel = 72;
+  $("#main").innerHTML = tabs("replay") + rhead() + `<div class="rp"><div class="left">${viewer("http://localhost:5173/checkout", page("filled"))}</div>${eventList(sel, "all")}</div>` + scrubber({ sel, range: [190, 645] }) + `<div class="scrim"></div>
+  <div class="sheet" style="width:600px;margin-left:-300px;top:34px">
+    <h2>Export replay</h2><div class="sub">amber-finch · qa-1 · selection 03:10 to 10:45 (7 min 35 s, from the second checkout to the push)</div>
+    <div class="seg" style="margin-bottom:14px;width:max-content"><a>HTML file</a><a>Video clip</a><a class="on">Comment on PR #482</a></div>
+    <div class="fl">
+      <span class="k">Range</span><div class="seg sm" style="width:max-content"><a>Whole session</a><a class="on">Selection</a><a>Last failure to pass</a></div>
+      <span class="k">Include</span><div>
+        <div class="chk on"><span class="b"></span><span>Picture strip<span class="s">8 frames chosen by event: first page, failure, stuck, pass</span></span><span class="m">WebP · 74 KB</span></div>
+        <div class="chk on"><span class="b"></span><span>Video clip, waits skipped<span class="s">18 frames held 1.5 s each, 0:27 · H.264 made on this Mac</span></span><span class="m">MP4 · 0.9 MB</span></div>
+        <div class="chk on"><span class="b"></span><span>Step table and full timeline<span class="s">Agent messages, commands with exit codes, requests with status</span></span><span class="m">3.4 KB text</span></div>
+        <div class="chk"><span class="b"></span><span>Command output<span class="s">Off: output can hold anything the program printed</span></span></div>
+        <div class="chk"><span class="b"></span><span>Request and response bodies<span class="s">Never in a PR comment</span></span></div>
+      </div>
+      <span class="k">Redacted</span><div class="box" style="padding:8px 12px">
+        <div class="red-l">${ic(I.lock, 12)}<span>Card number and CVC the agent typed</span><span class="m">shown as dots</span></div>
+        <div class="red-l">${ic(I.lock, 12)}<span>Token in a URL query, <span class="mono">?session=…</span></span><span class="m">1</span></div>
+        <div class="red-l">${ic(I.lock, 12)}<span>Values of your 3 saved secrets</span><span class="m">none found</span></div>
+        <div class="red-l">${ic(I.lock, 12)}<span>Home folder in paths, written as <span class="mono">~</span></span><span class="m">14</span></div>
+        <div class="red-l">${ic(I.lock, 12)}<span>Masked fields in frames, painted before saving</span><span class="m">2</span></div>
+        <div style="display:flex;gap:10px;align-items:center;margin-top:7px"><a class="btn sm">Review 18 redactions</a><span class="t4" style="font-size:11.5px">You can add more; you cannot undo these.</span></div></div>
+      <span class="k">Posts as</span><div><div class="path" style="white-space:pre;word-break:normal">gh pr comment 482 --body-file comment.md &#92;
+  --attach strip.webp --attach clip.mp4</div><div class="t4" style="font-size:11.5px;margin-top:5px">gh 2.101 · signed in as dana-k · push access · attaching media needs gh 2.99 or later.</div></div>
+    </div>
+    <div class="foot"><a class="btn ghost">Also save HTML file</a><span class="grow"></span><a class="btn">Cancel</a><a class="btn primary" href="#pr">Post comment</a></div>
+  </div>`;
+  fixBands();
+};
+
+S.pr = () => {
+  $("#side").innerHTML = "";
+  $("#side").style.display = "none";
+  const shots = [[25, "cart", "cart"], [72, "filled", "pay"], [74, "error", "500"], [216, "verify", "human check"], [258, "verify", "attempt 3", true], [545, "verify", "handed back"], [581, "ok", "order #1042"], [592, "ok", "3 passed"]];
+  $("#main").innerHTML = `<div class="gh"><div class="top"><span class="o"></span><b>storefront-co / storefront</b><span style="margin-left:auto;color:#9198a1">Pull requests · Issues · Actions</span></div><div style="overflow:hidden"><div class="wrap">
+    <div class="prt">Round tax per line before summing <span>#482</span></div>
+    <div class="prs"><span class="state">Open</span><span><b style="color:#e6edf3">dana-k</b> wants to merge 2 commits into <span class="br">main</span> from <span class="br">fix/checkout-tax-rounding</span></span></div>
+    <div class="ptabs"><span class="on">Conversation 2</span><span>Commits 2</span><span>Checks 3</span><span>Files changed 3</span></div>
+    <div class="cmt"><span class="cav">${avatar("dana-k")}</span><div class="cbox"><div class="chd"><b>dana-k</b> commented 4 minutes ago<span class="lab">Author</span></div><div class="cbd">
+      <h3>Checkout replay: passed</h3>
+      <p>qa-engineer ran the checkout on the dev server in its own computer. The first order failed with a 500 from <code>taxFor</code> (line without a rate); after the fix, the order went through and <code>e2e/checkout.spec.ts</code> passed 3 of 3. One human check on staging needed a person (4 min wait).</p>
+      <div class="sheetimg">${shots.map(([t, k, l, a]) => `<div class="c">${page(k, a)}<span class="tc">${fmt(t)} ${l}</span></div>`).join("")}</div>
+      <div class="vid">${page("ok")}<div class="bar">▶ 0:00 / 0:27<i></i>clip.mp4 · 0.9 MB</div></div>
+      <table><tr><th style="width:62px">Time</th><th>Step</th><th style="width:220px">Result</th></tr>
+        <tr><td>00:25</td><td>Opened <code>/cart</code>, then <code>/checkout</code></td><td>200</td></tr>
+        <tr><td>01:12</td><td>Paid $48.20, <code>POST /api/orders</code></td><td class="bad">500 · TypeError in src/api/tax.ts:31</td></tr>
+        <tr><td>01:40</td><td>Edited <code>src/api/tax.ts</code>, added a test</td><td>+16 −1</td></tr>
+        <tr><td>02:58</td><td><code>npm test -- tax</code></td><td class="ok">12 passed</td></tr>
+        <tr><td>04:22</td><td>Asked for help: human check on <code>/verify</code></td><td>waited 4 min 12 s, Take Over</td></tr>
+        <tr><td>09:05</td><td>Hand back: use the staging bypass header in the e2e config</td><td>—</td></tr>
+        <tr><td>09:40</td><td><code>POST /api/orders</code></td><td class="ok">201 · order #1042</td></tr>
+        <tr><td>09:52</td><td><code>npx playwright test e2e/checkout.spec.ts</code></td><td class="ok">3 passed (14.2 s)</td></tr></table>
+      <details><summary><b>Full timeline</b> · 35 events, 214 requests (2 errors)</summary></details>
+      <details><summary><b>How this was recorded</b></summary></details>
+      <p class="sm">Recorded on the author's Mac by Racky. Frames are taken on each browser action; password and card fields are painted over, nothing is kept while a person has control, and request bodies are not included. Full replay: <span class="att">replay-amber-finch.html</span> (2.2 MB)</p>
+    </div></div></div>
+  </div></div></div>`;
+};
+
+S.file = () => {
+  $("#side").innerHTML = ""; $("#side").style.display = "none";
+  const sel = 216;
+  $("#main").innerHTML = `<div class="xfile"><div class="xhead"><span style="font-weight:600">Replay · amber-finch</span><span class="t3">storefront · fix/checkout-tax-rounding · qa-engineer · 11 Dec 2026, 14:02 to 14:12</span><span style="flex:1"></span><span class="pill">${ic(I.lock, 12)}Redacted by Racky · 18 values</span><span class="pill">One file, works offline</span></div>
+    <div class="rp" style="grid-template-columns:minmax(0,1fr) 392px"><div class="left">
+      <div class="side-l" style="flex:none">${viewer("http://localhost:5173/verify?next=/checkout", page("verify"))}
+        <div class="meta-col"><div><div class="h">03:36 · Redirected to /verify</div><div style="font-size:12px;line-height:18px;color:var(--t2)">The second order of the session was sent to the human check. This is where the stuck stretch starts.</div></div>
+          <div><div class="h">In this file</div><div class="kv"><span class="k">Frames</span><span class="v">41, JPEG inside the file</span><span class="k">Events</span><span class="v">35, plus 214 requests</span><span class="k">Left out</span><span class="v">bodies, command output</span><span class="k">Size</span><span class="v">2.2 MB</span></div></div></div></div>
+      <div class="detail"><div class="h">About this file</div><div style="font-size:12px;line-height:18px;color:var(--t2)">Exported from Racky. It is one HTML file with the frames inside and no scripts from the network; it opens in any browser, offline. Drag it into a PR comment on GitHub (HTML attachments up to 25 MB) or send it as a file.</div></div>
+    </div>${eventList(sel, "all")}</div>${scrubber({ sel, problems: true })}</div>`;
+  fixBands();
+};
+
+// ---------- notas por estado e navegação ----------
+const CAPS = {
+  replay: ["Replay", "A aba Replay da sessão. À esquerda, o quadro do navegador do computador no momento escolhido (aqui o clique em Pay, com o número do cartão e o CVC pintados pelo Racky antes de gravar), o que o agente disse antes e o que veio logo depois. Embaixo, o detalhe do evento escolhido: a requisição 500 com corpo já redigido e os atalhos para Traffic e cURL. À direita, a lista de eventos sincronizada. Na barra de tempo, uma raia por fonte: mensagens do agente, quadros do navegador, requisições (vermelho = erro), comandos, arquivos e commits, e você. Âmbar é trecho parado; azul é você no controle."],
+  stuck: ["Onde travou", "⌘↓ pula para o próximo trecho parado. O Racky marca um trecho quando a mesma URL e o mesmo quadro voltam depois de três ações seguidas, quando um comando falha três vezes, quando o agente fica dois minutos sem saída com o computador ocupado ou quando um pedido de ajuda fica esperando. O banner diz quanto tempo durou, por quê, e como terminou."],
+  request: ["Comando que falhou", "Escolher um evento de outra raia mantém o quadro do navegador daquele instante (o último antes do comando) e mostra o comando com código de saída, a saída e a edição que ele testava. Comandos do worktree no Mac vêm do transcript do agente; comandos dentro do computador vêm do commands.jsonl que já existe."],
+  takeover: ["Take Over", "Enquanto você está no controle nada vira quadro: é onde acontecem login, código de 2FA e captcha. Ficam o início, o fim, a nota do Hand Back e as requisições sem corpo, como o Traffic já faz. Não é configurável."],
+  off: ["Gravação desligada", "O padrão. Sem gravação a aba Replay continua existindo com tudo que já vem dos logs (mensagens e ferramentas do agente, comandos, requisições, ajuda, Take Over, edições e commits). Muda só o quadro, que vira este aviso com um botão para começar a gravar dali em diante. O comentário no PR sai como texto, sem fotos nem vídeo."],
+  live: ["Indicador ao vivo", "Com gravação ligada, a sessão e o agente ganham um ponto vermelho na barra lateral e o computador mostra a pílula Recording com tempo e tamanho. Clicar abre o menu: pausar, abrir a replay, parar nesta sessão, parar e apagar os quadros, ir para Settings."],
+  enable: ["Primeira vez", "A folha aparece na primeira vez que alguém liga a gravação, em qualquer lugar. Diz o que é gravado, o que nunca entra num quadro, onde fica e quanto ocupa, e quem vê. Escolha: só esta sessão, todas as sessões do agente, ou todas."],
+  settings: ["Settings › Replay", "Padrão desligado. O agente pode sobrescrever (On, Off, Default) e a sessão sobrescreve o agente. Disco com teto por sessão e total, retenção de 14 dias, lista das maiores e apagar tudo. Apagar tira só os quadros; o log de eventos é o do computador e segue a limpeza de sempre."],
+  export: ["Exportar", "Três saídas: arquivo HTML único, clipe de vídeo, ou comentário no PR da sessão. O comentário vai pelo gh com --attach (imagens e vídeo, gh 2.99 ou mais novo); o HTML não pode ser anexado pelo gh, então ele fica salvo e o Racky diz como arrastar para o comentário. Antes de postar, a folha mostra o que foi redigido e deixa revisar cada item."],
+  pr: ["Comentário no PR", "Como o comentário aparece no GitHub: resumo de duas frases, tira de 8 quadros escolhidos por evento, o clipe de 27 s, a tabela de passos com resultado e os detalhes recolhidos. Tudo cabe nos limites do GitHub (imagem até 10 MB, vídeo até 10 MB no plano grátis, corpo até 65.536 caracteres)."],
+  file: ["Arquivo exportado", "O HTML exportado é a mesma tela, sem a barra do app: um arquivo só, quadros dentro, sem nada carregado da rede. Abre offline em qualquer navegador."],
+};
+const ORDER = ["replay", "stuck", "request", "takeover", "off", "live", "enable", "settings", "export", "pr", "file"];
+function go() {
+  const k = (location.hash || "#replay").slice(1);
+  const key = S[k] && ORDER.includes(k) ? k : "replay";
+  $("#side").style.display = "";
+  S[key]();
+  // o inspetor do evento escolhido mora no topo da coluna da direita, acima do filtro e da lista
+  const m = document.querySelector(".left .meta-col"), r = document.querySelector(".right");
+  if (m && r) r.insertBefore(m, r.firstChild);
+  const evs = document.querySelector(".evs"), on = document.querySelector(".evs .ev.on");
+  if (evs && on) evs.scrollTop = Math.max(0, on.offsetTop - evs.offsetTop - evs.clientHeight / 2 + 20);
+  $("#states").innerHTML = ORDER.map(s => `<a href="#${s}" class="${s === key ? "on" : ""}">${CAPS[s][0]}</a>`).join("");
+  $("#cap").innerHTML = `<p>${CAPS[key][1]}</p>`;
+}
+window.addEventListener("hashchange", go);
+go();
+</script>
+</body>
+</html>

@@ -135,7 +135,7 @@ public actor RackyStore {
         do {
             if !pendingIDs.isEmpty { Backups.forgetUnchangedSinceDaily(paths) }
             if !applied.isEmpty, let first = pendingIDs.first {
-                _ = try Backups.preMigration(pool, paths: paths, migrationID: first, now: now)
+                _ = try Backups.preMigration(pool, paths: paths, migrationID: first, now: now, lowDisk: { notices.append(.backupSkippedLowDisk) })
             }
             try migrator.migrate(pool)
         } catch {
@@ -146,7 +146,13 @@ public actor RackyStore {
         }
 
         // 4. Backup diário (AR-330) e permissões (AR-301).
-        do { try Backups.dailyIfNeeded(pool, paths: paths, now: now) } catch { log.error("daily backup failed: \(error)") }
+        do {
+            try Backups.dailyIfNeeded(pool, paths: paths, now: now, lowDisk: {
+                if !notices.contains(.backupSkippedLowDisk) { notices.append(.backupSkippedLowDisk) }
+            })
+        } catch {
+            log.error("daily backup failed: \(error)")
+        }
         for suffix in ["", "-wal", "-shm"] {
             let p = dbPath.path + suffix
             if fm.fileExists(atPath: p) { try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: p) }
@@ -158,7 +164,9 @@ public actor RackyStore {
     @discardableResult
     public func backupDailyIfNeeded() async throws -> URL? {
         guard mode == .readWrite else { return nil }
-        let made = try Backups.dailyIfNeeded(writer, paths: paths, now: clock())
+        var lowDisk = false
+        let made = try Backups.dailyIfNeeded(writer, paths: paths, now: clock(), lowDisk: { lowDisk = true })
+        if lowDisk { noticeContinuation.yield(.backupSkippedLowDisk) }
         if made != nil { wroteSinceDailyBackup = false }
         return made
     }

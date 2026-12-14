@@ -127,11 +127,20 @@ public final class ComputersModel {
         await refresh()
     }
 
+    /// O computador saiu: um pedido de ajuda dele ainda aberto (o agente soltou o computador sem cancelar, ou o pai acabou) deixa de
+    /// pedir você; sem isso o item ficava em `Needs You` com o Take Over apagado até o app fechar.
     public func detach(name: String) {
         computers[name] = nil
         sessionIDs[name] = nil
         agentNames[name] = nil
         rows.removeAll { $0.id == name }
+        var changed = false
+        for index in inbox.indices where inbox[index].computer == name && inbox[index].phase == .needsYou {
+            inbox[index].phase = .cancelled
+            inbox[index].read = true
+            changed = true
+        }
+        if changed { onAttentionChange(attentionCount) }
     }
 
     // MARK: Eventos

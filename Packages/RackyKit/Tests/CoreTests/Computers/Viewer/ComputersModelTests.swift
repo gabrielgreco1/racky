@@ -79,6 +79,21 @@ struct ComputersModelTests {
         #expect(waited.json["status"] == "declined" && waited.json["decline_reason"] == "skip this city")
     }
 
+    @Test func aComputerRemovedWithItsHelpStillOpenNoLongerNeedsYou() async throws {
+        let rig = try await Rig.make(name: "phoenix-az")
+        defer { rig.cleanup() }
+        await rig.claim()
+        let model = ComputersModel()
+        var badges: [Int] = []
+        model.onAttentionChange = { badges.append($0) }
+        await model.attach(rig.computer)
+        _ = await rig.call("help_request", ["kind": "captcha", "reason": "hCaptcha"])
+        try await waitFor { model.attentionCount == 1 }
+        model.detach(name: "phoenix-az")
+        #expect(model.attentionCount == 0 && badges.last == 0)
+        #expect(model.inbox.first?.phase == .cancelled)
+    }
+
     @Test func thumbnailsAreFetchedAtMostOncePerSecondPerComputer() async throws {
         let rig = try await Rig.make(name: "phoenix-az")
         defer { rig.cleanup() }
