@@ -11,7 +11,7 @@ public struct VZComputerProvisioning: ComputerProvisioning {
     /// Porta vsock do encaminhador dentro da VM (`racky_supervisor.vsock`), que repassa para a admin API em 127.0.0.1.
     public static let vsockPort: UInt32 = 8791
 
-    public typealias Context = @Sendable () async throws -> (backend: any VZBackend, image: VZBootImage)
+    public typealias Context = @Sendable @concurrent () async throws -> (backend: any VZBackend, image: VZBootImage)
 
     public let context: Context
     public let registry: VZRegistry

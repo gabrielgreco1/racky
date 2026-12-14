@@ -48,7 +48,7 @@ public struct ComputerSpec: Sendable {
     public var github: EgressGitHub?
     /// VM compartilhada (RackyVZ): `true` enquanto o app precisa da VM deste computador ligada mesmo sem comando em curso (humano no
     /// controle, pedido de ajuda esperando o usuário). `nil` = nada a segurar.
-    public var keepAwake: (@Sendable () async -> Bool)?
+    public var keepAwake: (@Sendable @concurrent () async -> Bool)?
 
     public init(
         name: String, parent: String, display: ComputerDisplay, profile: String?, proxy: String, proxiesAllowed: [String], allowHosts: [String],

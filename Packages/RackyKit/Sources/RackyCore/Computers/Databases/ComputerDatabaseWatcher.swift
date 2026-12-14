@@ -72,8 +72,8 @@ public actor ComputerDatabaseWatcher {
         var port: Int
     }
 
-    private let computers: @Sendable () async -> [ManagedComputer]
-    private let sessionOf: @Sendable (String) async -> UUID?
+    private let computers: @Sendable @concurrent () async -> [ManagedComputer]
+    private let sessionOf: @Sendable @concurrent (String) async -> UUID?
     private let append: Append?
     private let connect: Connect
     private var live: [String: Live] = [:]
@@ -96,7 +96,7 @@ public actor ComputerDatabaseWatcher {
     static let skippedSchemas: Set<String> = ["pg_catalog", "information_schema", "pg_toast"]
 
     public init(
-        computers: @escaping @Sendable () async -> [ManagedComputer], sessionOf: @escaping @Sendable (String) async -> UUID?,
+        computers: @escaping @Sendable @concurrent () async -> [ManagedComputer], sessionOf: @escaping @Sendable @concurrent (String) async -> UUID?,
         append: Append?, connect: @escaping Connect = { PostgresConnector(info: $0) }
     ) {
         self.computers = computers

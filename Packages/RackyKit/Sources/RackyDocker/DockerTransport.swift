@@ -3,7 +3,7 @@ import Foundation
 
 /// Executa `body` com prazo. Estourar o prazo cancela a operação (o que fecha o socket) e lança `.timeout`.
 func withDeadline<T: Sendable>(
-    _ timeout: Duration?, operation: String, _ body: @escaping @Sendable () async throws -> T
+    _ timeout: Duration?, operation: String, _ body: @escaping @Sendable @concurrent () async throws -> T
 ) async throws -> T {
     guard let timeout else { return try await body() }
     return try await withThrowingTaskGroup(of: T.self) { group in

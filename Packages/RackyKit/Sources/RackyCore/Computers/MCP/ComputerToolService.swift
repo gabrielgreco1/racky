@@ -36,8 +36,8 @@ struct Args {
 public struct DatasetBackend: Sendable {
     public var service: DatasetService
     /// Sessão da identidade MCP (filho ou pai); `nil` = sem sessão conhecida.
-    public var sessionID: @Sendable (_ identity: String) async -> UUID?
-    public init(service: DatasetService, sessionID: @escaping @Sendable (_ identity: String) async -> UUID?) { self.service = service; self.sessionID = sessionID }
+    public var sessionID: @Sendable @concurrent (_ identity: String) async -> UUID?
+    public init(service: DatasetService, sessionID: @escaping @Sendable @concurrent (_ identity: String) async -> UUID?) { self.service = service; self.sessionID = sessionID }
 }
 
 /// Executa as ferramentas MCP de 07 §3 no computador do filho que chama. O roteamento é por filho (identidade da

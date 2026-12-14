@@ -64,7 +64,7 @@ public actor JupyterServer {
 
     /// O servidor de pé. Uma subida por vez: duas chamadas simultâneas (abrir dois notebooks) esperam a mesma, em vez de matar o
     /// servidor uma da outra. `willStart` avisa quando vai haver espera (a tela mostra "Starting Jupyter…").
-    public func ensure(willStart: (@Sendable () async -> Void)? = nil) async throws -> Endpoint {
+    public func ensure(willStart: (@Sendable @concurrent () async -> Void)? = nil) async throws -> Endpoint {
         if let endpoint, process != nil { return endpoint }
         if let starting { return try await starting.value }
         await willStart?()

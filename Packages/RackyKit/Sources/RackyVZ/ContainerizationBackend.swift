@@ -176,7 +176,7 @@ final class ContainerizationVM: RunningVM, VZBalloonControl {
     let ipAddress: String?
     private let container: LinuxContainer
     private let baseEnvironment: [String]
-    private let release: @Sendable (String) async -> Void
+    private let release: @Sendable @concurrent (String) async -> Void
     private let stopped = Mutex(false)
     /// O disco da VM: identifica o processo do framework que roda esta VM, para o desligamento forçado.
     private let rootfs: URL
@@ -185,7 +185,7 @@ final class ContainerizationVM: RunningVM, VZBalloonControl {
     private let reclaimer = Mutex<Task<Void, Never>?>(nil)
 
     init(vmID: String, container: LinuxContainer, baseEnvironment: [String], ipAddress: String?, rootfs: URL, balloon: VZBalloonHandle,
-         memoryBytes: UInt64, release: @escaping @Sendable (String) async -> Void) {
+         memoryBytes: UInt64, release: @escaping @Sendable @concurrent (String) async -> Void) {
         self.vmID = vmID
         self.rootfs = rootfs
         self.balloon = balloon

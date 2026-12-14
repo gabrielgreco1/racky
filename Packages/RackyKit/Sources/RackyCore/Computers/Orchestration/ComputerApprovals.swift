@@ -312,14 +312,14 @@ public struct SubagentComputersGate: ReserveGating {
     public var effectiveLeftovers: (@Sendable (_ parent: String) async -> LeftoversPolicy)?
     /// Modo atual da sessão (Store). Ask e Full trocam sem reiniciar o agente, então vale o que a sessão diz agora, não o do
     /// lançamento (03/11: a sessão em Full seguia pedindo aceite porque o pai tinha subido em Ask).
-    public var liveMode: (@Sendable (_ session: UUID) async -> SubagentComputersMode?)?
+    public var liveMode: (@Sendable @concurrent (_ session: UUID) async -> SubagentComputersMode?)?
 
     public init(
         parents: ParentDirectory, approvals: ComputerApprovalCenter, waitSeconds: TimeInterval = 45,
         spawnWaitSeconds: TimeInterval = TimeInterval(SubagentSpawnGuard.appBudgetSeconds),
         effectiveProxy: (@Sendable (_ parent: String, _ requested: String?) async -> String)? = nil,
         effectiveLeftovers: (@Sendable (_ parent: String) async -> LeftoversPolicy)? = nil,
-        liveMode: (@Sendable (_ session: UUID) async -> SubagentComputersMode?)? = nil
+        liveMode: (@Sendable @concurrent (_ session: UUID) async -> SubagentComputersMode?)? = nil
     ) {
         self.effectiveProxy = effectiveProxy; self.effectiveLeftovers = effectiveLeftovers; self.liveMode = liveMode
         self.parents = parents; self.approvals = approvals; self.waitSeconds = waitSeconds; self.spawnWaitSeconds = spawnWaitSeconds

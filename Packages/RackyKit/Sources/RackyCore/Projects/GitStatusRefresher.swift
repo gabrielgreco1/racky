@@ -4,7 +4,7 @@ import Foundation
 /// caminho e no máximo um `status` a cada `minInterval` por worktree. Pedidos durante a espera se juntam ao já agendado
 /// (o status é lido na hora de rodar, então o resultado nunca fica velho). Nada aqui roda na main thread.
 public actor GitStatusRefresher {
-    public typealias Update = @Sendable (_ path: String, _ status: GitStatus) async -> Void
+    public typealias Update = @Sendable @concurrent (_ path: String, _ status: GitStatus) async -> Void
 
     private struct Entry {
         var task: Task<Void, Never>?

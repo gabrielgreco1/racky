@@ -172,7 +172,7 @@ public struct RepoCloner: Sendable {
     private let git: GitService
     private let ghExecutable: URL?
     /// Registra a pasta como projeto (`ProjectService.addProject` na produção; a UI usa o seu para toast e sidebar).
-    public typealias Register = @Sendable (URL) async throws -> Project
+    public typealias Register = @Sendable @concurrent (URL) async throws -> Project
     private let register: Register
 
     public init(runner: any GitCloneRunning = GitCloneProcessRunner(), git: GitService = GitService(),

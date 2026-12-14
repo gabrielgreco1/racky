@@ -6,7 +6,7 @@ import Synchronization
 /// (`dial`) e copia os bytes nos dois sentidos. É como a admin API (e o viewer VNC, que passa por ela) chega ao Mac sem IP da VM:
 /// o IP da vmnet exigiria a permissão "Local Network" do macOS e expõe a porta na rede compartilhada; o loopback não faz nenhum dos dois.
 public final class VZPortBridge: Sendable {
-    public typealias Dial = @Sendable () async throws -> FileHandle
+    public typealias Dial = @Sendable @concurrent () async throws -> FileHandle
 
     private let dial: Dial
     private let queue = DispatchQueue(label: "app.racky.vz.bridge")

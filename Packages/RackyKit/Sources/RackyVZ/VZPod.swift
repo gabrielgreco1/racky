@@ -163,7 +163,7 @@ public actor VZPod {
     private let image: VZBootImage
     private let registry: VZRegistry
     private let owner: String
-    private let finished: @Sendable (VZPod) async -> Void
+    private let finished: @Sendable @concurrent (VZPod) async -> Void
     private let log = LogFacade(.app, category: "vz-pod")
 
     public private(set) var state: State = .new
@@ -177,7 +177,7 @@ public actor VZPod {
     public private(set) var boots = 0
 
     init(id: String, key: VZPodKey, sizing: VZPodSizing, paths: VZPaths, backend: any VZBackend, image: VZBootImage, registry: VZRegistry,
-         owner: String, finished: @escaping @Sendable (VZPod) async -> Void) {
+         owner: String, finished: @escaping @Sendable @concurrent (VZPod) async -> Void) {
         self.id = id; self.key = key; self.sizing = sizing; self.backend = backend; self.image = image; self.registry = registry
         self.owner = owner; self.finished = finished
         directory = paths.podDirectory(id)
@@ -372,7 +372,7 @@ public actor VZPodComputer: RunningVM {
     public nonisolated let pod: VZPod
     nonisolated let member: VZPodMember
     nonisolated let display: ComputerDisplay
-    private let keepAwake: (@Sendable () async -> Bool)?
+    private let keepAwake: (@Sendable @concurrent () async -> Bool)?
     private let runtimeReadyTimeout: Duration
     private let browserReserve: UInt64
 
@@ -388,7 +388,7 @@ public actor VZPodComputer: RunningVM {
     private var browserReserved = false
 
     init(pod: VZPod, slot: Int, member: VZPodMember, display: ComputerDisplay, config: EgressConfigFile, proxyCA: String?, token: String,
-         keepAwake: (@Sendable () async -> Bool)?, runtimeReadyTimeout: Duration, browserReserve: UInt64) {
+         keepAwake: (@Sendable @concurrent () async -> Bool)?, runtimeReadyTimeout: Duration, browserReserve: UInt64) {
         self.pod = pod; self.slot = slot; self.member = member; self.display = display; self.keepAwake = keepAwake
         self.runtimeReadyTimeout = runtimeReadyTimeout; self.browserReserve = browserReserve
         vmID = "\(pod.id)-c\(slot)"

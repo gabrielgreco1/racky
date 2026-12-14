@@ -69,12 +69,12 @@ public actor ActivityService {
         public var agentID: String
         public var mcpServer: String?
     }
-    private var childObserver: (@Sendable (ChildHook) async -> Void)?
-    public func setChildObserver(_ observer: (@Sendable (ChildHook) async -> Void)?) { childObserver = observer }
+    private var childObserver: (@Sendable @concurrent (ChildHook) async -> Void)?
+    public func setChildObserver(_ observer: (@Sendable @concurrent (ChildHook) async -> Void)?) { childObserver = observer }
 
     /// `cwd` informado por um hook de um terminal (a árvore de arquivos do painel direito acompanha o agente, 10-right-panel §2).
-    private var cwdObserver: (@Sendable (UUID, String) async -> Void)?
-    public func setCwdObserver(_ observer: (@Sendable (UUID, String) async -> Void)?) { cwdObserver = observer }
+    private var cwdObserver: (@Sendable @concurrent (UUID, String) async -> Void)?
+    public func setCwdObserver(_ observer: (@Sendable @concurrent (UUID, String) async -> Void)?) { cwdObserver = observer }
 
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
