@@ -1,0 +1,420 @@
+"""Roda o código escrito para um pipeline: conector, passo ou conferência. Um pedido entra, mensagens saem.
+
+É a única porta para código de fora do motor. Na nuvem ele roda aqui mesmo (`InProcess`), porque a função já é isolada. No Mac o MESMO
+módulo roda num processo preso no sandbox (`places/mac/sandbox.py`), com pedido e mensagens em JSON por linha. Por isso tudo que passa por
+aqui é JSON puro, e o código de fora nunca vê fila, estado nem cofre: recebe só o acesso daquele app, já pronto.
+
+Pedido (`job`):
+  do        fetch, rows, step, check, register, unregister, test, prepare, write, read, count
+  folder    pasta do conector ou do pipeline;  file  o arquivo dentro dela;  function  o nome da função
+  node      {"id", "config"};  access  {"headers", "params", "values"};  hosts  endereços permitidos
+  cursor, event, batch, inputs, table, limit  conforme o `do`
+  attempt, run, now, deadline, scratch
+Mensagens:
+  {"log": texto, "level": "info|warn|error", "at": s}
+  {"page": {"tables": {tabela: {"types", "rows"}}, "cursor": x, "requests": [...]}}   uma por página do fetch
+  {"value": x}                                                                       o resultado dos outros
+  {"error": {"kind": "retry|stop|sign_in|bug", "text", "after", "file", "line", "code", "trace"}}   sempre a última, se der errado
+  {"done": {"seconds": s, "requests": [...]}}                                        sempre a última, se der certo
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import inspect
+import io
+import itertools
+import json
+import re
+import sys
+import threading
+import time
+import traceback
+import types
+import urllib.parse
+from collections.abc import Iterator, Mapping
+from pathlib import Path
+from typing import Any, NoReturn
+
+from racky import http, values
+
+PAGE = 500          # linhas por página de um fetch que entrega uma por uma
+MAX_LOG = 200       # linhas de log por pedido
+_HOLE = re.compile(r"\{([a-z_][a-z0-9_]*)(?::([a-z]+))?\}")
+
+
+class Stop(Exception):
+    """Tentar de novo não adianta. O texto diz o que a pessoa ou o agente faz."""
+
+
+class Retry(Exception):
+    """Vale tentar de novo, daqui a `after` segundos."""
+
+    def __init__(self, text: str, after: float | None = None):
+        super().__init__(text)
+        self.after = after
+
+
+class SignIn(Exception):
+    """O app não aceita mais o login: só a pessoa resolve."""
+
+
+class Context:
+    """O que o código recebe em `ctx`. É a API inteira para quem escreve conector ou passo."""
+
+    def __init__(self, job: Mapping[str, Any]):
+        node = job.get("node") or {}
+        access = job.get("access") or {}
+        self.config: dict[str, Any] = dict(node.get("config") or {})
+        self.values: dict[str, Any] = dict(access.get("values") or {})  # campos da conexão: loja, conta, id do projeto
+        self.cursor: Any = job.get("cursor")                             # fetch: onde parou. Mude ANTES de cada `yield`
+        self.event: Event | None = Event(job["event"]) if job.get("event") else None
+        self.table: dict[str, Any] = dict(job.get("table") or {})        # destino: name, key, how, columns
+        self.attempt: int = int(job.get("attempt") or 1)
+        self.run: int | None = job.get("run")
+        self.now: float = float(job.get("now") or time.time())
+        self.deadline: float = float(job.get("deadline") or self.now + 300)
+        self.scratch = Path(job["scratch"]) if job.get("scratch") else None  # pasta de rascunho; some depois
+        self.requests: list[dict[str, Any]] = []
+        self.http = http.Client(auth=self._sign, on_answer=self._note, sleep=self._sleep)
+        self._headers = dict(access.get("headers") or {})
+        self._params = dict(access.get("params") or {})
+        self._hosts = [fill_host(host, {**self.config, **self.values}) for host in job.get("hosts") or ()]
+        self._inputs = job.get("inputs") or {}
+        self._log: list[dict[str, Any]] = []
+        self._dropped = 0
+
+    def log(self, text: str, level: str = "info") -> None:
+        if len(self._log) < MAX_LOG:
+            self._log.append({"log": str(text)[:2000], "level": level if level in ("info", "warn", "error") else "info", "at": time.time()})
+        else:
+            self._dropped += 1
+
+    def rows(self, node: str) -> list[dict[str, Any]]:
+        """As linhas de UM dos nós de `after`, para um passo que cruza duas fontes."""
+        if node not in self._inputs:
+            raise Stop(f'"{node}" is not in the "after" of this node.')
+        return values.decode(self._inputs[node])
+
+    def retry(self, text: str, after: float | None = None) -> NoReturn:
+        raise Retry(text, after)
+
+    def stop(self, text: str) -> NoReturn:
+        raise Stop(text)
+
+    def sign_in(self, text: str = "The sign-in is no longer valid.") -> NoReturn:
+        raise SignIn(text)
+
+    def hurry(self) -> bool:
+        """Falta pouco para o tempo acabar: entregue o que tem; o resto continua na próxima chamada."""
+        return time.time() > self.deadline - max(10.0, (self.deadline - self.now) * 0.15)
+
+    def text(self, template: str, row: Mapping[str, Any]) -> str:
+        """`"{name} bought {order_total:money}"` com os valores da linha. Só nomes: não roda expressão."""
+        from racky import clean
+        return _HOLE.sub(lambda m: clean.show(row.get(m[1]), m[2]), template)
+
+    def dial(self, host: str, port: int, timeout: float = 20.0):
+        """Conexão crua para um banco."""
+        self._allowed(host, port)
+        return http.dial(host, port, timeout)
+
+    # Por dentro ------------------------------------------------------------------------------------------------------------------
+    def _allowed(self, host: str, port: int | None) -> None:
+        name = f"{host}:{port}" if port else host
+        for allowed in self._hosts:
+            if allowed in (host, name) or (allowed.startswith("*.") and host.endswith(allowed[1:])):
+                return
+        raise Stop(f'{host} is not in the "hosts" of this connector.')
+
+    def _sign(self, request: http.Request) -> None:
+        parts = urllib.parse.urlsplit(request.url)
+        self._allowed((parts.hostname or "").lower(), parts.port)
+        for name, value in self._headers.items():
+            request.headers.setdefault(name.lower(), value)
+        if self._params:
+            have = {name for name, _ in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)}
+            extra = urllib.parse.urlencode({name: value for name, value in self._params.items() if name not in have})
+            if extra:
+                request.url += ("&" if parts.query else "?") + extra
+
+    def _note(self, request: http.Request, response: http.Response) -> None:
+        if len(self.requests) < 200:
+            self.requests.append({"method": request.method, "url": http.without_query(request.url), "status": response.status,
+                                  "seconds": round(response.seconds, 3), "at": time.time(), "size": len(response.body)})
+
+    def _sleep(self, seconds: float) -> None:
+        if time.time() + seconds > self.deadline:
+            raise Retry("The app asked to wait.", seconds)
+        time.sleep(seconds)
+
+    def _take_log(self) -> list[dict[str, Any]]:
+        taken, self._log = self._log, []
+        return taken
+
+
+class Event:
+    """Um evento que chegou (webhook ou e-mail). `body` é o JSON quando dá, senão o texto."""
+
+    def __init__(self, data: Mapping[str, Any]):
+        self.id: str = data.get("id") or ""
+        self.type: str = data.get("type") or ""
+        self.at: float = data.get("at") or 0.0
+        self.headers: dict[str, str] = {name.lower(): value for name, value in (data.get("headers") or {}).items()}
+        self.query: dict[str, str] = dict(data.get("query") or {})
+        self.body: Any = data.get("body")
+        self.test: bool = bool(data.get("test"))
+
+
+def fill_host(host: str, known: Mapping[str, Any]) -> str:
+    """`{shop}.myshopify.com` com o valor da conexão. O valor só pode ser um nome: não entra barra, porta nem outro domínio."""
+    def one(found: re.Match[str]) -> str:
+        value = str(known.get(found[1]) or "").strip().lower()
+        whole = found[0] == host
+        if not re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d+)?" if whole else r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", value):
+            raise Stop(f'"{found[1]}" is missing or is not a valid name.')
+        return value
+    return re.sub(r"\{([a-z_][a-z0-9_]*)\}", one, host).lower()
+
+
+# Código de fora ------------------------------------------------------------------------------------------------------------------
+_modules: dict[tuple[str, int, int], types.ModuleType] = {}
+_loading = threading.Lock()
+
+
+def _module(folder: str, file: str) -> types.ModuleType:
+    root = Path(folder).resolve()
+    path = (root / file).resolve()
+    if root not in path.parents or not path.is_file():
+        raise Stop(f"{file} does not exist.")
+    stat = path.stat()
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    with _loading:
+        found = _modules.get(key)
+        if found is None:
+            name = "racky_code_" + re.sub(r"\W", "_", str(path))
+            spec = importlib.util.spec_from_file_location(name, path)
+            if spec is None or spec.loader is None:
+                raise Stop(f"{file} is not a Python file.")
+            found = importlib.util.module_from_spec(spec)
+            sys.modules[name] = found
+            before = list(sys.path)
+            sys.path[:0] = [str(path.parent), str(root)]  # um passo pode importar outro arquivo da pasta
+            try:
+                spec.loader.exec_module(found)
+            except BaseException:
+                sys.modules.pop(name, None)
+                raise
+            finally:
+                sys.path[:] = before
+            _modules[key] = found
+    return found
+
+
+def _function(job: Mapping[str, Any], name: str, *, needed: bool = True):
+    found = getattr(_module(job["folder"], job["file"]), name, None)
+    if not callable(found):
+        if needed:
+            raise Stop(f'{job["file"]} has no function called "{name}".')
+        return None
+    return found
+
+
+def _call(function: Any, *arguments: Any) -> Any:
+    """Chama com os argumentos que a função aceita: `ctx` pode ficar de fora."""
+    accepts = [p for p in inspect.signature(function).parameters.values() if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+    return function(*arguments[: len(accepts)])
+
+
+def _tables(given: Any, job: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """O que um conector entrega: `{"orders": [...]}`, ou só a lista quando ele tem uma tabela."""
+    if given is None:
+        return {}
+    if not isinstance(given, Mapping) or not all(isinstance(rows, (list, tuple)) for rows in given.values()):
+        gives = list(job.get("gives") or ())
+        if len(gives) != 1:
+            raise Stop(f'Return {{"table": [rows]}}. Tables of this connector: {", ".join(gives) or "none"}.')
+        given = {gives[0]: list(given) if isinstance(given, (list, tuple)) else [given]}
+    known = job.get("gives")
+    for name, rows in given.items():
+        if known and name not in known:
+            raise Stop(f'"{name}" is not in "gives" of connector.json.')
+        if not all(isinstance(row, Mapping) for row in rows):
+            raise Stop(f'Every row of "{name}" must be an object.')
+    return {name: values.encode(rows) for name, rows in given.items() if rows}
+
+
+def _fetch(job: Mapping[str, Any], ctx: Context) -> Iterator[dict[str, Any]]:
+    given = _call(_function(job, job.get("function") or "fetch"), ctx)
+    pages = given if inspect.isgenerator(given) or isinstance(given, Iterator) else iter([given])
+    loose: list[Any] = []
+    for page in pages:
+        if isinstance(page, Mapping) and not all(isinstance(v, (list, tuple)) for v in page.values()):
+            loose.append(page)  # entregou linha por linha
+            if len(loose) < PAGE:
+                continue
+            page, loose = loose, []
+        yield from ctx._take_log()
+        yield {"page": {"tables": _tables(page, job), "cursor": values.plain(ctx.cursor), "requests": ctx.requests}}
+        ctx.requests = []
+    if loose:
+        yield {"page": {"tables": _tables(loose, job), "cursor": values.plain(ctx.cursor), "requests": ctx.requests}}
+        ctx.requests = []
+
+
+def _step(job: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
+    """`def clean(row, ctx)` trata uma linha: devolve a linha, None para tirar, ou uma lista. `def join(rows, ctx)` trata todas."""
+    function = _function(job, job["function"])
+    names = list(inspect.signature(function).parameters)
+    rows = values.decode(job.get("batch") or {})
+    if not names or names[0] not in ("row", "rows"):
+        raise Stop(f'The first argument of {job["function"]} must be "row" (one at a time) or "rows" (all of them).')
+    if names[0] == "row":
+        done = []
+        for row in rows:
+            marks = {name: row[name] for name in values.MARKS if name in row}
+            try:
+                given = _call(function, row, ctx)
+            except (Stop, Retry, SignIn, http.HTTPError, http.Unreachable):
+                raise
+            except Exception as error:
+                error.row = {name: value for name, value in row.items() if name not in values.MARKS}  # para mostrar qual linha quebrou
+                raise
+            for one in [given] if isinstance(given, Mapping) else given or ():
+                if not isinstance(one, Mapping):
+                    raise Stop(f'{job["function"]} must return a row, a list of rows or None.')
+                done.append({**marks, **one})
+        return values.encode(done)
+    given = _call(function, rows, ctx)
+    done = [dict(row) for row in given or ()]
+    everyone = list(dict.fromkeys(itertools.chain.from_iterable(row.get("_trace") or () for row in rows)))[:5]
+    for row in done:
+        row.setdefault("_trace", everyone)
+    return values.encode(done)
+
+
+def execute(job: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
+    """Faz um pedido e entrega as mensagens. Nunca lança por culpa do código de fora: isso vira `{"error": ...}`."""
+    started = time.monotonic()
+    said = _Said()
+    ctx: Context | None = None
+    try:
+        ctx = Context(job)
+        what = job["do"]
+        with contextlib.redirect_stdout(said):
+            if what == "fetch":
+                for message in _fetch(job, ctx):
+                    yield from said.take()
+                    yield message
+            elif what == "rows":
+                yield {"value": _tables(_call(_function(job, job.get("function") or "rows"), ctx, ctx.event), job)}
+            elif what in ("step", "check"):
+                yield {"value": _step(job, ctx)}
+            elif what in ("write", "prepare", "read", "count", "register", "unregister", "test"):
+                given = [ctx]
+                if what == "write":
+                    given.append(values.decode(job.get("batch") or {}))
+                elif what == "read":
+                    given.append(int(job.get("limit") or 50))
+                elif what in ("register", "unregister"):
+                    given.append(job.get("address") if what == "register" else job.get("registered"))
+                found = _call(_function(job, job.get("function") or what), *given)
+                yield {"value": values.encode(found or ()) if what == "read" else values.plain(found)}
+            else:
+                raise Stop(f'"{what}" is not something a connector does.')
+        yield from said.take()
+        yield from ctx._take_log()
+        if ctx._dropped:
+            yield {"log": f"{ctx._dropped} more log lines were left out.", "level": "warn", "at": time.time()}
+        yield {"done": {"seconds": round(time.monotonic() - started, 3), "requests": ctx.requests}}
+    except GeneratorExit:
+        raise
+    except BaseException as error:
+        yield from said.take()
+        if ctx:
+            yield from ctx._take_log()
+        yield {"error": explain(error, job, ctx)}
+    finally:
+        if ctx:
+            ctx.http.close()
+
+
+def explain(error: BaseException, job: Mapping[str, Any], ctx: Context | None = None) -> dict[str, Any]:
+    """O que deu errado, onde, e se adianta tentar de novo."""
+    kind, after, text = "bug", None, str(error) or type(error).__name__
+    if isinstance(error, Stop):
+        kind = "stop"
+    elif isinstance(error, SignIn):
+        kind = "sign_in"
+    elif isinstance(error, Retry):
+        kind, after = "retry", error.after
+    elif isinstance(error, http.HTTPError):
+        if error.status == 401:
+            kind = "sign_in"
+        elif error.status in http.RETRY:
+            kind, after = "retry", error.retry_after
+        said = error.body[:300].decode("utf-8", "replace").strip()
+        text = f"{error}{': ' + said if said and not said.startswith('<') else ''}"
+    elif isinstance(error, (http.Unreachable, TimeoutError, ConnectionError)):
+        kind = "retry"
+    elif isinstance(error, MemoryError):
+        text = "This step ran out of memory."
+    elif not isinstance(error, (SystemExit, KeyboardInterrupt)):
+        text = f"{type(error).__name__}: {text}"
+    found: dict[str, Any] = {"kind": kind, "text": text[:1000], "after": after, "requests": ctx.requests if ctx else []}
+    root = str(Path(job.get("folder") or "/nowhere").resolve())
+    for frame in reversed(traceback.extract_tb(error.__traceback__)):
+        if frame.filename.startswith(root + "/"):
+            found |= {"file": frame.filename[len(root) + 1:], "line": frame.lineno, "code": (frame.line or "")[:300]}
+            break
+    if isinstance(error, SyntaxError) and error.filename and error.filename.startswith(root):
+        found |= {"file": error.filename[len(root) + 1:], "line": error.lineno, "code": (error.text or "").strip()[:300]}
+    if kind == "bug":
+        found["trace"] = "".join(traceback.format_exception(error))[-4000:].replace(root + "/", "")
+        if getattr(error, "row", None) is not None:
+            found["row"] = values.plain(error.row)
+    return found
+
+
+class _Said(io.TextIOBase):
+    """`print` no código de fora vira log, linha por linha."""
+
+    def __init__(self) -> None:
+        self._text = ""
+        self._count = 0
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        if self._count < MAX_LOG:
+            self._text += text[:10_000]
+        return len(text)
+
+    def take(self) -> list[dict[str, Any]]:
+        lines, self._text = self._text.splitlines(), ""
+        self._count += len(lines)
+        return [{"log": line[:2000], "level": "info", "at": time.time()} for line in lines if line.strip()]
+
+
+class InProcess:
+    """`Code` para a nuvem: a própria função isola um pipeline do outro."""
+
+    def run(self, job: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
+        yield from execute(json.loads(json.dumps(job, default=values.plain)))
+
+
+def main() -> None:
+    """Dentro do sandbox do Mac: um pedido por linha na entrada, mensagens por linha na saída. `{"end": true}` fecha cada pedido."""
+    out, sys.stdout = sys.stdout, sys.stderr
+    for line in sys.stdin:
+        for message in execute(json.loads(line)):
+            out.write(values.dumps(message) + "\n")
+            out.flush()
+        out.write('{"end":true}\n')
+        out.flush()
+
+
+if __name__ == "__main__":
+    main()
