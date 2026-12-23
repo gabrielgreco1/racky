@@ -1,0 +1,135 @@
+{
+ "rev": 1,
+ "node": "hotels",
+ "mark": {
+  "logo": "@hotel-prices/hotels_example"
+ },
+ "title": "hotels.example",
+ "tabs": [
+  {
+   "id": "plan",
+   "label": "Plan"
+  },
+  {
+   "id": "code",
+   "label": "Code"
+  },
+  {
+   "id": "terminal",
+   "label": "Terminal"
+  }
+ ],
+ "tab": "plan",
+ "caption": null,
+ "actions": [
+  {
+   "id": "plan.approve",
+   "label": "Create in AWS",
+   "style": "primary",
+   "args": {
+    "plan": "p-1",
+    "hash": "5f0c"
+   }
+  }
+ ],
+ "body": {
+  "kind": "plan",
+  "question": {
+   "title": "Where hotels.example runs",
+   "text": "Good. The API answers without a browser, so nothing has to stay on.",
+   "options": [
+    {
+     "id": "browser",
+     "mark": {
+      "logo": "aws_fargate"
+     },
+     "title": "Fargate browser",
+     "text": null,
+     "selected": false
+    },
+    {
+     "id": "function",
+     "mark": {
+      "logo": "aws_lambda"
+     },
+     "title": "Lambda",
+     "text": "Claude's choice",
+     "selected": true
+    },
+    {
+     "id": "job",
+     "mark": {
+      "logo": "aws_fargate"
+     },
+     "title": "Fargate",
+     "text": null,
+     "selected": false
+    }
+   ]
+  },
+  "columns": [
+   "Will create",
+   "Name",
+   "Detail"
+  ],
+  "rows": [
+   {
+    "mark": {
+     "logo": "aws_eventbridge"
+    },
+    "kind": "EventBridge",
+    "name": "daily",
+    "detail": "Every day at 06:00",
+    "state": "new"
+   },
+   {
+    "mark": {
+     "logo": "aws_lambda"
+    },
+    "kind": "Lambda",
+    "name": "run",
+    "detail": "Runs the 4 steps, tries 3 times",
+    "state": "new"
+   },
+   {
+    "mark": {
+     "logo": "aws_sqs"
+    },
+    "kind": "SQS",
+    "name": "work",
+    "detail": "Queue, none lost",
+    "state": "new"
+   },
+   {
+    "mark": {
+     "logo": "aws_dynamodb"
+    },
+    "kind": "DynamoDB",
+    "name": "state",
+    "detail": "What already ran",
+    "state": "new"
+   },
+   {
+    "mark": {
+     "logo": "aws_s3"
+    },
+    "kind": "S3",
+    "name": "files",
+    "detail": "The rows of each run",
+    "state": "new"
+   },
+   {
+    "mark": {
+     "logo": "aws_iam"
+    },
+    "kind": "IAM role",
+    "name": "run",
+    "detail": "1 table and 1 bucket",
+    "state": "new"
+   }
+  ],
+  "cost": "Under US$ 1 a month",
+  "account": "acme-data, us-east-1",
+  "hash": "5f0c"
+ }
+}

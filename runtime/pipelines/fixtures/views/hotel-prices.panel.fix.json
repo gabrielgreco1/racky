@@ -1,0 +1,104 @@
+{
+ "rev": 1,
+ "node": "hotels",
+ "mark": {
+  "logo": "@hotel-prices/hotels_example"
+ },
+ "title": "hotels.example",
+ "tabs": [
+  {
+   "id": "fix",
+   "label": "Fix"
+  },
+  {
+   "id": "data",
+   "label": "Data"
+  },
+  {
+   "id": "code",
+   "label": "Code"
+  },
+  {
+   "id": "logs",
+   "label": "Logs"
+  }
+ ],
+ "tab": "fix",
+ "caption": null,
+ "actions": [
+  {
+   "id": "fix.discard",
+   "label": "Discard",
+   "style": "plain",
+   "args": {
+    "fix": "f-1"
+   }
+  },
+  {
+   "id": "fix.approve",
+   "label": "Approve and resume",
+   "style": "primary",
+   "args": {
+    "fix": "f-1",
+    "hash": "9d1c"
+   }
+  }
+ ],
+ "body": {
+  "kind": "fix",
+  "tested": [
+   {
+    "text": "1,291 rows on today's page",
+    "state": "ok"
+   },
+   {
+    "text": "Same 1,284 hotels as yesterday",
+    "state": "ok"
+   },
+   {
+    "text": "3 of 3 checks pass",
+    "state": "ok"
+   }
+  ],
+  "mark": {
+   "logo": "python"
+  },
+  "file": "hotel_prices.py",
+  "note": "3 lines changed",
+  "held": null,
+  "lines": [
+   {
+    "op": " ",
+    "text": "@source(runs_on=\"computer\", retries=3)"
+   },
+   {
+    "op": " ",
+    "text": "def hotels(page):"
+   },
+   {
+    "op": "-",
+    "text": "    for card in page.select(\".rate-card\"):"
+   },
+   {
+    "op": "-",
+    "text": "        yield {\"hotel\": card.text(\".name\"),"
+   },
+   {
+    "op": "-",
+    "text": "               \"price\": card.text(\".price\")}"
+   },
+   {
+    "op": "+",
+    "text": "    rates = page.wait_for_json(\"/api/v2/rates\")"
+   },
+   {
+    "op": "+",
+    "text": "    for h in rates[\"hotels\"]:"
+   },
+   {
+    "op": "+",
+    "text": "        yield {\"hotel\": h[\"name\"], \"price\": h[\"price\"]}"
+   }
+  ]
+ }
+}

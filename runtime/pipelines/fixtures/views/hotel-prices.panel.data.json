@@ -1,0 +1,147 @@
+{
+ "rev": 1,
+ "node": "postgres",
+ "mark": {
+  "logo": "postgres"
+ },
+ "title": "Postgres",
+ "tabs": [
+  {
+   "id": "fix",
+   "label": "Fix"
+  },
+  {
+   "id": "data",
+   "label": "Data"
+  },
+  {
+   "id": "code",
+   "label": "Code"
+  },
+  {
+   "id": "logs",
+   "label": "Logs"
+  }
+ ],
+ "tab": "data",
+ "caption": "hotel_prices, 5 of 1,291 rows",
+ "actions": [],
+ "body": {
+  "kind": "data",
+  "columns": [
+   {
+    "id": "hotel",
+    "label": "hotel",
+    "align": "left",
+    "mono": false
+   },
+   {
+    "id": "price_brl",
+    "label": "price_brl",
+    "align": "right",
+    "mono": true
+   },
+   {
+    "id": "price_usd",
+    "label": "price_usd",
+    "align": "right",
+    "mono": true
+   },
+   {
+    "id": "collected_on",
+    "label": "collected_on",
+    "align": "left",
+    "mono": true
+   }
+  ],
+  "rows": [
+   {
+    "key": "Praia Norte/2026-12-23",
+    "cells": [
+     "Praia Norte",
+     "412.00",
+     "75.40",
+     "2026-12-23"
+    ]
+   },
+   {
+    "key": "Lagoa Inn/2026-12-23",
+    "cells": [
+     "Lagoa Inn",
+     "298.50",
+     "54.63",
+     "2026-12-23"
+    ]
+   },
+   {
+    "key": "Casa do Morro/2026-12-23",
+    "cells": [
+     "Casa do Morro",
+     "530.00",
+     "96.99",
+     "2026-12-23"
+    ]
+   },
+   {
+    "key": "Pousada Vento Sul/2026-12-23",
+    "cells": [
+     "Pousada Vento Sul",
+     "245.90",
+     "45.00",
+     "2026-12-23"
+    ]
+   },
+   {
+    "key": "Ilha Central/2026-12-23",
+    "cells": [
+     "Ilha Central",
+     "367.00",
+     "67.16",
+     "2026-12-23"
+    ]
+   }
+  ],
+  "selected": "Lagoa Inn/2026-12-23",
+  "more": "5",
+  "source": {
+   "title": "Where this row came from",
+   "items": [
+    {
+     "label": "Request",
+     "marks": [
+      {
+       "logo": "@hotel-prices/hotels_example"
+      }
+     ],
+     "text": "GET hotels.example/api/v2/rates?page=2",
+     "mono": true
+    },
+    {
+     "label": "Answer",
+     "marks": [],
+     "text": "200 in 0.32 s",
+     "mono": true
+    },
+    {
+     "label": "Collected",
+     "marks": [],
+     "text": "06:41:33 by hotels-1",
+     "mono": true
+    },
+    {
+     "label": "Loaded",
+     "marks": [
+      {
+       "logo": "postgres"
+      },
+      {
+       "logo": "aws_s3"
+      }
+     ],
+     "text": "Run 213, Postgres and S3",
+     "mono": true
+    }
+   ]
+  }
+ }
+}

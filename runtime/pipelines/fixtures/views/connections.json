@@ -1,0 +1,332 @@
+{
+ "rev": 1,
+ "title": "Connections",
+ "text": "Sign in once. Every pipeline can use it, on this Mac and in the cloud.",
+ "ai": [
+  {
+   "id": "claude",
+   "mark": {
+    "logo": "claude"
+   },
+   "title": "Claude Code",
+   "text": "Your Claude plan",
+   "mono": false,
+   "state": {
+    "text": "Signed in",
+    "tone": "good"
+   },
+   "action": null,
+   "note": null,
+   "selected": false,
+   "places": [
+    "This Mac",
+    "Your cloud machine"
+   ]
+  },
+  {
+   "id": "codex",
+   "mark": {
+    "logo": "codex"
+   },
+   "title": "Codex",
+   "text": "Your ChatGPT plan",
+   "mono": false,
+   "state": {
+    "text": "Signed in",
+    "tone": "good"
+   },
+   "action": null,
+   "note": null,
+   "selected": false,
+   "places": [
+    "This Mac",
+    "Your cloud machine"
+   ]
+  }
+ ],
+ "ai_note": "You sign in inside the original tool. Racky never sees or stores that login.",
+ "clouds": [
+  {
+   "id": "aws",
+   "mark": {
+    "logo": "aws"
+   },
+   "title": "AWS",
+   "text": "aws login",
+   "mono": true,
+   "state": {
+    "text": "Signed in",
+    "tone": "good"
+   },
+   "action": null,
+   "note": null,
+   "selected": true
+  },
+  {
+   "id": "gcp",
+   "mark": {
+    "logo": "gcp"
+   },
+   "title": "Google Cloud",
+   "text": "gcloud auth login",
+   "mono": true,
+   "state": null,
+   "action": {
+    "id": "sign_in",
+    "label": "Sign in",
+    "style": "outline",
+    "args": {
+     "id": "gcp"
+    }
+   },
+   "note": null,
+   "selected": false
+  },
+  {
+   "id": "azure",
+   "mark": {
+    "logo": "azure"
+   },
+   "title": "Azure",
+   "text": "az login",
+   "mono": true,
+   "state": null,
+   "action": {
+    "id": "sign_in",
+    "label": "Sign in",
+    "style": "outline",
+    "args": {
+     "id": "azure"
+    }
+   },
+   "note": null,
+   "selected": false
+  }
+ ],
+ "clouds_text": "Pick one when you set up Racky. Claude builds there with the official command line tool, on your login.",
+ "found": {
+  "mark": {
+   "logo": "aws"
+  },
+  "title": [
+   "Found in your",
+   "AWS",
+   "account"
+  ],
+  "text": "No host or password to type. Drop any of these on a pipeline.",
+  "items": [
+   {
+    "id": "rds:shop-prod",
+    "mark": {
+     "logo": "aws_rds"
+    },
+    "title": "shop-prod",
+    "text": "Postgres on RDS",
+    "mono": false,
+    "state": {
+     "text": "Connected",
+     "tone": "good"
+    },
+    "action": null,
+    "note": null,
+    "selected": false
+   },
+   {
+    "id": "s3:acme-archive",
+    "mark": {
+     "logo": "aws_s3"
+    },
+    "title": "acme-archive",
+    "text": "S3 bucket",
+    "mono": false,
+    "state": {
+     "text": "Connected",
+     "tone": "good"
+    },
+    "action": null,
+    "note": null,
+    "selected": false
+   },
+   {
+    "id": "redshift:analytics",
+    "mark": {
+     "logo": "aws_redshift"
+    },
+    "title": "analytics",
+    "text": "Redshift",
+    "mono": false,
+    "state": null,
+    "action": {
+     "id": "connect",
+     "label": "Add",
+     "style": "outline",
+     "args": {
+      "id": "redshift:analytics"
+     }
+    },
+    "note": null,
+    "selected": false
+   },
+   {
+    "id": "sqs:orders-events",
+    "mark": {
+     "logo": "aws_sqs"
+    },
+    "title": "orders-events",
+    "text": "SQS queue",
+    "mono": false,
+    "state": null,
+    "action": {
+     "id": "connect",
+     "label": "Add",
+     "style": "outline",
+     "args": {
+      "id": "sqs:orders-events"
+     }
+    },
+    "note": null,
+    "selected": false
+   },
+   {
+    "id": "s3:site-logs",
+    "mark": {
+     "logo": "aws_s3"
+    },
+    "title": "site-logs",
+    "text": "S3 bucket",
+    "mono": false,
+    "state": null,
+    "action": {
+     "id": "connect",
+     "label": "Add",
+     "style": "outline",
+     "args": {
+      "id": "s3:site-logs"
+     }
+    },
+    "note": null,
+    "selected": false
+   },
+   {
+    "id": "secrets",
+    "mark": {
+     "logo": "aws_secrets"
+    },
+    "title": "4 passwords",
+    "text": "Secrets Manager",
+    "mono": false,
+    "state": null,
+    "action": null,
+    "note": "Never copied",
+    "selected": false
+   }
+  ]
+ },
+ "found_note": "Only the agent that builds uses this login. Agents that browse the web never get it.",
+ "others": [
+  {
+   "id": "google/bigquery",
+   "mark": {
+    "logo": "bigquery"
+   },
+   "title": "BigQuery",
+   "text": "Sign in with Google",
+   "mono": false,
+   "state": {
+    "text": "Connected",
+    "tone": "good"
+   },
+   "action": null,
+   "note": null,
+   "selected": false
+  },
+  {
+   "id": "google/calendar",
+   "mark": {
+    "logo": "google_calendar"
+   },
+   "title": "Google Calendar",
+   "text": "Sign in with Google",
+   "mono": false,
+   "state": {
+    "text": "Connected",
+    "tone": "good"
+   },
+   "action": null,
+   "note": null,
+   "selected": false
+  },
+  {
+   "id": "google/sheets",
+   "mark": {
+    "logo": "google_sheets"
+   },
+   "title": "Google Sheets",
+   "text": "Sign in with Google",
+   "mono": false,
+   "state": null,
+   "action": {
+    "id": "sign_in",
+    "label": "Sign in",
+    "style": "outline",
+    "args": {
+     "id": "google/sheets"
+    }
+   },
+   "note": null,
+   "selected": false
+  },
+  {
+   "id": "shopify",
+   "mark": {
+    "logo": "shopify"
+   },
+   "title": "Shopify",
+   "text": "Sign in with Shopify",
+   "mono": false,
+   "state": {
+    "text": "Connected",
+    "tone": "good"
+   },
+   "action": null,
+   "note": null,
+   "selected": false
+  },
+  {
+   "id": "hubspot",
+   "mark": {
+    "logo": "hubspot"
+   },
+   "title": "HubSpot",
+   "text": "Sign in with HubSpot",
+   "mono": false,
+   "state": {
+    "text": "Connected",
+    "tone": "good"
+   },
+   "action": null,
+   "note": null,
+   "selected": false
+  },
+  {
+   "id": "salesforce",
+   "mark": {
+    "logo": "salesforce"
+   },
+   "title": "Salesforce",
+   "text": "Sign in with Salesforce",
+   "mono": false,
+   "state": null,
+   "action": {
+    "id": "sign_in",
+    "label": "Sign in",
+    "style": "outline",
+    "args": {
+     "id": "salesforce"
+    }
+   },
+   "note": null,
+   "selected": false
+  }
+ ]
+}

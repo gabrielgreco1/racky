@@ -1,0 +1,63 @@
+{
+ "items": [
+  {
+   "id": "shopify",
+   "mark": {
+    "logo": "shopify"
+   },
+   "title": "Shopify",
+   "text": "webhook"
+  },
+  {
+   "id": "stripe",
+   "mark": {
+    "logo": "stripe"
+   },
+   "title": "Stripe",
+   "text": "webhook"
+  },
+  {
+   "id": "gmail",
+   "mark": {
+    "logo": "gmail"
+   },
+   "title": "Gmail",
+   "text": "mailbox"
+  },
+  {
+   "id": "google_sheets",
+   "mark": {
+    "logo": "google_sheets"
+   },
+   "title": "Google Sheets",
+   "text": "API"
+  },
+  {
+   "id": "postgres",
+   "mark": {
+    "logo": "postgres"
+   },
+   "title": "PostgreSQL",
+   "text": "database"
+  },
+  {
+   "id": "webhook",
+   "mark": {
+    "logo": "webhook"
+   },
+   "title": "Any app",
+   "text": "webhook"
+  }
+ ],
+ "ask": {
+  "text": "Build a connector for \"Acme ERP\"",
+  "action": {
+   "id": "connector.build",
+   "label": "Build",
+   "style": "outline",
+   "args": {
+    "name": "Acme ERP"
+   }
+  }
+ }
+}

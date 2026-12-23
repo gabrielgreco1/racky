@@ -1,0 +1,75 @@
+{
+ "rev": 1,
+ "node": "hotels",
+ "mark": {
+  "logo": "@hotel-prices/hotels_example"
+ },
+ "title": "hotels.example",
+ "tabs": [
+  {
+   "id": "fix",
+   "label": "Fix"
+  },
+  {
+   "id": "data",
+   "label": "Data"
+  },
+  {
+   "id": "code",
+   "label": "Code"
+  },
+  {
+   "id": "logs",
+   "label": "Logs"
+  }
+ ],
+ "tab": "logs",
+ "caption": "Run 213",
+ "actions": [],
+ "body": {
+  "kind": "logs",
+  "more": null,
+  "lines": [
+   {
+    "at": "06:00:00",
+    "text": "run 213 started",
+    "tone": "neutral"
+   },
+   {
+    "at": "06:00:01",
+    "text": "exchange-rates ok, 3 rows",
+    "tone": "neutral"
+   },
+   {
+    "at": "06:00:14",
+    "text": "hotels try 1 failed: price not found",
+    "tone": "bad"
+   },
+   {
+    "at": "06:00:39",
+    "text": "hotels try 2 failed after a 25 s wait",
+    "tone": "bad"
+   },
+   {
+    "at": "06:01:44",
+    "text": "hotels try 3 failed after a 65 s wait",
+    "tone": "bad"
+   },
+   {
+    "at": "06:01:44",
+    "text": "run paused, finished steps kept",
+    "tone": "neutral"
+   },
+   {
+    "at": "06:01:46",
+    "text": "Claude opened hotels-1",
+    "tone": "ai"
+   },
+   {
+    "at": "06:02:34",
+    "text": "fix ready, waiting for approval",
+    "tone": "info"
+   }
+  ]
+ }
+}

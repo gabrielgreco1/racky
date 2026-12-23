@@ -1,0 +1,78 @@
+{
+ "rev": 1,
+ "agent": {
+  "id": "claude",
+  "title": "Claude Code",
+  "text": "On your Claude plan",
+  "session": "s-2"
+ },
+ "state": {
+  "text": "Waiting for you",
+  "tone": "info"
+ },
+ "building": [],
+ "messages": [
+  {
+   "id": "m1",
+   "kind": "step",
+   "title": "Run 213 stopped at hotels.example",
+   "text": "3 tries, no prices on the page. Finished steps were kept.",
+   "tone": "bad",
+   "mark": null
+  },
+  {
+   "id": "m2",
+   "kind": "step",
+   "title": "Opened the page in a cloud computer",
+   "text": "hotels-1, same login and same region as the run",
+   "tone": "ai",
+   "mark": null
+  },
+  {
+   "id": "m3",
+   "kind": "step",
+   "title": "Found what changed",
+   "text": "Prices left the HTML. They now load from GET /api/v2/rates.",
+   "tone": "ai",
+   "mark": null
+  },
+  {
+   "id": "m4",
+   "kind": "step",
+   "title": "Rewrote hotels()",
+   "text": "3 lines changed",
+   "tone": "ai",
+   "mark": null
+  },
+  {
+   "id": "m5",
+   "kind": "step",
+   "title": "Tested the fix",
+   "text": "1,291 rows, the same 1,284 hotels as yesterday plus 7 new, 3 of 3 checks",
+   "tone": "ai",
+   "mark": null
+  },
+  {
+   "id": "m6",
+   "kind": "say",
+   "title": null,
+   "text": "The fix is ready. Approve it and the run continues from hotels.example, without repeating the steps that already worked.",
+   "tone": "neutral",
+   "mark": null
+  }
+ ],
+ "needs": null,
+ "auto_fix": {
+  "on": false,
+  "title": "Apply fixes without asking",
+  "text": "Only when every check passes"
+ },
+ "suggestion": {
+  "mark": null,
+  "text": "Alert me if a price drops 20%"
+ },
+ "ask": {
+  "placeholder": "Ask for a change",
+  "off": null
+ }
+}

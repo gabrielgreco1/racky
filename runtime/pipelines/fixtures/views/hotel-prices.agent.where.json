@@ -1,0 +1,70 @@
+{
+ "rev": 1,
+ "agent": {
+  "id": "claude",
+  "title": "Claude Code",
+  "text": "On your Claude plan",
+  "session": "s-2"
+ },
+ "state": {
+  "text": "Waiting for you",
+  "tone": "info"
+ },
+ "building": [],
+ "messages": [
+  {
+   "id": "m1",
+   "kind": "user",
+   "title": null,
+   "text": "I don't want a machine on all day. Make it serverless.",
+   "tone": "neutral",
+   "mark": null
+  },
+  {
+   "id": "m2",
+   "kind": "step",
+   "title": "Read the last 30 runs",
+   "text": "Only hotels.example takes long: 38 s, because it opens a browser.",
+   "tone": "ai",
+   "mark": null
+  },
+  {
+   "id": "m3",
+   "kind": "step",
+   "title": "hotels-1 found a shortcut",
+   "text": "The agent inside the computer saw the prices come from an API that answers without a browser. It proposed moving the step out.",
+   "tone": "ai",
+   "mark": {
+    "logo": "codex"
+   }
+  },
+  {
+   "id": "m4",
+   "kind": "step",
+   "title": "Looked at what you have in AWS",
+   "text": "shop-prod and acme-archive are now on the canvas, ready to use.",
+   "tone": "ai",
+   "mark": {
+    "logo": "aws"
+   }
+  },
+  {
+   "id": "m5",
+   "kind": "say",
+   "title": null,
+   "text": "This is where I would run each step. Drag a step to another row if you disagree. I create nothing until you approve.",
+   "tone": "neutral",
+   "mark": null
+  }
+ ],
+ "needs": null,
+ "auto_fix": null,
+ "suggestion": {
+  "mark": null,
+  "text": "What if it grows 100 times?"
+ },
+ "ask": {
+  "placeholder": "Ask for a change",
+  "off": null
+ }
+}

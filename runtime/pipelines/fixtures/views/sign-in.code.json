@@ -1,0 +1,25 @@
+{
+ "rev": 1,
+ "id": "si-1",
+ "mark": {
+  "logo": "github"
+ },
+ "title": "Sign in to GitHub",
+ "state": "code",
+ "text": "Type this code on the page that opened.",
+ "steps": [],
+ "url": "https://github.com/login/device",
+ "code": "WDJB-MJHT",
+ "fields": [],
+ "account": null,
+ "actions": [
+  {
+   "id": "sign_in.cancel",
+   "label": "Cancel",
+   "style": "plain",
+   "args": {
+    "id": "si-1"
+   }
+  }
+ ]
+}

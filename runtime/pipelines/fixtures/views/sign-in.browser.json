@@ -1,0 +1,33 @@
+{
+ "rev": 1,
+ "id": "si-1",
+ "mark": {
+  "logo": "slack"
+ },
+ "title": "Sign in to Slack",
+ "state": "browser",
+ "text": "Continue in your browser. This closes by itself.",
+ "steps": [],
+ "url": "https://slack.com/oauth/v2/authorize",
+ "code": null,
+ "fields": [],
+ "account": null,
+ "actions": [
+  {
+   "id": "sign_in.cancel",
+   "label": "Cancel",
+   "style": "plain",
+   "args": {
+    "id": "si-1"
+   }
+  },
+  {
+   "id": "ui.open",
+   "label": "Open again",
+   "style": "outline",
+   "args": {
+    "url": "https://slack.com/oauth/v2/authorize"
+   }
+  }
+ ]
+}

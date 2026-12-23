@@ -1,0 +1,72 @@
+{
+ "rev": 1,
+ "node": "hotels",
+ "mark": {
+  "logo": "@hotel-prices/hotels_example"
+ },
+ "title": "hotels.example",
+ "tabs": [
+  {
+   "id": "plan",
+   "label": "Plan"
+  },
+  {
+   "id": "code",
+   "label": "Code"
+  },
+  {
+   "id": "terminal",
+   "label": "Terminal"
+  }
+ ],
+ "tab": "terminal",
+ "caption": null,
+ "actions": [],
+ "body": {
+  "kind": "terminal",
+  "lines": [
+   {
+    "who": "hotels-1",
+    "mark": {
+     "logo": "codex"
+    },
+    "text": "racky pipeline propose hotels --runs function",
+    "tone": "neutral"
+   },
+   {
+    "who": "",
+    "mark": null,
+    "text": "the API answers without a browser, tested 3 times",
+    "tone": "neutral"
+   },
+   {
+    "who": "builder",
+    "mark": {
+     "logo": "claude"
+    },
+    "text": "aws sts get-caller-identity",
+    "tone": "neutral"
+   },
+   {
+    "who": "",
+    "mark": null,
+    "text": "acme-data, signed in by you in the browser",
+    "tone": "neutral"
+   },
+   {
+    "who": "builder",
+    "mark": {
+     "logo": "claude"
+    },
+    "text": "aws rds describe-db-instances",
+    "tone": "neutral"
+   },
+   {
+    "who": "",
+    "mark": null,
+    "text": "shop-prod",
+    "tone": "neutral"
+   }
+  ]
+ }
+}

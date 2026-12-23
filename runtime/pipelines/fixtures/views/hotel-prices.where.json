@@ -1,0 +1,470 @@
+{
+ "rev": 1,
+ "name": "hotel-prices",
+ "client": null,
+ "mode": "runs",
+ "place": "aws",
+ "badge": {
+  "text": "Waiting for you",
+  "tone": "info"
+ },
+ "views": [
+  {
+   "id": "steps",
+   "label": "Steps"
+  },
+  {
+   "id": "where",
+   "label": "Where it runs"
+  }
+ ],
+ "view": "where",
+ "places": [
+  {
+   "id": "aws",
+   "label": "AWS",
+   "logo": "aws",
+   "selected": true
+  },
+  {
+   "id": "gcp",
+   "label": "Google Cloud",
+   "logo": "gcp",
+   "selected": false
+  },
+  {
+   "id": "azure",
+   "label": "Azure",
+   "logo": "azure",
+   "selected": false
+  },
+  {
+   "id": "mac",
+   "label": "This Mac",
+   "logo": "mac",
+   "selected": false
+  }
+ ],
+ "actions": [],
+ "strip": {
+  "kind": "where",
+  "options": [
+   {
+    "id": "today",
+    "label": "Today"
+   },
+   {
+    "id": "claude",
+    "label": "Claude's choice"
+   }
+  ],
+  "selected": "claude",
+  "text": "Nothing stays on between runs. Under US$ 1 a month."
+ },
+ "notice": null,
+ "canvas": {
+  "kind": "where",
+  "size": [
+   860,
+   456
+  ],
+  "fit": [
+   0.7,
+   1.2
+  ],
+  "dots": false,
+  "titles": [],
+  "lanes": [
+   {
+    "id": "clock",
+    "y": 0,
+    "h": 66,
+    "mark": {
+     "logo": "aws_eventbridge"
+    },
+    "title": "EventBridge",
+    "text": "starts the run",
+    "empty": null,
+    "drop": null
+   },
+   {
+    "id": "browser",
+    "y": 66,
+    "h": 98,
+    "mark": {
+     "logo": "aws_fargate"
+    },
+    "title": "Fargate browser",
+    "text": "needs a real browser",
+    "empty": {
+     "x": 507,
+     "text": "Empty, costs nothing"
+    },
+    "drop": "browser"
+   },
+   {
+    "id": "function",
+    "y": 164,
+    "h": 98,
+    "mark": {
+     "logo": "aws_lambda"
+    },
+    "title": "Lambda",
+    "text": "short steps",
+    "empty": null,
+    "drop": "function"
+   },
+   {
+    "id": "job",
+    "y": 262,
+    "h": 98,
+    "mark": {
+     "logo": "aws_fargate"
+    },
+    "title": "Fargate",
+    "text": "long or heavy steps",
+    "empty": {
+     "x": 150,
+     "text": "Empty, costs nothing"
+    },
+    "drop": "job"
+   },
+   {
+    "id": "data",
+    "y": 360,
+    "h": 96,
+    "mark": {
+     "logo": "aws"
+    },
+    "title": "Your data",
+    "text": "found in your account",
+    "empty": null,
+    "drop": null
+   }
+  ],
+  "nodes": [
+   {
+    "id": "start",
+    "shape": "card",
+    "mark": {
+     "icon": "clock"
+    },
+    "title": "Daily",
+    "text": "06:00",
+    "mono": false,
+    "state": "ok",
+    "drag": false,
+    "body": [],
+    "foot": null,
+    "x": 150,
+    "y": 10,
+    "w": 160,
+    "h": 46
+   },
+   {
+    "id": "hotels",
+    "shape": "card",
+    "mark": {
+     "logo": "@hotel-prices/hotels_example"
+    },
+    "title": "hotels.example",
+    "text": "2 s, API only",
+    "mono": false,
+    "state": "new",
+    "drag": true,
+    "body": [],
+    "foot": null,
+    "x": 150,
+    "y": 182,
+    "w": 160,
+    "h": 62
+   },
+   {
+    "id": "exchange-rates",
+    "shape": "card",
+    "mark": {
+     "logo": "wise"
+    },
+    "title": "Exchange rates",
+    "text": "0.4 s",
+    "mono": false,
+    "state": "new",
+    "drag": true,
+    "body": [],
+    "foot": null,
+    "x": 329,
+    "y": 182,
+    "w": 160,
+    "h": 62
+   },
+   {
+    "id": "clean-prices",
+    "shape": "card",
+    "mark": {
+     "logo": "python"
+    },
+    "title": "Clean prices",
+    "text": "2 s",
+    "mono": false,
+    "state": "new",
+    "drag": true,
+    "body": [],
+    "foot": null,
+    "x": 507,
+    "y": 182,
+    "w": 160,
+    "h": 62
+   },
+   {
+    "id": "prices-look-right",
+    "shape": "card",
+    "mark": {
+     "icon": "shield"
+    },
+    "title": "Prices look right",
+    "text": "3 checks",
+    "mono": false,
+    "state": "new",
+    "drag": true,
+    "body": [],
+    "foot": null,
+    "x": 686,
+    "y": 182,
+    "w": 160,
+    "h": 62
+   },
+   {
+    "id": "postgres",
+    "shape": "card",
+    "mark": {
+     "logo": "aws_rds"
+    },
+    "title": "shop-prod",
+    "text": "RDS Postgres",
+    "mono": false,
+    "state": "ok",
+    "drag": false,
+    "body": [],
+    "foot": null,
+    "x": 507,
+    "y": 377,
+    "w": 160,
+    "h": 62
+   },
+   {
+    "id": "archive",
+    "shape": "card",
+    "mark": {
+     "logo": "aws_s3"
+    },
+    "title": "acme-archive",
+    "text": "S3 bucket",
+    "mono": false,
+    "state": "ok",
+    "drag": false,
+    "body": [],
+    "foot": null,
+    "x": 686,
+    "y": 377,
+    "w": 160,
+    "h": 62
+   }
+  ],
+  "wires": [
+   {
+    "id": "start:hotels",
+    "from": "start",
+    "to": "hotels",
+    "path": [
+     [
+      "M",
+      230,
+      56
+     ],
+     [
+      "L",
+      230,
+      182
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "start:exchange-rates",
+    "from": "start",
+    "to": "exchange-rates",
+    "path": [
+     [
+      "M",
+      310,
+      33
+     ],
+     [
+      "C",
+      409,
+      33,
+      409,
+      33,
+      409,
+      182
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "hotels:clean-prices",
+    "from": "hotels",
+    "to": "clean-prices",
+    "path": [
+     [
+      "M",
+      230,
+      244
+     ],
+     [
+      "C",
+      230,
+      264,
+      587,
+      264,
+      587,
+      244
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "exchange-rates:clean-prices",
+    "from": "exchange-rates",
+    "to": "clean-prices",
+    "path": [
+     [
+      "M",
+      489,
+      213
+     ],
+     [
+      "L",
+      507,
+      213
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "clean-prices:prices-look-right",
+    "from": "clean-prices",
+    "to": "prices-look-right",
+    "path": [
+     [
+      "M",
+      667,
+      213
+     ],
+     [
+      "L",
+      686,
+      213
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "prices-look-right:postgres",
+    "from": "prices-look-right",
+    "to": "postgres",
+    "path": [
+     [
+      "M",
+      766,
+      244
+     ],
+     [
+      "L",
+      766,
+      344
+     ],
+     [
+      "Q",
+      766,
+      360,
+      750,
+      360
+     ],
+     [
+      "L",
+      603,
+      360
+     ],
+     [
+      "Q",
+      587,
+      360,
+      587,
+      377
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "prices-look-right:archive",
+    "from": "prices-look-right",
+    "to": "archive",
+    "path": [
+     [
+      "M",
+      766,
+      244
+     ],
+     [
+      "L",
+      766,
+      377
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   }
+  ],
+  "pulses": {},
+  "flow": {}
+ },
+ "select": {
+  "node": "hotels",
+  "tab": "plan"
+ }
+}

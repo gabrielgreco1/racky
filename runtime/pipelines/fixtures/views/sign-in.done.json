@@ -1,0 +1,25 @@
+{
+ "rev": 1,
+ "id": "si-1",
+ "mark": {
+  "logo": "slack"
+ },
+ "title": "Sign in to Slack",
+ "state": "done",
+ "text": "Signed in",
+ "steps": [],
+ "url": null,
+ "code": null,
+ "fields": [],
+ "account": "Acme workspace, as Ana",
+ "actions": [
+  {
+   "id": "sign_in.close",
+   "label": "Done",
+   "style": "primary",
+   "args": {
+    "id": "si-1"
+   }
+  }
+ ]
+}

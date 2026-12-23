@@ -1,0 +1,89 @@
+{
+ "rev": 1,
+ "node": "shopify",
+ "mark": {
+  "logo": "shopify"
+ },
+ "title": "Shopify",
+ "tabs": [
+  {
+   "id": "arrives",
+   "label": "What arrives"
+  },
+  {
+   "id": "live",
+   "label": "Live"
+  },
+  {
+   "id": "data",
+   "label": "Customers"
+  },
+  {
+   "id": "code",
+   "label": "Code"
+  },
+  {
+   "id": "settings",
+   "label": "Settings"
+  }
+ ],
+ "tab": "code",
+ "caption": null,
+ "actions": [
+  {
+   "id": "ui.open_file",
+   "label": "Open in editor",
+   "style": "outline",
+   "args": {
+    "path": "connectors/shopify/connector.py"
+   }
+  }
+ ],
+ "body": {
+  "kind": "code",
+  "files": [
+   {
+    "path": "connectors/shopify/connector.json",
+    "label": "connector.json"
+   },
+   {
+    "path": "connectors/shopify/connector.py",
+    "label": "connector.py"
+   }
+  ],
+  "file": "connectors/shopify/connector.py",
+  "editable": false,
+  "lines": [
+   {
+    "n": 1,
+    "text": "\"\"\"Shopify orders and customers.\"\"\"",
+    "op": null
+   },
+   {
+    "n": 2,
+    "text": "",
+    "op": null
+   },
+   {
+    "n": 3,
+    "text": "def fetch(ctx):",
+    "op": null
+   },
+   {
+    "n": 4,
+    "text": "    since = ctx.cursor or {}",
+    "op": null
+   },
+   {
+    "n": 5,
+    "text": "    for page in ctx.http.pages(\"/admin/api/orders.json\", since=since.get(\"orders\")):",
+    "op": null
+   },
+   {
+    "n": 6,
+    "text": "        yield {\"orders\": page}, {\"orders\": page[-1][\"updated_at\"]}",
+    "op": null
+   }
+  ]
+ }
+}

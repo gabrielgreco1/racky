@@ -56,6 +56,7 @@ def write(ctx, rows): ...             # grava TODAS ou lança. merge: por chave,
 def read(ctx, limit): ...             # as linhas mais novas, para a aba de dados
 def count(ctx): ...                   # quantas linhas
 ```
+Site que precisa de navegador (`runs: "browser"`): `with ctx.browser() as page:` devolve a página do Playwright com o login guardado. Veja `07-agentes.md`.
 Regras: escrever duas vezes a mesma coisa dá o mesmo resultado; nome de tabela e coluna passam por aspas do próprio banco; a coluna `_v` (inteiro) é nossa.
 
 ## `racky/clean.py`

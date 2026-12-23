@@ -1,0 +1,442 @@
+{
+ "seconds": 14,
+ "frames": [
+  {
+   "t": 0,
+   "badge": {
+    "text": "0 of 10 connected",
+    "tone": "ai"
+   },
+   "message": {
+    "id": "m1",
+    "kind": "user",
+    "title": null,
+    "text": "Connect every app Acme uses into one customer table.",
+    "tone": "neutral",
+    "mark": null
+   },
+   "nodes": {
+    "shopify": {
+     "state": "idle",
+     "progress": null,
+     "by": null
+    },
+    "stripe": {
+     "state": "idle",
+     "progress": null,
+     "by": null
+    },
+    "postgres": {
+     "state": "idle",
+     "progress": null,
+     "by": null
+    },
+    "whatsapp": {
+     "state": "idle",
+     "progress": null,
+     "by": null
+    },
+    "sheets": {
+     "state": "idle",
+     "progress": null,
+     "by": null
+    },
+    "hubspot": {
+     "state": "idle",
+     "progress": null,
+     "by": null
+    },
+    "mixpanel": {
+     "state": "idle",
+     "progress": null,
+     "by": null
+    },
+    "calendar": {
+     "state": "idle",
+     "progress": null,
+     "by": null
+    },
+    "carrier": {
+     "state": "idle",
+     "progress": null,
+     "by": null
+    },
+    "linkedin": {
+     "state": "idle",
+     "progress": null,
+     "by": null
+    }
+   }
+  },
+  {
+   "t": 1.2,
+   "badge": null,
+   "message": null,
+   "nodes": {
+    "shopify": {
+     "state": "building",
+     "progress": 0.15,
+     "by": "claude"
+    }
+   }
+  },
+  {
+   "t": 1.9,
+   "badge": null,
+   "message": null,
+   "nodes": {
+    "shopify": {
+     "state": "building",
+     "progress": 0.75,
+     "by": "claude"
+    }
+   }
+  },
+  {
+   "t": 2.3,
+   "badge": null,
+   "message": null,
+   "nodes": {
+    "stripe": {
+     "state": "building",
+     "progress": 0.15,
+     "by": "claude"
+    }
+   }
+  },
+  {
+   "t": 2.6,
+   "badge": {
+    "text": "1 of 10 connected",
+    "tone": "ai"
+   },
+   "message": null,
+   "nodes": {
+    "shopify": {
+     "state": "ok",
+     "progress": null,
+     "by": null
+    }
+   }
+  },
+  {
+   "t": 3.0,
+   "badge": null,
+   "message": null,
+   "nodes": {
+    "stripe": {
+     "state": "building",
+     "progress": 0.75,
+     "by": "claude"
+    }
+   }
+  },
+  {
+   "t": 3.4,
+   "badge": null,
+   "message": null,
+   "nodes": {
+    "postgres": {
+     "state": "building",
+     "progress": 0.15,
+     "by": "codex"
+    }
+   }
+  },
+  {
+   "t": 3.7,
+   "badge": {
+    "text": "2 of 10 connected",
+    "tone": "ai"
+   },
+   "message": null,
+   "nodes": {
+    "stripe": {
+     "state": "ok",
+     "progress": null,
+     "by": null
+    }
+   }
+  },
+  {
+   "t": 4.1,
+   "badge": null,
+   "message": null,
+   "nodes": {
+    "postgres": {
+     "state": "building",
+     "progress": 0.75,
+     "by": "codex"
+    }
+   }
+  },
+  {
+   "t": 4.5,
+   "badge": null,
+   "message": null,
+   "nodes": {
+    "whatsapp": {
+     "state": "building",
+     "progress": 0.15,
+     "by": "claude"
+    }
+   }
+  },
+  {
+   "t": 4.8,
+   "badge": {
+    "text": "3 of 10 connected",
+    "tone": "ai"
+   },
+   "message": null,
+   "nodes": {
+    "postgres": {
+     "state": "ok",
+     "progress": null,
+     "by": null
+    }
+   }
+  },
+  {
+   "t": 5.2,
+   "badge": null,
+   "message": null,
+   "nodes": {
+    "whatsapp": {
+     "state": "building",
+     "progress": 0.75,
+     "by": "claude"
+    }
+   }
+  },
+  {
+   "t": 5.6,
+   "badge": null,
+   "message": null,
+   "nodes": {
+    "sheets": {
+     "state": "building",
+     "progress": 0.15,
+     "by": "claude"
+    }
+   }
+  },
+  {
+   "t": 5.9,
+   "badge": {
+    "text": "4 of 10 connected",
+    "tone": "ai"
+   },
+   "message": null,
+   "nodes": {
+    "whatsapp": {
+     "state": "ok",
+     "progress": null,
+     "by": null
+    }
+   }
+  },
+  {
+   "t": 6.3,
+   "badge": null,
+   "message": null,
+   "nodes": {
+    "sheets": {
+     "state": "building",
+     "progress": 0.75,
+     "by": "claude"
+    }
+   }
+  },
+  {
+   "t": 6.7,
+   "badge": null,
+   "message": null,
+   "nodes": {
+    "hubspot": {
+     "state": "building",
+     "progress": 0.15,
+     "by": "codex"
+    }
+   }
+  },
+  {
+   "t": 7.0,
+   "badge": {
+    "text": "5 of 10 connected",
+    "tone": "ai"
+   },
+   "message": null,
+   "nodes": {
+    "sheets": {
+     "state": "ok",
+     "progress": null,
+     "by": null
+    }
+   }
+  },
+  {
+   "t": 7.4,
+   "badge": null,
+   "message": null,
+   "nodes": {
+    "hubspot": {
+     "state": "building",
+     "progress": 0.75,
+     "by": "codex"
+    }
+   }
+  },
+  {
+   "t": 7.8,
+   "badge": null,
+   "message": null,
+   "nodes": {
+    "mixpanel": {
+     "state": "building",
+     "progress": 0.15,
+     "by": "claude"
+    }
+   }
+  },
+  {
+   "t": 8.1,
+   "badge": {
+    "text": "6 of 10 connected",
+    "tone": "ai"
+   },
+   "message": null,
+   "nodes": {
+    "hubspot": {
+     "state": "ok",
+     "progress": null,
+     "by": null
+    }
+   }
+  },
+  {
+   "t": 8.5,
+   "badge": null,
+   "message": null,
+   "nodes": {
+    "mixpanel": {
+     "state": "building",
+     "progress": 0.75,
+     "by": "claude"
+    }
+   }
+  },
+  {
+   "t": 8.9,
+   "badge": null,
+   "message": null,
+   "nodes": {
+    "calendar": {
+     "state": "building",
+     "progress": 0.15,
+     "by": "claude"
+    }
+   }
+  },
+  {
+   "t": 9.2,
+   "badge": {
+    "text": "7 of 10 connected",
+    "tone": "ai"
+   },
+   "message": null,
+   "nodes": {
+    "mixpanel": {
+     "state": "ok",
+     "progress": null,
+     "by": null
+    }
+   }
+  },
+  {
+   "t": 9.6,
+   "badge": null,
+   "message": null,
+   "nodes": {
+    "calendar": {
+     "state": "building",
+     "progress": 0.75,
+     "by": "claude"
+    }
+   }
+  },
+  {
+   "t": 10.0,
+   "badge": null,
+   "message": null,
+   "nodes": {
+    "carrier": {
+     "state": "building",
+     "progress": 0.15,
+     "by": "codex"
+    }
+   }
+  },
+  {
+   "t": 10.3,
+   "badge": {
+    "text": "8 of 10 connected",
+    "tone": "ai"
+   },
+   "message": null,
+   "nodes": {
+    "calendar": {
+     "state": "ok",
+     "progress": null,
+     "by": null
+    }
+   }
+  },
+  {
+   "t": 10.7,
+   "badge": null,
+   "message": null,
+   "nodes": {
+    "carrier": {
+     "state": "building",
+     "progress": 0.75,
+     "by": "codex"
+    }
+   }
+  },
+  {
+   "t": 11.4,
+   "badge": {
+    "text": "9 of 10 connected",
+    "tone": "ai"
+   },
+   "message": null,
+   "nodes": {
+    "carrier": {
+     "state": "ok",
+     "progress": null,
+     "by": null
+    }
+   }
+  },
+  {
+   "t": 12.5,
+   "badge": null,
+   "message": {
+    "id": "m4",
+    "kind": "step",
+    "title": "9 apps connected",
+    "text": "Each one was tested with real data.",
+    "tone": "good",
+    "mark": null
+   },
+   "nodes": {
+    "linkedin": {
+     "state": "needs_you",
+     "progress": null,
+     "by": null
+    }
+   }
+  }
+ ]
+}

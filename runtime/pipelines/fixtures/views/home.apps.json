@@ -1,0 +1,166 @@
+{
+ "rev": 1,
+ "status": {
+  "text": "1 cloud computer running"
+ },
+ "needs": [],
+ "pipelines": [
+  {
+   "name": "customer-360",
+   "text": "7 apps, live",
+   "marks": [
+    {
+     "logo": "shopify"
+    },
+    {
+     "logo": "stripe"
+    },
+    {
+     "logo": "whatsapp"
+    }
+   ],
+   "bars": null
+  },
+  {
+   "name": "hotel-prices",
+   "text": "Every day, 06:00",
+   "marks": null,
+   "bars": [
+    {
+     "h": 11,
+     "tone": "neutral"
+    },
+    {
+     "h": 12,
+     "tone": "neutral"
+    },
+    {
+     "h": 10,
+     "tone": "neutral"
+    },
+    {
+     "h": 13,
+     "tone": "neutral"
+    },
+    {
+     "h": 11,
+     "tone": "neutral"
+    },
+    {
+     "h": 12,
+     "tone": "neutral"
+    },
+    {
+     "h": 13,
+     "tone": "neutral"
+    }
+   ]
+  },
+  {
+   "name": "orders-sync",
+   "text": "Every 5 minutes",
+   "marks": null,
+   "bars": [
+    {
+     "h": 9,
+     "tone": "neutral"
+    },
+    {
+     "h": 9,
+     "tone": "neutral"
+    },
+    {
+     "h": 10,
+     "tone": "neutral"
+    },
+    {
+     "h": 9,
+     "tone": "neutral"
+    },
+    {
+     "h": 11,
+     "tone": "neutral"
+    },
+    {
+     "h": 9,
+     "tone": "neutral"
+    },
+    {
+     "h": 10,
+     "tone": "neutral"
+    }
+   ]
+  },
+  {
+   "name": "supplier-catalog",
+   "text": "Mondays, 03:00",
+   "marks": null,
+   "bars": [
+    {
+     "h": 14,
+     "tone": "neutral"
+    },
+    {
+     "h": 13,
+     "tone": "neutral"
+    },
+    {
+     "h": 16,
+     "tone": "neutral"
+    },
+    {
+     "h": 14,
+     "tone": "neutral"
+    },
+    {
+     "h": 15,
+     "tone": "neutral"
+    },
+    {
+     "h": 13,
+     "tone": "neutral"
+    },
+    {
+     "h": 14,
+     "tone": "neutral"
+    }
+   ]
+  },
+  {
+   "name": "ads-spend",
+   "text": "Every day, 07:30",
+   "marks": null,
+   "bars": [
+    {
+     "h": 8,
+     "tone": "neutral"
+    },
+    {
+     "h": 10,
+     "tone": "neutral"
+    },
+    {
+     "h": 9,
+     "tone": "neutral"
+    },
+    {
+     "h": 8,
+     "tone": "neutral"
+    },
+    {
+     "h": 11,
+     "tone": "neutral"
+    },
+    {
+     "h": 9,
+     "tone": "neutral"
+    },
+    {
+     "h": 9,
+     "tone": "neutral"
+    }
+   ]
+  }
+ ],
+ "empty": null
+}
