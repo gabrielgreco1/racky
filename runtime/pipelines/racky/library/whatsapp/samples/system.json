@@ -1,0 +1,28 @@
+{
+ "headers": {"Content-Type": "application/json"},
+ "body": {
+  "object": "whatsapp_business_account",
+  "entry": [
+   {
+    "id": "102290129340398",
+    "changes": [
+     {
+      "value": {
+       "messaging_product": "whatsapp", "metadata": {"display_phone_number": "13105550107", "phone_number_id": "106540352242922"},
+       "messages": [
+        {
+         "from": "12125550142", "id": "wamid.HBgLMTk4MzU1NTE5NzQVAgASGAoxMTgyMDg2MjY3AA==", "timestamp": "1797956080", "type": "system",
+         "system": {
+          "body": "User Ana Souza changed from 12125550142 to 12125550188", "wa_id": "12125550188", "type": "user_changed_number",
+          "user_id": "US.71403958263170594826", "previous_user_id": "US.13491208655302741918"
+         }
+        }
+       ]
+      },
+      "field": "messages"
+     }
+    ]
+   }
+  ]
+ }
+}

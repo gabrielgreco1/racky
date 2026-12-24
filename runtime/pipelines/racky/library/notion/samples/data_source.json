@@ -1,0 +1,247 @@
+{
+ "object": "data_source",
+ "id": "2f26ee68-df30-4251-aad4-8ddc420cba3d",
+ "title": [
+  {
+   "type": "text",
+   "text": {
+    "content": "Orders",
+    "link": null
+   },
+   "annotations": {
+    "bold": false,
+    "italic": false,
+    "strikethrough": false,
+    "underline": false,
+    "code": false,
+    "color": "default"
+   },
+   "plain_text": "Orders",
+   "href": null
+  }
+ ],
+ "description": [],
+ "parent": {
+  "type": "database_id",
+  "database_id": "1a44be12-0953-4631-b498-9e5817518db8"
+ },
+ "database_parent": {
+  "type": "workspace",
+  "workspace": true
+ },
+ "in_trash": false,
+ "created_time": "2026-11-03T12:00:00.000Z",
+ "last_edited_time": "2026-12-01T09:30:00.000Z",
+ "created_by": {
+  "object": "user",
+  "id": "c2f20311-9e54-4d11-8c79-7398424ae41e"
+ },
+ "last_edited_by": {
+  "object": "user",
+  "id": "c2f20311-9e54-4d11-8c79-7398424ae41e"
+ },
+ "icon": null,
+ "properties": {
+  "Order": {
+   "id": "title",
+   "name": "Order",
+   "description": null,
+   "type": "title",
+   "title": {}
+  },
+  "Status": {
+   "id": "sTaT",
+   "name": "Status",
+   "description": null,
+   "type": "status",
+   "status": {
+    "default_option": "Waiting",
+    "options": [
+     {
+      "id": "8a2c",
+      "name": "Waiting",
+      "color": "yellow"
+     },
+     {
+      "id": "Z%3ClH",
+      "name": "Paid",
+      "color": "green"
+     }
+    ],
+    "groups": [
+     {
+      "id": "g1",
+      "name": "To-do",
+      "color": "gray",
+      "option_ids": [
+       "8a2c"
+      ]
+     },
+     {
+      "id": "g2",
+      "name": "In progress",
+      "color": "blue",
+      "option_ids": []
+     },
+     {
+      "id": "g3",
+      "name": "Complete",
+      "color": "green",
+      "option_ids": [
+       "Z%3ClH"
+      ]
+     }
+    ]
+   }
+  },
+  "Order total (R$)": {
+   "id": "toT%3A",
+   "name": "Order total (R$)",
+   "description": null,
+   "type": "number",
+   "number": {
+    "format": "real"
+   }
+  },
+  "Discount": {
+   "id": "dIsc",
+   "name": "Discount",
+   "description": null,
+   "type": "number",
+   "number": {
+    "format": "percent"
+   }
+  },
+  "Items": {
+   "id": "iTem",
+   "name": "Items",
+   "description": null,
+   "type": "number",
+   "number": {
+    "format": "number"
+   }
+  },
+  "Due date": {
+   "id": "dueD",
+   "name": "Due date",
+   "description": null,
+   "type": "date",
+   "date": {}
+  },
+  "Gift": {
+   "id": "giFt",
+   "name": "Gift",
+   "description": null,
+   "type": "checkbox",
+   "checkbox": {}
+  },
+  "E-mail": {
+   "id": "emlA",
+   "name": "E-mail",
+   "description": null,
+   "type": "email",
+   "email": {}
+  },
+  "Phone": {
+   "id": "phnA",
+   "name": "Phone",
+   "description": null,
+   "type": "phone_number",
+   "phone_number": {}
+  },
+  "Notes": {
+   "id": "nOte",
+   "name": "Notes",
+   "description": null,
+   "type": "rich_text",
+   "rich_text": {}
+  },
+  "Tags": {
+   "id": "tAgs",
+   "name": "Tags",
+   "description": null,
+   "type": "multi_select",
+   "multi_select": {
+    "options": [
+     {
+      "id": "f1a0",
+      "name": "Gift",
+      "color": "pink"
+     },
+     {
+      "id": "f1a1",
+      "name": "Fragile",
+      "color": "orange"
+     }
+    ]
+   }
+  },
+  "Owner": {
+   "id": "oWnr",
+   "name": "Owner",
+   "description": null,
+   "type": "people",
+   "people": {}
+  },
+  "Customer": {
+   "id": "cUst",
+   "name": "Customer",
+   "description": null,
+   "type": "relation",
+   "relation": {
+    "database_id": "668d797c-76fa-4934-9b05-ad288df2d136",
+    "data_source_id": "6c4240a9-a3ce-413e-9fd0-8a51a4d0a49b",
+    "limit": 1,
+    "type": "single_property",
+    "single_property": {}
+   }
+  },
+  "Customer city": {
+   "id": "cItY",
+   "name": "Customer city",
+   "description": null,
+   "type": "rollup",
+   "rollup": {
+    "relation_property_id": "cUst",
+    "relation_property_name": "Customer",
+    "rollup_property_id": "cItZ",
+    "rollup_property_name": "City",
+    "function": "show_original"
+   }
+  },
+  "Net": {
+   "id": "neT0",
+   "name": "Net",
+   "description": null,
+   "type": "formula",
+   "formula": {
+    "expression": "prop(\"Order total (R$)\") * (1 - prop(\"Discount\"))"
+   }
+  },
+  "Files": {
+   "id": "fiLe",
+   "name": "Files",
+   "description": null,
+   "type": "files",
+   "files": {}
+  },
+  "Number": {
+   "id": "uNid",
+   "name": "Number",
+   "description": null,
+   "type": "unique_id",
+   "unique_id": {
+    "prefix": "ORD"
+   }
+  },
+  "Send update": {
+   "id": "btnA",
+   "name": "Send update",
+   "description": null,
+   "type": "button",
+   "button": {}
+  }
+ },
+ "url": "https://app.notion.com/p/1a44be1209534631b4989e5817518db8",
+ "public_url": null
+}

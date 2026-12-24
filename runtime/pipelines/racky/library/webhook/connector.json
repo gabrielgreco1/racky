@@ -1,0 +1,41 @@
+{
+  "racky": 1,
+  "app": "webhook",
+  "title": "Webhook",
+  "logo": "webhook",
+  "kind": "app",
+  "about": "Any app that sends a message to an address when something happens.",
+  "hosts": ["webhook.invalid"],
+  "auth": {
+    "fields": [
+      {"name": "webhook_secret", "title": "Secret", "secret": true,
+       "hint": "The signing secret the app shows. If you choose it, use a long random text. For Basic, write user:password."}
+    ]
+  },
+  "settings": [
+    {"name": "signature", "title": "Proof",
+     "hint": "How the app proves a message is from it. Empty: it sends the secret in the header X-Webhook-Secret."},
+    {"name": "type", "title": "Event name", "hint": "Where it is, like header:x-event or body:event. Empty: body:type."},
+    {"name": "id", "title": "Message id", "hint": "Where it is, like body:id. Empty: header:webhook-id, or the content itself."},
+    {"name": "time", "title": "Time", "hint": "When it happened, like body:created_at. Empty: body:timestamp, or when it arrived."},
+    {"name": "events", "title": "Events", "hint": "The ones you want, like order.paid. Empty takes them all."},
+    {"name": "deletes", "title": "Deletes", "hint": "The events that remove the row, like order.deleted."},
+    {"name": "list", "title": "Where the rows are", "hint": "Like data or data.items. Empty when the message is the row."},
+    {"name": "key", "title": "Key", "hint": "The columns that identify one row, like order_id."},
+    {"name": "fields", "title": "Columns", "hint": "Which field becomes which column. Racky proposes it from the first messages."}
+  ],
+  "receives": {
+    "signature": {"scheme": "token", "header": "x-webhook-secret"},
+    "id": "header:webhook-id",
+    "type": "body:type",
+    "time": "body:timestamp",
+    "register": "hand",
+    "limit": 5000000
+  },
+  "gives": {"events": {"about": "One row per message, or per item of its list.", "key": [], "fields": {}}},
+  "docs": [
+    "https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md",
+    "https://www.rfc-editor.org/rfc/rfc7617"
+  ],
+  "built": {"by": "racky", "at": "2026-12-24", "tested": "sample"}
+}

@@ -1,0 +1,9 @@
+{
+ "headers": {
+  "Content-Type": "application/json", "User-Agent": "Shopify-Captain-Hook", "X-Shopify-Topic": "customers/delete",
+  "X-Shopify-Shop-Domain": "acme.myshopify.com", "X-Shopify-API-Version": "2026-10",
+  "X-Shopify-Webhook-Id": "e1d2c3b4-a5f6-4789-8a9b-0c1d2e3f4a5b", "X-Shopify-Triggered-At": "2026-12-23T09:31:00.330000000Z",
+  "X-Shopify-Event-Id": "7b6a5f4e-3d2c-4b1a-9f8e-7d6c5b4a3f2e"
+ },
+ "body": {"id": 7309412532403, "tax_exemptions": [], "admin_graphql_api_id": "gid://shopify/Customer/7309412532403"}
+}

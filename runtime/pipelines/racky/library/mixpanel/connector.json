@@ -1,0 +1,70 @@
+{
+  "racky": 1,
+  "app": "mixpanel",
+  "title": "Mixpanel",
+  "logo": "mixpanel",
+  "kind": "app",
+  "about": "Every event with its properties, and the people behind them.",
+  "hosts": ["data.mixpanel.com", "data-eu.mixpanel.com", "data-in.mixpanel.com", "mixpanel.com", "eu.mixpanel.com", "in.mixpanel.com"],
+  "auth": {"provider": "mixpanel"},
+  "settings": [
+    {"name": "project", "title": "Project ID", "hint": "The number in Project settings, Overview.", "needed": true, "on": "connection"},
+    {"name": "region", "title": "Data region", "hint": "us, eu or in. Empty is us.", "on": "connection"},
+    {"name": "zone", "title": "Project time zone", "hint": "Only for a project created before 2023, like America/Sao_Paulo. Empty is UTC.", "on": "connection"},
+    {"name": "bring", "title": "What to bring", "hint": "events, people. Empty brings both."},
+    {"name": "events", "title": "Only these events", "hint": "Like Signed up, Purchase. Empty brings every event."},
+    {"name": "start_from", "title": "Since", "hint": "A date like 2026-01-01. Empty brings the last 7 days."}
+  ],
+  "asks": {"every": "1h", "overlap": "5d", "about": "Phones send events up to 5 days late, so the last days are read again. People are read once a day."},
+  "gives": {
+    "events": {
+      "about": "One row per event.",
+      "key": ["event_id", "name", "happened_at"],
+      "fields": {
+        "event_id": {"from": "id", "type": "id", "needed": true},
+        "name": {"from": "event", "type": "text", "needed": true},
+        "happened_at": {"from": "at", "type": "time", "needed": true},
+        "person_id": {"from": "properties.distinct_id", "type": "id"},
+        "country": {"from": "properties.mp_country_code", "type": "country"},
+        "region": {"from": "properties.$region", "type": "text"},
+        "city": {"from": "properties.$city", "type": "text"},
+        "system": {"from": "properties.$os", "type": "text"},
+        "browser": {"from": "properties.$browser", "type": "text"},
+        "page": {"from": "properties.$current_url", "type": "text"},
+        "utm_source": {"from": "properties.utm_source", "type": "text"},
+        "utm_medium": {"from": "properties.utm_medium", "type": "text"},
+        "utm_campaign": {"from": "properties.utm_campaign", "type": "text"},
+        "properties": {"type": "json"}
+      }
+    },
+    "people": {
+      "about": "One row per user profile.",
+      "key": ["person_id"],
+      "fields": {
+        "person_id": {"from": "$distinct_id", "type": "id", "needed": true},
+        "name": {"from": "$properties.$name", "type": "name"},
+        "first_name": {"from": "$properties.$first_name", "type": "name"},
+        "last_name": {"from": "$properties.$last_name", "type": "name"},
+        "email": {"from": "$properties.$email", "type": "email"},
+        "phone": {"from": "$properties.$phone", "type": "text"},
+        "country": {"from": "$properties.$country_code", "type": "country"},
+        "region": {"from": "$properties.$region", "type": "text"},
+        "city": {"from": "$properties.$city", "type": "text"},
+        "created_at": {"from": "$properties.$created", "type": "time", "zone": "UTC"},
+        "last_seen_at": {"from": "$properties.$last_seen", "type": "time", "zone": "UTC"},
+        "properties": {"from": "$properties", "type": "json"}
+      }
+    }
+  },
+  "docs": [
+    "https://docs.mixpanel.com/reference/raw-event-export",
+    "https://docs.mixpanel.com/reference/engage-query",
+    "https://docs.mixpanel.com/reference/service-accounts",
+    "https://docs.mixpanel.com/reference/rate-limits",
+    "https://docs.mixpanel.com/reference/event-deduplication",
+    "https://docs.mixpanel.com/docs/orgs-and-projects/managing-projects",
+    "https://docs.mixpanel.com/docs/data-structure/property-reference/reserved-properties",
+    "https://docs.mixpanel.com/docs/data-structure/property-reference/data-type"
+  ],
+  "built": {"by": "racky", "at": "2026-12-23", "tested": "sample"}
+}

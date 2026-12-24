@@ -1,0 +1,30 @@
+{
+ "headers": {"Content-Type": "application/json"},
+ "body": {
+  "object": "whatsapp_business_account",
+  "entry": [
+   {
+    "id": "102290129340398",
+    "changes": [
+     {
+      "value": {
+       "messaging_product": "whatsapp", "metadata": {"display_phone_number": "13105550107", "phone_number_id": "106540352242922"},
+       "contacts": [{"profile": {"name": "Ana Souza"}, "wa_id": "12125550142", "user_id": "US.13491208655302741918"}],
+       "messages": [
+        {
+         "from": "12125550142", "from_user_id": "US.13491208655302741918",
+         "id": "wamid.HBgLMTIxMjU1NTAxNDIVAgASGBQzQTRBNjU5OUFFRTAzODEwMTUwRgA=", "timestamp": "1797955560", "type": "location",
+         "location": {
+          "address": "Av. Paulista, 1578, São Paulo", "latitude": -23.561414, "longitude": -46.655881, "name": "Acme Paulista",
+          "url": "https://acme.example.com/"
+         }
+        }
+       ]
+      },
+      "field": "messages"
+     }
+    ]
+   }
+  ]
+ }
+}

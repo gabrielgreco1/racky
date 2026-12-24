@@ -1,0 +1,35 @@
+{
+  "racky": 1,
+  "app": "google_sheets",
+  "title": "Google Sheets", "short": "Sheets",
+  "logo": "google_sheets",
+  "kind": "app",
+  "about": "Rows of a sheet, both ways.",
+  "hosts": ["sheets.googleapis.com"],
+  "auth": {"provider": "google", "scopes": ["https://www.googleapis.com/auth/spreadsheets"]},
+  "settings": [
+    {"name": "sheet", "title": "Spreadsheet", "hint": "Paste its address from the browser.", "needed": true},
+    {"name": "tab", "title": "Tab", "hint": "Its name, like Leads. Empty uses the tab in the address, or the first one."},
+    {"name": "header_row", "title": "Header row", "hint": "The row with the column names. Empty is 1."},
+    {"name": "bring", "title": "What to bring", "hint": "changes, or all for a list that every run needs whole. Empty brings changes."},
+    {"name": "key", "title": "Key", "hint": "The columns that identify one row, like email."},
+    {"name": "fields", "title": "Columns", "hint": "Which header becomes which column. Racky proposes it from the first rows."}
+  ],
+  "asks": {"every": "15m", "about": "Only new and changed rows. A row deleted from the sheet stays in the destination."},
+  "gives": {"rows": {"about": "One row per line of the tab, by the names in its header.", "key": [], "fields": {}}},
+  "writes": {
+    "how": ["merge", "append", "replace"],
+    "every": "1m",
+    "about": "Finds its columns by the header and its rows by the key. Other columns are never touched. Good up to about 20,000 rows."
+  },
+  "docs": [
+    "https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/get",
+    "https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/batchUpdate",
+    "https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/request",
+    "https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/cells",
+    "https://developers.google.com/workspace/sheets/api/guides/formats",
+    "https://developers.google.com/workspace/sheets/api/limits",
+    "https://developers.google.com/workspace/sheets/api/scopes"
+  ],
+  "built": {"by": "racky", "at": "2026-12-23", "tested": "sample"}
+}

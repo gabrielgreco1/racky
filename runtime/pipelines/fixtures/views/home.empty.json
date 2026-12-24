@@ -3,6 +3,7 @@
  "status": null,
  "needs": [],
  "pipelines": [],
+ "agents": [],
  "empty": {
   "title": "No pipelines yet",
   "text": "Tell Claude what data you need and where it should end up.",

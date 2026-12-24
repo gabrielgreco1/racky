@@ -1,6 +1,7 @@
 """O pacote de código que vai para a nuvem: o motor, a pasta do pipeline e só os conectores que ele usa.
 
 O mesmo conteúdo dá sempre os mesmos bytes, então a versão (`version`) só muda quando o código muda, e o plano sabe dizer "nada mudou".
+Quem confere se é ESTE pacote usa `digest`, o SHA-256 inteiro: duas pastas com as mesmas 12 letras se acham em segundos.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from pathlib import Path
 from racky.model import Pipeline
 
 ENGINE = Path(__file__).parent.parent
-_SKIP = {"__pycache__", ".git", ".DS_Store", ".venv", "node_modules", "tests", "infra"}
+_SKIP = {"__pycache__", ".git", ".claude", ".codex", ".DS_Store", ".venv", "node_modules", "tests", "infra"}
 _LEAVE = ("control", "library")  # o serviço local e os conectores que ninguém usa ficam no Mac
 MAX = 200 * 1024 * 1024
 
@@ -50,13 +51,18 @@ def pack(content: dict[str, bytes]) -> bytes:
     return out.getvalue()
 
 
-def version(content: dict[str, bytes]) -> str:
-    """12 letras que mudam quando qualquer arquivo muda."""
+def digest(content: dict[str, bytes]) -> str:
+    """SHA-256 dos nomes e dos bytes, em ordem. É o que o plano aprova e o que o motor confere antes de rodar."""
     total = hashlib.sha256()
     for name in sorted(content):
         total.update(f"{name}\0{len(content[name])}\0".encode())
         total.update(content[name])
-    return total.hexdigest()[:12]
+    return total.hexdigest()
+
+
+def version(content: dict[str, bytes]) -> str:
+    """As 12 primeiras letras do `digest`: o nome desta versão na tela, nos arquivos e nos recursos."""
+    return digest(content)[:12]
 
 
 def _walk(folder: Path) -> list[Path]:

@@ -1,0 +1,173 @@
+"""O plano: o que o pipeline pede, o que já existe na conta e quanto custa. Só lê.
+
+A lista sai do próprio molde (`template.Part`), e o molde vai inteiro no plano: quem cria usa o que a pessoa aprovou, sem montar de novo.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from racky.model import Pipeline
+from racky.places import package
+from racky.places.aws import cost, ports, template
+from racky.places.aws.cloudformation import Live, Stacks
+from racky.places.aws.session import HOME, Cli, Refusal, Session, together
+from racky.places.aws.template import many
+from racky.places.base import Account, CommandFailed, Deployment, Item, Plan, SignInNeeded
+from racky.ports import PlaceError
+
+_NETWORKS = 5       # quantas redes por região a AWS deixa, até a pessoa pedir mais
+_ROOM = 120         # execuções livres para poder reservar 20: a AWS não deixa sobrarem menos de 100
+
+
+@dataclass(frozen=True, slots=True)
+class Seen:
+    """O que a conta tem deste pipeline."""
+
+    data: Live | None
+    app: Live | None
+    secrets: frozenset[str]  # os nomes guardados no Parameter Store
+    free: int                # execuções de função que ainda dá para reservar
+    networks: int
+    code: str                # a versão que está rodando
+    closes: str              # o dia em que a AWS fecha uma conta do plano grátis; vazio nas outras
+
+
+def plan(session: Session, pipeline: Pipeline, account: Account, current: Deployment | None) -> Plan:
+    region = pipeline.region or ""
+    _allowed(account, region, current)
+    cli = session.cli(account, region)
+    session.owner(account)
+    try:
+        seen = look(session, cli, account, pipeline)
+    except SignInNeeded:  # o login vale: acabou de responder em HOME
+        raise PlaceError(f"AWS did not take this sign-in in {region}. Turn that region on in the account, or use another one.") from None
+    room = seen.free >= _ROOM or bool(seen.app and "ReservedConcurrentExecutions" in _properties(seen.app, "Receive"))
+    here = template.Here(pipeline, account.id, region, room)
+    stacks = (template.data(here), template.app(here))
+    if not all(stack.fits() for stack in stacks):
+        raise PlaceError("This pipeline has more nodes than AWS takes in one list. Split it in two pipelines.")
+    content = package.files(pipeline, "aws")
+    version, price = package.version(content), cost.price(pipeline, here.memory / 1024, here.events)
+    lives = zip(stacks, (seen.data, seen.app), strict=True)
+    items = [*_rows(stacks[0], seen.data), *_rows(stacks[1], seen.app), *_secrets(pipeline, seen), _code(pipeline, version, content, seen),
+             *(_stack(stack, live) for stack, live in lives)]
+    return Plan("aws", pipeline.name, account, region, version, tuple(items), price.words, tuple(_warnings(here, seen, current, price)),
+                files={f"{stack.name}.json": stack.body() for stack in stacks})
+
+
+def look(session: Session, cli: Cli, account: Account, pipeline: Pipeline) -> Seen:
+    stacks = Stacks(cli, session.now, session.sleep)
+    long = any(node.runs != "function" for node in pipeline.nodes)
+    data, app, stored, limits, networks, closes = together([
+        lambda: stacks.look(f"racky-{pipeline.name}-data"), lambda: stacks.look(f"racky-{pipeline.name}-app"),
+        lambda: cli.sign_ins(pipeline.name), lambda: cli.ask("lambda", "get-account-settings")["AccountLimit"],
+        lambda: len(cli.ask("ec2", "describe-vpcs")["Vpcs"]) if long else 0,
+        lambda: _closes(session.cli(account, HOME))])
+    for live in (data, app):
+        if live:
+            live.check(ports.labels(pipeline.name))
+            if live.broken:
+                raise PlaceError("AWS stopped in the middle of this pipeline before. Remove the pipeline, then create it again.")
+    running = _running(session, account, cli.region, data, app)
+    return Seen(data, app, frozenset(stored), limits["UnreservedConcurrentExecutions"], networks, running, closes)
+
+
+def _allowed(account: Account, region: str, current: Deployment | None) -> None:
+    if region.startswith(("cn-", "us-gov-", "us-iso")):
+        raise PlaceError("Racky works with the public regions of AWS only.")
+    if current and (current.account.id, current.region) != (account.id, region):
+        raise PlaceError(f"This pipeline is already in {current.region}, in the account {current.account.id}. Remove it there first.")
+
+
+def _running(session: Session, account: Account, region: str, data: Live | None, app: Live | None) -> str:
+    """A versão no ar. Um conserto pode ter trocado o código depois da criação: aí quem sabe é a ficha `meta/code`."""
+    if not app or not data:
+        return ""
+    table = _properties(data, "State")["TableName"]
+    swapped = ports.DynamoState(session.access(account, region), table, session.now).get("meta", "code")
+    return swapped.data["version"] if swapped else app.version
+
+
+def _closes(cli: Cli) -> str:
+    """Só um aviso: um login que não pode perguntar, ou uma ferramenta que ainda não conhece a pergunta, fica sem ele."""
+    try:
+        said = cli.ask("freetier", "get-account-plan-state")
+    except (Refusal, CommandFailed):
+        return ""
+    if said["accountPlanType"] != "FREE" or not said.get("accountPlanExpirationDate"):
+        return ""
+    day = dt.datetime.fromisoformat(said["accountPlanExpirationDate"])
+    return f"{day:%B} {day.day}, {day.year}"
+
+
+def _properties(live: Live, id: str) -> Mapping[str, Any]:
+    return live.resources.get(id, {}).get("Properties", {})
+
+
+# As linhas ---------------------------------------------------------------------------------------------------------------------------
+def _rows(stack: template.Stack, live: Live | None) -> Iterator[Item]:
+    """Cada linha do molde novo comparada com o que está de pé, e as que só existem no de pé: essas saem."""
+    old, rows = (live.resources, live.rows) if live else ({}, [])
+    new = json.loads(stack.body())["Resources"]
+    for part in stack.parts:
+        was = {id for row in rows if set(row["makes"]) & set(part.makes) for id in row["makes"]}
+        same = all(old.get(id) == new[id] for id in part.makes) and was <= set(new)
+        change = "keep" if same else "update" if was else "create"
+        yield Item(part.logo, part.service, part.name, part.detail, change, part.public, part.keeps)
+    for row in rows:
+        if not set(row["makes"]) & set(new):
+            yield Item(row["logo"], row["service"], row["name"], "Not used any more", "delete", row["public"], row["keeps"])
+
+
+def _secrets(pipeline: Pipeline, seen: Seen) -> Iterator[Item]:
+    """Uma por conexão, e uma por endereço de aviso, que o motor cria sozinho quando registra o endereço no app."""
+    wanted = {node.connection: f"The sign-in of {pipeline.connectors[node.connector or ''].title}, encrypted"
+              for node in pipeline.nodes if node.connection}
+    wanted |= {f"webhook-{node.id}": f"The key of the public address of {node.title}, encrypted"
+               for node in pipeline.of("source") if node.webhook}
+    for name, detail in wanted.items():
+        yield Item("aws_secrets", "Parameter Store", f"/racky/{pipeline.name}/{name}", detail, "keep" if name in seen.secrets else "create")
+    for name in sorted(seen.secrets - set(wanted)):
+        yield Item("aws_secrets", "Parameter Store", f"/racky/{pipeline.name}/{name}", "Not used any more", "delete")
+
+
+def _code(pipeline: Pipeline, version: str, content: Mapping[str, bytes], seen: Seen) -> Item:
+    steps, apps = sum(node.kind == "step" for node in pipeline.nodes), len({node.connector for node in pipeline.nodes if node.connector})
+    detail = f"{many(steps, 'step')} and {many(apps, 'connector')}"
+    if content.get("pipeline/requirements.txt", b"").strip():
+        detail += ", with the packages of requirements.txt"
+    same = seen.app is not None and version == seen.code == seen.app.version
+    return Item("aws_lambda", "Code", version, detail, "keep" if same else "update" if seen.app else "create")
+
+
+def _stack(stack: template.Stack, live: Live | None) -> Item:
+    what = "Keeps the data together" if stack.name.endswith("-data") else "Keeps everything that runs together, so it all leaves at once"
+    changed = live is not None and not live.runs(stack.body(), live.version)
+    return Item("aws_cloudformation", "CloudFormation", stack.name, what, "update" if changed else "keep" if live else "create")
+
+
+def _warnings(here: template.Here, seen: Seen, current: Deployment | None, price: cost.Price) -> Iterator[str]:
+    yield price.counts
+    if here.region != HOME:
+        yield f"The price uses the AWS list for {HOME}. In {here.region} it can be up to twice as much."
+    yield f"Past {here.events:,} events in a day, the rest waits until midnight, UTC time."
+    for one in here.folders:
+        does, which = "read and write" if one.writes else "read", f"files that begin with {one.start}" if one.start else "every file"
+        yield f"{one.who} has no key of its own, so this pipeline gets to {does} {which} in your bucket {one.bucket}."
+    if seen.closes:
+        yield (f"This account is on the AWS free plan. AWS closes it on {seen.closes}, or before if its credits end, and this pipeline "
+               "stops. Move the account to the paid plan to keep it.")
+    if seen.app and not current:
+        yield "This pipeline is already in this account, put there from somewhere else. This changes it."
+    elif seen.data and not seen.app:
+        yield "The files and the table this pipeline had before are still in the account. It starts again from them."
+    if not here.room:
+        yield "This account runs few functions at a time, so many events at once wait in the queue. Service Quotas in AWS can raise it."
+    if here.long and seen.networks >= _NETWORKS and not (seen.app and "Network" in seen.app.resources):
+        yield (f"This account has {seen.networks} networks in {here.region}, and AWS usually stops at {_NETWORKS}. "
+               "Service Quotas in AWS can raise it.")

@@ -1,0 +1,16 @@
+{
+ "headers": {"Content-Type": "application/json; charset=utf-8", "User-Agent": "Stripe/1.0 (+https://stripe.com/docs/webhooks)"},
+ "body": {
+  "id": "evt_1QrSt03AcmeStoreEv0003Rk", "object": "event", "api_version": "2026-12-16.endive", "created": 1798012800,
+  "data": {
+   "object": {
+    "id": "cus_RkBen7CarterW8x", "object": "customer", "address": null, "balance": 0, "created": 1797585300, "currency": "usd",
+    "default_source": null, "delinquent": false, "description": null, "email": "ben.carter@example.com", "invoice_prefix": "ACMEBEN1",
+    "invoice_settings": {"custom_fields": null, "default_payment_method": null, "footer": null, "rendering_options": null},
+    "livemode": true, "metadata": {}, "name": "Ben Carter", "next_invoice_sequence": 1, "phone": null, "preferred_locales": [],
+    "shipping": null, "tax_exempt": "none", "test_clock": null
+   }
+  },
+  "livemode": true, "pending_webhooks": 1, "request": {"id": null, "idempotency_key": null}, "type": "customer.deleted"
+ }
+}

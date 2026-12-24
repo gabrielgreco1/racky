@@ -1,0 +1,113 @@
+{
+  "racky": 1,
+  "app": "shopify",
+  "title": "Shopify",
+  "logo": "shopify",
+  "kind": "app",
+  "about": "Orders, customers and refunds of a store.",
+  "hosts": ["{shop}.myshopify.com"],
+  "auth": {"provider": "shopify", "scopes": ["read_orders", "read_all_orders", "read_customers"]},
+  "settings": [
+    {"name": "shop", "title": "Store", "hint": "acme, from acme.myshopify.com", "needed": true, "on": "connection"},
+    {"name": "start_from", "title": "Since", "hint": "A date like 2026-01-01. Empty brings everything."}
+  ],
+  "receives": {
+    "signature": {"scheme": "shopify"},
+    "id": "header:x-shopify-webhook-id",
+    "type": "header:x-shopify-topic",
+    "time": "header:x-shopify-triggered-at",
+    "events": [
+      "orders/create", "orders/updated", "orders/delete", "customers/create", "customers/update", "customers/delete", "refunds/create"
+    ],
+    "register": "api",
+    "answer_in": 5,
+    "limit": 5000000
+  },
+  "asks": {"every": "15m", "overlap": "15m", "about": "Orders and customers that were deleted arrive only by webhook."},
+  "gives": {
+    "orders": {
+      "about": "One row per order, in the currency of the store. An empty shipping status means not shipped yet.",
+      "key": ["order_id"],
+      "events": ["orders/create", "orders/updated"],
+      "fields": {
+        "order_id": {"from": "id", "type": "id", "needed": true},
+        "order_name": {"from": "name", "type": "text"},
+        "customer_id": {"from": "customer.id", "type": "id"},
+        "email": {"type": "email"},
+        "phone": {"type": "phone"},
+        "payment_status": {"from": "financial_status", "type": "text"},
+        "shipping_status": {"from": "fulfillment_status", "type": "text"},
+        "order_total": {"from": "total_price_set.shop_money.amount", "type": "money", "decimal": "."},
+        "current_total": {"from": "current_total_price_set.shop_money.amount", "type": "money", "decimal": "."},
+        "subtotal": {"from": "subtotal_price_set.shop_money.amount", "type": "money", "decimal": "."},
+        "shipping": {"from": "total_shipping_price_set.shop_money.amount", "type": "money", "decimal": "."},
+        "tax": {"from": "total_tax_set.shop_money.amount", "type": "money", "decimal": "."},
+        "discount": {"from": "total_discounts_set.shop_money.amount", "type": "money", "decimal": "."},
+        "currency": {"type": "currency"},
+        "country": {"from": "shipping_address.country_code", "type": "country"},
+        "source": {"from": "source_name", "type": "text"},
+        "tags": {"type": "text"},
+        "test": {"type": "boolean"},
+        "ordered_at": {"from": "processed_at", "type": "time"},
+        "cancelled_at": {"type": "time"},
+        "updated_at": {"type": "time"}
+      }
+    },
+    "customers": {
+      "about": "One row per customer.",
+      "key": ["customer_id"],
+      "events": ["customers/create", "customers/update"],
+      "fields": {
+        "customer_id": {"from": "id", "type": "id", "needed": true},
+        "first_name": {"type": "name"},
+        "last_name": {"type": "name"},
+        "email": {"from": "email | defaultEmailAddress.emailAddress", "type": "email"},
+        "phone": {"from": "phone | defaultPhoneNumber.phoneNumber", "type": "phone"},
+        "city": {"from": "default_address.city", "type": "text"},
+        "country": {"from": "default_address.country_code", "type": "country"},
+        "created_at": {"type": "time"},
+        "updated_at": {"type": "time"}
+      }
+    },
+    "refunds": {
+      "about": "One row per refund, in the currency of the store.",
+      "key": ["refund_id"],
+      "fields": {
+        "refund_id": {"from": "id", "type": "id", "needed": true},
+        "order_id": {"from": "order.id", "type": "id", "needed": true},
+        "amount": {"from": "total_refunded_set.shop_money.amount", "type": "money", "decimal": "."},
+        "currency": {"from": "total_refunded_set.shop_money.currency_code", "type": "currency"},
+        "note": {"type": "text"},
+        "refunded_at": {"from": "processed_at", "type": "time"}
+      }
+    }
+  },
+  "says": {
+    "orders/create": "Order {order_name} of {order_total:money} {currency}",
+    "orders/updated": "Order {order_name} changed",
+    "orders/delete": "Order {order_id} was deleted",
+    "customers/create": "New customer {email}",
+    "customers/update": "Customer {email} changed",
+    "customers/delete": "Customer {customer_id} was deleted",
+    "refunds/create": "Refund of {amount:money} {currency}"
+  },
+  "docs": [
+    "https://shopify.dev/docs/api/admin-graphql/latest",
+    "https://shopify.dev/docs/api/admin-graphql/latest/queries/orders",
+    "https://shopify.dev/docs/api/admin-graphql/latest/queries/customers",
+    "https://shopify.dev/docs/api/admin-graphql/latest/queries/refund",
+    "https://shopify.dev/docs/api/admin-graphql/latest/mutations/webhookSubscriptionCreate",
+    "https://shopify.dev/docs/api/admin-rest",
+    "https://shopify.dev/docs/api/usage/pagination-graphql",
+    "https://shopify.dev/docs/api/usage/search-syntax",
+    "https://shopify.dev/docs/api/usage/limits",
+    "https://shopify.dev/docs/api/usage/response-codes",
+    "https://shopify.dev/docs/apps/build/apis/graphql-admin/rate-limits",
+    "https://shopify.dev/docs/api/usage/access-scopes",
+    "https://shopify.dev/docs/apps/launch/protected-customer-data",
+    "https://shopify.dev/docs/api/webhooks/latest",
+    "https://shopify.dev/docs/apps/build/webhooks/delivery-structure",
+    "https://shopify.dev/docs/apps/build/webhooks/verify-deliveries"
+  ],
+  "built": {"by": "racky", "at": "2026-12-23", "tested": "sample"}
+}

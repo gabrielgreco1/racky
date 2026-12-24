@@ -1,0 +1,210 @@
+"""A porta da rua: recebe os avisos dos apps e só diz "recebi" depois que a fila guardou.
+
+O endereço é `<base>/in/<fonte>/<chave>`. O que só a porta sabe mora no cofre, em `webhook-<fonte>`: {"key", "address", "secret", "registered"}.
+`secret` é o que o app deu ao cadastrar o endereço; quando ele muda, o anterior continua valendo ao lado do novo, porque há aviso no caminho.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import math
+import re
+import secrets
+import urllib.parse
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Protocol
+
+from racky import clean, model, values
+from racky.connect import signatures
+from racky.engine.books import Tally
+from racky.engine.kit import day, digest, legible
+from racky.ports import PlaceError, safe_key
+
+if TYPE_CHECKING:
+    from racky.engine.core import Engine
+
+LIMIT = 1024 * 1024  # bytes de um aviso, quando o conector não diz outro limite
+TRUST = 300          # segundos que a porta usa o que leu do cofre
+AGAIN = 30           # uma recusa faz ler o cofre de novo, mas não mais que uma vez a cada tantos segundos
+_PRIVATE = re.compile(r"auth|cookie|token|secret|signature|\bsig\b|passw|api[-_]?key|^key$|session|hmac", re.IGNORECASE)
+
+
+class Asked(Protocol):
+    """O pedido como o lugar entrega."""
+
+    method: str
+    path: str
+    query: Mapping[str, str]
+    headers: Mapping[str, str]
+    body: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class WebRequest:
+    method: str
+    path: str
+    query: Mapping[str, str] = field(default_factory=dict)
+    headers: Mapping[str, str] = field(default_factory=dict)
+    body: bytes = b""
+
+
+@dataclass(frozen=True, slots=True)
+class WebResponse:
+    status: int
+    headers: Mapping[str, str] = field(default_factory=dict)
+    body: bytes = b""
+
+
+class Door:
+    def __init__(self, engine: Engine):
+        self._engine, self._kit = engine, engine.kit
+        self._known: dict[str, tuple[float, str, dict[str, Any]]] = {}  # fonte → (quando li, chave, segredos)
+
+    # Receber -----------------------------------------------------------------------------------------------------------------------
+    def receive(self, request: Asked) -> WebResponse:
+        node, key = self._which(request.path)
+        if node is None:
+            return WebResponse(404)
+        receives = self._engine.pipeline.connectors[node.connector or ""].receives or {}
+        refused = None
+        try:
+            for again in (False, True):  # o segredo pode ter mudado depois da última leitura
+                ours, known = self._papers(node, again)
+                if not ours or not hmac.compare_digest(ours.encode(), key.encode()):
+                    continue
+                if len(request.body) > int(receives.get("limit") or LIMIT):
+                    return WebResponse(413)
+                if request.method.upper() == "HEAD":  # só confere se o endereço existe: não traz aviso
+                    return WebResponse(200)
+                try:
+                    hello = signatures.hello(receives, request, known, self._kit.now())
+                    if hello:
+                        return WebResponse(hello.status, hello.headers, hello.body)
+                    signatures.verify(receives, request, known, self._kit.now())
+                except signatures.Refused as error:
+                    refused = error
+                    continue
+                self._kit.queue.send([self.event(node, request)])
+                return WebResponse(200)
+            if refused is None:
+                return WebResponse(404)
+            self._refuse(node, refused)
+        except PlaceError:
+            return WebResponse(503, {"retry-after": "30"})  # não ficou guardado: o app manda de novo
+        return WebResponse(refused.status)
+
+    def event(self, node: model.Node, request: Asked) -> dict[str, Any]:
+        """A mensagem da fila: o aviso inteiro, sem nada que sirva de credencial."""
+        now, receives = self._kit.now(), self._engine.pipeline.connectors[node.connector or ""].receives or {}
+        headers = {str(name).lower(): str(value) for name, value in request.headers.items()}
+        body = _content(request.body, headers.get("content-type", ""))
+
+        def said(where: str) -> Any:
+            place, _, path = str(receives.get(where) or "").partition(":")
+            return headers.get(path.lower()) if place == "header" else clean.pick(body, path) if place == "body" else None
+
+        type, time = str(said("type") or ""), said("time")
+        # Sem id, é o mesmo aviso quando diz a mesma coisa: "pedido 7 mudou" e "pedido 7 apagado" podem ter o mesmo corpo.
+        same = values.dumps([type, str(time or ""), sorted(request.query.items())]).encode() + request.body
+        id = str(said("id") or hashlib.sha256(same).hexdigest())
+        return {"t": "event", "source": node.id, "id": id, "n": secrets.token_hex(6), "type": type, "at": _moment(time, now), "got": now,
+                "method": request.method.upper(), "address": f"/in/{node.id}", "headers": _public(headers),
+                "query": _public(request.query), "body": body, "file": f"raw/{node.id}/{day(now)}/{_file(id)}.json"}
+
+    def _which(self, path: str) -> tuple[model.Node | None, str]:
+        parts = path.strip("/").split("/")
+        if len(parts) != 3 or parts[0] != "in":
+            return None, ""
+        return next((node for node in self._engine.pipeline.of("source") if node.id == parts[1] and node.webhook), None), parts[2]
+
+    def _papers(self, node: model.Node, again: bool) -> tuple[str, dict[str, Any]]:
+        """A chave do endereço e os segredos da prova. Ficam na memória: receber um aviso não pode custar uma leitura do cofre."""
+        now = self._kit.now()
+        at, key, known = self._known.get(node.id, (float("-inf"), "", {}))
+        if now - at >= (AGAIN if again else TRUST):
+            hook = self._kit.secrets.get(_vault(node)) or {}
+            connection = self._kit.secrets.get(node.connection) if node.connection else None
+            known = {**(connection or {}), "address": hook.get("address")}
+            if hook.get("secret"):
+                known["webhook_secret"] = hook["secret"]
+            key = hook.get("key", "")
+            self._known[node.id] = now, key, known
+        return key, known
+
+    def _refuse(self, node: model.Node, refused: signatures.Refused) -> None:
+        """Conta. Quando o que falta é do nosso lado, o cartão da fonte diz o quê; o próximo aviso aceito limpa."""
+        now = self._kit.now()
+        tally = Tally(day(now))
+        tally.count("refused")
+        if refused.status >= 500:
+            tally.node(node.id, now, calls=0, door=refused.reason)
+        self._engine.desk.note(tally.data)
+
+    # Cadastrar ---------------------------------------------------------------------------------------------------------------------
+    def address(self, node: model.Node, base: str) -> str:
+        """O endereço para dar ao app. A chave nasce aqui, uma vez só: publicar de novo não muda o endereço."""
+        hook = self._kit.secrets.get(_vault(node)) or {}
+        key = hook.get("key") or secrets.token_urlsafe(24)
+        address = f"{base.rstrip('/')}/in/{node.id}/{key}"
+        if hook.get("address") != address:
+            self._kit.secrets.put(_vault(node), {**hook, "key": key, "address": address})
+        return address
+
+    def register(self, node: model.Node, base: str, deadline: float) -> str:
+        """Põe o endereço no app, quando o conector sabe fazer isso sozinho. Repetir não cria dois."""
+        address = self.address(node, base)
+        if (self._engine.pipeline.connectors[node.connector or ""].receives or {}).get("register") == "api":
+            made = dict(self._engine.hands.call(node, "register", deadline, address=address) or {})
+            hook = self._kit.secrets.get(_vault(node)) or {}
+            new, old = made.pop("secret", None), hook.get("secret") or []
+            self._kit.secrets.put(_vault(node), {**hook, "registered": made, "secret": [new, *(one for one in old if one != new)][:2] if new else old})
+            self._known.pop(node.id, None)
+        return address
+
+    def unregister(self, node: model.Node, deadline: float) -> None:
+        """Tira o endereço do app. O endereço em si continua o mesmo, para o caso de a fonte voltar."""
+        hook = self._kit.secrets.get(_vault(node)) or {}
+        if hook.get("registered"):
+            self._engine.hands.call(node, "unregister", deadline, registered=hook["registered"])
+            self._kit.secrets.put(_vault(node), {name: hook[name] for name in ("key", "address")})
+            self._known.pop(node.id, None)
+
+
+def _vault(node: model.Node) -> str:
+    return f"webhook-{node.id}"
+
+
+def _file(id: str) -> str:
+    """O nome do arquivo cru. Um id com barra viraria uma pasta, e trocar a barra faria dois ids darem no mesmo arquivo."""
+    return safe_key(id) if "/" not in id and not id.startswith(".") else digest(id, size=32)
+
+
+def _public(given: Mapping[str, str]) -> dict[str, str]:
+    return {name: str(value) for name, value in given.items() if not _PRIVATE.search(name)}
+
+
+def _content(data: bytes, type: str) -> Any:
+    """O corpo como objeto quando é JSON ou formulário; senão, o texto."""
+    text = data.decode("utf-8", "replace")
+    if type.startswith("application/x-www-form-urlencoded"):
+        return dict(urllib.parse.parse_qsl(text, keep_blank_values=True))
+    try:
+        found = json.loads(text, parse_constant=lambda _: None)  # NaN não é JSON e não passaria pela fila
+    except (ValueError, RecursionError):
+        return text
+    return legible(found) if "\\ud" in text.lower() else found
+
+
+def _moment(given: Any, now: float) -> float:
+    """A hora que o app disse, nunca depois de agora. Quando ele só manda segundos inteiros, quem chegou depois vale mais no mesmo segundo."""
+    try:
+        said = clean.time(given)
+    except ValueError:
+        said = None
+    at = said.timestamp() if said else now
+    if at >= now:
+        return now
+    return at if at % 1 else round(at + min(math.log1p(now - at) / 15, 0.99), 6)  # menos de um segundo, e sempre crescendo com o atraso

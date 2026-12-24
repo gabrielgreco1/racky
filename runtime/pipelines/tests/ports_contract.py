@@ -157,6 +157,17 @@ class PortsContract:
         self.assertEqual(again[0].body, {"n": 1})
         queue.ack(again[0])
 
+    def test_queue_counts_what_was_put_back_too(self):
+        """O motor desiste por esta conta: um lugar que recomeça do 1 a cada `retry` deixaria a mesma mensagem dando voltas para sempre."""
+        queue = self.place().queue
+        queue.send([{"n": 1}])
+        seen = []
+        for _ in range(11):
+            [message] = self.drain(queue, 1, lease=30)
+            seen.append(message.deliveries)
+            queue.retry(message, 0)
+        self.assertEqual(seen, list(range(1, 12)))
+
     def test_queue_carries_big_messages(self):
         queue = self.place().queue
         big = {"t": "event", "body": "ã" * 400_000}
@@ -183,3 +194,6 @@ class PortsContract:
         self.assertEqual(secrets.get("google-acme")["refresh_token"], "r" * 2000)
         secrets.put("google-acme", {"access_token": "b"})
         self.assertEqual(secrets.get("google-acme"), {"access_token": "b"})
+        big = {"cookies": [{"name": f"c{i}", "value": f"{i:04d}" + "ã" * 95} for i in range(270)]}  # um login de navegador: uns 60 KB
+        secrets.put("site-acme", big)
+        self.assertEqual(secrets.get("site-acme"), big)

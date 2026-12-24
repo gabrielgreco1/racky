@@ -1,0 +1,36 @@
+{
+  "racky": 1,
+  "app": "mcp",
+  "title": "MCP",
+  "logo": "mcp",
+  "kind": "app",
+  "about": "Any app with an official MCP server. Say which tool to call and where the rows are.",
+  "hosts": ["{host}"],
+  "auth": {"provider": "mcp", "optional": true},
+  "settings": [
+    {"name": "host", "title": "Address", "hint": "Only the name, like mcp.example.com. A sign-in already knows it."},
+    {"name": "path", "title": "Path", "hint": "Empty is /mcp."},
+    {"name": "tool", "title": "Tool", "hint": "Like list_issues. It has to be one that only reads.", "needed": true},
+    {"name": "arguments", "title": "Arguments",
+     "hint": "What the tool asks for, like {\"status\": \"paid\"}. Ask for the largest page it has."},
+    {"name": "list", "title": "Where the list is", "hint": "Like data.items. Empty when the answer is the list."},
+    {"name": "page_param", "title": "Page argument", "hint": "Like cursor or page. Empty when there is only one page."},
+    {"name": "page_at", "title": "Where the next page is", "hint": "Like next_cursor. Empty counts the pages: 1, 2, 3."},
+    {"name": "more_at", "title": "Where it says there is more", "hint": "Like has_more, when the answer has it."},
+    {"name": "key", "title": "Key", "hint": "The columns that identify one row, like id."},
+    {"name": "fields", "title": "Columns", "hint": "Which field becomes which column. Racky proposes it from the first rows."}
+  ],
+  "asks": {
+    "every": "15m",
+    "about": "Everything each time: a tool does not say what changed. A row that is gone from the app stays at the destination."
+  },
+  "gives": {"rows": {"about": "One row per item of the answer.", "key": [], "fields": {}}},
+  "docs": [
+    "https://modelcontextprotocol.io/specification/2026-07-28/server/tools",
+    "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http",
+    "https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization",
+    "https://github.com/modelcontextprotocol/python-sdk/blob/v1.x/src/mcp/server/fastmcp/utilities/func_metadata.py",
+    "https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md"
+  ],
+  "built": {"by": "racky", "at": "2026-12-24", "tested": "sample"}
+}

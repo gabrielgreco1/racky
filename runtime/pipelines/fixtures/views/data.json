@@ -1,0 +1,110 @@
+{
+ "rev": 1,
+ "title": "Data",
+ "text": "Every table your pipelines fill.",
+ "items": [
+  {
+   "id": "hotel-prices/postgres",
+   "mark": {
+    "logo": "postgres"
+   },
+   "title": "hotel_prices",
+   "text": "hotel-prices, 1,291 rows"
+  },
+  {
+   "id": "customer-360/customers",
+   "mark": {
+    "logo": "bigquery"
+   },
+   "title": "customers",
+   "text": "customer-360, 48,214 rows"
+  },
+  {
+   "id": "ads-spend/spend",
+   "mark": {
+    "logo": "sqlite"
+   },
+   "title": "ads_spend",
+   "text": "ads-spend, 9,120 rows"
+  }
+ ],
+ "selected": "hotel-prices/postgres",
+ "table": {
+  "caption": "hotel_prices, 5 of 1,291 rows",
+  "columns": [
+   {
+    "id": "hotel",
+    "label": "hotel",
+    "align": "left",
+    "mono": false
+   },
+   {
+    "id": "price_brl",
+    "label": "price_brl",
+    "align": "right",
+    "mono": true
+   },
+   {
+    "id": "price_usd",
+    "label": "price_usd",
+    "align": "right",
+    "mono": true
+   },
+   {
+    "id": "collected_on",
+    "label": "collected_on",
+    "align": "left",
+    "mono": true
+   }
+  ],
+  "rows": [
+   {
+    "key": "Praia Norte/2026-12-23",
+    "cells": [
+     "Praia Norte",
+     "412.00",
+     "75.40",
+     "2026-12-23"
+    ]
+   },
+   {
+    "key": "Lagoa Inn/2026-12-23",
+    "cells": [
+     "Lagoa Inn",
+     "298.50",
+     "54.63",
+     "2026-12-23"
+    ]
+   },
+   {
+    "key": "Casa do Morro/2026-12-23",
+    "cells": [
+     "Casa do Morro",
+     "530.00",
+     "96.99",
+     "2026-12-23"
+    ]
+   },
+   {
+    "key": "Pousada Vento Sul/2026-12-23",
+    "cells": [
+     "Pousada Vento Sul",
+     "245.90",
+     "45.00",
+     "2026-12-23"
+    ]
+   },
+   {
+    "key": "Ilha Central/2026-12-23",
+    "cells": [
+     "Ilha Central",
+     "367.00",
+     "67.16",
+     "2026-12-23"
+    ]
+   }
+  ],
+  "more": "5"
+ },
+ "empty": null
+}

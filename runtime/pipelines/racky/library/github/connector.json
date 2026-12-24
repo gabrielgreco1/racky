@@ -1,0 +1,105 @@
+{
+  "racky": 1,
+  "app": "github",
+  "title": "GitHub",
+  "logo": "github",
+  "kind": "app",
+  "about": "Issues, pull requests and commits of a repository. A public one needs no sign-in.",
+  "hosts": ["api.github.com"],
+  "auth": {"provider": "github", "scopes": ["repo"], "optional": true},
+  "settings": [
+    {"name": "repository", "title": "Repository", "hint": "octocat/hello-world, or its link.", "needed": true},
+    {"name": "bring", "title": "What to bring", "hint": "repo_issues, pull_requests, commits. Empty brings all of them."},
+    {"name": "start_from", "title": "Since", "hint": "A date like 2026-01-01. Empty brings everything."}
+  ],
+  "receives": {
+    "signature": {"scheme": "github"},
+    "id": "header:x-github-delivery",
+    "type": "header:x-github-event",
+    "events": ["issues", "pull_request", "push"],
+    "register": "api",
+    "answer_in": 10,
+    "limit": 5000000
+  },
+  "asks": {"every": "15m", "about": "Only what changed since the last time."},
+  "gives": {
+    "repo_issues": {
+      "about": "One row per issue.",
+      "key": ["repository", "number"],
+      "fields": {
+        "repository": {"type": "text", "needed": true},
+        "number": {"type": "id", "needed": true},
+        "title": {"type": "text"},
+        "state": {"type": "text"},
+        "reason": {"from": "state_reason", "type": "text"},
+        "kind": {"from": "type.name", "type": "text"},
+        "author": {"from": "user.login", "type": "text"},
+        "assignees": {"type": "json"},
+        "labels": {"type": "json"},
+        "milestone": {"from": "milestone.title", "type": "text"},
+        "comments": {"type": "integer"},
+        "body": {"type": "text"},
+        "created_at": {"type": "time"},
+        "updated_at": {"type": "time"},
+        "closed_at": {"type": "time"},
+        "link": {"from": "html_url", "type": "url"}
+      }
+    },
+    "pull_requests": {
+      "about": "One row per pull request.",
+      "key": ["repository", "number"],
+      "fields": {
+        "repository": {"type": "text", "needed": true},
+        "number": {"type": "id", "needed": true},
+        "title": {"type": "text"},
+        "state": {"type": "text"},
+        "draft": {"type": "boolean"},
+        "author": {"from": "user.login", "type": "text"},
+        "assignees": {"type": "json"},
+        "labels": {"type": "json"},
+        "milestone": {"from": "milestone.title", "type": "text"},
+        "base_branch": {"from": "base.ref", "type": "text"},
+        "head_branch": {"from": "head.ref", "type": "text"},
+        "body": {"type": "text"},
+        "created_at": {"type": "time"},
+        "updated_at": {"type": "time"},
+        "closed_at": {"type": "time"},
+        "merged_at": {"type": "time"},
+        "link": {"from": "html_url", "type": "url"}
+      }
+    },
+    "commits": {
+      "about": "One row per commit of the main branch.",
+      "key": ["repository", "sha"],
+      "fields": {
+        "repository": {"type": "text", "needed": true},
+        "sha": {"from": "sha | id", "type": "id", "needed": true},
+        "message": {"from": "commit.message | message", "type": "text"},
+        "author": {"from": "author.login | author.username", "type": "text"},
+        "author_name": {"from": "commit.author.name | author.name", "type": "name"},
+        "author_email": {"from": "commit.author.email | author.email", "type": "email"},
+        "committed_at": {"from": "commit.committer.date | timestamp", "type": "time"},
+        "link": {"from": "html_url | url", "type": "url"}
+      }
+    }
+  },
+  "says": {
+    "issues": "Issue {number}: {title}",
+    "pull_request": "Pull request {number}: {title}",
+    "push": "{author_name}: {message}"
+  },
+  "docs": [
+    "https://docs.github.com/en/rest/issues/issues#list-repository-issues",
+    "https://docs.github.com/en/rest/pulls/pulls#list-pull-requests",
+    "https://docs.github.com/en/rest/commits/commits#list-commits",
+    "https://docs.github.com/en/rest/commits/commits#compare-two-commits",
+    "https://docs.github.com/en/rest/repos/webhooks",
+    "https://docs.github.com/en/webhooks/webhook-events-and-payloads",
+    "https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries",
+    "https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api",
+    "https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api",
+    "https://docs.github.com/en/rest/about-the-rest-api/breaking-changes",
+    "https://blog.github.com/changelog/2026-06-30-upcoming-access-restrictions-to-public-api-endpoints-and-ui-views/"
+  ],
+  "built": {"by": "racky", "at": "2026-12-23", "tested": "sample"}
+}

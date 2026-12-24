@@ -1,0 +1,19 @@
+<p class="lead">Each app can make 10 requests at once, and gets 4 more every second.</p>
+<p>Every answer to a request with a valid token says where you are:</p>
+<table>
+<tr><th>Header</th><th>What it is</th></tr>
+<tr><td><code>X-RateLimit-Limit</code></td><td>The most requests you can make at once.</td></tr>
+<tr><td><code>X-RateLimit-Remaining</code></td><td>How many you can still make right now.</td></tr>
+</table>
+<p>Over the limit you receive status 429 and the time to wait, in seconds:</p>
+<pre>HTTP/1.1 429 Too Many Requests
+Retry-After: 1
+
+{
+  "error": {
+    "code": "rate_limited",
+    "message": "Too many requests. Wait for the seconds in Retry-After and try again."
+  }
+}</pre>
+<p>Wait and send the same request again. Nothing was lost, and requests over the limit are not counted.</p>
+<p>The limit belongs to the app, not to the token: a new token does not start a new count.</p>

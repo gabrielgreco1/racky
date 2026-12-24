@@ -1,24 +1,26 @@
 """O que todo lugar oferece para CRIAR um pipeline: ver a conta, planejar, criar, pausar, apagar e ler o que está rodando.
 
 A regra que nenhuma implementação quebra: só `create` e `remove` mudam alguma coisa na conta, e os dois exigem um `Approval` com o mesmo
-`hash` do plano que a pessoa viu. Planejar só lê. Quem aprova é a pessoa, no app ou na página, nunca um agente.
+`hash` do plano que a pessoa viu. Planejar não escreve nada na conta. Quem aprova é a pessoa, no app ou na página, nunca um agente.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import subprocess
 import time
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import asdict, dataclass, field
 from typing import Any, Protocol
 
 from racky.model import Pipeline
 from racky.ports import Place, PlaceError
 
-Say = Callable[[str], None]  # uma frase curta por passo: aparece na aba Terminal enquanto cria
+Say = Callable[[str], None]            # uma frase curta por passo: aparece na aba Terminal enquanto cria
+Save = Callable[["Deployment"], None]  # grava o registro ANTES e DEPOIS de cada recurso: o app pode fechar no meio
 
 
 class NotApproved(PlaceError):
@@ -76,25 +78,24 @@ class Plan:
     pipeline: str
     account: Account
     region: str
-    version: str                  # do código que vai rodar
-    items: tuple[Item, ...]
+    version: str                  # do código que vai rodar, 12 letras: é a que a tela mostra
+    items: tuple[Item, ...]       # um por recurso, por conexão copiada para lá e por endereço aberto para a internet
     cost: str                     # "Under US$ 1 a month"
     warnings: tuple[str, ...] = ()
-    does: str = "create"          # create ou remove
-    files: Mapping[str, str] = field(default_factory=dict)  # molde e parâmetros, sem segredo: a pessoa pode ler
-    facts: Mapping[str, Any] = field(default_factory=dict)  # do lugar: nome do change set, id do plano
+    does: str = "create"          # create (cria ou atualiza), code (só troca o código) ou remove
+    files: Mapping[str, str] = field(default_factory=dict)  # molde e parâmetros, sem segredo: a pessoa pode ler, e `create` usa estes
+    facts: Mapping[str, Any] = field(default_factory=dict)  # do lugar. Nada de hora nem de sorteio: plano igual tem que dar `hash` igual
+    code: str = ""                # SHA-256 inteiro do pacote congelado (`package.digest`)
 
     @property
     def hash(self) -> str:
-        """Muda se mudar qualquer coisa que a pessoa viu ou que será criada."""
-        seen = [self.place, self.pipeline, self.account.id, self.region, self.version, self.does, self.cost, list(self.warnings),
-                [[i.service, i.name, i.detail, i.change, i.public, i.keeps] for i in self.items], sorted(self.files.items())]
-        return hashlib.sha256(json.dumps(seen, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+        """Muda se mudar qualquer coisa que a pessoa viu ou que será usada para criar."""
+        return hashlib.sha256(json.dumps(asdict(self), separators=(",", ":"), ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
 class Approval:
-    """O sim de uma pessoa a UM plano. Quem cria este objeto é só `control/approvals.py`."""
+    """O sim de uma pessoa a UM plano, para usar uma vez. Quem cria este objeto é só `control/approvals.py`."""
 
     hash: str
     by: str      # app ou web
@@ -119,6 +120,9 @@ class Deployment:
     at: float
     address: str = ""                                      # endereço público dos webhooks, sem barra no fim
     names: Mapping[str, str] = field(default_factory=dict)  # bucket, fila, tabela, função, job...
+    state: str = "ready"                                   # creating, ready ou removing: fora de ready, a tela oferece continuar ou apagar
+    things: tuple[Mapping[str, str], ...] = ()             # o que Racky criou: {"kind", "name", "id", "state": "making" ou "made"}
+    code: str = ""                                         # SHA-256 inteiro do pacote que está no ar
 
 
 class Deployer(Protocol):
@@ -130,25 +134,38 @@ class Deployer(Protocol):
     def found(self, account: Account) -> list[Thing]:
         """Bancos, buckets e filas que já existem na conta."""
 
-    def plan(self, pipeline: Pipeline, account: Account, current: Deployment | None) -> Plan:
-        """A lista exata do que será criado ou mudado. Não cria nada."""
+    def running(self, account: Account) -> list[Deployment]:
+        """Pipelines nossos que já estão nesta conta, pelo rótulo e pela cópia do registro em `racky/deployment.json`: é como outro Mac os assume."""
 
-    def create(self, pipeline: Pipeline, plan: Plan, approval: Approval, secrets: Mapping[str, Mapping[str, Any]], say: Say) -> Deployment:
-        """Cria ou atualiza. `secrets`: um documento por conexão. Se falhar no meio, desfaz ou diz exatamente o que ficou."""
+    def plan(self, pipeline: Pipeline, account: Account, current: Deployment | None) -> Plan:
+        """A lista exata do que será criado ou mudado. Não escreve nada na conta, nem um bucket, nem um change set."""
+
+    def create(self, pipeline: Pipeline, plan: Plan, approval: Approval, secrets: Mapping[str, Mapping[str, Any]], say: Say, save: Save) -> Deployment:
+        """Cria ou atualiza. `pipeline` vem da cópia congelada do plano; confere `package.digest` e quem está logado antes do primeiro comando.
+        `secrets`: um documento por conexão. Se falhar no meio, desfaz o que dá e lança `Unfinished` com o que ficou."""
 
     def connect(self, deployment: Deployment) -> Place:
         """O mesmo `Place` do motor, usado daqui do Mac com o login da pessoa: é assim que as telas leem o que está rodando."""
 
     def pause(self, deployment: Deployment, on: bool) -> None:
-        """Para ou volta a receber, sem apagar. O motor também olha `meta/paused`."""
+        """Para ou volta a TRABALHAR, sem apagar. O endereço nunca fecha nem responde erro: app que recebe erro desliga o webhook."""
 
     def removal(self, pipeline: str, deployment: Deployment, data: bool) -> Plan:
         """O que sai da conta. `data=False` guarda tabela e arquivos."""
 
-    def remove(self, plan: Plan, deployment: Deployment, approval: Approval, say: Say) -> None: ...
+    def remove(self, plan: Plan, deployment: Deployment, approval: Approval, say: Say, save: Save) -> list[Item]:
+        """Apaga o que está no plano e devolve o que AINDA está lá, conferido na conta. Lista vazia: não sobrou nada."""
 
     def crashes(self, deployment: Deployment, since: float) -> list[dict[str, Any]]:
         """Erros que o motor não conseguiu registrar (não subiu, faltou memória), lidos do log da nuvem."""
+
+
+class Unfinished(PlaceError):
+    """Parou no meio. `deployment` é o que já existe: com ele dá para planejar de novo e continuar, ou apagar. O motivo: `__cause__`."""
+
+    def __init__(self, message: str, deployment: Deployment):
+        super().__init__(message)
+        self.deployment = deployment
 
 
 class CommandFailed(PlaceError):
@@ -162,7 +179,7 @@ class Command:
     """A ferramenta oficial da nuvem (`aws`, `gcloud`, `az`), com o login da pessoa.
 
     Nunca recebe segredo em argumento: use `stdin` ou um arquivo 0600. Cada chamada fica em `ran`, para a aba Terminal mostrar o que foi
-    feito de verdade. `changes=True` marca comando que muda a conta: sem `allow()` antes, ele nem roda.
+    feito de verdade. `changes=True` marca comando que muda a conta: fora de `with command.allowed(plan, approval):` ele nem roda.
     """
 
     program: str
@@ -171,9 +188,15 @@ class Command:
     ran: list[dict[str, Any]] = field(default_factory=list)
     _allowed: bool = False
 
-    def allow(self, plan: Plan, approval: Approval) -> None:
+    @contextlib.contextmanager
+    def allowed(self, plan: Plan, approval: Approval) -> Iterator[None]:
+        """Vale só dentro do bloco: horas depois, o mesmo objeto não apaga nada."""
         approval.check(plan)
         self._allowed = True
+        try:
+            yield
+        finally:
+            self._allowed = False
 
     def run(self, *arguments: str, stdin: str | None = None, changes: bool = False, timeout: float | None = None, ok: Sequence[int] = (0,)) -> str:
         if changes and not self._allowed:

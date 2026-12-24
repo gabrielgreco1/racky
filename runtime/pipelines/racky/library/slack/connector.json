@@ -1,0 +1,63 @@
+{
+  "racky": 1,
+  "app": "slack",
+  "title": "Slack",
+  "logo": "slack",
+  "kind": "app",
+  "about": "Posts to a channel, or reads the messages of one. An app has to be invited to the channel first: type /invite in it.",
+  "hosts": ["slack.com"],
+  "auth": {"provider": "slack", "scopes": ["chat:write", "channels:read", "channels:history", "groups:read", "groups:history"]},
+  "settings": [
+    {"name": "channel", "title": "Channel", "hint": "#sales, or the link of the channel.", "needed": true},
+    {"name": "text", "title": "Message", "hint": "To post: {name} bought {order_total:money}"},
+    {"name": "link", "title": "Link", "hint": "To post, where it leads: https://app.example.com/orders/{order_id}"},
+    {"name": "per_minute", "title": "Messages a minute", "hint": "To post: 20 when empty. Above it, one message sums them up."},
+    {"name": "start_from", "title": "Since", "hint": "To read: a date like 2026-01-01. Empty brings the last 30 days."}
+  ],
+  "receives": {
+    "signature": {"scheme": "slack"},
+    "id": "body:event_id",
+    "type": "body:event.type",
+    "time": "body:event_time",
+    "events": ["message"],
+    "register": "hand",
+    "answer_in": 3
+  },
+  "asks": {"every": "15m", "overlap": "1d", "about": "Reads the last day again to catch edits. Replies in threads come only by webhook."},
+  "gives": {
+    "messages": {
+      "about": "One row per message of the channel.",
+      "key": ["channel_id", "message_id"],
+      "fields": {
+        "channel_id": {"from": "channel", "type": "id", "needed": true},
+        "message_id": {"from": "ts", "type": "id", "needed": true},
+        "sent_at": {"from": "ts", "type": "time"},
+        "user_id": {"from": "user", "type": "id"},
+        "bot": {"from": "bot_profile.name | username", "type": "text"},
+        "text": {"type": "text"},
+        "kind": {"from": "subtype", "type": "text"},
+        "thread_id": {"from": "thread_ts", "type": "id"},
+        "replies": {"from": "reply_count", "type": "integer"},
+        "files": {"type": "json"},
+        "edited_at": {"from": "edited.ts", "type": "time"}
+      }
+    }
+  },
+  "writes": {"how": ["append"], "about": "One message per row. When too many come at once, one message sums them up."},
+  "says": {"message": "{text}"},
+  "docs": [
+    "https://docs.slack.dev/reference/methods/chat.postMessage",
+    "https://docs.slack.dev/reference/methods/conversations.history",
+    "https://github.com/slackapi/node-slack-sdk/blob/main/packages/web-api/src/types/response/ConversationsHistoryResponse.ts",
+    "https://docs.slack.dev/reference/methods/users.conversations",
+    "https://docs.slack.dev/reference/methods/auth.test",
+    "https://docs.slack.dev/reference/block-kit/blocks/section-block",
+    "https://docs.slack.dev/reference/block-kit/composition-objects/text-object",
+    "https://docs.slack.dev/messaging/formatting-message-text",
+    "https://docs.slack.dev/apis/events-api",
+    "https://docs.slack.dev/reference/events/message",
+    "https://docs.slack.dev/apis/web-api/rate-limits",
+    "https://docs.slack.dev/authentication/verifying-requests-from-slack"
+  ],
+  "built": {"by": "racky", "at": "2026-12-23", "tested": "sample"}
+}

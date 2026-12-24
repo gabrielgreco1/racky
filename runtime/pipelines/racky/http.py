@@ -12,6 +12,7 @@ import http.client
 import json as jsonlib
 import os
 import random
+import re
 import socket
 import ssl
 import threading
@@ -151,6 +152,17 @@ def dial(host: str, port: int, timeout: float = 20.0) -> socket.socket:
         connection.close()
         raise ConnectionError(f"{host}:{port} is not reachable: {_reason(error)}") from error
     return connection.sock
+
+
+def fill_host(host: str, known: Mapping[str, Any]) -> str:
+    """`{shop}.myshopify.com` com o valor de quem sabe. O valor só pode ser um nome: não entra barra, porta nem outro domínio."""
+    def one(found: re.Match[str]) -> str:
+        value = str(known.get(found[1]) or "").strip().lower()
+        whole = found[0] == host
+        if not re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d+)?" if whole else r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", value):
+            raise ValueError(f'"{found[1]}" is missing or is not a valid name.')
+        return value
+    return re.sub(r"\{([a-z_][a-z0-9_]*)\}", one, host).lower()
 
 
 @dataclass

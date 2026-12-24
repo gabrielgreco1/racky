@@ -29,7 +29,7 @@ Clicar numa `Action` = `POST /api/pipelines/<name>/actions {"id", "args"}` (tabe
 {"rev", "status": {"text": "1 cloud computer running"} | null,
  "needs": [{"id", "pipeline": "hotel-prices", "title": "hotel-prices", "text": "Fix ready", "tone": "info", "action": Action(ui.select)}],
  "pipelines": [{"name", "text": "7 apps, live", "marks": [Mark x3], "bars": null}, {"name", "text": "Every day, 06:00", "marks": null, "bars": [{"h": 11, "tone"}, x7]}],
- "empty": {"title", "text", "action"} | null}
+ "agents": [{"id", "mark", "title": "price-watcher"}], "empty": {"title", "text", "action"} | null}
 ```
 
 ## PipelineDoc, tópico `pipeline/<name>/<view>`
@@ -144,8 +144,15 @@ Card = {"id", "mark", "title", "text", "mono": bool, "state": {"text": "Signed i
 ## AddDoc (`GET /api/pipelines/<name>/add?q=`)
 `{"items": [{"id", "mark", "title", "text": "webhook"|"API"|"database"|"mailbox"|"site"}], "ask": {"text": "Build a connector for \"Acme ERP\"", "action"} | null}`
 
-## Só na web
-SessionsDoc `{"rows": [{"id", "mark", "title", "text", "state": {text, tone}}]}`, ChatDoc (`06-servico.md`), ComputersDoc, DataDoc, LibraryDoc: mesma ideia, na mesma pasta de exemplos.
+## Só na web (no app essas páginas já existem)
+Todas: `{"rev", "title", "text", "off": "Open Racky to use this." | null, "empty": {"title", "text", "action"} | null, ...}`.
+```
+sessions    "rows": [{"id", "mark", "title", "text", "state": {text, tone}}]                                  clicar abre chat/<id>
+chat/<id>   ChatDoc, em 06-servico.md
+computers   "items": [{"id", "title", "text", "where": "This Mac", "state", "session": id|null, "picture": "<versão>"|null}]      foto em /api/computers/<id>/picture?v=
+data        "items": [{"id", "mark", "title", "text"}], "selected", "table": {"caption", "columns", "rows", "more"}               ?id=&after=
+library     "items": [{"id", "mark", "title", "text", "kind"}], "yours": [igual], "action"
+```
 
 ## Desenho (cores e medidas tiradas das imagens)
 | Papel | Cor | Token no app |

@@ -1,0 +1,28 @@
+{
+  "history": [
+    {
+      "id": "9845177",
+      "messages": [
+        {
+          "id": "19b4c2f0a1d3e5b7",
+          "threadId": "19b4c2f0a1d3e5b7"
+        }
+      ],
+      "messagesAdded": [
+        {
+          "message": {
+            "id": "19b4c2f0a1d3e5b7",
+            "threadId": "19b4c2f0a1d3e5b7",
+            "labelIds": [
+              "UNREAD",
+              "IMPORTANT",
+              "Label_7",
+              "INBOX"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "historyId": "9845190"
+}

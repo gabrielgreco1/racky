@@ -78,6 +78,116 @@ class ModelTests(unittest.TestCase):
         self.assertIn("connectors/shop: receives.signature", found)
         self.assertIn("connectors/shop: app", found)
 
+    def test_only_the_settings_the_connector_has(self):
+        settings = [{"name": "shop", "title": "Store", "needed": True, "on": "connection"}, {"name": "start_from", "title": "Since"},
+                    {"name": "size", "title": "Size", "type": "number"}, {"name": "kind", "title": "Kind", "type": "choice", "options": ["a", "b"]}]
+        self.write("connectors/shop/connector.json", json.dumps({**SHOP, "auth": {"provider": "shopify"}, "settings": settings}))
+        draft = self.draft()
+        shop = draft["nodes"][0]
+        shop["connection"] = "shop-acme"
+        for config, wrong in (({}, None), ({"start_from": "60d"}, None), ({"start_from": "2026-01-31", "size": 2.5, "kind": "a"}, None), ({"shop": "acme"}, "comes from the connection"),
+                              ({"colour": "red"}, "not a setting of Shop"), ({"start_from": 60}, "not valid"), ({"start_from": "last week"}, "not valid"),
+                              ({"size": "2"}, "a number"), ({"size": True}, "a number"), ({"kind": "c"}, "not valid")):
+            shop["config"] = config
+            with self.subTest(config=config):
+                if wrong is None:
+                    model.parse(draft, self.folder)
+                else:
+                    [(path, problem)] = self.problems(draft).items()
+                    self.assertTrue(path.startswith("nodes[0].config.") and wrong in str(problem), problem)
+        del shop["connection"]
+        self.assertEqual(set(self.problems({**draft, "nodes": [{**shop, "config": {}}, *draft["nodes"][1:]]})), {"nodes[0].connection", "nodes[0].config.shop"})
+
+    def test_a_connection_that_can_be_left_out(self):
+        self.write("connectors/shop/connector.json", json.dumps({**SHOP, "auth": {"optional": True, "fields": []}}))
+        self.assertIsNone(model.parse(self.draft(), self.folder).node("shop").connection)
+
+    def test_which_tables(self):
+        two = {**SHOP, "gives": {**SHOP["gives"], "refunds": {"key": ["refund_id"], "fields": {"refund_id": {"from": "id", "type": "id"}}}}}
+        self.assertEqual(model.parse(self.draft(), self.folder).node("shop").tables, ("orders",))
+        self.write("connectors/shop/connector.json", json.dumps(two))
+        draft = self.draft()
+        self.assertIn("orders, refunds", self.problems(draft)["nodes[0].tables"].hint)
+        draft["nodes"][0] |= {"tables": ["refunds"], "keep": True, "add": {"refunds": {"why": {"from": "note", "type": "text"}}}}
+        self.assertEqual(model.parse(draft, self.folder).node("shop").tables, ("refunds",))
+        draft["nodes"][0] |= {"tables": ["orders", "people"], "add": {"orders": {"Why?": {"type": "text"}, "size": {"type": "huge"}}}}
+        self.assertEqual(set(self.problems(draft)), {"nodes[0].tables", "nodes[0].add.orders.Why?", "nodes[0].add.orders.size"})
+        draft["nodes"][1] |= {"tables": ["orders"], "keep": True}
+        self.assertLessEqual({"nodes[1].tables", "nodes[1].keep"}, set(self.problems(draft)))
+
+    def test_a_webhook_also_asks(self):
+        draft = self.draft()
+        draft["nodes"][0]["start"] = {"webhook": True}
+        self.assertIn("a webhook lost", self.problems(draft)["nodes[0].start.every"].hint)
+
+    def test_whose_day_it_is(self):
+        draft = self.draft(zone="America/Sao_Paulo")
+        draft["nodes"][0]["start"] = {"at": "06:00"}
+        got = model.parse(draft, self.folder)
+        self.assertEqual((got.zone, got.node("shop").timing.zone), ("America/Sao_Paulo", "America/Sao_Paulo"))
+        draft["nodes"][0]["start"]["zone"] = "Europe/Lisbon"
+        self.assertEqual(model.parse(draft, self.folder).node("shop").timing.zone, "Europe/Lisbon")
+        draft["nodes"][0]["start"] = {"at": "06:00"}
+        self.assertEqual(list(self.problems({**draft, "zone": "Mars/Base"})), ["zone"])
+        del draft["zone"]
+        self.assertEqual(list(self.problems(draft)), ["nodes[0].start.zone"])
+
+    def test_alerts(self):
+        chat = {"racky": 1, "app": "chat", "title": "Chat", "logo": "slack", "writes": {"how": ["append"]}, "settings": [{"name": "text", "title": "Message"}]}
+        self.write("connectors/chat/connector.json", json.dumps(chat))
+        late = {"from": "customers", "when": [{"rule": "passed", "field": "promised"}, {"rule": "empty", "field": "delivered"}], "text": "{order_id} is late"}
+        draft = self.draft(zone="America/Sao_Paulo", alerts={"late": {**late, "to": ["notice", "chat"], "every": "2h"}, "again": late})
+        draft["nodes"].append({"id": "chat", "kind": "destination", "connector": "chat", "how": "append", "config": {"text": "x"}})
+        one, two = model.parse(draft, self.folder).alerts
+        self.assertEqual((one.id, one.node, one.to, one.every), ("late", "customers", ("notice", "chat"), 7200))
+        self.assertEqual((two.to, two.every), (("notice",), 3600))
+        del draft["zone"]
+        self.assertEqual(list(self.problems(draft)), ["zone"])
+        draft["zone"] = "UTC"
+        for change, path in (({"from": "clean"}, "from"), ({"when": []}, "when"), ({"when": [{"rule": "unique", "fields": ["a"]}]}, "when[0].rule"), ({"to": ["customers"]}, "to"),
+                             ({"to": ["nobody"]}, "to"), ({"every": "5m"}, "every"), ({"text": None}, "text"), ({"colour": 1}, "colour")):
+            with self.subTest(change=change):
+                found = self.problems({**draft, "alerts": {"late": {**late, "to": ["chat"], **change}}})
+                self.assertEqual([one for one in found if one.startswith("alerts")], [f"alerts.late.{path}"])
+
+    def test_rules_are_read_with_the_pipeline(self):
+        draft = self.draft()
+        draft["nodes"][2]["when"] = [{"rule": "over", "field": "total", "value": 1}]
+        draft["nodes"][1] = {"id": "clean", "kind": "check", "after": ["shop"], "rules": [{"rule": "unique", "fields": ["id"]}]}
+        self.assertEqual(set(self.problems(draft)), {"nodes[2].when[0].rule", "nodes[1].rules[0].rule"})
+
+    def test_names_that_are_taken(self):
+        self.assertEqual(list(self.problems(self.draft(name="sessions"))), ["name"])
+        draft = self.draft()
+        draft["nodes"][2]["id"] = "notice"
+        self.assertEqual(list(self.problems(draft)), ["nodes[2].id"])
+
+    def test_limits(self):
+        self.assertEqual(model.parse(self.draft(limits={"events_per_day": 50}), self.folder).limits, {"events_per_day": 50})
+        self.assertEqual(set(self.problems(self.draft(limits={"events_per_day": 0, "repair_usd_per_day": 1000, "money": 1}))),
+                         {"limits.events_per_day", "limits.repair_usd_per_day", "limits.money"})
+
+    def test_a_draft_can_always_be_drawn(self):
+        draft = self.draft()
+        draft["nodes"][0] |= {"connector": "acme_erp", "start": {"every": "1h"}}
+        draft["nodes"][1]["code"] = "steps/later.py"
+        self.write("pipeline.json", json.dumps(draft))
+        got, problems = model.draft(self.folder)
+        self.assertEqual([(one.node, one.path, one.kind) for one in problems], [("shop", "nodes[0].connector", "build"), ("clean", "nodes[1].code", "build")])
+        self.assertEqual([node.id for node in got.order()], ["shop", "clean", "customers"])
+        self.assertEqual((got.connectors["acme_erp"].title, got.node("shop").title), ("Acme erp", "Acme erp"))
+        draft["nodes"] = [{"id": "one", "kind": "step", "after": ["two"], "code": "steps/clean.py"}, {"id": "two", "kind": "step", "after": ["one", "gone"], "code": "/etc/passwd"},
+                          {"id": "two", "kind": "step"}, {"kind": "step"}, None]
+        self.write("pipeline.json", json.dumps(draft))
+        got, problems = model.draft(self.folder)
+        self.assertEqual([node.id for node in got.order()], ["one", "two"])
+        self.assertIn(("two", "nodes[1].code", "wrong"), [(one.node, one.path, one.kind) for one in problems])
+        for text in ("{", "[]", "null", "", '{"name": 3}'):
+            self.write("pipeline.json", text)
+            self.assertTrue(model.draft(self.folder)[1], text)
+        (self.folder / "pipeline.json").unlink()
+        self.assertEqual((model.draft(self.folder)[0].name, len(model.draft(self.folder)[1])), (self.folder.name, 1))
+
     def test_not_even_an_object(self):
         for junk in (None, [], "x", 3):
             self.assertTrue(self.problems(junk))

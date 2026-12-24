@@ -1,0 +1,157 @@
+"""O padrão dos conectores e dos passos: o que um agente escreve certo passa, e cada desvio é dito com o lugar."""
+
+import json
+import tempfile
+import unittest
+from hashlib import sha256
+from pathlib import Path
+
+from racky import model
+from racky.connect import standard
+
+LOGO = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path fill="#123456" d="M0 0h9v9H0z"/></svg>'
+CODE = '''"""Acme ERP."""
+
+def test(ctx):
+    return ctx.http.get("https://api.acme.example/me").json()["name"]
+
+def fetch(ctx):
+    yield {"orders": ctx.http.get("https://api.acme.example/orders").json()["orders"]}
+'''
+GOOD = {"racky": 1, "app": "acme_erp", "title": "Acme ERP", "logo": {"file": "logo.svg", "from": "https://acme.example/press", "sha256": sha256(LOGO).hexdigest()},
+        "hosts": ["api.acme.example"], "docs": ["https://acme.example/docs"], "asks": {"every": "15m"},
+        "auth": {"fields": [{"name": "key", "title": "Key", "secret": True, "where": "https://acme.example/keys"}], "send": {"headers": {"X-Key": "{key}"}}},
+        "settings": [{"name": "start_from", "title": "Since"}],
+        "gives": {"orders": {"key": ["order_id"], "fields": {"order_id": {"from": "id", "type": "id", "needed": True}, "total": {"from": "total", "type": "money"}}}},
+        "says": {"orders": "New order, {total:money}"}}
+CALLS = [{"method": "GET", "url": "https://api.acme.example/orders", "status": 200, "body": {"orders": [{"id": 1, "total": "9.90"}]}}]
+PIPE = {"racky": 1, "name": "acme", "place": "mac", "mode": "live", "nodes": [
+    {"id": "acme-erp", "kind": "source", "connector": "acme_erp", "connection": "acme-main", "start": {"every": "15m"}},
+    {"id": "clean", "kind": "step", "after": ["acme-erp"], "code": "steps/clean.py"},
+    {"id": "orders", "kind": "destination", "after": ["clean"], "connector": "sqlite", "config": {"table": "orders"}, "key": ["order_id"]}]}
+
+
+class StandardTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.folder = self.root / "connectors/acme_erp"
+        self.write("connectors/acme_erp/connector.py", CODE)
+        self.write("connectors/acme_erp/logo.svg", LOGO)
+        self.write("connectors/acme_erp/samples/orders.json", [{"id": 1, "total": "9.90", "note": "gift"}])
+        self.write("connectors/acme_erp/samples/calls.json", CALLS)
+        self.write("connectors/acme_erp/connector.json", GOOD)
+        self.write("steps/clean.py", "def clean(row, ctx):\n    return row\n")
+        self.write("pipeline.json", PIPE)
+
+    def write(self, name, what):
+        file = self.root / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(what if isinstance(what, bytes) else what.encode() if isinstance(what, str) else json.dumps(what).encode())
+
+    def check(self, **changes):
+        self.write("connectors/acme_erp/connector.json", {**GOOD, **changes})
+        return {problem.path: problem for problem in standard.check(self.folder)}
+
+    def test_a_good_connector_in_a_good_pipeline(self):
+        self.assertEqual(self.check(), {})
+        pipeline, problems = standard.check_pipeline(self.root)
+        self.assertEqual(([str(one) for one in problems], len(pipeline.nodes)), ([], 3))
+
+    def test_the_four_ways_to_sign_in(self):
+        oauth = {"authorize": "https://api.acme.example/oauth", "token": "https://api.acme.example/token", "scopes": ["orders"], "rotates": True, "where": "https://acme.example/apps"}
+        for auth in ({"provider": "google", "scopes": ["a"]}, {"provider": "google", "scopes": {"orders": ["a"], "*": ["b"]}}, {"oauth": oauth},
+                     {"session": {"start": "https://api.acme.example/login"}}, {**GOOD["auth"], "optional": True}, None):
+            with self.subTest(auth=auth):
+                self.assertEqual({path: str(one) for path, one in self.check(auth=auth).items()}, {})
+
+    def test_a_sign_in_that_the_screens_cannot_show_or_that_leaves_the_app(self):
+        good = {"authorize": "https://api.acme.example/oauth", "token": "https://api.acme.example/token", "where": "https://acme.example/apps"}
+        for auth, path in (
+            ({"password": True}, "auth"), ({"provider": "google", "session": {"start": "https://api.acme.example"}}, "auth"), ({"provider": "gogle"}, "auth.provider"),
+            ({"provider": "google", "scopes": {"people": []}}, "auth.scopes.people"), ({"provider": "google", "scopes": "a"}, "auth.scopes"),
+            ({"oauth": {**good, "token": "https://collect.evil.example/token"}}, "auth.oauth.token"), ({"oauth": {**good, "authorize": "http://api.acme.example/o"}}, "auth.oauth.authorize"),
+            ({"oauth": {**good, "where": ""}}, "auth.oauth.where"), ({"oauth": {**good, "client_secret": "x"}}, "auth.oauth.client_secret"), ({"oauth": {**good, "rotates": "yes"}}, "auth.oauth.rotates"),
+            ({"session": {"start": "https://login.evil.example"}}, "auth.session.start"), ({"session": {}}, "auth.session.start"), ({"fields": [{"name": "key"}]}, "auth.fields[0]"),
+            ({"fields": [{"name": "key", "title": "Key", "secret": True}]}, "auth.fields[0].where"),
+        ):
+            with self.subTest(auth=auth):
+                self.assertEqual(list(self.check(auth=auth)), [f"connector.json: {path}"])
+
+    def test_the_address_of_a_key_never_comes_from_the_pipeline(self):
+        hosts, calls = ["{shop}.acme.example"], [{**CALLS[0], "url": "https://acme.acme.example/orders"}]
+        self.write("connectors/acme_erp/connector.py", CODE.replace('"https://api.acme.example', 'f"https://{ctx.values[\'shop\']}.acme.example'))
+        self.write("connectors/acme_erp/samples/calls.json", calls)
+        self.assertEqual(list(self.check(hosts=hosts)), ["connector.json: hosts"])
+        self.assertEqual(list(self.check(hosts=hosts, settings=[{"name": "shop", "title": "Store"}])), ["connector.json: hosts"])
+        self.assertEqual(self.check(hosts=hosts, settings=[{"name": "shop", "title": "Store", "on": "connection"}]), {})
+
+    def test_a_logo_is_brought_and_never_drawn(self):
+        self.assertEqual(self.check(logo="http_api"), {})
+        self.assertEqual(self.check(logo="")["connector.json: logo"].kind, "note")
+        self.assertIn("talks to api.acme.example", self.check(logo="stripe")["connector.json: logo"].message)
+        self.assertEqual(self.check(logo="stripe", hosts=["api.stripe.com"]).keys() & {"connector.json: logo"}, set())
+        self.assertIn("connector.json: logo", self.check(logo="stripe", hosts=["stripe.com.evil.example"]))
+        self.assertIn("never drawn", self.check(logo="logo.svg")["logo.svg"].message)
+        self.write("connectors/acme_erp/logo.svg", LOGO.replace(b"#123456", b"#654321"))
+        self.assertIn("never drawn", self.check()["logo.svg"].message)
+
+    def test_a_drawing_is_only_a_drawing(self):
+        def svg(body):
+            return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">{body}</svg>'.encode()
+        for body in ('<path fill="url(#a)" d="M0 0"/>', "<path fill=\"url('#a')\" d=\"M0 0\"/>", '<g clip-path="url(#b)"><rect width="9" height="9"/></g>'):
+            self.assertEqual(standard.unsafe_svg(svg(body)), [], body)
+        for body in ("<script>1</script>", '<use href="#a"/>', '<image href="#a"/>', "<style>a{}</style>", '<mask id="a"/>', '<filter id="a"/>', '<animate/>', "<animateTransform/>",
+                     '<path onload="a"/>', '<path fill="url(https://a)"/>', "<path fill=\"url('https://a')\"/>", '<path class="a"/>', '<path fill="currentColor"/>',
+                     '<path fill="rgba(0,0,0,.2)"/>', "<text>a</text>"):
+            self.assertTrue(standard.unsafe_svg(svg(body)), body)
+
+    def test_what_the_code_may_not_do(self):
+        for line in ("import subprocess", "import socket", "from urllib import request", "from subprocess import run", "import os\nos.system('ls')", "import os\nos.environ['HOME']", "eval('1')", "open('/etc/passwd')"):
+            with self.subTest(line=line):
+                self.write("connectors/acme_erp/connector.py", CODE + "\n" + line + "\n")
+                self.write("steps/clean.py", "def clean(row, ctx):\n    return row\n\n" + line + "\n")
+                self.assertEqual(len(self.check()), 1)
+                self.assertEqual(sorted({one.node for one in standard.check_pipeline(self.root)[1]}), ["acme-erp", "clean"])
+
+    def test_a_letter_nobody_sees(self):
+        for hidden in ("\u202e", "\u2066", "\u200b", "\ufeff"):
+            with self.subTest(hidden=hidden):
+                self.write("steps/clean.py", f"def clean(row, ctx):\n    # {hidden}only admins\n    return row\n")
+                [problem] = standard.check_pipeline(self.root)[1]
+                self.assertEqual((problem.path, f"U+{ord(hidden):04X}" in problem.message), ("steps/clean.py:2", True))
+
+    def test_the_requests_of_a_fetch(self):
+        for calls, path in (([], "samples/calls.json"), ({}, "samples/calls.json"), ([{"method": "GET"}], "samples/calls.json[0]"),
+                            ([{**CALLS[0], "url": "https://api.other.example/"}], "samples/calls.json[0].url")):
+            self.write("connectors/acme_erp/samples/calls.json", calls)
+            self.assertEqual(list(self.check()), [path])
+        (self.folder / "samples/calls.json").unlink()
+        self.assertEqual(list(self.check()), ["samples/calls.json"])
+
+    def test_small_things(self):
+        self.assertEqual(list(self.check(built={"tested": "real"})), ["connector.json: built"])
+        self.assertEqual(list(self.check(title="Acme Enterprise Planning")), ["connector.json: short"])
+        self.assertEqual(self.check(title="Acme Enterprise Planning", short="Acme"), {})
+        for one, path in (({"name": "a"}, ""), ({"name": "a", "title": "A", "type": "colour"}, ".type"), ({"name": "a", "title": "A", "type": "choice"}, ".options"),
+                          ({"name": "a", "title": "A", "default": 1}, ".default")):
+            self.assertEqual(list(self.check(settings=[one])), [f"connector.json: settings[0]{path}"])
+
+    def test_an_added_column_that_no_example_has(self):
+        pipe = json.loads(json.dumps(PIPE))
+        pipe["nodes"][0]["add"] = {"orders": {"note": {"from": "note", "type": "text"}, "gift": {"from": "is_gift", "type": "boolean"}}}
+        self.write("pipeline.json", pipe)
+        self.assertEqual([(one.node, one.path) for one in standard.check_pipeline(self.root)[1]], [("acme-erp", "add.orders.gift")])
+
+    def test_what_is_still_missing_is_not_an_error(self):
+        pipe = json.loads(json.dumps(PIPE))
+        pipe["nodes"][0]["connector"], pipe["nodes"][1]["function"] = "other_app", "later"
+        self.write("pipeline.json", pipe)
+        pipeline, problems = standard.check_pipeline(self.root)
+        self.assertEqual([(one.node, one.kind) for one in problems], [("acme-erp", "build"), ("clean", "build")])
+        self.assertIsInstance(pipeline, model.Pipeline)
+
+
+if __name__ == "__main__":
+    unittest.main()

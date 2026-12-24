@@ -1,0 +1,13 @@
+<p class="lead">Everyone who has an account in the store, even if they have not bought anything yet.</p>
+<h2>The customer</h2>
+{{customer_fields}}
+<pre>{{customer_json}}</pre>
+<h2>List customers</h2>
+<pre>GET /v1/customers</pre>
+<table>
+<tr><th>Parameter</th><th>What it does</th></tr>
+<tr><td><code>updated_at_min</code></td><td>Only customers that changed at this time or later.</td></tr>
+<tr><td><code>limit</code>, <code>cursor</code></td><td>See <a href="/docs/pagination">Pagination</a>.</td></tr>
+</table>
+<h2>Get a customer</h2>
+<pre>GET /v1/customers/1207</pre>

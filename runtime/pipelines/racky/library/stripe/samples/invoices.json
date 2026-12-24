@@ -1,0 +1,54 @@
+[
+ {
+  "id": "in_1QrStAcmeAna001RkInvMo", "object": "invoice", "account_country": "BR", "account_name": "Acme", "account_tax_ids": null,
+  "amount_due": 9990, "amount_paid": "99.90", "amount_overpaid": 0, "amount_remaining": "0.00", "amount_shipping": 0, "application": null,
+  "attempt_count": 1, "attempted": true, "auto_advance": false, "automatic_tax": {"enabled": false, "liability": null, "status": null},
+  "billing_reason": "subscription_create", "collection_method": "charge_automatically", "created": 1797789602, "currency": "brl",
+  "custom_fields": null, "customer": "cus_RkAna4SouzaQ1z",
+  "customer_address": {
+   "city": "São Paulo", "country": "BR", "line1": "Rua das Flores, 120", "line2": null, "postal_code": "01310-100", "state": "SP"
+  },
+  "customer_email": "ana.souza@example.com", "customer_name": "Ana Souza", "customer_phone": "+5511987654321", "customer_shipping": null,
+  "customer_tax_exempt": "none", "customer_tax_ids": [], "confirmation_secret": null, "default_payment_method": null,
+  "default_source": null, "default_tax_rates": [], "description": null, "discounts": [], "due_date": null, "ending_balance": null,
+  "footer": null, "from_invoice": null, "hosted_invoice_url": "https://invoice.stripe.com/i/acct_1QrStAcmeStoreRk/live_invented",
+  "invoice_pdf": "https://pay.stripe.com/invoice/acct_1QrStAcmeStoreRk/live_invented/pdf", "issuer": {"type": "self"},
+  "last_finalization_error": null, "latest_revision": null,
+  "lines": {
+   "object": "list",
+   "data": [
+    {
+     "id": "il_1QrStAcmeAna001RkInvMo", "object": "line_item", "amount": 9990, "currency": "brl",
+     "description": "1 × Monthly plan (at R$99.90 / month)", "discount_amounts": [], "discountable": true, "discounts": [],
+     "livemode": true, "metadata": {},
+     "parent": {
+      "type": "subscription_item_details",
+      "subscription_item_details": {
+       "invoice_item": null, "proration": false, "proration_details": {"credited_items": null},
+       "subscription": "sub_1QrStAcmeAna001RkSubMo", "subscription_item": "si_RkAcmeAnaItem01"
+      }
+     },
+     "period": {"end": 1800468002, "start": 1797789602},
+     "pricing": {
+      "price_details": {"price": "price_1QrStAcmePlanMonthRk", "product": "prod_RkAcmePlanMonth"}, "type": "price_details",
+      "unit_amount_decimal": "9990"
+     },
+     "quantity": 1, "quantity_decimal": "1", "taxes": []
+    }
+   ],
+   "has_more": false, "total_count": 1, "url": "/v1/invoices/in_1QrStAcmeAna001RkInvMo/lines"
+  },
+  "payments": {"object": "list", "data": [], "has_more": false, "total_count": 0, "url": "/v1/invoices/in_1QrStAcmeAna001RkInvMo/payments"},
+  "livemode": true, "metadata": {}, "next_payment_attempt": null, "number": "ACMEANA1-0001", "on_behalf_of": null,
+  "parent": {
+   "quote_details": null, "subscription_details": {"metadata": {}, "subscription": "sub_1QrStAcmeAna001RkSubMo"},
+   "type": "subscription_details"
+  },
+  "payment_settings": {"default_mandate": null, "payment_method_options": null, "payment_method_types": null}, "period_end": 1797789602,
+  "period_start": 1797789602, "post_payment_credit_notes_amount": 0, "pre_payment_credit_notes_amount": 0, "receipt_number": null,
+  "shipping_cost": null, "shipping_details": null, "starting_balance": 0, "statement_descriptor": null, "status": "paid",
+  "status_transitions": {"finalized_at": 1797789603, "marked_uncollectible_at": null, "paid_at": 1797789606, "voided_at": null},
+  "subtotal": 9990, "subtotal_excluding_tax": 9990, "test_clock": null, "total": "99.90", "total_discount_amounts": [],
+  "total_excluding_tax": "99.90", "total_taxes": [], "webhooks_delivered_at": null
+ }
+]

@@ -1,0 +1,36 @@
+{
+ "headers": {"Content-Type": "application/json; charset=utf-8", "User-Agent": "Stripe/1.0 (+https://stripe.com/docs/webhooks)"},
+ "body": {
+  "id": "evt_1QrSt12AcmeStoreEv0012Rk", "object": "event", "api_version": "2026-12-16.endive", "created": 1797960660,
+  "data": {
+   "object": {
+    "id": "ch_3QrStAcmeAna001Rk0ChAr", "object": "charge", "amount": 9990, "amount_captured": 9990, "amount_refunded": 9990,
+    "application": null, "application_fee": null, "application_fee_amount": null, "balance_transaction": "txn_3QrStAcmeAna001Rk0TxNb",
+    "billing_details": {
+     "address": {"city": "São Paulo", "country": "BR", "line1": null, "line2": null, "postal_code": null, "state": null},
+     "email": "ana.souza@example.com", "name": "ANA SOUZA", "phone": null
+    },
+    "calculated_statement_descriptor": "ACME", "captured": true, "created": 1797789604, "currency": "brl", "customer": "cus_RkAna4SouzaQ1z",
+    "description": "First month of the monthly plan", "disputed": false, "failure_balance_transaction": null, "failure_code": null,
+    "failure_message": null, "fraud_details": {}, "livemode": true, "metadata": {}, "on_behalf_of": null,
+    "outcome": {
+     "network_status": "approved_by_network", "reason": null, "risk_level": "normal", "risk_score": 32,
+     "seller_message": "Payment complete.", "type": "authorized"
+    },
+    "paid": true, "payment_intent": "pi_3QrStAcmeAna001Rk0PaIn", "payment_method": "pm_1QrStAcmeAna001RkCardPm",
+    "payment_method_details": {
+     "card": {
+      "brand": "mastercard", "checks": {"address_line1_check": null, "address_postal_code_check": null, "cvc_check": null}, "country": "BR",
+      "exp_month": 8, "exp_year": 2029, "fingerprint": "Rk4444InventedFp0", "funding": "credit", "installments": null, "last4": "4444",
+      "mandate": null, "network": "mastercard", "three_d_secure": null, "wallet": null
+     },
+     "type": "card"
+    },
+    "receipt_email": null, "receipt_number": null, "receipt_url": "https://pay.stripe.com/receipts/payment/invented-ana", "refunded": true,
+    "review": null, "shipping": null, "source_transfer": null, "statement_descriptor": null, "statement_descriptor_suffix": null,
+    "status": "succeeded", "transfer_data": null, "transfer_group": null
+   }
+  },
+  "livemode": true, "pending_webhooks": 1, "request": {"id": null, "idempotency_key": null}, "type": "charge.refunded"
+ }
+}

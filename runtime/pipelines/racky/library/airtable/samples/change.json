@@ -1,0 +1,15 @@
+{
+ "headers": {
+  "Content-Type": "application/json",
+  "X-Airtable-Content-MAC": "hmac-sha256=0000000000000000000000000000000000000000000000000000000000000000"
+ },
+ "body": {
+  "base": {
+   "id": "appShopAAAAAAAAAA"
+  },
+  "webhook": {
+   "id": "achOrdersAAAAAAAA"
+  },
+  "timestamp": "2026-12-23T11:59:58.663Z"
+ }
+}

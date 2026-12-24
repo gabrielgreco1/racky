@@ -179,5 +179,21 @@
    ]
   }
  ],
+ "agents": [
+  {
+   "id": "price-watcher",
+   "mark": {
+    "logo": "claude"
+   },
+   "title": "price-watcher"
+  },
+  {
+   "id": "schema-keeper",
+   "mark": {
+    "logo": "codex"
+   },
+   "title": "schema-keeper"
+  }
+ ],
  "empty": null
 }

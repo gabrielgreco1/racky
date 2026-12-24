@@ -1,0 +1,545 @@
+{
+ "parameters": {
+  "location": "eastus2",
+  "pipeline": "shop-orders",
+  "names": {
+   "group": "racky-shop-orders",
+   "identity": "racky-shop-orders",
+   "storage": "racky0c7be53798c029d5",
+   "vault": "racky-0c7be53798c029d5",
+   "app": "racky-shop-orders-0c7be537",
+   "plan": "racky-shop-orders-plan",
+   "logs": "racky-shop-orders-logs",
+   "insights": "racky-shop-orders-insights",
+   "environment": "racky-shop-orders-env",
+   "job": "racky-shop-orders"
+  },
+  "person": {
+   "id": "11111111-aaaa-4bbb-8ccc-222222222222",
+   "type": "User"
+  },
+  "functions": {
+   "memory": 512,
+   "instances": 2
+  }
+ },
+ "resources": [
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders",
+   "type": "Microsoft.Resources/resourceGroups",
+   "name": "racky-shop-orders",
+   "apiVersion": "2024-03-01",
+   "location": "eastus2",
+   "tags": {
+    "racky-managed": "true",
+    "racky-pipeline": "shop-orders"
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Storage/storageAccounts/racky0c7be53798c029d5",
+   "type": "Microsoft.Storage/storageAccounts",
+   "name": "racky0c7be53798c029d5",
+   "apiVersion": "2023-05-01",
+   "location": "eastus2",
+   "sku": {
+    "name": "Standard_LRS"
+   },
+   "kind": "StorageV2",
+   "tags": {
+    "racky-managed": "true",
+    "racky-pipeline": "shop-orders"
+   },
+   "properties": {
+    "accessTier": "Hot",
+    "allowBlobPublicAccess": false,
+    "allowCrossTenantReplication": false,
+    "allowSharedKeyAccess": false,
+    "defaultToOAuthAuthentication": true,
+    "minimumTlsVersion": "TLS1_2",
+    "supportsHttpsTrafficOnly": true
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Storage/storageAccounts/racky0c7be53798c029d5/blobServices/default",
+   "type": "Microsoft.Storage/storageAccounts/blobServices",
+   "name": "racky0c7be53798c029d5/default",
+   "apiVersion": "2023-05-01"
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Storage/storageAccounts/racky0c7be53798c029d5/blobServices/default/containers/files",
+   "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+   "name": "racky0c7be53798c029d5/default/files",
+   "apiVersion": "2023-05-01",
+   "properties": {
+    "publicAccess": "None"
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Storage/storageAccounts/racky0c7be53798c029d5/blobServices/default/containers/deploy",
+   "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+   "name": "racky0c7be53798c029d5/default/deploy",
+   "apiVersion": "2023-05-01",
+   "properties": {
+    "publicAccess": "None"
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Storage/storageAccounts/racky0c7be53798c029d5/queueServices/default",
+   "type": "Microsoft.Storage/storageAccounts/queueServices",
+   "name": "racky0c7be53798c029d5/default",
+   "apiVersion": "2023-05-01"
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Storage/storageAccounts/racky0c7be53798c029d5/queueServices/default/queues/work",
+   "type": "Microsoft.Storage/storageAccounts/queueServices/queues",
+   "name": "racky0c7be53798c029d5/default/work",
+   "apiVersion": "2023-05-01"
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Storage/storageAccounts/racky0c7be53798c029d5/queueServices/default/queues/work-poison",
+   "type": "Microsoft.Storage/storageAccounts/queueServices/queues",
+   "name": "racky0c7be53798c029d5/default/work-poison",
+   "apiVersion": "2023-05-01"
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Storage/storageAccounts/racky0c7be53798c029d5/tableServices/default",
+   "type": "Microsoft.Storage/storageAccounts/tableServices",
+   "name": "racky0c7be53798c029d5/default",
+   "apiVersion": "2023-05-01"
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Storage/storageAccounts/racky0c7be53798c029d5/tableServices/default/tables/state",
+   "type": "Microsoft.Storage/storageAccounts/tableServices/tables",
+   "name": "racky0c7be53798c029d5/default/state",
+   "apiVersion": "2023-05-01"
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Storage/storageAccounts/racky0c7be53798c029d5/managementPolicies/default",
+   "type": "Microsoft.Storage/storageAccounts/managementPolicies",
+   "name": "racky0c7be53798c029d5/default",
+   "apiVersion": "2023-05-01",
+   "properties": {
+    "policy": {
+     "rules": [
+      {
+       "name": "jobs",
+       "enabled": true,
+       "type": "Lifecycle",
+       "definition": {
+        "filters": {
+         "blobTypes": [
+          "blockBlob"
+         ],
+         "prefixMatch": [
+          "files/jobs/"
+         ]
+        },
+        "actions": {
+         "baseBlob": {
+          "delete": {
+           "daysAfterModificationGreaterThan": 7
+          }
+         }
+        }
+       }
+      },
+      {
+       "name": "logs",
+       "enabled": true,
+       "type": "Lifecycle",
+       "definition": {
+        "filters": {
+         "blobTypes": [
+          "blockBlob"
+         ],
+         "prefixMatch": [
+          "files/logs/"
+         ]
+        },
+        "actions": {
+         "baseBlob": {
+          "delete": {
+           "daysAfterModificationGreaterThan": 30
+          }
+         }
+        }
+       }
+      },
+      {
+       "name": "raw",
+       "enabled": true,
+       "type": "Lifecycle",
+       "definition": {
+        "filters": {
+         "blobTypes": [
+          "blockBlob"
+         ],
+         "prefixMatch": [
+          "files/raw/"
+         ]
+        },
+        "actions": {
+         "baseBlob": {
+          "delete": {
+           "daysAfterModificationGreaterThan": 90
+          }
+         }
+        }
+       }
+      },
+      {
+       "name": "runs",
+       "enabled": true,
+       "type": "Lifecycle",
+       "definition": {
+        "filters": {
+         "blobTypes": [
+          "blockBlob"
+         ],
+         "prefixMatch": [
+          "files/runs/"
+         ]
+        },
+        "actions": {
+         "baseBlob": {
+          "delete": {
+           "daysAfterModificationGreaterThan": 90
+          }
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.ManagedIdentity/userAssignedIdentities/racky-shop-orders",
+   "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+   "name": "racky-shop-orders",
+   "apiVersion": "2023-01-31",
+   "location": "eastus2",
+   "tags": {
+    "racky-managed": "true",
+    "racky-pipeline": "shop-orders"
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.OperationalInsights/workspaces/racky-shop-orders-logs",
+   "type": "Microsoft.OperationalInsights/workspaces",
+   "name": "racky-shop-orders-logs",
+   "apiVersion": "2023-09-01",
+   "location": "eastus2",
+   "tags": {
+    "racky-managed": "true",
+    "racky-pipeline": "shop-orders"
+   },
+   "properties": {
+    "sku": {
+     "name": "PerGB2018"
+    },
+    "retentionInDays": 30,
+    "workspaceCapping": {
+     "dailyQuotaGb": 1
+    }
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Insights/components/racky-shop-orders-insights",
+   "type": "Microsoft.Insights/components",
+   "name": "racky-shop-orders-insights",
+   "apiVersion": "2020-02-02",
+   "location": "eastus2",
+   "kind": "web",
+   "tags": {
+    "racky-managed": "true",
+    "racky-pipeline": "shop-orders"
+   },
+   "properties": {
+    "Application_Type": "web",
+    "WorkspaceResourceId": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.OperationalInsights/workspaces/racky-shop-orders-logs",
+    "DisableLocalAuth": true
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Storage/storageAccounts/racky0c7be53798c029d5/providers/Microsoft.Authorization/roleAssignments/fab1964e-b515-5898-a4c5-fcdfcb60d567",
+   "type": "Microsoft.Authorization/roleAssignments",
+   "name": "fab1964e-b515-5898-a4c5-fcdfcb60d567",
+   "apiVersion": "2022-04-01",
+   "properties": {
+    "roleDefinitionId": "/subscriptions/77777777-0000-4000-8000-888888888888/providers/Microsoft.Authorization/roleDefinitions/b7e6dc6d-f1e8-4753-8033-0f276bb0955b",
+    "principalId": "[reference('/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.ManagedIdentity/userAssignedIdentities/racky-shop-orders', '2023-01-31').principalId]",
+    "principalType": "ServicePrincipal"
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Storage/storageAccounts/racky0c7be53798c029d5/providers/Microsoft.Authorization/roleAssignments/fa098236-3620-585d-9784-a5b6bdb646d5",
+   "type": "Microsoft.Authorization/roleAssignments",
+   "name": "fa098236-3620-585d-9784-a5b6bdb646d5",
+   "apiVersion": "2022-04-01",
+   "properties": {
+    "roleDefinitionId": "/subscriptions/77777777-0000-4000-8000-888888888888/providers/Microsoft.Authorization/roleDefinitions/974c5e8b-45b9-4653-ba55-5f855dd0fb88",
+    "principalId": "[reference('/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.ManagedIdentity/userAssignedIdentities/racky-shop-orders', '2023-01-31').principalId]",
+    "principalType": "ServicePrincipal"
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Storage/storageAccounts/racky0c7be53798c029d5/providers/Microsoft.Authorization/roleAssignments/8f2f395f-a5ef-5299-8b30-ea4f54cdcf58",
+   "type": "Microsoft.Authorization/roleAssignments",
+   "name": "8f2f395f-a5ef-5299-8b30-ea4f54cdcf58",
+   "apiVersion": "2022-04-01",
+   "properties": {
+    "roleDefinitionId": "/subscriptions/77777777-0000-4000-8000-888888888888/providers/Microsoft.Authorization/roleDefinitions/0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3",
+    "principalId": "[reference('/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.ManagedIdentity/userAssignedIdentities/racky-shop-orders', '2023-01-31').principalId]",
+    "principalType": "ServicePrincipal"
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Web/serverfarms/racky-shop-orders-plan",
+   "type": "Microsoft.Web/serverfarms",
+   "name": "racky-shop-orders-plan",
+   "apiVersion": "2024-04-01",
+   "location": "eastus2",
+   "sku": {
+    "tier": "FlexConsumption",
+    "name": "FC1"
+   },
+   "kind": "functionapp",
+   "tags": {
+    "racky-managed": "true",
+    "racky-pipeline": "shop-orders"
+   },
+   "properties": {
+    "reserved": true
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.KeyVault/vaults/racky-0c7be53798c029d5",
+   "type": "Microsoft.KeyVault/vaults",
+   "name": "racky-0c7be53798c029d5",
+   "apiVersion": "2023-07-01",
+   "location": "eastus2",
+   "tags": {
+    "racky-managed": "true",
+    "racky-pipeline": "shop-orders"
+   },
+   "properties": {
+    "tenantId": "55555555-0000-4000-8000-666666666666",
+    "sku": {
+     "family": "A",
+     "name": "standard"
+    },
+    "enableRbacAuthorization": true,
+    "enableSoftDelete": true,
+    "softDeleteRetentionInDays": 7
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Web/sites/racky-shop-orders-0c7be537",
+   "type": "Microsoft.Web/sites",
+   "name": "racky-shop-orders-0c7be537",
+   "apiVersion": "2024-04-01",
+   "location": "eastus2",
+   "kind": "functionapp,linux",
+   "identity": {
+    "type": "UserAssigned",
+    "userAssignedIdentities": {
+     "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.ManagedIdentity/userAssignedIdentities/racky-shop-orders": {}
+    }
+   },
+   "tags": {
+    "racky-managed": "true",
+    "racky-pipeline": "shop-orders"
+   },
+   "properties": {
+    "serverFarmId": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Web/serverfarms/racky-shop-orders-plan",
+    "httpsOnly": true,
+    "siteConfig": {
+     "minTlsVersion": "1.2",
+     "appSettings": [
+      {
+       "name": "AzureWebJobsStorage__accountName",
+       "value": "racky0c7be53798c029d5"
+      },
+      {
+       "name": "AzureWebJobsStorage__credential",
+       "value": "managedidentity"
+      },
+      {
+       "name": "AzureWebJobsStorage__clientId",
+       "value": "[reference('/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.ManagedIdentity/userAssignedIdentities/racky-shop-orders', '2023-01-31').clientId]"
+      },
+      {
+       "name": "APPLICATIONINSIGHTS_CONNECTION_STRING",
+       "value": "[reference('/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Insights/components/racky-shop-orders-insights', '2020-02-02').ConnectionString]"
+      },
+      {
+       "name": "APPLICATIONINSIGHTS_AUTHENTICATION_STRING",
+       "value": "[format('ClientId={0};Authorization=AAD', reference('/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.ManagedIdentity/userAssignedIdentities/racky-shop-orders', '2023-01-31').clientId)]"
+      },
+      {
+       "name": "AZURE_CLIENT_ID",
+       "value": "[reference('/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.ManagedIdentity/userAssignedIdentities/racky-shop-orders', '2023-01-31').clientId]"
+      },
+      {
+       "name": "AzureWebJobsDisableHomepage",
+       "value": "true"
+      },
+      {
+       "name": "PYTHON_THREADPOOL_THREAD_COUNT",
+       "value": "16"
+      },
+      {
+       "name": "RACKY_PLACE",
+       "value": "azure"
+      },
+      {
+       "name": "RACKY_PIPELINE",
+       "value": "shop-orders"
+      },
+      {
+       "name": "RACKY_STORAGE",
+       "value": "racky0c7be53798c029d5"
+      },
+      {
+       "name": "RACKY_VAULT",
+       "value": "racky-0c7be53798c029d5"
+      },
+      {
+       "name": "RACKY_SITE",
+       "value": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Web/sites/racky-shop-orders-0c7be537"
+      },
+      {
+       "name": "RACKY_JOB",
+       "value": ""
+      }
+     ]
+    },
+    "functionAppConfig": {
+     "deployment": {
+      "storage": {
+       "type": "blobContainer",
+       "value": "[format('{0}{1}', reference('/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Storage/storageAccounts/racky0c7be53798c029d5', '2023-05-01').primaryEndpoints.blob, 'deploy')]",
+       "authentication": {
+        "type": "UserAssignedIdentity",
+        "userAssignedIdentityResourceId": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.ManagedIdentity/userAssignedIdentities/racky-shop-orders"
+       }
+      }
+     },
+     "scaleAndConcurrency": {
+      "instanceMemoryMB": 512,
+      "maximumInstanceCount": 2,
+      "triggers": {
+       "http": {
+        "perInstanceConcurrency": 16
+       }
+      }
+     },
+     "runtime": {
+      "name": "python",
+      "version": "3.13"
+     }
+    }
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Web/sites/racky-shop-orders-0c7be537/basicPublishingCredentialsPolicies/scm",
+   "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
+   "name": "racky-shop-orders-0c7be537/scm",
+   "apiVersion": "2024-04-01",
+   "properties": {
+    "allow": false
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Web/sites/racky-shop-orders-0c7be537/basicPublishingCredentialsPolicies/ftp",
+   "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
+   "name": "racky-shop-orders-0c7be537/ftp",
+   "apiVersion": "2024-04-01",
+   "properties": {
+    "allow": false
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Storage/storageAccounts/racky0c7be53798c029d5/providers/Microsoft.Authorization/roleAssignments/dd238361-be3a-5791-9676-d4fce666610f",
+   "type": "Microsoft.Authorization/roleAssignments",
+   "name": "dd238361-be3a-5791-9676-d4fce666610f",
+   "apiVersion": "2022-04-01",
+   "properties": {
+    "roleDefinitionId": "/subscriptions/77777777-0000-4000-8000-888888888888/providers/Microsoft.Authorization/roleDefinitions/ba92f5b4-2d11-453d-a403-e96b0029c9fe",
+    "principalId": "11111111-aaaa-4bbb-8ccc-222222222222",
+    "principalType": "User"
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Storage/storageAccounts/racky0c7be53798c029d5/providers/Microsoft.Authorization/roleAssignments/945a7fed-e454-5468-8208-1ae1980c556e",
+   "type": "Microsoft.Authorization/roleAssignments",
+   "name": "945a7fed-e454-5468-8208-1ae1980c556e",
+   "apiVersion": "2022-04-01",
+   "properties": {
+    "roleDefinitionId": "/subscriptions/77777777-0000-4000-8000-888888888888/providers/Microsoft.Authorization/roleDefinitions/974c5e8b-45b9-4653-ba55-5f855dd0fb88",
+    "principalId": "11111111-aaaa-4bbb-8ccc-222222222222",
+    "principalType": "User"
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Storage/storageAccounts/racky0c7be53798c029d5/providers/Microsoft.Authorization/roleAssignments/1eadaf61-a226-5d38-95af-d96245efc5fa",
+   "type": "Microsoft.Authorization/roleAssignments",
+   "name": "1eadaf61-a226-5d38-95af-d96245efc5fa",
+   "apiVersion": "2022-04-01",
+   "properties": {
+    "roleDefinitionId": "/subscriptions/77777777-0000-4000-8000-888888888888/providers/Microsoft.Authorization/roleDefinitions/0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3",
+    "principalId": "11111111-aaaa-4bbb-8ccc-222222222222",
+    "principalType": "User"
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.KeyVault/vaults/racky-0c7be53798c029d5/providers/Microsoft.Authorization/roleAssignments/a68e53cc-e5fe-5d88-bc37-0b9b7d77dffa",
+   "type": "Microsoft.Authorization/roleAssignments",
+   "name": "a68e53cc-e5fe-5d88-bc37-0b9b7d77dffa",
+   "apiVersion": "2022-04-01",
+   "properties": {
+    "roleDefinitionId": "/subscriptions/77777777-0000-4000-8000-888888888888/providers/Microsoft.Authorization/roleDefinitions/b86a8fe4-44ce-4948-aee5-eccb2c155cd7",
+    "principalId": "[reference('/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.ManagedIdentity/userAssignedIdentities/racky-shop-orders', '2023-01-31').principalId]",
+    "principalType": "ServicePrincipal"
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.KeyVault/vaults/racky-0c7be53798c029d5/providers/Microsoft.Authorization/roleAssignments/58423fea-f727-5d37-9ba1-f13442342417",
+   "type": "Microsoft.Authorization/roleAssignments",
+   "name": "58423fea-f727-5d37-9ba1-f13442342417",
+   "apiVersion": "2022-04-01",
+   "properties": {
+    "roleDefinitionId": "/subscriptions/77777777-0000-4000-8000-888888888888/providers/Microsoft.Authorization/roleDefinitions/b86a8fe4-44ce-4948-aee5-eccb2c155cd7",
+    "principalId": "11111111-aaaa-4bbb-8ccc-222222222222",
+    "principalType": "User"
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Insights/components/racky-shop-orders-insights/providers/Microsoft.Authorization/roleAssignments/2a4a2452-cb8f-5767-ba62-58a2efb5c6b9",
+   "type": "Microsoft.Authorization/roleAssignments",
+   "name": "2a4a2452-cb8f-5767-ba62-58a2efb5c6b9",
+   "apiVersion": "2022-04-01",
+   "properties": {
+    "roleDefinitionId": "/subscriptions/77777777-0000-4000-8000-888888888888/providers/Microsoft.Authorization/roleDefinitions/3913510d-42f4-4e42-8a64-420c390055eb",
+    "principalId": "[reference('/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.ManagedIdentity/userAssignedIdentities/racky-shop-orders', '2023-01-31').principalId]",
+    "principalType": "ServicePrincipal"
+   }
+  },
+  {
+   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Web/sites/racky-shop-orders-0c7be537/providers/Microsoft.Authorization/roleAssignments/f5c9d868-6418-51f8-8cea-cea4a565820c",
+   "type": "Microsoft.Authorization/roleAssignments",
+   "name": "f5c9d868-6418-51f8-8cea-cea4a565820c",
+   "apiVersion": "2022-04-01",
+   "properties": {
+    "roleDefinitionId": "/subscriptions/77777777-0000-4000-8000-888888888888/providers/Microsoft.Authorization/roleDefinitions/de139f84-1756-47ae-9be6-808fbbe84772",
+    "principalId": "[reference('/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.ManagedIdentity/userAssignedIdentities/racky-shop-orders', '2023-01-31').principalId]",
+    "principalType": "ServicePrincipal"
+   }
+  }
+ ],
+ "outputs": {
+  "workspace": "[reference('/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.OperationalInsights/workspaces/racky-shop-orders-logs', '2023-09-01').customerId]",
+  "host": "[reference('/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Web/sites/racky-shop-orders-0c7be537', '2024-04-01').defaultHostName]"
+ }
+}

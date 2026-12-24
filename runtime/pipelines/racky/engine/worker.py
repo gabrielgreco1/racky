@@ -7,9 +7,10 @@ aqui é JSON puro, e o código de fora nunca vê fila, estado nem cofre: recebe 
 Pedido (`job`):
   do        fetch, rows, step, check, register, unregister, test, prepare, write, read, count
   folder    pasta do conector ou do pipeline;  file  o arquivo dentro dela;  function  o nome da função
-  node      {"id", "config"};  access  {"headers", "params", "values"};  hosts  endereços permitidos
-  cursor, event, batch, inputs, table, limit  conforme o `do`
-  attempt, run, now, deadline, scratch
+  node      {"id", "config"};  access  {"headers", "params", "values", "hide"};  hosts  endereços permitidos
+  connection  o nome dela, quando há: aí os buracos de `hosts` só se enchem com o que a PESSOA digitou nela, nunca com `config`
+  cursor, event, batch, inputs, table, tables, limit  conforme o `do`;  keep  {fonte: arquivo com as linhas atuais dela}
+  attempt, run, now, day, zone, deadline, scratch
 Mensagens:
   {"log": texto, "level": "info|warn|error", "at": s}
   {"page": {"tables": {tabela: {"types", "rows"}}, "cursor": x, "requests": [...]}}   uma por página do fetch
@@ -21,6 +22,8 @@ Mensagens:
 from __future__ import annotations
 
 import contextlib
+import datetime as dt
+import gzip
 import importlib.util
 import inspect
 import io
@@ -33,6 +36,7 @@ import time
 import traceback
 import types
 import urllib.parse
+import zoneinfo
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, NoReturn
@@ -41,6 +45,8 @@ from racky import http, values
 
 PAGE = 500          # linhas por página de um fetch que entrega uma por uma
 MAX_LOG = 200       # linhas de log por pedido
+PACKAGES = "packages"  # a pasta, dentro da do pipeline, com o que `requirements.txt` pede
+HIDE = 8            # letras: um valor menor que isto não é segredo, e sumiria com palavra comum
 _HOLE = re.compile(r"\{([a-z_][a-z0-9_]*)(?::([a-z]+))?\}")
 
 
@@ -71,17 +77,22 @@ class Context:
         self.cursor: Any = job.get("cursor")                             # fetch: onde parou. Mude ANTES de cada `yield`
         self.event: Event | None = Event(job["event"]) if job.get("event") else None
         self.table: dict[str, Any] = dict(job.get("table") or {})        # destino: name, key, how, columns
+        self.tables: list[str] = list(job.get("tables") or job.get("gives") or ())  # fonte: as tabelas que este pipeline quer. Peça só estas
         self.attempt: int = int(job.get("attempt") or 1)
         self.run: int | None = job.get("run")
         self.now: float = float(job.get("now") or time.time())
+        self.zone = zoneinfo.ZoneInfo(job.get("zone") or "UTC")          # o fuso do pipeline: `quando.astimezone(ctx.zone).date()` é o dia de lá
+        self.day: dt.date = (dt.date.fromisoformat(job["day"]) if job.get("day")                    # o dia da corrida, ou do evento; igual
+                             else dt.datetime.fromtimestamp(self.now, self.zone).date())            # quando ela é refeita na semana seguinte
         self.deadline: float = float(job.get("deadline") or self.now + 300)
         self.scratch = Path(job["scratch"]) if job.get("scratch") else None  # pasta de rascunho; some depois
         self.requests: list[dict[str, Any]] = []
         self.http = http.Client(auth=self._sign, on_answer=self._note, sleep=self._sleep)
         self._headers = dict(access.get("headers") or {})
         self._params = dict(access.get("params") or {})
-        self._hosts = [fill_host(host, {**self.config, **self.values}) for host in job.get("hosts") or ()]
+        self._hosts = hosts(job)
         self._inputs = job.get("inputs") or {}
+        self._keep = job.get("keep") or {}
         self._log: list[dict[str, Any]] = []
         self._dropped = 0
 
@@ -92,10 +103,25 @@ class Context:
             self._dropped += 1
 
     def rows(self, node: str) -> list[dict[str, Any]]:
-        """As linhas de UM dos nós de `after`, para um passo que cruza duas fontes."""
+        """As linhas atuais de uma fonte com `"keep": true`, ou as de UM dos nós de `after`, para um passo que cruza duas fontes."""
+        if node in self._keep:
+            return kept(self._keep[node])
         if node not in self._inputs:
-            raise Stop(f'"{node}" is not in the "after" of this node.')
+            raise Stop(f'"{node}" is not in the "after" of this node, and is not a source with "keep": true.')
         return values.decode(self._inputs[node])
+
+    def since(self, default: str = "") -> dt.datetime | None:
+        """De quando em diante trazer, na primeira vez: `config.start_from`, ou `default`. Aceita "60d", "60" (dias para trás) ou "2026-01-31".
+        None quando ninguém pediu nada. O dia começa à meia-noite do fuso do pipeline."""
+        asked = str(self.config.get("start_from") or default).strip().lower()
+        if not asked:
+            return None
+        days = re.fullmatch(r"(\d{1,5})\s*d?", asked)
+        try:
+            first = self.day - dt.timedelta(days=int(days[1])) if days else dt.date.fromisoformat(asked)
+        except (ValueError, OverflowError):
+            raise Stop('"start_from" must be days, like 60d, or a date, like 2026-01-31.') from None
+        return dt.datetime.combine(first, dt.time(), self.zone).astimezone(dt.timezone.utc)
 
     def retry(self, text: str, after: float | None = None) -> NoReturn:
         raise Retry(text, after)
@@ -167,15 +193,29 @@ class Event:
         self.test: bool = bool(data.get("test"))
 
 
-def fill_host(host: str, known: Mapping[str, Any]) -> str:
-    """`{shop}.myshopify.com` com o valor da conexão. O valor só pode ser um nome: não entra barra, porta nem outro domínio."""
-    def one(found: re.Match[str]) -> str:
-        value = str(known.get(found[1]) or "").strip().lower()
-        whole = found[0] == host
-        if not re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d+)?" if whole else r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", value):
-            raise Stop(f'"{found[1]}" is missing or is not a valid name.')
-        return value
-    return re.sub(r"\{([a-z_][a-z0-9_]*)\}", one, host).lower()
+def hosts(job: Mapping[str, Any]) -> list[str]:
+    """Os endereços deste pedido. Com uma conexão, os buracos só se enchem com os campos dela: um agente escreve `config`, e a chave da pessoa
+    iria para onde ele quisesse."""
+    config = (job.get("node") or {}).get("config") or {}
+    fields = (job.get("access") or {}).get("values") or {}
+    try:
+        return [http.fill_host(host, fields if job.get("connection") else {**config, **fields}) for host in job.get("hosts") or ()]
+    except ValueError as error:
+        raise Stop(str(error)) from None
+
+
+_keeping: dict[str, list[dict[str, Any]]] = {}  # arquivo → linhas já lidas: ele nunca muda, o nome traz a versão
+
+
+def kept(file: str) -> list[dict[str, Any]]:
+    """As linhas de uma fonte com `keep`, no formato de `values.encode`, em gzip. Cada chamada recebe linhas novas: o passo pode mexer nelas."""
+    found = _keeping.get(file)
+    if found is None:
+        found = values.decode(json.loads(gzip.decompress(Path(file).read_bytes())))
+        while len(_keeping) >= 8:
+            _keeping.pop(next(iter(_keeping)))
+        _keeping[file] = found
+    return [dict(row) for row in found]
 
 
 # Código de fora ------------------------------------------------------------------------------------------------------------------
@@ -199,7 +239,7 @@ def _module(folder: str, file: str) -> types.ModuleType:
                 raise Stop(f"{file} is not a Python file.")
             found = importlib.util.module_from_spec(spec)
             sys.modules[name] = found
-            before = list(sys.path)
+            before, known = list(sys.path), set(sys.modules)
             sys.path[:0] = [str(path.parent), str(root)]  # um passo pode importar outro arquivo da pasta
             try:
                 spec.loader.exec_module(found)
@@ -208,8 +248,19 @@ def _module(folder: str, file: str) -> types.ModuleType:
                 raise
             finally:
                 sys.path[:] = before
+                _forget(root, set(sys.modules) - known)
             _modules[key] = found
     return found
+
+
+def _forget(root: Path, new: set[str]) -> None:
+    """Os arquivos auxiliares desta pasta ficam só com quem os importou. Dois conectores podem ter um `helpers.py`, e o de uma versão nova não
+    pode ser o da antiga: o Python guarda por nome e entregaria o primeiro a todos. Os pacotes de fora ficam: muitos não aceitam abrir duas vezes."""
+    for name in new:
+        file = getattr(sys.modules.get(name), "__file__", None)
+        parents = Path(file).resolve().parents if file else ()
+        if root in parents and root / PACKAGES not in parents:
+            sys.modules.pop(name, None)
 
 
 def _function(job: Mapping[str, Any], name: str, *, needed: bool = True):
@@ -295,7 +346,26 @@ def _step(job: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
 
 
 def execute(job: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
-    """Faz um pedido e entrega as mensagens. Nunca lança por culpa do código de fora: isso vira `{"error": ...}`."""
+    """Faz um pedido e entrega as mensagens. Nunca lança por culpa do código de fora: isso vira `{"error": ...}`.
+
+    Linha, log e erro saem sem os valores de `access.hide`: um conector que imprime o cabeçalho não põe a chave da pessoa na tela nem no banco."""
+    secrets = [text for text in (job.get("access") or {}).get("hide") or () if len(text) >= HIDE]
+    for message in _execute(job):
+        yield _covered(message, sorted(secrets, key=len, reverse=True)) if secrets else message
+
+
+def _covered(value: Any, secrets: list[str]) -> Any:
+    if isinstance(value, str):
+        for secret in secrets:
+            if secret in value:
+                value = value.replace(secret, "••••")
+        return value
+    if isinstance(value, Mapping):
+        return {name: _covered(one, secrets) for name, one in value.items()}
+    return [_covered(one, secrets) for one in value] if isinstance(value, (list, tuple)) else value
+
+
+def _execute(job: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
     started = time.monotonic()
     said = _Said()
     ctx: Context | None = None

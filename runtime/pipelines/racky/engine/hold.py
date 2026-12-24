@@ -1,0 +1,130 @@
+"""O que não deu certo e está esperando conserto: nada se perde, e o resto do pipeline continua.
+
+Um `incident` por nó e jeito de errar (arquivo e linha, ou a regra, ou a coluna que faltou), não um por evento. O que ficou esperando está em
+`held:<incidente>/<chave>`, com o endereço do que foi guardado cru:
+  {"source", "file", "only", ...}    um evento, ou linhas de uma página
+  {"to", "line", ...}                uma linha que o destino recusou
+  {"message"}                        em `held:paused`: o que chegou com o pipeline pausado
+`release` põe tudo de volta na fila. A ficha só some quando a tarefa de volta termina, então soltar duas vezes não faz nada duas vezes.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from typing import Any
+
+from racky import model, values
+from racky.engine import trace
+from racky.engine.hands import Hands, Trouble
+from racky.engine.kit import Kit, digest
+from racky.ports import Doc, Message
+
+PAUSED = "paused"
+_VARIES = re.compile(r"\d+|\"[^\"]*\"|'[^']*'|https?://\S+")
+
+
+def about(node: model.Node, trouble: Trouble) -> tuple[str, dict[str, Any]]:
+    """O incidente deste erro: o id é o mesmo para o mesmo erro, seja qual for o evento."""
+    more = trouble.more
+    title = more.get("title") or {"sign_in": f"{node.title} needs you to sign in", "retry": f"{node.title} is not answering"}.get(
+        trouble.kind, f"{node.title} stopped on an error")
+    if trouble.kind == "sign_in":
+        id = sign_in_incident(node.connection or node.id)
+    else:
+        mark = more.get("mark") or (f"{more.get('file')}:{more['line']}" if "line" in more else _VARIES.sub("", trouble.text))
+        id = digest(node.id, trouble.kind, mark, size=12)
+    return id, {"node": node.id, "kind": trouble.kind, "title": title, "text": trouble.text[:1000],
+                **{name: more[name] for name in ("file", "line", "code", "trace") if name in more}}
+
+
+def example(data: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """A linha que deu errado, em tamanho de mostrar: vai dentro de documentos que têm limite."""
+    if not data:
+        return None
+    shown, left = {}, 4000
+    for name, value in values.plain(data).items():
+        if name not in values.MARKS and left > 0:
+            shown[name] = value if len(str(value)) <= 300 else f"{str(value)[:300]}..."
+            left -= len(name) + min(len(str(value)), 300)
+    return shown
+
+
+def release(kit: Kit, incident: str) -> int:
+    """Devolve à fila tudo que está segurado neste incidente. Devolve quantos eventos e linhas."""
+    part, after, total = f"held:{incident}", "", 0
+    while True:
+        docs = kit.state.list(part, after=after, limit=100)
+        if not docs:
+            return total
+        kit.queue.send([_message(incident, doc) for doc in docs])
+        if incident == PAUSED:  # isto nunca foi contado como erro: já está na fila, a ficha pode ir
+            kit.each(lambda doc: kit.state.delete(part, doc.key), docs)
+        after = docs[-1].key
+        total += sum(doc.data["rows"] for doc in docs)
+
+
+# Pausa -------------------------------------------------------------------------------------------------------------------------------
+def pause(kit: Kit, why: str, until: float | None = None) -> None:
+    kit.state.put("meta", "paused", {"why": why, "at": kit.now(), "until": until})
+
+
+def unpause(kit: Kit) -> int:
+    kit.state.delete("meta", "paused")
+    return release(kit, PAUSED)
+
+
+def paused(kit: Kit) -> bool:
+    return kit.state.get("meta", "paused") is not None
+
+
+def park(kit: Kit, message: Message) -> None:
+    """Guarda o que chegou com o pipeline parado: a fila esquece depois de alguns dias, isto não."""
+    body = message.body
+    if body["t"] != "flush":  # as linhas dela já estão em `stage/`, e o relógio cuida
+        body = trace.event(kit, body) if "body" in body else body
+        name = [str(body.get(part) or "") for part in ("t", "source", "run", "node", "id", "n", "file")]  # duas perguntas à mesma fonte viram uma
+        kit.state.put(f"held:{PAUSED}", digest(*name, size=32), {"message": body, "rows": 1, "at": kit.now()})
+    kit.queue.ack(message)
+
+
+def _message(incident: str, doc: Doc) -> dict[str, Any]:
+    data = doc.data
+    if "message" in data:
+        return data["message"]
+    held = {"id": data["id"], "held": [incident, doc.key], "rows": data["rows"]}
+    if "to" in data:
+        return {"t": "stage", "to": data["to"], "line": data["line"], **held}
+    return {"t": "rows", **{name: data[name] for name in ("source", "file", "only", "counted", "feed")}, **held}
+
+
+# Login -------------------------------------------------------------------------------------------------------------------------------
+def sign_in_incident(connection: str) -> str:
+    """Um por conexão: três nós com a mesma conta do Google pedem UM login."""
+    return digest("sign_in", connection, size=12)
+
+
+def needs_sign_in(kit: Kit, node: model.Node) -> None:
+    """Anota em `sign-in/<conexão>` que ela parou de valer. Quem pergunta para de insistir; o que chega fica guardado."""
+    connection = node.connection
+    if connection:
+        kit.change("sign-in", connection, lambda old: None if old else {"print": _print(kit, connection), "node": node.id, "at": kit.now()})
+
+
+def waiting_sign_in(kit: Kit, node: model.Node) -> bool:
+    return node.connection is not None and kit.state.get("sign-in", node.connection) is not None
+
+
+def signed_in(kit: Kit, hands: Hands) -> list[str]:
+    """As conexões em que a pessoa entrou de novo desde que pararam: o documento no cofre mudou. O que esperava por elas volta sozinho."""
+    back = [doc.key for doc in kit.state.list("sign-in") if doc.data["print"] != _print(kit, doc.key)]
+    for connection in back:
+        hands.forget_access()
+        release(kit, sign_in_incident(connection))
+        kit.state.delete("sign-in", connection)
+    return back
+
+
+def _print(kit: Kit, connection: str) -> str:
+    """Um resumo do documento da conexão: muda quando a pessoa entra de novo, e não diz nada do que está nele."""
+    return digest(values.dumps(kit.secrets.get(connection)), size=24)

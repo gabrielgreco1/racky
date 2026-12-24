@@ -1,0 +1,473 @@
+"""O caos: um pipeline inteiro com o processo morrendo, a rede falhando e a fila repetindo e trocando a ordem, a qualquer momento.
+
+`Truth` só sabe o que foi mandado, e calcula de uma vez o que tem de estar no fim. Nenhuma queda pode mudar nada: nem uma linha, nem um aviso, nem
+um número da tela.
+
+    RACKY_SEEDS=500 python3 -m unittest tests.test_engine_chaos     # muito mais acasos que os de todo dia
+    RACKY_SEED=1234 python3 -m unittest tests.test_engine_chaos     # só este, para olhar de perto
+"""
+
+from __future__ import annotations
+
+import collections
+import contextlib
+import itertools
+import os
+import random
+import unittest
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from typing import Any
+from unittest import mock
+
+from racky.ports import PlaceError
+from tests.memory_place import Crash
+from tests.test_engine_world import World, box, check, source, step, without
+
+STEP = '''
+def clean(row):
+    if row.get("name") == "boom":
+        raise ValueError("this name breaks the step")
+    return {**row, "name": row["name"].strip().title()} if row.get("name") else row
+'''
+RULE = {"rule": "matches", "field": "name", "pattern": "(?!Test).*", "or_empty": True, "title": "a real name"}
+NODES = [
+    source("shop"), source("chat"), source("sheet", start={"every": "5m"}), step("clean", "shop", "chat", "sheet"),
+    step("match", "clean", match={"by": ["email", "phone"], "into": "customer_id"}), check("real", "match", title="Real people", rules=[RULE]),
+    box("people", "real", key=["customer_id"]), box("alerts", "people", how="append", when=[{"rule": "one_of", "field": "plan", "values": ["gold"]}])]
+KINDS = ("crash", "crash_after", "fail", "lost")
+SEEDS = [int(os.environ["RACKY_SEED"])] if "RACKY_SEED" in os.environ else range(int(os.environ.get("RACKY_SEEDS", 25)))
+
+
+def read(world: World, filled: float) -> bool:
+    """A planilha já foi lida como está desde `filled`?"""
+    return world.state.dump("cursor").get("sheet", {}).get("at", 0) > filled
+
+
+def email(person: int) -> str:
+    return f"p{person}@x.com"
+
+
+def phone(person: int) -> str:
+    return f"+55119876543{person:02}"
+
+
+@dataclass
+class Said:
+    """O que um registro de um app disse, já como deve ficar depois da limpeza."""
+
+    record: str
+    at: float
+    values: dict[str, Any]
+    deleted: bool = False
+
+
+@dataclass
+class Truth:
+    """O que foi mandado, e o que tem de sair disso."""
+
+    good: list[Said] = field(default_factory=list)
+    refused: list[Said] = field(default_factory=list)  # pela conferência: junta pessoas, e só chega à tabela depois do conserto
+    broken: list[Said] = field(default_factory=list)   # no passo: nem as pessoas se juntam antes do conserto
+    counts: collections.Counter[str] = field(default_factory=collections.Counter)
+    incidents: collections.Counter[str] = field(default_factory=collections.Counter)
+
+    def hold(self, title: str) -> None:
+        self.incidents[title] += 1
+        self.counts["held"] += 1
+
+    def people(self, *, repaired: bool = False) -> list[dict[str, Any]]:
+        """A tabela, sem o id. Quem tem o mesmo e-mail ou telefone é a mesma pessoa, mesmo que a ligação só apareça depois."""
+        matched = [*self.good, *self.refused, *(self.broken if repaired else ())]
+        groups: list[set[str]] = []
+        for one in matched:
+            mine = {value for name in ("email", "phone") if (value := one.values.get(name))} | {one.record}
+            for other in [group for group in groups if group & mine]:
+                groups.remove(other)
+                mine |= other
+            groups.append(mine)
+        gone: dict[str, float] = {}
+        for one in matched:
+            if one.deleted:
+                gone[one.record] = max(one.at, gone.get(one.record, 0))
+        rows = []
+        for group in groups:
+            told: dict[str, dict[str, tuple[bool, float, Any]]] = collections.defaultdict(dict)
+            for one in sorted(matched if repaired else self.good, key=lambda one: one.at):
+                if one.record in group and not one.deleted and one.at > gone.get(one.record, 0):
+                    for name, value in one.values.items():
+                        told[name][one.record] = value is not None, one.at, value
+            if told:
+                rows.append({name: value for name, words in told.items() if (value := max(words.values(), key=lambda word: word[:2])[2]) is not None})
+        return without(rows)
+
+    def alerts(self) -> list[str]:
+        """Um para cada pessoa que passou a ter o plano, e nunca outro porque o telefone dela mudou ou porque ela virou uma pessoa só com outra."""
+        return sorted({one.values["email"] for one in self.good if one.values.get("plan") == "gold"})
+
+
+@contextlib.contextmanager
+def fate(seed: int) -> Iterator[random.Random]:
+    """A mesma semente conta sempre a mesma história: dela sai também o que o motor sorteia e o tempo que ele acha que levou."""
+    chance, ticks = random.Random(seed), itertools.count()
+    with (mock.patch.multiple("secrets", token_hex=lambda size: chance.randbytes(size).hex(), choice=chance.choice),
+          mock.patch("time.monotonic", lambda: next(ticks) * 0.05)):
+        yield chance
+
+
+class Life:
+    """Leva o mundo para a frente: quem morre renasce com tudo que estava guardado, e o relógio anda. `every`: de quantos em quantos segundos o
+    lugar chama o relógio do motor; se ele morre, é chamado de novo."""
+
+    def __init__(self, world: World, plan: Callable[[int, str, int], str | None] | None = None, every: int = 60):
+        self.world, self.plan, self.every, self.deaths, self.tick = world, plan, every, 0, 0.0
+        self.events: dict[str, dict[str, Any]] = {}  # os avisos que o app mandou, pelo id
+        world.faults.plan = plan
+
+    def do(self, what: Callable[[], Any]) -> Any:
+        try:
+            return what()
+        except Crash:
+            self.deaths += 1
+            self.world.restart()
+            self.world.faults.plan = self.plan
+        except PlaceError:
+            pass  # o lugar chama de novo daqui a pouco
+
+    def post(self, truth: Truth, source: str, id: str, **event: Any) -> None:
+        """O app manda até ouvir 200, então a mesma coisa pode entrar mais de uma vez."""
+        queue = self.world.place.queue
+        for _ in range(100):
+            before = len(queue.waiting)
+            answer = self.do(lambda: self.world.send(source, id=id, **event))
+            if len(queue.waiting) > before:
+                truth.counts["repeated" if id in self.events else "events"] += 1
+                self.events[id] = {"source": source, **event}
+            if answer and answer.status == 200:
+                return
+            self.world.clock.pass_time(1)
+        raise AssertionError("the door never opened")
+
+    def turn(self, limit: int = 10) -> None:
+        """Um passo: o relógio se já é hora, e um lote da fila."""
+        if self.world.clock.at >= self.tick and self.do(lambda: self.world.engine.tick()):
+            self.tick = (self.world.clock.at // self.every + 1) * self.every
+        self.do(lambda: self.world.work(limit))
+
+    def done(self, id: str) -> bool:
+        return self.world.state.dump(f"seen:{self.events[id]['source']}").get(id, {}).get("state") == "done"
+
+    def calm(self, quiet: Callable[[], bool]) -> None:
+        """Até a fila esvaziar e `quiet()`, com tudo ainda dando errado."""
+        world = self.world
+        for _ in range(5000):
+            if not world.place.queue.waiting and quiet():
+                return
+            self.turn()
+            slow = world.clock.at + 60 if world.place.queue.waiting else None  # o que já podia andar espera no máximo um minuto
+            due = [at for at in (world.place.queue.next_due(), self.tick, slow) if at is not None and at > world.clock.at]
+            world.clock.at = min(due) if due else world.clock.at
+        raise AssertionError("it never ends")
+
+
+class Chaos(unittest.TestCase):
+    maxDiff = None
+
+    def setUp(self):
+        # Um evento que está na mão de três processos que morrem é separado dos outros, e tem um teste só dele. Aqui se morre muito mais que isso.
+        for place in ("intake", "poll"):
+            patch = mock.patch(f"racky.engine.{place}.DEATHS", 10 ** 6)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def world(self) -> World:
+        world = World(self, NODES, files={"steps.py": STEP})
+        world.rough = True
+        return world
+
+    def check(self, world: World, truth: Truth, said: str) -> None:
+        """Nada mais dá errado, e o que ficou no meio tem tempo de terminar."""
+        world.restart()
+        world.minutes(20)
+        world.settle()
+        table = [{name: value for name, value in row.items() if value is not None} for row in world.box.rows("people")]
+        self.assertEqual(without(table, "customer_id"), truth.people(), said)
+        self.assertEqual(sorted(row["email"] for row in world.box.rows("alerts")), truth.alerts(), said)
+        self.assertEqual(world.count(), {name: amount for name, amount in truth.counts.items() if amount}, said)
+        self.assertEqual(world.count("day:2033-05-18"), world.count(), said)
+        self.assertEqual({title: one["waiting"] for title, one in world.incidents().items()}, dict(truth.incidents), said)
+        batches = [doc for doc in world.state.dump("batch").values() if not doc.get("void")]
+        self.assertEqual((world.held(), world.left(), batches, world.place.queue.waiting), (truth.counts["held"], [], [], []), said)
+        self.assertEqual(world.count("dest:people")["rows"], len(table), said)
+
+    def repair(self, world: World, truth: Truth, said: str) -> None:
+        """Consertado o passo e afrouxada a regra, o que ficou segurado passa, cada coisa na hora em que aconteceu."""
+        (world.folder / "steps.py").write_text(STEP.replace('"boom"', '"nothing"'))
+        world.nodes = [{**node, "rules": [{"rule": "present", "field": "customer_id"}]} if node["id"] == "real" else node for node in NODES]
+        world.restart()
+        for incident in world.incidents().values():
+            world.engine.release(incident["id"])
+        world.minutes(3)
+        table = [{name: value for name, value in row.items() if value is not None} for row in world.box.rows("people")]
+        self.assertEqual(without(table, "customer_id"), truth.people(repaired=True), said)
+        never = {title: many for title, many in truth.incidents.items() if title in NEVER}
+        self.assertEqual({title: one["waiting"] for title, one in world.incidents().items()}, never, said)
+        self.assertEqual((world.held(), world.count().get("held", 0), world.count()["events"]), (*[sum(never.values())] * 2, truth.counts["events"]), said)
+
+    def test_random_crashes(self):
+        for seed in SEEDS:
+            with fate(seed) as chance:
+                self.live(seed, chance)
+
+    def live(self, seed: int, chance: random.Random) -> None:
+        world, truth = self.world(), Truth()
+        world.place.queue.mix, world.place.queue.repeat = chance, lambda: chance.random() < 0.1
+        rate = chance.choice((0.0, 0.005, 0.02, 0.05))
+        life = Life(world, lambda n, name, write: chance.choice(KINDS) if chance.random() < rate else None)
+        world.code.wrong = lambda job: {"kind": "retry"} if job["do"] == "fetch" and chance.random() < rate * 4 else None
+        story = Story(chance, life, truth)
+        for _ in range(3):
+            story.chapter()
+        said = f"seed {seed}, {life.deaths} deaths"
+        world.code.wrong = lambda job: None
+        world.place.queue.repeat = lambda: False
+        self.check(world, truth, said)
+        self.repair(world, truth, said)
+        world.close()
+
+    def test_a_crash_after_every_single_write(self):
+        """O mesmo dia curto, uma vez para cada gravação que existe nele: o processo morre logo depois dela, ou a resposta dela se perde."""
+        world = self.world()
+        writes = self.short_day(world, None)
+        self.assertGreater(writes, 100)
+        for fault in ("crash_after", "lost"):
+            for number in range(1, writes + 1):
+                world.begin()
+                self.short_day(world, (fault, number))
+
+    def short_day(self, world: World, fault: tuple[str, int] | None) -> int:
+        """Três apps e um telefone que junta duas pessoas, uma delas com aviso já mandado. Devolve quantas gravações houve."""
+        truth, total = Truth(), [0]
+
+        def plan(n: int, name: str, write: int) -> str | None:
+            total[0] += bool(write)
+            return fault[0] if fault and write and total[0] == fault[1] else None
+        life, at = Life(world, plan), world.clock.at
+        world.fill([{"email": email(1), "plan": "gold"}])
+        filled = at
+        world.clock.pass_time(1)
+        truth.good.append(Said(f"sheet:{email(1)}", at, {"email": email(1), "plan": "gold"}))
+        truth.counts.update(events=1, rows=1)
+        life.turn()
+        for id, source, body, said in (
+                ("e1", "chat", {"phone": phone(1), "text": "hi"}, {"phone": phone(1), "last_message": "hi"}),
+                ("e2", "shop", {"email": email(1), "name": "no id"}, None),
+                ("e3", "shop", {"id": 7, "email": email(1), "phone": phone(1), "name": "ana"}, {
+                    "shop_id": "7", "email": email(1), "phone": phone(1), "name": "Ana"})):
+            life.post(truth, source, id, body=body, at=world.clock.at - 0.5)
+            if said:
+                truth.good.append(Said(id, world.clock.at - 0.5, said))
+                truth.counts["rows"] += 1
+            else:
+                truth.hold("Shop sent customers without shop_id")
+            world.clock.pass_time(3)
+            life.turn()
+        life.calm(lambda: read(world, filled))
+        world.faults.plan = None
+        self.check(world, truth, f"{fault}")
+        return total[0]
+
+
+NEVER = ("Shop sent customers without shop_id", "email from Sheet cannot be read")  # não há conserto do lado de cá: voltam a ficar segurados
+
+
+class Story:
+    """Acasos de uma loja: gente que compra, conversa e está na planilha, com avisos atrasados, repetidos, errados e apagados."""
+
+    def __init__(self, chance: random.Random, life: Life, truth: Truth):
+        self.chance, self.life, self.truth, self.world = chance, life, truth, life.world
+        self.sheet: dict[int, dict[str, Any]] = {}
+        self.told: dict[str, list[str]] = {}  # registro da loja → os avisos dele que chegam até a junção
+        self.number = 0
+
+    def chapter(self) -> None:
+        filled = self.write_sheet()
+        todo: list[Callable[[], None]] = [self.chance.choices(
+            (self.customer, self.message, self.again, self.delete, self.nothing, self.no_id), (8, 5, 3, 2, 1, 1))[0] for _ in range(12)]
+        for do in todo:
+            self.world.clock.pass_time(self.chance.choice((0.1, 3, 40)))
+            do()
+            for _ in range(self.chance.randint(0, 2)):
+                self.life.turn(self.chance.randint(1, 10))
+        self.life.calm(lambda: read(self.world, filled))
+
+    def write_sheet(self) -> float:
+        """Cada linha que muda é um evento. O plano só melhora: um aviso por pessoa."""
+        for person in self.chance.sample(range(6), 3):
+            old = self.sheet.get(person)
+            row = {"email": email(person), "plan": self.chance.choice(("free", "gold")) if old is None else "gold"}
+            if self.chance.random() < 0.5:
+                row["phone"] = phone(person)
+            if row != old:
+                self.sheet[person] = row
+                self.truth.good.append(Said(f"sheet:{person}", self.world.clock.at, dict(row)))
+                self.truth.counts.update(events=1, rows=1)
+        broken = [{"email": "nobody", "plan": "free"}] if self.number else []
+        if broken and not self.truth.incidents["email from Sheet cannot be read"]:
+            self.truth.counts["events"] += 1
+            self.truth.hold("email from Sheet cannot be read")
+        self.world.fill([*self.sheet.values(), *broken])
+        filled = self.world.clock.at
+        self.world.clock.pass_time(0.5)
+        return filled
+
+    def at(self) -> float:
+        return round(self.world.clock.at - self.chance.uniform(0.01, 900), 5)
+
+    def post(self, source: str, at: float, body: dict[str, Any], type: str) -> str:
+        self.number += 1
+        self.life.post(self.truth, source, f"e{self.number}", body=body, at=at, type=type)
+        return f"e{self.number}"
+
+    def customer(self) -> None:
+        person, at = self.chance.randrange(6), self.at()
+        record, total = str(person * 10 + self.chance.randrange(2)), self.chance.randrange(1, 1000)
+        name = self.chance.choice(("ana", " bia lima", "CAIO", None, "Test user", "boom") if self.chance.random() < 0.5 else ("davi", "eva"))
+        body = {"id": int(record), "email": email(person).upper(), "total_spent": f"{total}.5", "name": name}
+        said = {"shop_id": record, "email": email(person), "total": f"{total}.50", "name": name and name.strip().title()}
+        if self.chance.random() < 0.6:
+            body["phone"] = said["phone"] = self.chance.choice((phone(person), None))
+        id, one = self.post("shop", at, body, "customers/update"), Said(f"shop:{record}", at, said)
+        if name == "boom":
+            self.truth.broken.append(one)
+            self.truth.hold("Clean stopped on an error")
+            return
+        self.told.setdefault(record, []).append(id)
+        if name == "Test user":
+            self.truth.refused.append(one)
+            self.truth.hold("Real people: not a real name")
+        else:
+            self.truth.good.append(one)
+            self.truth.counts["rows"] += 1
+
+    def message(self) -> None:
+        person, at, text = self.chance.randrange(6), self.at(), self.chance.choice(("hi", "ok", "where is it?"))
+        body, said = {"phone": phone(person), "text": text}, {"phone": phone(person), "last_message": text}
+        if self.chance.random() < 0.3:
+            body["name"] = said["name"] = "Zoe"
+        self.post("chat", at, body, "message")
+        self.truth.good.append(Said(f"chat:{person}", at, said))
+        self.truth.counts["rows"] += 1
+
+    def again(self) -> None:
+        if self.life.events:
+            id = self.chance.choice(sorted(self.life.events))
+            self.life.post(self.truth, id=id, **self.life.events[id])
+
+    def delete(self) -> None:
+        """Só quem já passou por aqui: de um registro que ninguém conhece não há o que apagar."""
+        known = [record for record, ids in sorted(self.told.items()) if all(map(self.life.done, ids))]
+        if known:
+            record, at = self.chance.choice(known), self.world.clock.at - 0.01
+            self.post("shop", at, {"id": int(record)}, "customers/delete")
+            self.truth.good.append(Said(f"shop:{record}", at, {}, deleted=True))
+            self.truth.counts["rows"] += 1
+
+    def nothing(self) -> None:
+        self.post("shop", self.at(), {"id": 1}, "themes/publish")
+        self.truth.counts["ignored"] += 1
+
+    def no_id(self) -> None:
+        self.post("shop", self.at(), {"email": email(0), "name": "nobody"}, "customers/update")
+        self.truth.hold("Shop sent customers without shop_id")
+
+
+NIGHT = [source("sheet", start={}), source("shop"), step("clean", "sheet", "shop"), step("match", "clean", match={"by": ["email", "phone"], "into": "customer_id"}),
+         check("known", "match", rules=[{"rule": "present", "field": "customer_id"}]), box("people", "known", key=["customer_id"]),
+         box("copy", "sheet", how="replace"), box("log", "shop", how="append")]
+
+
+class Nights(unittest.TestCase):
+    """O mesmo caos num pipeline de corridas, que anda de hora em hora e cada vez que a loja avisa. O que para, uma pessoa manda continuar. Em
+    metade dos mundos o relógio só passa na hora marcada, como nas nuvens: entre uma e outra, tudo tem de andar pela fila."""
+
+    maxDiff = None
+
+    def test_random_crashes(self):
+        for seed in SEEDS:
+            with fate(seed) as chance:
+                self.live(seed, chance)
+
+    def live(self, seed: int, chance: random.Random) -> None:
+        world, truth = World(self, NIGHT, mode="runs", schedule={"every": "1h"}, files={"steps.py": STEP}), Truth()
+        world.rough = True
+        world.place.queue.mix, world.place.queue.repeat = chance, lambda: chance.random() < 0.1
+        rate = chance.choice((0.0, 0.002, 0.01, 0.03))
+        life = Life(world, lambda n, name, write: chance.choice(KINDS) if chance.random() < rate else None, chance.choice((60, 3600)))
+        world.code.wrong = lambda job: {"kind": "retry"} if job["do"] == "fetch" and chance.random() < rate * 4 else None
+        sheet: list[dict[str, Any]] = []
+        for chapter in range(3):
+            for person in chance.sample(range(6), 2):
+                sheet = [row for row in sheet if row["email"] != email(person)]
+                sheet.append({"email": email(person), "plan": f"plan {chapter}", **({"phone": phone(person)} if chance.random() < 0.5 else {})})
+                truth.good.append(Said(f"sheet:{person}", world.clock.at, dict(sheet[-1])))
+            world.fill(sheet)
+            filled = world.clock.at
+            for number in range(chance.randint(0, 5)):
+                world.clock.pass_time(chance.choice((0.1, 20, 90)))
+                self.customer(chance, life, truth, f"e{chapter}.{number}")
+                life.turn(chance.randint(1, 10))
+            world.clock.pass_time(chance.choice((60, 3600, 8000)))
+            life.calm(lambda: self.finished(life, filled))
+        said = f"seed {seed}, {life.deaths} deaths"
+        world.code.wrong, world.place.queue.repeat = lambda job: None, lambda: False
+        world.restart()
+        calm = world.clock.at
+        life.calm(lambda: self.finished(life, calm))  # a próxima corrida acerta também o que a última queda deixou no meio
+        self.check(world, truth, sheet, said)
+        runs = len(world.state.dump("run"))
+        for number in chance.sample(range(1, runs + 1), min(3, runs)):
+            if number in {run["id"] for run in world.state.dump("run").values()}:  # quem morreu ao abrir uma corrida gastou um número
+                world.engine.replay(number)
+                world.settle(5)
+        self.check(world, truth, sheet, f"{said}, replayed")  # os dados de antes não passam por cima de nada
+        world.close()
+
+    def customer(self, chance: random.Random, life: Life, truth: Truth, id: str) -> None:
+        person, at = chance.randrange(6), round(life.world.clock.at - chance.uniform(0.01, 900), 5)
+        if life.events and chance.random() < 0.2:
+            id = chance.choice(sorted(life.events))
+            return life.post(truth, id=id, **life.events[id])
+        body = {"id": person * 10 + chance.randrange(2), "email": email(person), "total_spent": f"{len(life.events)}.25", "name": chance.choice(("ana", "bia lima", None))}
+        said = {"shop_id": str(body["id"]), "email": body["email"], "total": body["total_spent"], "name": body["name"] and body["name"].title()}
+        if chance.random() < 0.5:
+            body["phone"] = said["phone"] = chance.choice((phone(person), None))
+        life.post(truth, "shop", id, body=body, at=at)
+        truth.good.append(Said(f"shop:{body['id']}", at, said))
+        truth.counts["rows"] += 1
+
+    def finished(self, life: Life, filled: float) -> bool:
+        """Tudo terminou, e uma corrida leu a planilha como está desde `filled`? O que parou, continua."""
+        runs = life.world.state.dump("run").values()
+        for run in runs:
+            if run["state"] == "failed":
+                life.do(lambda: life.world.engine.resume(run["id"]))
+        read = any(run["started"] > filled and run["why"] != "replay" for run in runs)
+        return read and all(run["state"] == "done" for run in runs) and not life.world.state.dump("active")
+
+    def check(self, world: World, truth: Truth, sheet: list[dict[str, Any]], said: str) -> None:
+        runs, state = list(world.state.dump("run").values()), world.state
+        table = [{name: value for name, value in row.items() if value is not None} for row in world.box.rows("people")]
+        self.assertEqual(without(table, "customer_id"), truth.people(), said)
+        self.assertEqual(without([{name: value for name, value in row.items() if value is not None} for row in world.box.rows("copy")]), without(sheet), said)
+        shop = [one for one in truth.good if one.record.startswith("shop:")]
+        self.assertEqual(sorted(row["total"] for row in world.box.rows("log")), sorted(one.values["total"] for one in shop), said)
+        asked = sum(run["nodes"]["sheet"]["rows"] for run in runs if run["why"] != "replay")
+        self.assertEqual(world.count(), {name: many for name, many in (truth.counts + collections.Counter(rows=asked)).items() if many}, said)
+        arrived = collections.Counter(entry["file"] for run in runs if run["why"] == "arrival" for entry in run["inputs"]["shop"])
+        self.assertEqual((len(arrived), set(arrived.values()) - {1}), (len(shop), set()), said)
+        self.assertEqual((world.incidents(), world.left(), state.dump("active"), state.dump("inbox:shop"), world.place.queue.waiting), ({}, [], {}, {}, []), said)
+
+
+if __name__ == "__main__":
+    unittest.main()

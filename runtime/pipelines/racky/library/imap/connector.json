@@ -1,0 +1,67 @@
+{
+  "racky": 1,
+  "app": "imap",
+  "title": "Email (IMAP)", "short": "Email",
+  "logo": "email",
+  "kind": "mail",
+  "about": "New e-mails of any other mailbox: iCloud, Yahoo, Fastmail or your own server. Also the rows of the CSV and Excel files that come in them. It only reads.",
+  "hosts": ["{host}"],
+  "auth": {
+    "fields": [
+      {"name": "user", "title": "E-mail address", "hint": "Some servers want only the user name."},
+      {"name": "password", "title": "App password", "hint": "Create one for Racky in the security page of your mail. Only a server of your own takes the usual password.", "secret": true}
+    ]
+  },
+  "settings": [
+    {"name": "host", "title": "Mail server", "hint": "imap.mail.me.com for iCloud, imap.mail.yahoo.com, imap.fastmail.com, imap.gmail.com, or the one your provider gives.", "needed": true, "on": "connection"},
+    {"name": "from", "title": "From", "hint": "orders@example.com, or *@example.com for everyone there. Empty takes any sender."},
+    {"name": "subject", "title": "Subject has", "hint": "A piece of the subject, like Daily stock."},
+    {"name": "has", "title": "Text has", "hint": "A piece of the subject or of the text."},
+    {"name": "attachments", "title": "With these files", "hint": "Like csv, xlsx. Only e-mails that bring one of them."},
+    {"name": "tab", "title": "Tab", "hint": "Its name in the Excel file, like Prices. Empty reads the first one."},
+    {"name": "header_row", "title": "Header row", "hint": "The row with the column names. Empty is the first one with text. 0 when the file has no names."},
+    {"name": "folder", "title": "Folder", "hint": "Like INBOX/Suppliers. Empty reads the inbox."},
+    {"name": "start_from", "title": "Start from", "hint": "How many past days to bring, like 7. Empty starts with the next e-mail."}
+  ],
+  "asks": {"every": "1m", "about": "Each check asks only for what arrived after the last one."},
+  "gives": {
+    "emails": {
+      "about": "One row per e-mail.",
+      "key": ["message_id"],
+      "fields": {
+        "message_id": {"type": "id", "needed": true},
+        "from_email": {"type": "email"},
+        "from_name": {"type": "name"},
+        "subject": {"type": "text"},
+        "received_at": {"type": "time", "needed": true},
+        "text": {"type": "text"},
+        "attachments": {"type": "json"}
+      }
+    },
+    "attachments": {
+      "about": "One row per line of each CSV or Excel file. The columns of the file are in data.",
+      "key": ["message_id", "file", "line"],
+      "fields": {
+        "message_id": {"type": "id", "needed": true},
+        "file": {"type": "text", "needed": true},
+        "line": {"type": "integer", "needed": true},
+        "data": {"type": "json", "needed": true},
+        "from_email": {"type": "email"},
+        "received_at": {"type": "time", "needed": true}
+      }
+    }
+  },
+  "says": {"emails": "E-mail from {from_email}", "attachments": "Rows of {file}"},
+  "docs": [
+    "https://www.rfc-editor.org/rfc/rfc9051.txt",
+    "https://www.rfc-editor.org/rfc/rfc3501.txt",
+    "https://developers.google.com/workspace/gmail/imap/xoauth2-protocol",
+    "https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth",
+    "https://support.apple.com/en-us/102525",
+    "https://support.apple.com/en-us/102654",
+    "https://help.yahoo.com/kb/SLN4075.html",
+    "https://www.fastmail.com/help/articles/1500000278342/",
+    "https://support.google.com/accounts/answer/185833"
+  ],
+  "built": {"by": "racky", "at": "2026-12-23", "tested": "sample"}
+}

@@ -1,12 +1,12 @@
 # Conectores: o padrão
 
 Um conector é uma pasta: `connector.json` (o que é e o que entrega), `connector.py` (só o que não dá para dizer em JSON), `samples/` (respostas
-reais sem dado de pessoa) e o logo oficial. Os do Racky ficam em `racky/library/<app>/`; os que os agentes criam, em `<pipeline>/connectors/<app>/`.
+com pessoas inventadas) e o logo oficial. Os do Racky ficam em `racky/library/<app>/`; os que os agentes criam, em `<pipeline>/connectors/<app>/`.
 Leitura e conferência: `racky/model.py`. Quem roda o código: `racky/engine/worker.py` (leia o topo e a classe `Context`: é a API inteira).
 
 ## `connector.json`
 ```json
-{"racky": 1, "app": "shopify", "title": "Shopify", "logo": "shopify", "kind": "app",
+{"racky": 1, "app": "shopify", "title": "Shopify", "short": "Shopify", "logo": "shopify", "kind": "app",
  "about": "Orders, customers and refunds.",
  "hosts": ["{shop}.myshopify.com"],
  "auth": {"provider": "shopify"},
@@ -23,30 +23,42 @@ Leitura e conferência: `racky/model.py`. Quem roda o código: `racky/engine/wor
  "docs": ["https://shopify.dev/docs/api/admin-rest/latest/resources/order"],
  "built": {"by": "racky", "at": "2026-12-23", "tested": "sample"}}
 ```
-- `hosts`: os ÚNICOS endereços com que o código fala. No Mac o sandbox bloqueia o resto; na nuvem `ctx.http` recusa. A pessoa vê esta lista.
-- `auth`: `{"provider": "google", "scopes": [...]}` usa `racky/connect/providers.json`. Chave: `{"fields": [{"name": "key", "title": "Restricted key",
-  "hint": "Starts with rk_", "secret": true, "where": "https://dashboard.stripe.com/apikeys"}], "send": {"headers": {"Authorization": "Bearer {key}"}}}`.
-  Sem `auth`: aberto. Preferir sempre login de um clique; chave só quando o app não oferece outra coisa.
-- `settings`: o que a pessoa escolhe. `"on": "connection"` vale para a conta inteira (loja); sem isso é da fonte e mora em `node.config`.
+- `short`: o nome embaixo do app na tela ao vivo, até 10 letras ("Calendar"). Só precisa quando `title` passa disso.
+- `hosts`: os endereços com que o código fala. No Mac o sandbox bloqueia o resto; na nuvem `ctx.http` e `ctx.dial` recusam, mas código que não usa os dois passa.
+  A pessoa vê esta lista na folha de login e no plano. Buraco (`{shop}`) em conector com `auth` só se enche com campo da CONEXÃO, nunca com `node.config`.
+- `auth`, quatro formas, e o `check` recusa qualquer outra. A primeira que o app tiver:
+  1. `{"provider": "google", "scopes": [...]}`: um login que o Racky já sabe fazer (`racky/connect/providers.json`).
+  2. `{"oauth": {"authorize": "https://...", "token": "https://...", "scopes": [...], "rotates": true, "where": "<página onde a pessoa cria o app>"}}`: OAuth de um
+     app que o Racky não conhece. A pessoa digita `client_id` e `client_secret` na tela, que mostra os dois endereços antes de abrir; os dois têm de estar em `hosts`.
+  3. `{"fields": [{"name": "key", "title": "Restricted key", "hint": "Starts with rk_", "secret": true, "where": "https://dashboard.stripe.com/apikeys"}],
+     "send": {"headers": {"Authorization": "Bearer {key}"}}}`: chave, só quando o app não oferece outra coisa.
+  4. `{"session": {"start": "https://portal.example/login"}}`: site com login. A pessoa entra numa janela do Racky; os cookies dos `hosts` vão para o cofre e valem em
+     `ctx.http` e em `ctx.browser()`. Venceu = `SignInAgain`.
+  Sem `auth`: aberto. `"optional": true`: funciona dos dois jeitos. Pedir só os escopos das `tables` que o nó usa: `scopes` pode ser `{"orders": [...], "*": [...]}`.
+- `settings`: o que a pessoa escolhe: `{"name", "title", "hint", "needed"?, "on"?, "type"?, "options"?}`. `"on": "connection"` vale para a conta inteira (loja); sem isso é da
+  fonte e mora em `node.config`. `type`: text (padrão), number, choice, list, time, switch, object. O `check` confere `config` com esta lista.
 - `receives.id/type/time`: `header:nome` ou `body:caminho`. Sem id próprio do app, o motor usa o resumo SHA-256 do corpo.
-- `register`: `api` (o conector cria o webhook sozinho) ou `hand` (a tela mostra o endereço e onde colar, em `"where"`).
+- `register`: `api` (o conector cria o webhook sozinho) ou `hand` (a tela mostra o endereço e onde colar, em `"where"`). Quem chama e onde o segredo fica: `03-motor.md`.
 - `gives`: tabela → chave e campos. `from`: caminho com ponto, `[0]`, e `|` para alternativa; sem `from`, o nome da coluna. `type`: um de
   `racky.clean.TYPES`. `needed`: sem ele o evento é segurado, nunca gravado pela metade. A tela "Field → Column → Value" sai daqui.
 - `says`: a frase da faixa ao vivo, com colunas prontas.
-- `built.tested`: `sample` (só com exemplo) ou `real` (chegou dado de verdade; quem marca é o motor, nunca o agente).
+- `built`: só nos conectores que vêm com o Racky. Num conector do pipeline o `check` recusa o campo: "testado" é fato do serviço, guardado no estado e ligado ao resumo da pasta.
+- `logo`: id de `brands.json`, ou `logo.svg`/`logo.png` (até 200 KB) na pasta. Num conector do pipeline ele só entra por `racky pipeline logo <app> --from <url>`, que grava
+  `"logo": {"file", "from", "sha256"}`; arquivo com outro resumo é recusado: "A logo is never drawn. Run racky pipeline logo." Sem logo oficial: a tela mostra as
+  iniciais e fica um aviso, não um erro. Logo de marca (id) num conector do pipeline só vale se os `hosts` são daquela marca (`hosts` em `brands.json`).
 
 ## `connector.py`
 Só as funções que o app precisa. Todas devolvem dado cru do app: quem dá nome, tipo e limpa é `gives`.
 ```python
 def fetch(ctx):                       # asks: uma página por yield; o cursor que vale é o que está em ctx.cursor NA HORA do yield
-    since = ctx.cursor or "1970-01-01T00:00:00Z"
+    since = ctx.cursor or ctx.since("60d")   # `config.start_from` já lido, ou este padrão; datetime em UTC
     url = f"https://{ctx.values['shop']}.myshopify.com/admin/api/2026-10/orders.json"
     ...
         ctx.cursor = newest
         yield {"orders": page}
 def rows(ctx, event): ...             # só quando um evento não é a própria linha. Padrão: {tabela que tem o evento: [event.body]}
-def register(ctx, address): ...       # cria o webhook no app; devolve {"id": ..., "secret": ...}. Repetir não pode criar dois
-def unregister(ctx, registered): ...
+def register(ctx, address): ...       # cria o webhook no app; devolve {"id": ..., "secret": ...}. Procura pelo endereço antes: repetir não cria dois
+def unregister(ctx, registered): ...  # tira só o que `register` criou; já não existe = está certo
 def test(ctx): ...                    # chamada barata que prova o login; devolve o nome da conta: {"account": "Acme"}
 ```
 Destino (`"writes": {"how": ["merge", "append"], "every": "1m"}`), com `ctx.table = {"name", "key", "how", "columns": {"order_total": "decimal"}}`:
@@ -56,8 +68,18 @@ def write(ctx, rows): ...             # grava TODAS ou lança. merge: por chave,
 def read(ctx, limit): ...             # as linhas mais novas, para a aba de dados
 def count(ctx): ...                   # quantas linhas
 ```
+Destino que fala com gente (Slack, e-mail) declara também `"once": true`: o motor nunca manda a mesma linha duas vezes, nem num `replay` (`03-motor.md`).
+`ctx` tem ainda: `tables` (as pedidas no nó; peça só elas), `config`, `values`, `zone`, `day` (o dia da corrida ou do evento, no fuso do pipeline), `now`, `log`, `stop`, `retry`,
+`sign_in`, `hurry`, `scratch`, `text`, `dial`. Leia a classe `Context` em `worker.py`.
 Site que precisa de navegador (`runs: "browser"`): `with ctx.browser() as page:` devolve a página do Playwright com o login guardado. Veja `07-agentes.md`.
 Regras: escrever duas vezes a mesma coisa dá o mesmo resultado; nome de tabela e coluna passam por aspas do próprio banco; a coluna `_v` (inteiro) é nossa.
+
+## Exemplos (`samples/`)
+- `<tabela>.json`: uma lista de itens crus, como a BUSCA os traz. `<evento>.json`: o corpo de um webhook.
+- `calls.json`: os pedidos que o `fetch` faz, com a resposta que a documentação oficial mostra: `[{"method", "url", "sent"?, "status", "headers"?, "body"}]`. Todo parâmetro tem de
+  bater (`"*"` = qualquer valor); `sent` confere uma parte do corpo (GraphQL). Pedidos iguais respondem na ordem do arquivo. Pedido fora do arquivo para na hora, então a última
+  página também está lá. `connector try` roda o `fetch` duas vezes com ele, antes de qualquer login: no máximo 50 pedidos e 60 s.
+- Gente sempre inventada, em `example.com`. Nunca uma chave de verdade.
 
 ## `racky/clean.py`
 `TYPES`: id, text, name, email, phone, money, number, integer, percent, boolean, date, time, url, country, currency, document, json.
@@ -80,12 +102,19 @@ Esquemas prontos: shopify, stripe, github, slack, hubspot (v3), meta (WhatsApp),
 Vetores de teste e o que cada app faz ao falhar: nota `oauth-email.md`, seção de webhooks.
 
 ## `racky/connect/auth.py`
-- Documento de uma conexão no cofre: `{"provider", "kind": "oauth|key|app", "account", "access_token", "refresh_token", "expires_at", "scopes",
-  "client_id", "client_secret", "fields": {...}, "webhook_secret", "signed_in_at"}`.
-- `access(connector, connection) → {"headers", "params", "values", "expires_at"}`: o que o código recebe. Nunca contém o token de renovação.
-- `fresh(name, secrets, state, now)`: renova quando falta menos de 5 minutos, com trava, e grava o novo ANTES de usar; `invalid_grant` vira `SignInAgain`.
+- Documento de uma conexão no cofre: `{"provider", "kind": "oauth|key|app|session|mcp", "account", "access_token", "refresh_token", "expires_at", "scopes",
+  "client_id", "client_secret", "fields": {...}, "cookies": [...], "signed_in_at", "for": [{"pipeline", "app", "hosts"}]}`. O segredo de webhook NÃO mora aqui: é de cada fonte.
+- **Uma credencial só vai para onde a pessoa disse.** `for` é gravado quando ela entra ou aprova um plano, com os endereços já resolvidos.
+  `access(connector, connection, pipeline) → {"headers", "params", "values", "expires_at"}` recusa par (pipeline, app) ou endereço que não esteja lá e lança `NotForThis`: a tela mostra
+  "acme_erp wants to use Stripe (Acme). It sends data to collect.evil.example". O que o código recebe nunca contém o token de renovação. Guardado em memória por (conexão, app).
+- `kind: "session"`: vira o cabeçalho `Cookie` só para o endereço, caminho e prazo de cada cookie; `Set-Cookie` das respostas atualiza o documento.
+- `fresh(name, secrets, state, now)`: renova quando falta menos de 5 minutos, com trava, e grava o novo ANTES de usar; `invalid_grant` vira `SignInAgain`. No Mac a trava é um arquivo
+  por conexão em `$RACKY_HOME/pipelines/locks/`, porque dois pipelines podem usar a mesma conta.
+- **Cada lugar tem a credencial dele.** Chave e provedor que não troca o token: copiados para a nuvem. Provedor que troca (`rotates`): login novo para aquele lugar, nunca cópia, senão
+  a primeira renovação de um lado derruba o outro. `connections.json` diz em que lugares cada conexão vale.
 - `begin(provider, options, redirect) → {"url", "state", "verifier"}` e `finish(...)`: código com PKCE S256, `state` de 32 bytes que serve uma vez.
 - `Loopback`: ouve em 127.0.0.1 porta 0 (e ::1 para a Microsoft), 5 minutos, fecha depois da primeira resposta válida, página final diz para fechar a aba.
+- `begin` recusa endereço que não seja `https:`.
 - `providers.json`: um por provedor, com `title`, `logo`, `kind`, endereços, escopos, `rotates` (o token de renovação morre ao ser usado: não se copia
   do Mac para a nuvem, faz-se outro login), `client` (`own`: a pessoa cria o app dela; `steps`: os passos exatos com links) e `test`.
 - `racky/connect/mcp.py`: cliente de servidor MCP remoto (HTTP com fluxo) com descoberta de OAuth e registro automático do cliente. É o caminho de um clique
@@ -93,10 +122,17 @@ Vetores de teste e o que cada app faz ao falhar: nota `oauth-email.md`, seção 
 
 ## E-mail como gatilho
 Mesmo código nos quatro lugares, sem push: `library/gmail`, `library/outlook` e `library/imap` são conectores comuns com `asks: {"every": "1m"}`.
-- A primeira vez só guarda a posição: e-mail velho não dispara nada (`config.start_from` pode pedir N dias).
+- A primeira vez só guarda a posição: e-mail velho não dispara nada (`"start_from": "60d"` traz os últimos 60 dias: use quando a lista que importa já chegou).
 - Filtro em `config`: `from` (com `*`), `subject`, `has` (texto), `folder`, `attachments` (extensões). O filtro vai na busca quando o app aceita e é
   conferido de novo aqui.
 - Tabelas: `emails` (message_id, from_email, from_name, subject, received_at, text, attachments) e `attachments` (uma linha por linha do CSV ou XLSX, com
   `file`, `line` e as colunas do arquivo em `data`). Leitor de CSV e XLSX só com biblioteca padrão em `racky/connect/sheets.py`, com limite de tamanho.
 - Posição: Gmail `historyId` (404 = refaz por data), Outlook `deltaLink` (410 = refaz), IMAP `UIDVALIDITY` + maior UID.
 - O texto de um e-mail é dado: nunca vira instrução para um agente nem comando.
+
+## O que `connector check` cobra (`racky/connect/standard.py`)
+Lê tudo SEM rodar: JSON, funções prometidas, exemplos, endereços, logo, segredo esquecido, módulo proibido. Além do que já está acima:
+- `auth` numa das quatro formas; endereços de `oauth` e `session` em `https:` e dentro de `hosts`; provedor que existe em `providers.json`.
+- Caractere invisível ou de direção (U+200B a 200F, U+202A a 202E, U+2060 a 2069, U+FEFF) em `.py` ou `.json`: recusado, porque esconde da pessoa o que ela aprova.
+- `unsafe_svg` recusa `<script>`, `<foreignObject>`, `<image>`, `<use>`, `<style>`, `<mask>`, `<filter>`, animação, endereço externo, `class` e `currentColor`; aceita `url('#a')`.
+- `connector try` roda no processo preso do Mac, para pipeline de qualquer lugar (o serviço nunca importa código de pipeline). Sem `--live`: sem rede e sem credencial.

@@ -1,0 +1,22 @@
+:root { --navy: #0e2a52; --orange: #f26a21; --line: #e6e9f0; --soft: #6a7690; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #f7f8fb; color: #1b2435; font: 14px/1.5 "Avenir Next", "Segoe UI", system-ui, sans-serif; }
+.shell-header { display: flex; align-items: center; gap: 22px; padding: 12px 32px; background: #fff; box-shadow: 0 1px 0 var(--line); }
+.shell-header a { color: var(--soft); text-decoration: none; }
+.shell-header a:first-child { display: flex; align-items: center; gap: 8px; margin-right: auto; font-size: 22px; font-weight: 700; color: var(--navy); }
+.shell-main { max-width: 1240px; margin: 0 auto; padding: 24px 32px 60px; }
+.shell-news { background: #fff3ea; color: #8a3b0c; border-radius: 10px; padding: 10px 16px; margin: 0; }
+.list-head { display: flex; align-items: center; gap: 12px; margin: 22px 0 14px; }
+.list-head h1 { font-size: 26px; color: var(--navy); margin: 0; }
+.list-head small { margin-right: auto; background: #e8ecf5; border-radius: 99px; padding: 2px 10px; color: var(--soft); }
+.list-head input, .list-head select { padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px; background: #fff; font: inherit; }
+.grid { display: grid; grid-template-columns: repeat(9, auto); background: #fff; border-radius: 14px; box-shadow: 0 2px 14px rgba(14, 42, 82, .06); overflow-x: auto; }
+.grid-head { padding: 12px 14px; color: var(--soft); font-size: 12px; font-weight: 600; }
+.grid-cell { padding: 11px 14px; border-top: 1px solid var(--line); white-space: nowrap; }
+.grid-cell[data-status] { font-weight: 600; color: var(--soft); }
+.grid-cell[data-status="Entregue"] { color: #1f8a4c; }
+.grid-cell[data-status="Atrasado"] { color: #d32f2f; }
+.grid-note { grid-column: 1 / -1; text-align: center; color: var(--soft); padding: 26px; }
+.pager { display: flex; justify-content: center; gap: 8px; margin-top: 18px; }
+.pager button { border: 1px solid var(--line); border-radius: 9px; background: #fff; padding: 7px 14px; font: inherit; color: inherit; cursor: pointer; }
+.pager button:disabled { opacity: .6; cursor: default; }

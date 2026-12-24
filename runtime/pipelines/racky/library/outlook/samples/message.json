@@ -1,0 +1,9 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('7f180cbb-a5ae-457c-b7e8-6f5b42ba33e7')/messages(body)/$entity",
+  "@odata.etag": "W/\"CQAAABYAAADmStockDec23AAAnjjuZ\"",
+  "id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AStockDec23AAA=",
+  "body": {
+    "contentType": "html",
+    "content": "<html>\r\n<head>\r\n<meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\">\r\n</head>\r\n<body>\r\n<p>Hi Ana,</p>\r\n<p>Here is the stock of today. T-shirt L is sold out.</p>\r\n<p>José<br>\r\nSupplier</p>\r\n</body>\r\n</html>\r\n"
+  }
+}

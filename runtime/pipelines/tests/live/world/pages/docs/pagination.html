@@ -1,0 +1,21 @@
+<p class="lead">Lists come in pages of up to 100 items. Each page tells you how to ask for the next one.</p>
+<pre>GET /v1/orders?limit=100&amp;updated_at_min=2026-11-30T09:00:00-03:00</pre>
+<pre>{
+  "data": [ ... ],
+  "has_more": true,
+  "next_cursor": "mS0sdq9bWzE3OTYw..."
+}</pre>
+<p>Send <code>next_cursor</code> as <code>cursor</code> to get the page after it, until <code>has_more</code> is <code>false</code>:</p>
+<pre>GET /v1/orders?limit=100&amp;cursor=mS0sdq9bWzE3OTYw...</pre>
+<ul>
+<li>The cursor carries the filters of the first page. You do not need to send them again.</li>
+<li>Use it exactly as it came. What is inside can change at any time.</li>
+<li>Lists are sorted by <code>updated_at</code>, the oldest change first. An item that changes while you read moves to the end: you may see it twice, and you never miss it.</li>
+</ul>
+<h2>Keep a copy up to date</h2>
+<p>Read everything once. After that, ask only for what changed:</p>
+<ol>
+<li>Remember the newest <code>updated_at</code> you have read.</li>
+<li>Next time, send it as <code>updated_at_min</code>. The filter includes that exact time, so the last item comes again: replace what you have by <code>id</code>.</li>
+<li>Send <code>include_deleted=true</code> too, or your copy keeps orders that no longer exist.</li>
+</ol>

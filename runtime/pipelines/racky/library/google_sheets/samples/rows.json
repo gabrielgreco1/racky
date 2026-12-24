@@ -1,0 +1,26 @@
+[
+  {
+    "Name": "Ana Souza",
+    "E-mail": "ana@example.com",
+    "Phone": "(11) 98765-4321",
+    "Created at": "2026-12-22T18:02:11Z",
+    "Next call": "2026-12-28",
+    "Budget": 1249.9,
+    "Discount": "12.5%",
+    "Customer": true,
+    "Notes": null,
+    "_row": 2
+  },
+  {
+    "Name": "Rui Lima",
+    "E-mail": "rui@example.com",
+    "Phone": "(21) 99876-1234",
+    "Created at": "2026-12-23T09:14:02Z",
+    "Next call": null,
+    "Budget": 80,
+    "Discount": null,
+    "Customer": false,
+    "Notes": "Asked for a call in January",
+    "_row": 3
+  }
+]

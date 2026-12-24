@@ -1,0 +1,614 @@
+"""As corridas: cada nó guarda o que fez, e uma corrida que para continua do nó que parou."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import unittest
+from typing import Any
+
+from racky.connect import auth
+from racky.engine.books import Tally
+from racky.engine.kit import day
+from racky.engine.runs import _key
+from tests.memory_place import Crash
+from tests.test_engine_world import AT, FILES, World, box, check, source, step, without
+
+STEPS = '''
+def clean(row):
+    return {**row, "plan": row["plan"].upper()}
+
+def rank(rows, ctx):
+    return [{**row, "place": place} for place, row in enumerate(sorted(rows, key=lambda row: row["email"]), 1)]
+
+def both(rows, ctx):
+    names = {row["email"]: row["plan"] for row in ctx.rows("names")}
+    return [{**row, "name": names.get(row["email"])} for row in ctx.rows("sheet")]
+'''
+ROWS = [{"email": "ana@x.com", "plan": "gold"}, {"email": "bia@x.com", "plan": "free"}]
+YEARLY = {"every": "24h"}
+GROWING = [{"rule": "present", "field": "email"}, {"rule": "rows_at_least", "value": 2}]
+
+
+def line(*, how: str = "merge", **sheet: Any) -> list[dict]:
+    """planilha → limpeza → conferência → tabela"""
+    return [source("sheet", start={}, **sheet), step("clean", "sheet"), check("good", "clean", title="Enough rows", rules=GROWING),
+            box("plans", "good", key=["email"], how=how)]
+
+
+class Base(unittest.TestCase):
+    def world(self, nodes: list[dict], rows: Any = ROWS, **more: Any) -> World:
+        alone = any(node.get("start") for node in nodes)  # uma fonte que abre corridas dispensa o horário
+        world = World(self, nodes, mode="runs", files={"steps.py": STEPS, **more.pop("files", {})}, **{**({} if alone else {"schedule": YEARLY}), **more})
+        world.fill(rows)
+        return world
+
+    def run_of(self, world: World, number: int) -> dict[str, Any]:
+        return world.state.dump("run")[_key(number)]
+
+    def states(self, world: World, number: int) -> dict[str, str]:
+        return {id: node["state"] for id, node in self.run_of(world, number)["nodes"].items()}
+
+    def texts(self, world: World) -> list[str]:
+        return [one["text"] for one in sorted(world.log(), key=lambda one: one["at"]) if "run" in one]
+
+
+class Running(Base):
+    def test_from_the_app_to_the_table(self):
+        world = self.world(line())
+        number = world.engine.start_run("person", by="Gabriel")
+        world.settle()
+        run = self.run_of(world, number)
+        self.assertEqual((number, run["state"], run["why"], run["by"], run["ended"] is not None), (1, "done", "person", "Gabriel", True))
+        self.assertEqual({id: (node["state"], node["rows"], node["tries"]) for id, node in run["nodes"].items()}, dict.fromkeys(("sheet", "clean", "good", "plans"), ("done", 2, 0)))
+        self.assertEqual([one["state"] for one in run["nodes"]["good"]["checks"]], ["ok", "ok"])
+        self.assertEqual(without(world.box.rows("plans")), without([{"email": "ana@x.com", "plan": "GOLD"}, {"email": "bia@x.com", "plan": "FREE"}]))
+        self.assertEqual(self.texts(world), ["run 1 started", "sheet ok, 2 rows", "clean ok, 2 rows", "good ok, 2 rows", "plans ok, 2 rows", "run 1 finished"])
+        world.minutes()
+        self.assertEqual((world.count()["rows"], world.count("dest:plans")["rows"], world.state.dump("node")["clean"]["rows"]), (2, 2, 2))
+        self.assertEqual((world.state.dump("active"), world.place.queue.waiting), ({}, []))
+
+    def test_the_rows_say_where_they_came_from(self):
+        world = self.world(line())
+        world.engine.start_run("person")
+        world.settle()
+        saved = [json.loads(one) for one in world.place.files.all["runs/1/clean/1-0001.jsonl"][0].splitlines()]
+        self.assertEqual(saved[0]["types"]["email"], "text")
+        [mark] = saved[1]["_trace"]
+        self.assertEqual((saved[1]["_source"], world.state.dump("trace")[mark]["source"]), ("sheet", "sheet"))
+
+    def test_a_step_that_sees_everything_and_one_that_joins(self):
+        world = self.world([source("sheet", start={}), source("names", "sheet", start={}, config={"sheet": "names"}), step("both", "sheet", "names"), step("rank", "both"),
+                            box("plans", "rank", key=["email"])])
+        (world.folder / "names.json").write_text(json.dumps([{"email": "ana@x.com", "plan": "Ana Lima"}]))
+        world.nodes[1]["config"]["sheet"] = str(world.folder / "names.json")
+        world.restart().start_run("person")
+        world.settle()
+        self.assertEqual(without(world.box.rows("plans")), without([
+            {"email": "ana@x.com", "plan": "gold", "name": "Ana Lima", "place": 1}, {"email": "bia@x.com", "plan": "free", "name": None, "place": 2}]))
+
+    def test_the_numbers_do_not_wait_for_the_clock(self):
+        world = self.world(line(), [*ROWS, {"plan": "gold"}])
+        world.engine.start_run("person")
+        world.settle()
+        self.assertEqual(world.count(), {"rows": 2})
+        self.assertEqual({id: (one["state"], one["rows"]) for id, one in world.state.dump("node").items()}, {id: ("ok", 2) for id in ("sheet", "clean", "good", "plans")})
+        self.assertEqual(list(world.incidents()), ["Sheet sent rows without email"])
+
+    def test_when_chooses_the_way(self):
+        world = self.world([source("sheet", start={}), box("gold", "sheet", key=["email"], when=[{"rule": "one_of", "field": "plan", "values": ["gold"]}]),
+                            box("all", "sheet", how="append")])
+        world.engine.start_run("person")
+        world.settle()
+        self.assertEqual((len(world.box.rows("gold")), len(world.box.rows("all"))), (1, 2))
+
+    def test_an_append_table_gets_each_row_of_each_run_once(self):
+        world = self.world([source("sheet", start={}), box("log", "sheet", how="append")], [*ROWS, ROWS[0]])
+        for _ in range(2):
+            world.engine.start_run("person")
+            world.settle(60)
+        self.assertEqual(len(world.box.rows("log")), 6)
+
+    def test_replace_leaves_only_what_the_last_run_brought(self):
+        world = self.world(line(how="replace"))
+        world.engine.start_run("person")
+        world.settle(5)
+        world.fill([ROWS[1], {"email": "cid@x.com", "plan": "gold"}])
+        world.engine.start_run("person")
+        world.settle(5)
+        self.assertEqual({row["email"] for row in world.box.rows("plans")}, {"bia@x.com", "cid@x.com"})
+        world.engine.replay(1)  # os dados são de antes: não passam por cima da tabela nova
+        world.settle(5)
+        self.assertEqual({row["email"] for row in world.box.rows("plans")}, {"bia@x.com", "cid@x.com"})
+        self.assertEqual(self.run_of(world, 3)["nodes"]["plans"]["note"], "A newer run already filled this table.")
+
+    def test_replace_with_nothing_empties_the_table(self):
+        world = self.world([source("sheet", start={}), box("plans", "sheet", how="replace")])
+        world.engine.start_run("person")
+        world.settle(5)
+        world.fill([])
+        world.engine.start_run("person")
+        world.settle(5)
+        self.assertEqual(world.box.rows("plans"), [])
+
+    def test_a_big_table_goes_in_pieces(self):
+        world = self.world([source("sheet", start={}), step("rank", "sheet"), box("plans", "rank", key=["email"])], [{"email": f"p{n:05d}@x.com", "plan": "x" * 900} for n in range(12_000)])
+        world.engine.start_run("person")
+        world.settle()
+        self.assertEqual(len(world.box.rows("plans")), 12_000)
+        self.assertEqual([len(job["batch"]["rows"]) for job in world.code.did("write", "plans")], [5000, 5000, 2000])
+        files = [name for name in world.place.files.all if name.startswith("runs/1/sheet/")]
+        self.assertEqual((len(files), max(len(world.place.files.all[name][0]) for name in files) < 5.1 * 1024 ** 2), (3, True))
+
+    def test_people_become_one_in_a_run_too(self):
+        world = self.world([source("sheet", start={}), step("match", "sheet", match={"by": ["email", "phone"], "into": "customer_id"}), box("people", "match", key=["customer_id"])], [
+            {"email": "ana@x.com", "plan": "gold"}, {"email": "bia@x.com", "phone": "+5511987654321"}])
+        world.engine.start_run("person")
+        world.settle(5)
+        self.assertEqual(len(world.box.rows("people")), 2)
+        world.fill([{"email": "ana@x.com", "phone": "+5511987654321"}])
+        world.engine.start_run("person")
+        world.settle(5)
+        self.assertEqual(without(world.box.rows("people"), "customer_id"), [{"email": "ana@x.com", "phone": "+5511987654321", "plan": "gold"}])
+
+
+class Failing(Base):
+    def test_a_failed_run_resumes_from_the_failed_node(self):
+        world = self.world(line(), files={"steps.py": STEPS.replace('row["plan"].upper()', 'row["price"]')})
+        number = world.engine.start_run("schedule")
+        world.settle()
+        self.assertEqual(self.states(world, number), {"sheet": "done", "clean": "failed", "good": "wait", "plans": "wait"})
+        error = self.run_of(world, number)["nodes"]["clean"]["error"]
+        self.assertEqual((error["kind"], error["file"], error["code"], self.run_of(world, number)["state"]), ("bug", "steps.py", 'return {**row, "plan": row["price"]}', "failed"))
+        self.assertEqual(self.texts(world)[-2:], ["clean try 1 failed: KeyError: 'price'", "run paused, finished steps kept"])
+        world.minutes()
+        self.assertEqual({title: one["run"] for title, one in world.incidents().items()}, {"Clean stopped on an error": number})
+        self.assertEqual(world.box.rows("plans"), [])
+
+        world.fill([])  # a fonte já respondeu: continuar não pergunta de novo
+        (world.folder / "steps.py").write_text(STEPS + "\n")
+        world.engine.resume(number)
+        world.settle()
+        self.assertEqual((self.run_of(world, number)["state"], len(world.code.did("fetch", "sheet")), len(world.box.rows("plans"))), ("done", 1, 2))
+        world.minutes()
+        self.assertEqual((world.incidents(), world.state.dump("node")["clean"]["state"]), ({}, "ok"))
+
+    def test_a_node_only_has_the_problem_it_has_now(self):
+        world = self.world(line(), files={"steps.py": STEPS.replace('row["plan"].upper()', 'row["price"]')})
+        number = world.engine.start_run("person")
+        world.minutes(2)
+        first = world.incidents()
+        (world.folder / "steps.py").write_text(STEPS.replace('row["plan"].upper()', 'int(row["plan"])'))
+        world.engine.resume(number)
+        world.minutes(2)
+        second = world.incidents()
+        self.assertEqual([one["text"].partition(":")[0] for one in (*first.values(), *second.values())], ["KeyError", "ValueError"])
+        (world.folder / "steps.py").write_text(STEPS + "\n")
+        world.engine.resume(number)
+        world.minutes(2)
+        self.assertEqual(world.incidents(), {})
+
+    def test_what_happened_last_decides_even_when_it_is_counted_first(self):
+        for apart in (False, True):
+            world = self.world(line())
+            engine, at = world.engine, world.clock.at
+            bad, good = Tally(day(at)), Tally(day(at))
+            bad.incident("broke", at, {"node": "clean", "kind": "bug", "title": "Clean stopped on an error", "text": "x"})
+            bad.node("clean", at, calls=0, state="problem", incident="broke")
+            good.node("clean", at + 5, state="ok", incident=None)
+            engine.desk.note(good.data, once="a")
+            if apart:
+                engine.books.fold(now=True)
+            engine.desk.note(bad.data, once="b")
+            engine.books.fold(now=True)
+            self.assertEqual((world.incidents(), world.state.dump("node")["clean"]["state"], world.incidents("closed")["Clean stopped on an error"]["count"]), ({}, "ok", 1))
+
+    def test_a_bad_check_stops_before_the_table(self):
+        world = self.world(line(), ROWS[:1])
+        number = world.engine.start_run("person")
+        world.settle()
+        node = self.run_of(world, number)["nodes"]["good"]
+        self.assertEqual(([one["state"] for one in node["checks"]], node["state"], world.box.rows("plans")), (["ok", "bad"], "failed", []))
+        world.minutes()
+        self.assertEqual([one["kind"] for one in world.incidents().values()], ["check"])
+
+    def test_an_app_that_does_not_answer_is_asked_again(self):
+        world = self.world(line())
+        world.code.wrong = lambda job: {"kind": "retry", "text": "price not found"} if job["do"] == "fetch" and job["attempt"] < 3 else None
+        number = world.engine.start_run("person")
+        world.settle(300)
+        self.assertEqual(self.run_of(world, number)["state"], "done")
+        self.assertEqual(self.texts(world)[1:4], ["sheet try 1 failed: price not found", "sheet try 2 failed after a 25 s wait: price not found", "sheet ok, 2 rows"])
+        self.assertEqual(self.run_of(world, number)["nodes"]["sheet"]["tries"], 2)
+        world.minutes()
+        self.assertEqual(world.incidents(), {})
+
+    def test_after_the_last_try_the_run_waits_for_a_person(self):
+        world = self.world(line(tries=2))
+        world.code.wrong = lambda job: {"kind": "retry"} if job["do"] == "fetch" else None
+        number = world.engine.start_run("person")
+        world.settle(3600)
+        self.assertEqual((self.run_of(world, number)["state"], len(world.code.did("fetch", "sheet"))), ("failed", 2))
+        world.code.wrong = lambda job: None
+        world.engine.resume(number)
+        world.settle()
+        self.assertEqual(self.run_of(world, number)["state"], "done")
+
+    def test_a_destination_that_is_down_is_tried_for_an_hour(self):
+        world = self.world(line())
+        until = world.clock.at + 2400
+        world.code.wrong = lambda job: {"kind": "retry"} if job["do"] == "write" and world.clock.at < until else None
+        number = world.engine.start_run("person")
+        world.settle(3600)
+        self.assertEqual((self.run_of(world, number)["state"], len(world.box.rows("plans"))), ("done", 2))
+
+    def test_a_row_without_what_it_needs_is_left_out(self):
+        world = self.world(line(), [*ROWS, {"plan": "gold"}])
+        number = world.engine.start_run("person")
+        world.settle()
+        self.assertEqual((self.run_of(world, number)["state"], len(world.box.rows("plans"))), ("done", 2))
+        self.assertEqual(self.run_of(world, number)["nodes"]["sheet"]["note"], "1 row left out. email is missing.")
+        world.minutes()
+        incident = world.incidents()["Sheet sent rows without email"]
+        self.assertEqual((incident["run"], incident["count"], incident["examples"][0]["row"]), (number, 1, {"plan": "gold"}))
+        world.fill(ROWS)
+        world.engine.start_run("person")
+        world.minutes(2)
+        self.assertEqual(world.incidents(), {})
+
+    def test_one_branch_failing_does_not_stop_the_other(self):
+        world = self.world([source("sheet", start={}), step("clean", "sheet"), box("plans", "clean", key=["email"]), box("raw", "sheet", key=["email"])],
+                           files={"steps.py": "def clean(row):\n    return row['x']\n"})
+        number = world.engine.start_run("person")
+        world.settle()
+        self.assertEqual(self.states(world, number), {"sheet": "done", "clean": "failed", "raw": "done", "plans": "wait"})
+        self.assertEqual((self.run_of(world, number)["state"], len(world.box.rows("raw"))), ("failed", 2))
+
+    def test_a_process_that_dies_on_the_same_node_three_times(self):
+        world = self.world(line())
+        number = world.engine.start_run("person")
+        died = 0
+        for _ in range(20):
+            world.faults.plan = lambda n, name, write: "crash" if name == "code.step" else None
+            try:
+                world.minutes()
+            except BaseException as crash:
+                self.assertEqual(type(crash).__name__, "Crash")
+                died += 1
+                world.restart()
+                world.clock.pass_time(200)
+        self.assertEqual((died, self.run_of(world, number)["state"]), (3, "failed"))
+        self.assertEqual(self.run_of(world, number)["nodes"]["clean"]["error"]["text"], "The program stopped in the middle of this, more than once.")
+
+
+class Continuing(Base):
+    PAGES = [[{"email": f"p{page}.{n}@x.com", "plan": "free"} for n in range(3)] for page in range(4)]
+
+    def test_the_cursor_only_moves_when_everything_arrived(self):
+        world = self.world([source("sheet", start={}), box("plans", "sheet", key=["email"])], {"pages": self.PAGES[:2]})
+        world.code.wrong = lambda job: {"kind": "stop"} if job["do"] == "write" else None
+        world.engine.start_run("person")
+        world.settle()
+        world.code.wrong = lambda job: None
+        world.fill({"pages": self.PAGES})
+        world.engine.start_run("person")
+        world.settle()
+        world.engine.start_run("person")
+        world.settle()
+        self.assertEqual([job.get("cursor") for job in world.code.did("fetch", "sheet")], [None, None, 4])
+        self.assertEqual(len(world.box.rows("plans")), 12)
+
+    def test_an_old_run_that_finishes_later_does_not_move_the_cursor_back(self):
+        world = self.world([source("sheet", start={}), box("plans", "sheet", key=["email"])], {"pages": self.PAGES[:2]})
+        world.code.wrong = lambda job: {"kind": "stop"} if job["do"] == "write" else None
+        first = world.engine.start_run("person")
+        world.settle(5)
+        world.code.wrong = lambda job: None
+        world.fill({"pages": self.PAGES})
+        world.engine.start_run("person")
+        world.settle(5)
+        world.engine.resume(first)
+        world.settle(5)
+        self.assertEqual((self.run_of(world, first)["state"], world.state.dump("cursor")["sheet"]["cursor"]), ("done", 4))
+
+    def test_pages_that_come_again_after_a_crash_count_once(self):
+        """Um app sem cursor recomeça do começo; um com cursor, da última página em que ele andou."""
+        plain = '''
+def fetch(ctx):
+    for page in range(ctx.cursor or 0, 4):
+        yield {"rows": [{"email": f"p{page}@x.com", "plan": "free"}]}
+'''
+        for code in (plain, plain.replace("        yield", "        if page == 1:\n            ctx.cursor = 2\n        yield")):
+            world = self.world([source("sheet", start={}), box("log", "sheet", how="append")], files={"connectors/sheet/connector.py": code})
+            world.faults.plan = lambda n, name, write: "crash_after" if name == "files.put" and world.faults.names[name] == 4 else None
+            world.engine.start_run("person")
+            with self.assertRaises(Crash):
+                world.settle()
+            world.restart()
+            world.settle(200)
+            self.assertEqual(sorted(row["email"] for row in world.box.rows("log")), [f"p{page}@x.com" for page in range(4)])
+
+    def test_a_long_read_is_done_in_parts(self):
+        world = self.world([source("sheet", start={}), box("plans", "sheet", key=["email"])], {"pages": self.PAGES})
+        world.code.wrong = lambda job: world.clock.pass_time(1) if job["do"] == "fetch" else None
+        real = world.state.put
+        def slowly(part, key, data, **more):
+            if part == "cursor" and "@" in key:
+                world.clock.pass_time(30)
+            return real(part, key, data, **more)
+        world.state.put = slowly
+        path = world.folder / "connectors/sheet/connector.py"
+        path.write_text(path.read_text() + "\n        if number % 2 == 0:\n            return\n")
+        number = world.engine.start_run("person")
+        world.settle(600)
+        self.assertEqual((self.run_of(world, number)["state"], self.run_of(world, number)["nodes"]["sheet"]["tries"], len(world.box.rows("plans"))), ("done", 0, 12))
+
+    def test_replaying_uses_the_same_files_and_does_not_overwrite_newer_data(self):
+        world = self.world(line())
+        world.engine.start_run("person")
+        world.settle(5)
+        world.fill([{"email": "ana@x.com", "plan": "free"}, ROWS[1]])
+        world.engine.start_run("person")
+        world.settle(5)
+        (world.folder / "steps.py").write_text(STEPS.replace(".upper()", " + '!'"))
+        number = world.engine.replay(1)
+        world.settle(5)
+        run = self.run_of(world, number)
+        self.assertEqual((run["state"], run["note"], run["why"], len(world.code.did("fetch", "sheet"))), ("done", "Same files as run 1", "replay", 2))
+        self.assertEqual({row["email"]: row["plan"] for row in world.box.rows("plans")}, {"ana@x.com": "FREE", "bia@x.com": "FREE"})
+
+    def test_replaying_the_last_run_with_new_code_does_write(self):
+        world = self.world(line())
+        world.engine.start_run("person")
+        world.settle(5)
+        (world.folder / "steps.py").write_text(STEPS.replace(".upper()", " + '!'"))
+        for number in (1, 2):
+            world.engine.replay(number)
+            world.settle(5)
+        self.assertEqual({row["plan"] for row in world.box.rows("plans")}, {"gold!", "free!"})
+
+    def test_what_cannot_be_replayed_says_why(self):
+        world = self.world(line(tries=1))
+        world.code.wrong = lambda job: {"kind": "stop"} if job["do"] == "fetch" else None
+        world.engine.start_run("person")
+        world.settle()
+        with self.assertRaisesRegex(ValueError, "Run 1 stopped before everything was read. Start a new run instead."):
+            world.engine.replay(1)
+        world.code.wrong = lambda job: None
+        world.engine.start_run("person")
+        world.settle()
+        for name in [name for name in world.place.files.all if name.startswith("raw/")]:
+            del world.place.files.all[name]
+        with self.assertRaisesRegex(ValueError, "The files of run 2 are not kept any more."):
+            world.engine.replay(2)
+        with self.assertRaisesRegex(ValueError, "There is no run 9."):
+            world.engine.replay(9)
+        with self.assertRaisesRegex(ValueError, "Run 2 already finished."):
+            world.engine.resume(2)
+
+    def test_stopping(self):
+        world = self.world(line())
+        number = world.engine.start_run("person")
+        world.work()
+        world.engine.stop(number)
+        world.settle(3600)
+        self.assertEqual((self.run_of(world, number)["state"], self.states(world, number)["plans"], world.box.rows("plans")), ("stopped", "skipped", []))
+        with self.assertRaisesRegex(ValueError, "Run 1 is not running."):
+            world.engine.stop(number)
+        world.engine.resume(number)
+        world.settle()
+        self.assertEqual((self.run_of(world, number)["state"], len(world.box.rows("plans"))), ("done", 2))
+
+    def test_a_node_added_while_the_run_was_stopped(self):
+        world = self.world(line(), files={"steps.py": STEPS.replace('row["plan"].upper()', 'row["price"]')})
+        number = world.engine.start_run("person")
+        world.settle()
+        (world.folder / "steps.py").write_text(STEPS)
+        world.nodes = [world.nodes[0], step("first", "sheet", code="steps.py", function="rank"), step("clean", "first"), *world.nodes[2:]]
+        world.restart().resume(number)
+        world.settle()
+        self.assertEqual((self.run_of(world, number)["state"], self.states(world, number)), ("done", dict.fromkeys(("sheet", "first", "clean", "good", "plans"), "done")))
+        self.assertEqual(sorted(row["place"] for row in world.box.rows("plans")), [1, 2])
+
+
+class Arriving(Base):
+    def test_each_arrival_opens_a_run_with_what_came(self):
+        world = self.world([source("shop"), source("sheet", start={}), box("orders", "shop", key=["order_id"]), box("plans", "sheet", key=["email"])])
+        for id in (1, 2):
+            world.send("shop", {"id": id, "status": "paid"}, type="orders/create")
+        world.settle(30)
+        self.assertEqual(world.state.dump("run"), {})  # espera o minuto acabar: o que chega junto anda junto
+        world.settle(60)
+        world.send("shop", {"id": 3, "status": "paid"}, type="orders/create")
+        world.settle(120)
+        runs = list(world.state.dump("run").values())
+        self.assertEqual([(run["why"], run["by"], run["state"], run["nodes"]["shop"]["rows"]) for run in runs], [("arrival", "Shop", "done", 1), ("arrival", "Shop", "done", 2)])
+        self.assertEqual((len(world.box.rows("orders")), len(world.box.rows("plans"))), (3, 2))
+        world.minutes()
+        self.assertEqual((world.count()["events"], world.count()["rows"]), (3, 7))
+        self.assertEqual(world.state.dump("inbox:shop"), {})
+
+    def test_the_one_who_was_opening_the_run_dies(self):
+        world = self.world([source("shop"), box("log", "shop", how="append")])
+        world.send("shop", {"id": 1, "status": "paid"}, type="orders/create")
+        world.settle(30)
+        real, alive = world.state.put, [True]
+        def dies(part, key, data, **more):
+            done = real(part, key, data, **more)
+            if part == "lock" and key == "arrive:shop" and alive:
+                alive.clear()
+                raise Crash
+            return done
+        world.state.put, world.place.queue.repeat = dies, lambda: bool(alive)  # e a fila entrega a mesma mensagem de novo na mesma hora
+        with self.assertRaises(Crash):
+            world.settle(60)
+        world.restart()
+        world.settle(300)  # sem relógio nenhum: nas nuvens ele só passa na hora marcada
+        self.assertEqual((len(world.box.rows("log")), world.state.dump("inbox:shop")), (1, {}))
+
+    def test_an_older_one_in_the_same_second_does_not_win(self):
+        world = self.world([source("shop"), step("match", "shop", match={"by": ["email"], "into": "customer_id"}), box("people", "match", key=["customer_id"])])
+        for late, total in ((0.9, "2.00"), (0.1, "1.00")):
+            world.send("shop", {"id": 1, "email": "ana@x.com", "total_spent": total}, at=AT + late)
+            world.settle(120)
+        self.assertEqual([row["total"] for row in world.box.rows("people")], ["2.00"])
+
+    def test_replaying_what_arrived(self):
+        world = self.world([source("shop"), box("log", "shop", how="append")])
+        world.send("shop", {"id": 1, "status": "paid"}, type="orders/create")
+        world.settle(120)
+        world.box.clear()
+        world.engine.replay(1)
+        world.settle(5)
+        self.assertEqual(len(world.box.rows("log")), 1)
+
+    def test_a_source_that_is_asked_opens_a_run_only_when_there_is_something(self):
+        world = self.world([source("sheet", start={"every": "5m"}), box("plans", "sheet", key=["email"])])
+        world.minutes(12)
+        self.assertEqual(len(world.state.dump("run")), 1)
+        world.fill([*ROWS, {"email": "cid@x.com", "plan": "x"}])
+        world.minutes(12)
+        self.assertEqual([run["nodes"]["sheet"]["rows"] for run in world.state.dump("run").values()], [1, 2])
+
+
+class Schedule(Base):
+    DAILY = {"at": "06:00", "zone": "America/Sao_Paulo"}
+
+    def at(self, world: World, hour: int, minute: int = 0, day: int = 18) -> None:
+        world.clock.at = dt.datetime(2033, 5, day, hour, minute, tzinfo=dt.timezone(dt.timedelta(hours=-3))).timestamp()
+
+    def notes(self, world: World) -> list[tuple[str, str]]:
+        return [(run["why"], run["note"]) for run in world.state.dump("run").values()]
+
+    def test_a_missed_schedule_runs_once(self):
+        world = self.world(line(), schedule=self.DAILY)
+        world.minutes(30)
+        self.assertEqual(self.notes(world), [])
+        self.at(world, 6, 1)
+        world.minutes(3)
+        self.assertEqual(self.notes(world), [("schedule", "")])
+        self.at(world, 14, day=21)  # o Mac ficou fechado três dias
+        world.minutes(3)
+        self.assertEqual(self.notes(world), [("schedule", "Missed 3 times"), ("schedule", "")])
+        self.at(world, 6, 0, day=22)
+        world.minutes(3)
+        self.assertEqual(self.notes(world)[0], ("schedule", ""))
+
+    def test_two_clocks_never_start_two_runs(self):
+        world = self.world(line(), schedule=self.DAILY)
+        self.at(world, 5, 59)
+        world.engine.tick()
+        self.at(world, 6)
+        other, real, once = world.another(), world.state.put, [True]
+        def meanwhile(part, key, data, **more):
+            if part == "slot" and once.pop() if once else False:
+                other.tick()  # o outro relógio passa inteiro no meio deste
+            return real(part, key, data, **more)
+        world.state.put = meanwhile
+        world.engine.tick()
+        world.engine.tick()
+        other.tick()
+        world.settle()
+        self.assertEqual((self.notes(world), len(world.code.did("fetch", "sheet"))), ([("schedule", "")], 1))
+
+    def test_a_clock_of_the_cloud_that_only_runs_at_the_hour(self):
+        world = self.world(line(), schedule=self.DAILY)
+        self.at(world, 6)
+        world.engine.tick()
+        world.settle()
+        self.assertEqual(self.notes(world), [("schedule", "")])
+
+    def test_the_next_run_waits_for_the_one_that_did_not_finish(self):
+        world = self.world(line(), schedule={"every": "30m"})
+        world.code.wrong = lambda job: {"kind": "retry"} if job["do"] == "write" and world.clock.at < AT + 2700 else None
+        world.minutes(55)
+        self.assertEqual(len(world.state.dump("run")), 1)
+        world.minutes(4)
+        world.settle(45)  # a primeira conseguiu, e a que esperava sai na hora
+        self.assertEqual(self.notes(world), [("schedule", "Missed 1 time"), ("schedule", "")])
+        world.minutes(2)
+        self.assertEqual([run["state"] for run in world.state.dump("run").values()], ["done", "done", "done"])
+
+
+class LongWork(Base):
+    """Nós que rodam num contêiner: a mensagem só toma conta."""
+
+    def contain(self, world: World, *, die: int = 0) -> None:
+        """Os contêineres andam: cada um faz o que lhe deram. Os primeiros `die` morrem sem fazer nada."""
+        jobs = world.place.jobs
+        for job, (_, payload) in list(jobs.started.items()):
+            if jobs.states[job] == "running":
+                if job in [f"job-{n + 1}" for n in range(die)]:
+                    jobs.states[job] = "failed"
+                    continue
+                world.another().job(payload)
+                jobs.states[job] = "done"
+
+    def long(self, **more: Any) -> World:
+        nodes = line()
+        nodes[1] |= {"runs": "job", "timeout": 3600}
+        return self.world(nodes, jobs=True, **more)
+
+    def test_a_long_step_runs_in_a_container(self):
+        world = self.long()
+        number = world.engine.start_run("person")
+        world.settle()
+        self.assertEqual(([node for node, _ in world.place.jobs.started.values()], self.states(world, number)["clean"]), (["clean"], "ready"))
+        self.contain(world)
+        world.settle()  # quem trabalhou lá dentro já chamou os próximos
+        self.assertEqual((self.run_of(world, number)["state"], len(world.box.rows("plans"))), ("done", 2))
+        world.settle(300)
+        self.assertEqual((len(world.place.jobs.started), world.place.queue.waiting, world.state.dump("job")), (1, [], {}))
+
+    def test_a_container_that_dies_is_started_again(self):
+        world = self.long()
+        number = world.engine.start_run("person")
+        for _ in range(8):
+            world.settle(70)
+            self.contain(world, die=2)
+        world.settle(120)
+        self.assertEqual((self.run_of(world, number)["state"], len(world.place.jobs.started)), ("done", 3))
+
+    def test_one_that_dies_in_the_middle_counts_as_a_try(self):
+        world = self.long()
+        number = world.engine.start_run("person")
+        world.settle()
+        for _ in range(12):
+            world.settle(70)
+            for job, (_, payload) in list(world.place.jobs.started.items()):
+                if world.place.jobs.states[job] == "running":
+                    world.faults.plan = lambda n, name, write: "crash" if name == "code.step" else None
+                    try:
+                        world.another().job(payload)
+                    except BaseException as crash:
+                        self.assertEqual(type(crash).__name__, "Crash")
+                    world.faults.restart()
+                    world.place.jobs.states[job] = "failed"
+        self.assertEqual((self.run_of(world, number)["state"], len(world.place.jobs.started)), ("failed", 4))
+
+    def test_stopping_a_run_stops_its_containers(self):
+        world = self.long()
+        number = world.engine.start_run("person")
+        world.settle()
+        world.engine.stop(number)
+        self.assertEqual(world.place.jobs.states, {"job-1": "gone"})
+        world.settle(300)
+        self.assertEqual((self.run_of(world, number)["state"], world.place.queue.waiting), ("stopped", []))
+
+
+class SigningIn(Base):
+    def test_a_run_waits_for_the_person_and_goes_on_alone(self):
+        key = lambda token: auth.typed("key", "test", {"access_token": token}, AT)
+        world = self.world(line(connection="google-1"), secrets={"google-1": key("old")})
+        world.code.wrong = lambda job: {"kind": "sign_in"} if job["do"] == "fetch" and "old" in job["access"]["headers"]["Authorization"] else None
+        number = world.engine.start_run("person")
+        world.minutes(60)
+        self.assertEqual((self.run_of(world, number)["state"], len(world.code.did("fetch", "sheet"))), ("waiting", 1))
+        self.assertEqual([one["kind"] for one in world.incidents().values()], ["sign_in"])
+        world.place.secrets.put("google-1", key("new"))
+        world.minutes(2)
+        self.assertEqual((self.run_of(world, number)["state"], world.incidents()), ("done", {}))
+
+
+if __name__ == "__main__":
+    unittest.main()

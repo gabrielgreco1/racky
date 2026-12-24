@@ -1,0 +1,175 @@
+{
+  "racky": 1,
+  "app": "stripe",
+  "title": "Stripe",
+  "logo": "stripe",
+  "kind": "app",
+  "about": "Charges, customers, invoices, refunds and subscriptions.",
+  "hosts": ["api.stripe.com"],
+  "auth": {
+    "provider": "stripe",
+    "scopes": ["event_read", "charge_read", "customer_read", "invoice_read", "subscription_read", "webhook_write"]
+  },
+  "settings": [
+    {"name": "start_from", "title": "Since", "hint": "A date like 2026-01-01, for charges, invoices and refunds. Empty brings everything."}
+  ],
+  "receives": {
+    "signature": {"scheme": "stripe"},
+    "id": "body:id",
+    "type": "body:type",
+    "time": "body:created",
+    "events": [
+      "charge.succeeded", "charge.failed", "charge.pending", "charge.captured", "charge.expired", "charge.updated", "charge.refunded",
+      "charge.dispute.created", "refund.created", "refund.updated", "refund.failed", "customer.created", "customer.updated",
+      "customer.deleted", "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted",
+      "invoice.created", "invoice.finalized", "invoice.updated", "invoice.paid", "invoice.voided", "invoice.marked_uncollectible",
+      "invoice.deleted"
+    ],
+    "register": "api"
+  },
+  "asks": {"every": "15m", "overlap": "5m", "about": "The first time reads everything. After that, only what changed."},
+  "gives": {
+    "charges": {
+      "about": "One row per try to charge, paid or not.",
+      "key": ["charge_id"],
+      "fields": {
+        "charge_id": {"from": "id", "type": "id", "needed": true},
+        "customer_id": {"from": "customer", "type": "id"},
+        "payment_intent_id": {"from": "payment_intent", "type": "id"},
+        "status": {"type": "text"},
+        "amount": {"type": "money", "decimal": "."},
+        "amount_refunded": {"type": "money", "decimal": "."},
+        "currency": {"type": "currency"},
+        "captured": {"type": "boolean"},
+        "disputed": {"type": "boolean"},
+        "method": {"from": "payment_method_details.type", "type": "text"},
+        "card_brand": {"from": "payment_method_details.card.brand", "type": "text"},
+        "card_last4": {"from": "payment_method_details.card.last4", "type": "text"},
+        "name": {"from": "billing_details.name", "type": "name"},
+        "email": {"from": "billing_details.email | receipt_email", "type": "email"},
+        "country": {"from": "billing_details.address.country", "type": "country"},
+        "description": {"type": "text"},
+        "failure_code": {"type": "text"},
+        "failure_message": {"type": "text"},
+        "charged_at": {"from": "created", "type": "time"}
+      }
+    },
+    "customers": {
+      "about": "One row per customer.",
+      "key": ["customer_id"],
+      "fields": {
+        "customer_id": {"from": "id", "type": "id", "needed": true},
+        "name": {"type": "text"},
+        "email": {"type": "email"},
+        "phone": {"type": "text"},
+        "city": {"from": "address.city", "type": "text"},
+        "country": {"from": "address.country", "type": "country"},
+        "currency": {"type": "currency"},
+        "delinquent": {"type": "boolean"},
+        "description": {"type": "text"},
+        "created_at": {"from": "created", "type": "time"}
+      }
+    },
+    "invoices": {
+      "about": "One row per invoice, drafts too.",
+      "key": ["invoice_id"],
+      "fields": {
+        "invoice_id": {"from": "id", "type": "id", "needed": true},
+        "number": {"type": "text"},
+        "customer_id": {"from": "customer", "type": "id"},
+        "customer_name": {"type": "text"},
+        "customer_email": {"type": "email"},
+        "subscription_id": {"from": "parent.subscription_details.subscription | subscription", "type": "id"},
+        "status": {"type": "text"},
+        "billing_reason": {"type": "text"},
+        "total": {"type": "money", "decimal": "."},
+        "total_without_tax": {"from": "total_excluding_tax", "type": "money", "decimal": "."},
+        "amount_paid": {"type": "money", "decimal": "."},
+        "amount_remaining": {"type": "money", "decimal": "."},
+        "currency": {"type": "currency"},
+        "due_at": {"from": "due_date", "type": "time"},
+        "paid_at": {"from": "status_transitions.paid_at", "type": "time"},
+        "created_at": {"from": "created", "type": "time"}
+      }
+    },
+    "refunds": {
+      "about": "One row per refund.",
+      "key": ["refund_id"],
+      "fields": {
+        "refund_id": {"from": "id", "type": "id", "needed": true},
+        "charge_id": {"from": "charge", "type": "id"},
+        "payment_intent_id": {"from": "payment_intent", "type": "id"},
+        "status": {"type": "text"},
+        "amount": {"type": "money", "decimal": "."},
+        "currency": {"type": "currency"},
+        "reason": {"type": "text"},
+        "failure_reason": {"type": "text"},
+        "refunded_at": {"from": "created", "type": "time"}
+      }
+    },
+    "subscriptions": {
+      "about": "One row per subscription. The amount is for one period, before discounts and tax. It is empty when the prices depend on use or cannot be added.",
+      "key": ["subscription_id"],
+      "fields": {
+        "subscription_id": {"from": "id", "type": "id", "needed": true},
+        "customer_id": {"from": "customer", "type": "id"},
+        "status": {"type": "text"},
+        "amount": {"type": "money", "decimal": "."},
+        "currency": {"type": "currency"},
+        "interval": {"from": "items.data[0].price.recurring.interval", "type": "text"},
+        "interval_count": {"from": "items.data[0].price.recurring.interval_count", "type": "integer"},
+        "price_id": {"from": "items.data[0].price.id", "type": "id"},
+        "product_id": {"from": "items.data[0].price.product", "type": "id"},
+        "quantity": {"from": "items.data[0].quantity", "type": "integer"},
+        "started_at": {"from": "start_date", "type": "time"},
+        "trial_ends_at": {"from": "trial_end", "type": "time"},
+        "period_ends_at": {"from": "items.data[0].current_period_end | current_period_end", "type": "time"},
+        "cancels_at": {"from": "cancel_at", "type": "time"},
+        "cancel_at_period_end": {"type": "boolean"},
+        "canceled_at": {"type": "time"},
+        "ended_at": {"type": "time"}
+      }
+    }
+  },
+  "says": {
+    "charge.succeeded": "Payment of {amount:money} {currency}",
+    "charge.failed": "Payment of {amount:money} {currency} failed",
+    "charge.refunded": "Payment of {amount:money} {currency} refunded",
+    "charge.dispute.created": "Payment {charge_id} was disputed",
+    "charges": "Payment of {amount:money} {currency} changed",
+    "refund.created": "Refund of {amount:money} {currency}",
+    "refunds": "Refund of {amount:money} {currency} changed",
+    "customer.created": "New customer {email}",
+    "customer.deleted": "Customer {customer_id} was deleted",
+    "customers": "Customer {email} changed",
+    "customer.subscription.created": "New subscription of {amount:money} {currency}",
+    "customer.subscription.deleted": "Subscription {subscription_id} ended",
+    "subscriptions": "Subscription {subscription_id} changed",
+    "invoice.paid": "Invoice {number} was paid",
+    "invoice.deleted": "Invoice {invoice_id} was deleted",
+    "invoices": "Invoice {invoice_id} changed"
+  },
+  "docs": [
+    "https://docs.stripe.com/api/versioning",
+    "https://docs.stripe.com/api/pagination",
+    "https://docs.stripe.com/api/events/list",
+    "https://docs.stripe.com/api/events/types",
+    "https://docs.stripe.com/api/charges/object",
+    "https://docs.stripe.com/api/customers/object",
+    "https://docs.stripe.com/api/invoices/object",
+    "https://docs.stripe.com/api/refunds/object",
+    "https://docs.stripe.com/api/subscriptions/object",
+    "https://docs.stripe.com/api/subscriptions/list",
+    "https://docs.stripe.com/api/disputes/object",
+    "https://docs.stripe.com/api/webhook_endpoints/create",
+    "https://docs.stripe.com/webhooks",
+    "https://docs.stripe.com/events/how-events-work",
+    "https://docs.stripe.com/changelog/acacia/2024-10-28/refund-webhook-update",
+    "https://docs.stripe.com/currencies",
+    "https://docs.stripe.com/keys/restricted-api-keys",
+    "https://docs.stripe.com/keys/permissions-reference",
+    "https://docs.stripe.com/rate-limits",
+    "https://docs.stripe.com/error-codes"
+  ],
+  "built": {"by": "racky", "at": "2026-12-23", "tested": "sample"}
+}

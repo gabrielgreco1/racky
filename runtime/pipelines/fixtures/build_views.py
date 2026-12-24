@@ -71,7 +71,7 @@ def home(customer: str, hotel_tone: str, needs: bool) -> dict[str, Any]:
                        "action": act("ui.select", "Review", args={"node": "hotels", "tab": "fix"})}] if needs else [],
             "pipelines": [{"name": "customer-360", "text": customer, "marks": [logo("shopify"), logo("stripe"), logo("whatsapp")], "bars": None},
                           {"name": "hotel-prices", "text": "Every day, 06:00", "marks": None, "bars": bars(heights, {6: hotel_tone})}, *PIPES],
-            "empty": None}
+            "agents": [{"id": "price-watcher", "mark": logo("claude"), "title": "price-watcher"}, {"id": "schema-keeper", "mark": logo("codex"), "title": "schema-keeper"}], "empty": None}
 
 
 COLORS = {"shopify": "#95BF47", "stripe": "#8b84ff", "whatsapp": "#25D366", "hubspot": "#FF7A59", "calendar": "#5b9bff", "sheets": "#34A853",
@@ -348,15 +348,67 @@ def add() -> dict[str, Any]:
     return {"items": [{"id": i, "mark": logo(i), "title": t, "text": k} for i, t, k in items], "ask": {"text": 'Build a connector for "Acme ERP"', "action": act("connector.build", "Build", args={"name": "Acme ERP"})}}
 
 
+def message(id: str, role: str, text: str | None = None, tool: dict[str, Any] | None = None, at: str = "14:02") -> dict[str, Any]:
+    return {"id": id, "role": role, "text": text, "tool": tool, "at": at}
+
+
+def sessions() -> dict[str, Any]:
+    rows = [("s-1", "claude", "customer-360", "Claude Code, building 2 apps", "Working", "ai"), ("s-2", "claude", "hotel-prices", "Claude Code, fix ready", "Waiting for you", "info"),
+            ("s-3", "codex", "Mixpanel connector", "Codex, started by customer-360", "Working", "ai"), ("s-4", "claude", "orders-sync", "Claude Code, 2 days ago", "Finished", "neutral")]
+    return {"rev": 1, "title": "Sessions", "text": "Every agent running on this Mac. Write here or in Racky, it is the same conversation.",
+            "rows": [{"id": i, "mark": logo(m), "title": t, "text": x, "state": {"text": s, "tone": o}} for i, m, t, x, s, o in rows], "off": None, "empty": None}
+
+
+def chat(state: str) -> dict[str, Any]:
+    ask = {"placeholder": "Write to Claude Code", "off": None}
+    messages = [
+        message("m1", "user", "Connect every app Acme uses into one customer table."),
+        message("m2", "assistant", "Acme uses **10 apps**. Five of them can call us the moment something happens, so those come in by webhook:\n\n- Shopify, Stripe, WhatsApp, HubSpot, Google Calendar\n- "
+                "PostgreSQL, Google Sheets, Mixpanel and LinkedIn Ads are asked every 15 minutes\n- the carrier has no API, so a browser opens its site every morning\n\nI will split this between 3 agents."),
+        message("m3", "tool", None, {"name": "Bash", "title": "Checked the pipeline", "text": "racky pipeline check customer-360", "state": "ok", "out": "10 apps, 2 steps, 2 destinations. No problem found."}),
+        message("m4", "tool", None, {"name": "Task", "title": "Started an agent for Mixpanel", "text": "racky-pipeline-connector", "state": "running", "out": None}),
+        message("m5", "assistant", "| App | Rows | Checked with |\n|---|---|---|\n| Shopify | 1,204 | real orders |\n| Stripe | 318 | real invoices |\n\nThe field `total_price` arrives as text, so I read it like this:\n\n```python\ndef rows(ctx, event):\n    return "
+                "{\"orders\": [event.body]}\n```\n\nDocs: https://shopify.dev/docs/api"),
+        message("m6", "note", "Shopify, Stripe and 5 more apps are connected.")]
+    doc = {"rev": 1, "id": "s-1", "title": "customer-360", "mark": logo("claude"), "state": {"text": "Working", "tone": "ai"}, "messages": messages, "older": None, "asks": None, "ask": ask}
+    return doc | {"working": {}, "asks": {"state": {"text": "Waiting for you", "tone": "info"}, "asks": {"text": "Claude wants to run: racky pipeline plan customer-360", "options": [], "where": "Answer in Racky"},
+                                          "ask": ask | {"off": "Answer the question first."}},
+                  "closed": {"state": {"text": "Racky is closed", "tone": "neutral"}, "messages": messages[:2], "ask": ask | {"off": "Open Racky to use this."}}}[state]
+
+
+def computers() -> dict[str, Any]:
+    items = [("hotels-1", "Codex, opening hotels.example", "This Mac", "Working", "ai", "s-3"), ("carrier-1", "Browser, every morning", "AWS, us-east-1", "Off until 06:00", "neutral", None)]
+    return {"rev": 1, "title": "Computers", "text": "Each agent that opens a website gets its own computer.", "off": None, "empty": None,
+            "items": [{"id": i, "title": i, "text": t, "where": w, "state": {"text": s, "tone": o}, "session": c, "picture": None} for i, t, w, s, o, c in items]}
+
+
+def tables() -> dict[str, Any]:
+    items = [("hotel-prices/postgres", "postgres", "hotel_prices", "hotel-prices, 1,291 rows"), ("customer-360/customers", "bigquery", "customers", "customer-360, 48,214 rows"), ("ads-spend/spend", "sqlite", "ads_spend", "ads-spend, 9,120 rows")]
+    shown = data()
+    return {"rev": 1, "title": "Data", "text": "Every table your pipelines fill.", "items": [{"id": i, "mark": logo(m), "title": t, "text": x} for i, m, t, x in items], "selected": items[0][0],
+            "table": {"caption": shown["caption"], **{k: shown["body"][k] for k in ("columns", "rows", "more")}}, "empty": None}
+
+
+def library() -> dict[str, Any]:
+    known = [("shopify", "Shopify", "Orders, customers and refunds", "webhook and API"), ("stripe", "Stripe", "Payments, invoices and customers", "webhook and API"), ("whatsapp", "WhatsApp", "Messages from your business number", "webhook"),
+             ("gmail", "Gmail", "New e-mails and their spreadsheets", "mailbox"), ("google_sheets", "Google Sheets", "Rows of a sheet, both ways", "API"), ("bigquery", "BigQuery", "Tables, both ways", "database"), ("postgres", "PostgreSQL", "Tables, both ways", "database"),
+             ("slack", "Slack", "Messages and alerts", "webhook and API")]
+    row = lambda i, t, x, k: {"id": i, "mark": logo(i), "title": t, "text": x, "kind": k}
+    return {"rev": 1, "title": "Library", "text": "Connectors Racky already has. Missing one? An agent builds it.", "items": [row(*k) for k in known],
+            "yours": [row("@customer-360/carrier_portal", "Carrier", "Shipments and delivery dates", "site"), row("@hotel-prices/hotels_example", "hotels.example", "Room prices", "site")],
+            "action": act("ui.build_connector", "Build a connector", icon="plus")}
+
+
 PULSE = {"source": "shopify", "at": "12:04:31", "text": "Order of R$ 249.90", "count": "1,285 events today", "tone": "good"}
 
 DOCS = {
     "home": lambda: home("10 apps, live", "info", True), "home.apps": lambda: home("7 apps, live", "neutral", False), "home.web": lambda: home("10 apps, live", "ai", False),
-    "home.empty": lambda: {"rev": 1, "status": None, "needs": [], "pipelines": [], "empty": {"title": "No pipelines yet", "text": "Tell Claude what data you need and where it should end up.", "action": act("ui.new", "New pipeline", "primary", icon="plus")}},
+    "home.empty": lambda: {"rev": 1, "status": None, "needs": [], "pipelines": [], "agents": [], "empty": {"title": "No pipelines yet", "text": "Tell Claude what data you need and where it should end up.", "action": act("ui.new", "New pipeline", "primary", icon="plus")}},
     "customer-360": customer, "customer-360.panel.arrives": arrives, "customer-360.panel.live": happening, "customer-360.panel.code": code, "customer-360.panel.settings": settings, "customer-360.agent": customer_agent,
     "customer-360.build": build_doc, "customer-360.pulse": lambda: PULSE, "hotel-prices.review": lambda: hotel("review"), "hotel-prices.healthy": lambda: hotel("healthy"), "hotel-prices.where": hotel_where,
     "hotel-prices.panel.fix": fix, "hotel-prices.panel.data": data, "hotel-prices.panel.logs": logs, "hotel-prices.panel.plan": plan, "hotel-prices.panel.terminal": terminal,
     "hotel-prices.agent.review": lambda: hotel_agent("review"), "hotel-prices.agent.healthy": lambda: hotel_agent("healthy"), "hotel-prices.agent.where": lambda: hotel_agent("where"),
+    "sessions": sessions, "chat": lambda: chat("working"), "chat.asks": lambda: chat("asks"), "chat.closed": lambda: chat("closed"), "computers": computers, "data": tables, "library": library,
     "acme-everything": many, "new-pipeline": new, "connections": connections, "add": add,
     **{f"sign-in.{s}": (lambda s=s: sign_in(s)) for s in ("app", "browser", "code", "key", "done", "failed")},
 }

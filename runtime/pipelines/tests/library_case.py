@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import types
 import unittest
 import urllib.parse
 from dataclasses import dataclass, field
@@ -20,6 +21,7 @@ from typing import Any
 from unittest import mock
 
 from racky import clean, http, model
+from racky.engine import worker
 from racky.engine.worker import InProcess
 
 
@@ -56,6 +58,10 @@ class LibraryCase(unittest.TestCase):
 
     def connector(self) -> model.Connector:
         return model.connector(json.loads((self.folder / "connector.json").read_text()), self.folder)
+
+    def helper(self, name: str) -> types.ModuleType:
+        """Um arquivo auxiliar do conector: o mesmo objeto que o código dele usa."""
+        return getattr(worker._module(str(self.folder), "connector.py"), name)
 
     def sample(self, name: str) -> Any:
         return json.loads((self.folder / "samples" / name).read_text())

@@ -1,0 +1,65 @@
+{
+  "racky": 1,
+  "app": "gmail",
+  "title": "Gmail",
+  "logo": "gmail",
+  "kind": "mail",
+  "about": "New e-mails, and the rows of the CSV and Excel files that come in them. It only reads.",
+  "hosts": ["gmail.googleapis.com"],
+  "auth": {"provider": "google", "scopes": ["https://www.googleapis.com/auth/gmail.readonly"]},
+  "settings": [
+    {"name": "from", "title": "From", "hint": "orders@example.com, or *@example.com for everyone there. Empty takes any sender."},
+    {"name": "subject", "title": "Subject has", "hint": "A piece of the subject, like Daily stock."},
+    {"name": "has", "title": "Text has", "hint": "A piece of the subject or of the text."},
+    {"name": "attachments", "title": "With these files", "hint": "Like csv, xlsx. Only e-mails that bring one of them."},
+    {"name": "tab", "title": "Tab", "hint": "Its name in the Excel file, like Prices. Empty reads the first one."},
+    {"name": "header_row", "title": "Header row", "hint": "The row with the column names. Empty is the first one with text. 0 when the file has no names."},
+    {"name": "folder", "title": "Label", "hint": "Like Suppliers. Empty reads the inbox."},
+    {"name": "start_from", "title": "Start from", "hint": "How many past days to bring, like 7. Empty starts with the next e-mail."}
+  ],
+  "asks": {"every": "1m", "about": "Each check asks only for what arrived after the last one."},
+  "gives": {
+    "emails": {
+      "about": "One row per e-mail.",
+      "key": ["message_id"],
+      "fields": {
+        "message_id": {"type": "id", "needed": true},
+        "from_email": {"type": "email"},
+        "from_name": {"type": "name"},
+        "subject": {"type": "text"},
+        "received_at": {"type": "time", "needed": true},
+        "text": {"type": "text"},
+        "attachments": {"type": "json"}
+      }
+    },
+    "attachments": {
+      "about": "One row per line of each CSV or Excel file. The columns of the file are in data.",
+      "key": ["message_id", "file", "line"],
+      "fields": {
+        "message_id": {"type": "id", "needed": true},
+        "file": {"type": "text", "needed": true},
+        "line": {"type": "integer", "needed": true},
+        "data": {"type": "json", "needed": true},
+        "from_email": {"type": "email"},
+        "received_at": {"type": "time", "needed": true}
+      }
+    }
+  },
+  "says": {"emails": "E-mail from {from_email}", "attachments": "Rows of {file}"},
+  "docs": [
+    "https://developers.google.com/workspace/gmail/api/guides/sync",
+    "https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.history/list",
+    "https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list",
+    "https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/get",
+    "https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages",
+    "https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages.attachments/get",
+    "https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.labels/list",
+    "https://developers.google.com/workspace/gmail/api/reference/rest/v1/users/getProfile",
+    "https://developers.google.com/workspace/gmail/api/auth/scopes",
+    "https://developers.google.com/workspace/gmail/api/guides/filtering",
+    "https://developers.google.com/workspace/gmail/api/guides/quotas",
+    "https://developers.google.com/workspace/gmail/api/guides/handle-errors",
+    "https://support.google.com/mail/answer/7190"
+  ],
+  "built": {"by": "racky", "at": "2026-12-23", "tested": "sample"}
+}

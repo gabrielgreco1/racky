@@ -1,0 +1,683 @@
+{
+  "google": {
+    "title": "Google",
+    "logo": "google",
+    "kind": "oauth",
+    "sure": true,
+    "rotates": false,
+    "addresses": {"authorize": "https://accounts.google.com/o/oauth2/v2/auth", "token": "https://oauth2.googleapis.com/token"},
+    "issuer": "https://accounts.google.com",
+    "redirect": "http://127.0.0.1:{port}",
+    "always": ["openid", "email"],
+    "partial": true,
+    "scopes": {
+      "gmail": ["https://www.googleapis.com/auth/gmail.readonly"],
+      "gmail_headers": ["https://www.googleapis.com/auth/gmail.metadata"],
+      "imap": ["https://mail.google.com/"],
+      "calendar": ["https://www.googleapis.com/auth/calendar.events.readonly"],
+      "sheets": ["https://www.googleapis.com/auth/spreadsheets.readonly"],
+      "sheets_write": ["https://www.googleapis.com/auth/spreadsheets"],
+      "drive": ["https://www.googleapis.com/auth/drive.readonly"],
+      "drive_picked": ["https://www.googleapis.com/auth/drive.file"],
+      "bigquery": ["https://www.googleapis.com/auth/bigquery"],
+      "bigquery_read": ["https://www.googleapis.com/auth/bigquery.readonly"]
+    },
+    "client": {
+      "own": true,
+      "file": true,
+      "fields": [{"name": "client_id", "title": "Client ID"}, {"name": "client_secret", "title": "Client secret", "secret": true}],
+      "steps": [
+        {
+          "text": "Open this page with the Google account you want to read. It turns on Gmail, Calendar, Sheets and Drive.",
+          "url": "https://console.cloud.google.com/auth/overview/personal?apis=ws&clientType=desktop",
+          "sure": false
+        },
+        {"text": "Choose a personal project, or let Google create one. For Application type, choose Desktop app."},
+        {"text": "Accept the terms and click Continue."},
+        {"text": "Click Download JSON and give the file to Racky. Google shows the secret only this once."}
+      ]
+    },
+    "service_account": {
+      "file": true,
+      "steps": [
+        {
+          "text": "Open Service accounts, choose the project and create one for Racky.",
+          "url": "https://console.cloud.google.com/iam-admin/serviceaccounts"
+        },
+        {"text": "Click its e-mail, then Keys, Add key, Create new key, JSON, Create."},
+        {"text": "Give the file to Racky, and share the sheet or the dataset with that e-mail."}
+      ]
+    },
+    "test": {"url": "https://openidconnect.googleapis.com/v1/userinfo", "needs": "sub", "account": "email"},
+    "says": {
+      "client_user_mismatch": "This app only works with the Google account that created it. Sign in with that account.",
+      "invalid_rapt": "Your organization asks for a new sign-in to Google from time to time. Sign in again.",
+      "admin_policy_enforced": "The administrator of your Google Workspace has to allow this app first.",
+      "org_internal": "This app only works with accounts of the organization that owns it.",
+      "deleted_client": "This app was deleted at Google. Create it again."
+    },
+    "unsure": [
+      "The link with only apis=ws and clientType=desktop: Google documents it with more values. The page without values is documented.",
+      "From 1 February 2027 Google asks tools driven by AI to use its own MCP servers. How it treats fixed code on a clock is not clear.",
+      "In a Workspace account the administrator may have to allow the Gmail and Drive scopes even for a personal app.",
+      "Organizations created since May 2024 block service account keys unless an administrator allows them."
+    ],
+    "docs": [
+      "https://developers.google.com/identity/protocols/oauth2/native-app",
+      "https://support.google.com/cloud/answer/15544987",
+      "https://developers.google.com/identity/protocols/oauth2/scopes",
+      "https://developers.google.com/identity/protocols/oauth2/service-account",
+      "https://workspace.google.com/terms/ai-tools"
+    ]
+  },
+  "microsoft": {
+    "title": "Microsoft",
+    "logo": "microsoft",
+    "kind": "oauth",
+    "sure": true,
+    "rotates": true,
+    "addresses": {
+      "authorize": "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize",
+      "token": "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
+    },
+    "redirect": "http://localhost:{port}",
+    "always": ["offline_access", "User.Read"],
+    "extra": {"prompt": "select_account"},
+    "scopes": {"mail": ["Mail.Read"], "mail_headers": ["Mail.ReadBasic"], "files": ["Files.Read"], "calendar": ["Calendars.Read"]},
+    "client": {
+      "own": true,
+      "secret": "never",
+      "fields": [
+        {"name": "client_id", "title": "Application (client) ID"},
+        {
+          "name": "tenant",
+          "title": "Directory (tenant) ID",
+          "hint": "Next to the client ID. For a personal account, type consumers.",
+          "default": "common"
+        }
+      ],
+      "steps": [
+        {"text": "Open Microsoft Entra, then Entra ID, App registrations, New registration.", "url": "https://entra.microsoft.com"},
+        {"text": "Name it Racky. Choose Single tenant only for a work account, or Personal accounts only. Click Register."},
+        {"text": "Copy the Application (client) ID and the Directory (tenant) ID."},
+        {
+          "text": "Under Manage, open Authentication, click Add Redirect URI, then Mobile and desktop applications. Type http://localhost and click Configure."
+        },
+        {
+          "text": "Open API permissions, click Add a permission, Microsoft Graph, Delegated permissions, and choose what Racky will read, like Mail.Read."
+        }
+      ]
+    },
+    "test": {"url": "https://graph.microsoft.com/v1.0/me", "needs": "id", "account": "mail | userPrincipalName"},
+    "says": {
+      "AADSTS65001": "An administrator of your organization has to approve this app first.",
+      "AADSTS90094": "An administrator of your organization has to approve this app first.",
+      "consent_required": "An administrator of your organization has to approve this app first."
+    },
+    "unsure": [
+      "Which error a person sees when only an administrator can approve. The two AADSTS codes are from memory.",
+      "Registering an app needs an Azure account with a subscription."
+    ],
+    "docs": [
+      "https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow",
+      "https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app",
+      "https://learn.microsoft.com/en-us/entra/identity-platform/how-to-add-redirect-uri",
+      "https://learn.microsoft.com/en-us/entra/identity-platform/reply-url",
+      "https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/manage-app-consent-policies"
+    ]
+  },
+  "slack": {
+    "title": "Slack",
+    "logo": "slack",
+    "kind": "oauth",
+    "sure": true,
+    "rotates": true,
+    "addresses": {"authorize": "https://slack.com/oauth/v2_user/authorize", "token": "https://slack.com/api/oauth.v2.user.access"},
+    "redirect": "http://localhost:47231/callback",
+    "separator": ",",
+    "scopes": {
+      "read": ["channels:read", "channels:history", "groups:read", "groups:history"],
+      "post": ["chat:write"],
+      "people": ["users:read"],
+      "files": ["files:read"]
+    },
+    "client": {
+      "own": true,
+      "secret": "never",
+      "fields": [{"name": "client_id", "title": "Client ID"}],
+      "steps": [
+        {
+          "text": "Open this ready form, choose your workspace and click Create.",
+          "url": "https://api.slack.com/apps?new_app=1&manifest_json=%7B%22display_information%22%3A%7B%22name%22%3A%22Racky%22%7D%2C%22features%22%3A%7B%22bot_user%22%3A%7B%22display_name%22%3A%22Racky%22%2C%22always_online%22%3Afalse%7D%7D%2C%22oauth_config%22%3A%7B%22redirect_urls%22%3A%5B%22http%3A%2F%2Flocalhost%3A47231%2Fcallback%22%5D%2C%22scopes%22%3A%7B%22user%22%3A%5B%22chat%3Awrite%22%2C%22channels%3Aread%22%2C%22channels%3Ahistory%22%2C%22groups%3Aread%22%2C%22groups%3Ahistory%22%2C%22users%3Aread%22%2C%22files%3Aread%22%5D%7D%2C%22pkce_enabled%22%3Atrue%7D%2C%22settings%22%3A%7B%22org_deploy_enabled%22%3Afalse%2C%22socket_mode_enabled%22%3Afalse%2C%22token_rotation_enabled%22%3Atrue%7D%7D"
+        },
+        {"text": "In Basic Information, under App Credentials, copy the Client ID."}
+      ]
+    },
+    "key": {
+      "fields": [
+        {"name": "access_token", "title": "Bot User OAuth Token", "hint": "Starts with xoxb-", "secret": true},
+        {
+          "name": "webhook_secret",
+          "title": "Signing Secret",
+          "hint": "Only to receive messages at once. In Basic Information, App Credentials.",
+          "secret": true,
+          "optional": true
+        }
+      ],
+      "steps": [
+        {
+          "text": "Open this ready form, choose your workspace and click Create.",
+          "url": "https://api.slack.com/apps?new_app=1&manifest_json=%7B%22display_information%22%3A%7B%22name%22%3A%22Racky%22%7D%2C%22features%22%3A%7B%22bot_user%22%3A%7B%22display_name%22%3A%22Racky%22%2C%22always_online%22%3Afalse%7D%7D%2C%22oauth_config%22%3A%7B%22scopes%22%3A%7B%22bot%22%3A%5B%22chat%3Awrite%22%2C%22channels%3Aread%22%2C%22channels%3Ahistory%22%2C%22groups%3Aread%22%2C%22groups%3Ahistory%22%2C%22users%3Aread%22%2C%22files%3Aread%22%5D%7D%7D%2C%22settings%22%3A%7B%22org_deploy_enabled%22%3Afalse%2C%22socket_mode_enabled%22%3Afalse%2C%22token_rotation_enabled%22%3Afalse%7D%7D"
+        },
+        {"text": "Install the app to your workspace and allow it."},
+        {"text": "Copy the Bot User OAuth Token from OAuth & Permissions."},
+        {"text": "In Slack, open each channel and type /invite to add the app."}
+      ]
+    },
+    "test": {"method": "POST", "url": "https://slack.com/api/auth.test", "needs": "ok", "account": "team"},
+    "says": {
+      "app_not_admin_approved": "An administrator of this Slack workspace has to approve the app first.",
+      "bad_redirect_uri": "Add http://localhost:47231/callback to the redirect URLs of the app, then sign in again."
+    },
+    "unsure": ["A sign-in that is not used for 30 days ends. The bot token does not end."],
+    "docs": [
+      "https://docs.slack.dev/authentication/using-pkce",
+      "https://docs.slack.dev/reference/methods/oauth.v2.user.access",
+      "https://docs.slack.dev/authentication/using-token-rotation",
+      "https://docs.slack.dev/app-manifests/configuring-apps-with-app-manifests"
+    ]
+  },
+  "shopify": {
+    "title": "Shopify",
+    "logo": "shopify",
+    "kind": "app",
+    "sure": true,
+    "rotates": false,
+    "addresses": {"token": "https://{shop}.myshopify.com/admin/oauth/access_token"},
+    "send": {"headers": {"X-Shopify-Access-Token": "{access_token}"}},
+    "scopes": {"orders": ["read_orders"], "old_orders": ["read_all_orders"], "products": ["read_products"], "customers": ["read_customers"]},
+    "client": {
+      "own": true,
+      "fields": [
+        {"name": "shop", "title": "Store", "hint": "acme, from acme.myshopify.com"},
+        {"name": "client_id", "title": "Client ID"},
+        {"name": "client_secret", "title": "Client secret", "secret": true}
+      ],
+      "steps": [
+        {
+          "text": "Open the Shopify Dev Dashboard, click Create app, then Start from Dev Dashboard. Name it Racky and click Create.",
+          "url": "https://dev.shopify.com/dashboard/"
+        },
+        {"text": "In Versions, set App URL to https://shopify.dev/apps/default-app-home and leave the redirection URLs empty."},
+        {"text": "Add the scopes read_orders, read_all_orders, read_products and read_customers, and click Release."},
+        {"text": "If Shopify does not accept read_all_orders, take it out and click Release again. Then only the orders of the last 60 days come."},
+        {"text": "Open the app, click Install app, choose your store and click Install."},
+        {"text": "In Settings, copy the Client ID and the Client secret."}
+      ]
+    },
+    "test": {
+      "method": "POST",
+      "url": "https://{shop}.myshopify.com/admin/api/2026-10/graphql.json",
+      "json": {"query": "{ shop { name } }"},
+      "needs": "data.shop.name",
+      "account": "data.shop.name"
+    },
+    "says": {"shop_not_permitted": "The app and the store must belong to the same Shopify organization."},
+    "docs": [
+      "https://shopify.dev/docs/apps/build/authentication-authorization/client-credentials-grant",
+      "https://shopify.dev/docs/api/usage/access-scopes",
+      "https://shopify.dev/docs/apps/build/dev-dashboard/create-apps-using-dev-dashboard",
+      "https://shopify.dev/docs/api/admin-graphql/latest/queries/shop"
+    ]
+  },
+  "stripe": {
+    "title": "Stripe",
+    "logo": "stripe",
+    "kind": "key",
+    "sure": true,
+    "rotates": false,
+    "scopes": {
+      "events": ["event_read"],
+      "charges": ["charge_read"],
+      "customers": ["customer_read"],
+      "invoices": ["invoice_read"],
+      "subscriptions": ["subscription_read"],
+      "webhooks": ["webhook_write"]
+    },
+    "key": {
+      "fields": [
+        {"name": "access_token", "title": "Secret key", "hint": "Starts with rk_live_ or rk_test_", "secret": true},
+        {
+          "name": "webhook_secret",
+          "title": "Signing secret",
+          "hint": "Only for webhooks. Starts with whsec_",
+          "secret": true,
+          "optional": true
+        }
+      ],
+      "steps": [
+        {"text": "Open API keys in Stripe and click Create secret key.", "url": "https://dashboard.stripe.com/apikeys"},
+        {
+          "text": "Choose custom permissions, never full access. Search for event_read, charge_read, customer_read, invoice_read, subscription_read and webhook_write, and turn each one on."
+        },
+        {"text": "Click Create key, confirm the code Stripe sends you, and copy the key. Stripe shows it only this once."}
+      ]
+    },
+    "test": {"url": "https://api.stripe.com/v1/events?limit=1", "needs": "object"},
+    "mcp": {"url": "https://mcp.stripe.com", "days": 14},
+    "docs": [
+      "https://docs.stripe.com/keys",
+      "https://docs.stripe.com/keys/permissions-reference",
+      "https://docs.stripe.com/api/events/list",
+      "https://docs.stripe.com/mcp"
+    ]
+  },
+  "hubspot": {
+    "title": "HubSpot",
+    "logo": "hubspot",
+    "kind": "key",
+    "sure": true,
+    "rotates": false,
+    "scopes": {"contacts": ["crm.objects.contacts.read"], "companies": ["crm.objects.companies.read"], "deals": ["crm.objects.deals.read"]},
+    "key": {
+      "fields": [
+        {"name": "access_token", "title": "Service key", "hint": "Starts with pat-", "secret": true},
+        {
+          "name": "webhook_secret",
+          "title": "Client secret of the app",
+          "hint": "Only for webhooks, which need an app of your own.",
+          "secret": true,
+          "optional": true
+        }
+      ],
+      "steps": [
+        {
+          "text": "In HubSpot, open Development, then Keys, Service keys, and click Create service key.",
+          "url": "https://app.hubspot.com"
+        },
+        {
+          "text": "Name it Racky and click Add new scope. Choose crm.objects.contacts.read, crm.objects.companies.read and crm.objects.deals.read, click Update, then Create."
+        },
+        {"text": "Open the key, click Show, then Copy."}
+      ]
+    },
+    "test": {"url": "https://api.hubapi.com/crm/objects/2026-09/contacts?limit=1", "needs": "results"},
+    "unsure": ["Making a service key needs a Super admin, or access to Developer tools."],
+    "docs": [
+      "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/authentication/account-service-keys",
+      "https://developers.hubspot.com/docs/api-reference/latest/crm/objects/contacts/get-contacts"
+    ]
+  },
+  "github": {
+    "title": "GitHub",
+    "logo": "github",
+    "kind": "oauth",
+    "sure": true,
+    "rotates": true,
+    "addresses": {"device": "https://github.com/login/device/code", "token": "https://github.com/login/oauth/access_token"},
+    "scopes": {"repositories": ["repo"]},
+    "client": {
+      "own": true,
+      "secret": "never",
+      "fields": [{"name": "client_id", "title": "Client ID"}],
+      "steps": [
+        {
+          "text": "Open this ready form, give the app a name of your own, check Enable Device Flow and click Create GitHub App.",
+          "url": "https://github.com/settings/apps/new?url=https%3A%2F%2Fgithub.com&public=false&webhook_active=false&metadata=read&contents=read&issues=read&pull_requests=read&repository_hooks=write"
+        },
+        {"text": "Copy the Client ID."},
+        {
+          "text": "Click Install App and choose the repositories. For the repositories of an organization, create the app in its settings instead."
+        }
+      ]
+    },
+    "key": {
+      "days": 366,
+      "fields": [{"name": "access_token", "title": "Token", "hint": "Starts with github_pat_", "secret": true}],
+      "steps": [
+        {
+          "text": "Open this ready form, choose the owner and the repositories, and click Generate token.",
+          "url": "https://github.com/settings/personal-access-tokens/new?name=Racky&expires_in=366&metadata=read&contents=read&issues=read&pull_requests=read&repository_hooks=write"
+        },
+        {"text": "Copy the token. GitHub shows it only this once."}
+      ]
+    },
+    "test": {"url": "https://api.github.com/user", "needs": "login", "account": "login"},
+    "says": {"device_flow_disabled": "Check Enable Device Flow in the settings of the app at GitHub, then sign in again."},
+    "unsure": ["An organization may have to approve the app or the token before it can read."],
+    "docs": [
+      "https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app",
+      "https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-using-url-parameters",
+      "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens"
+    ]
+  },
+  "notion": {
+    "title": "Notion",
+    "logo": "notion",
+    "kind": "key",
+    "sure": true,
+    "rotates": false,
+    "key": {
+      "days": 365,
+      "fields": [{"name": "access_token", "title": "Personal access token", "secret": true}],
+      "steps": [
+        {"text": "Open Personal access tokens in Notion and select New token.", "url": "https://www.notion.so/developers/tokens"},
+        {"text": "Name it Racky, choose the workspace, the Notion API capability and the longest expiration."},
+        {"text": "Select Create token and copy it. Notion shows it only this once."}
+      ]
+    },
+    "test": {
+      "url": "https://api.notion.com/v1/users/me",
+      "headers": {"Notion-Version": "2026-12-01"},
+      "needs": "id",
+      "account": "bot.workspace_name | name"
+    },
+    "mcp": {"url": "https://mcp.notion.com/mcp", "days": 180},
+    "unsure": ["On the Free and Business plans only the owners of the workspace can create a token, unless an administrator changed that."],
+    "docs": [
+      "https://developers.notion.com/guides/connections-and-tokens/personal-access-tokens",
+      "https://developers.notion.com/reference/get-self",
+      "https://developers.notion.com/guides/mcp/build-mcp-client"
+    ]
+  },
+  "airtable": {
+    "title": "Airtable",
+    "logo": "airtable",
+    "kind": "oauth",
+    "sure": true,
+    "rotates": true,
+    "addresses": {"authorize": "https://airtable.com/oauth2/v1/authorize", "token": "https://airtable.com/oauth2/v1/token"},
+    "redirect": "http://127.0.0.1:47231/callback",
+    "scopes": {"read": ["data.records:read", "schema.bases:read"], "write": ["data.records:write", "schema.bases:write"], "changes": ["webhook:manage"],
+               "email": ["user.email:read"]},
+    "client": {
+      "own": true,
+      "auth": "basic",
+      "fields": [
+        {"name": "client_id", "title": "Client ID"},
+        {
+          "name": "client_secret",
+          "title": "Client secret",
+          "secret": true,
+          "hint": "Leave it empty if you did not generate one.",
+          "optional": true
+        }
+      ],
+      "steps": [
+        {
+          "text": "Open OAuth integrations in Airtable and click Register new OAuth integration.",
+          "url": "https://airtable.com/create/oauth"
+        },
+        {"text": "Name it Racky, type http://127.0.0.1:47231/callback as the redirect URL and click Register integration."},
+        {
+          "text": "Choose the scopes data.records:read, data.records:write, schema.bases:read, schema.bases:write and webhook:manage. Click Save changes."
+        },
+        {"text": "Copy the client ID. Racky does not need a client secret."}
+      ]
+    },
+    "key": {
+      "fields": [{"name": "access_token", "title": "Personal access token", "secret": true}],
+      "steps": [
+        {"text": "Open Personal access tokens in Airtable and click Create new token.", "url": "https://airtable.com/create/tokens"},
+        {"text": "Name it Racky, add the scopes data.records:read and schema.bases:read, and add the bases."},
+        {"text": "To write or to get changes at once, also add data.records:write, schema.bases:write and webhook:manage."},
+        {"text": "Create it and copy the token. Airtable shows it only this once."}
+      ]
+    },
+    "test": {"url": "https://api.airtable.com/v0/meta/whoami", "needs": "id", "account": "email | id"},
+    "mcp": {"url": "https://mcp.airtable.com/mcp"},
+    "docs": [
+      "https://airtable.com/developers/web/api/oauth-reference",
+      "https://airtable.com/developers/web/guides/oauth-integrations",
+      "https://airtable.com/developers/web/api/scopes",
+      "https://airtable.com/developers/web/guides/personal-access-tokens",
+      "https://airtable.com/developers/web/api/get-user-id-scopes"
+    ]
+  },
+  "linear": {
+    "title": "Linear",
+    "logo": "linear",
+    "kind": "oauth",
+    "sure": true,
+    "rotates": true,
+    "addresses": {"authorize": "https://linear.app/oauth/authorize", "token": "https://api.linear.app/oauth/token"},
+    "redirect": "http://localhost:47231/callback",
+    "separator": ",",
+    "scopes": {"read": ["read"], "issues": ["issues:create"], "comments": ["comments:create"]},
+    "client": {
+      "own": true,
+      "fields": [{"name": "client_id", "title": "Client ID"}],
+      "steps": [
+        {"text": "Open the form of a new application in Linear.", "url": "https://linear.app/settings/api/applications/new"},
+        {"text": "Name it Racky, type http://localhost:47231/callback as the callback URL and create it."},
+        {"text": "Copy the client ID."}
+      ]
+    },
+    "key": {
+      "send": {"headers": {"Authorization": "{access_token}"}},
+      "fields": [{"name": "access_token", "title": "Personal API key", "secret": true}],
+      "steps": [
+        {
+          "text": "Open Security & access in Linear, create a personal API key and copy it.",
+          "url": "https://linear.app/settings/account/security"
+        }
+      ]
+    },
+    "test": {
+      "method": "POST",
+      "url": "https://api.linear.app/graphql",
+      "json": {"query": "{ viewer { id name } }"},
+      "needs": "data.viewer.id",
+      "account": "data.viewer.name"
+    },
+    "mcp": {"url": "https://mcp.linear.app/mcp"},
+    "unsure": ["A sign-in that is not used for 30 days ends."],
+    "docs": ["https://linear.app/developers/oauth-2-0-authentication", "https://linear.app/developers/graphql", "https://linear.app/docs/mcp"]
+  },
+  "mixpanel": {
+    "title": "Mixpanel",
+    "logo": "mixpanel",
+    "kind": "key",
+    "sure": true,
+    "rotates": false,
+    "key": {
+      "send": {"basic": ["{username}", "{secret}"]},
+      "fields": [
+        {"name": "username", "title": "Service account username"},
+        {"name": "secret", "title": "Service account secret", "hint": "Mixpanel shows it only once.", "secret": true}
+      ],
+      "steps": [
+        {
+          "text": "Open Service Accounts in the organization settings and add one. It needs the Owner or Admin role.",
+          "url": "https://mixpanel.com/settings/org#serviceaccounts"
+        },
+        {"text": "Choose the role and the projects Racky can read."},
+        {"text": "Copy the username and the secret."}
+      ]
+    },
+    "test": {"url": "https://mixpanel.com/api/app/me"},
+    "mcp": {
+      "url": "https://mcp.mixpanel.com/mcp",
+      "regions": {"eu": "https://mcp-eu.mixpanel.com/mcp", "in": "https://mcp-in.mixpanel.com/mcp"}
+    },
+    "unsure": ["The MCP servers of the eu and in regions send people to the sign-in page of the us region. The documentation names one page for each region."],
+    "docs": ["https://docs.mixpanel.com/reference/service-accounts", "https://docs.mixpanel.com/docs/mcp"]
+  },
+  "linkedin": {
+    "title": "LinkedIn",
+    "logo": "linkedin",
+    "kind": "key",
+    "sure": true,
+    "rotates": false,
+    "scopes": {"ads": ["r_ads", "r_ads_reporting"]},
+    "key": {
+      "days": 60,
+      "fields": [{"name": "access_token", "title": "Access token", "hint": "Works for 60 days.", "secret": true}],
+      "steps": [
+        {"text": "Create an app for the LinkedIn Page of your company.", "url": "https://www.linkedin.com/developers/apps/new"},
+        {"text": "In Products, request the Advertising API and fill in the form. LinkedIn has to approve it before you go on."},
+        {
+          "text": "Open the token generator, choose the app and the scopes r_ads and r_ads_reporting, and allow it.",
+          "url": "https://www.linkedin.com/developers/tools/oauth/token-generator"
+        },
+        {"text": "Click Copy token. Repeat this step every 60 days."}
+      ]
+    },
+    "test": {
+      "url": "https://api.linkedin.com/rest/adAccountUsers?q=authenticatedUser",
+      "headers": {"LinkedIn-Version": "202611", "X-Restli-Protocol-Version": "2.0.0"},
+      "needs": "elements"
+    },
+    "unsure": ["LinkedIn can turn on a browser sign-in for desktop apps, and refresh tokens, only for partners it approves."],
+    "docs": [
+      "https://learn.microsoft.com/en-us/linkedin/marketing/quick-start",
+      "https://learn.microsoft.com/en-us/linkedin/shared/authentication/developer-portal-tools",
+      "https://learn.microsoft.com/en-us/linkedin/marketing/integrations/ads/account-structure/create-and-manage-account-users"
+    ]
+  },
+  "salesforce": {
+    "title": "Salesforce",
+    "logo": "salesforce",
+    "kind": "oauth",
+    "sure": false,
+    "rotates": false,
+    "addresses": {
+      "authorize": "https://{login}.salesforce.com/services/oauth2/authorize",
+      "token": "https://{login}.salesforce.com/services/oauth2/token"
+    },
+    "redirect": "http://localhost:1717/OauthRedirect",
+    "always": ["openid", "refresh_token"],
+    "keep": ["instance_url"],
+    "scopes": {"api": ["api"]},
+    "client": {
+      "own": true,
+      "fields": [
+        {
+          "name": "login",
+          "title": "Domain",
+          "hint": "acme.my, from acme.my.salesforce.com. Type test for a sandbox.",
+          "default": "login"
+        },
+        {"name": "client_id", "title": "Consumer Key"},
+        {"name": "client_secret", "title": "Consumer Secret", "hint": "Only if the app asks for it.", "secret": true, "optional": true}
+      ],
+      "steps": [
+        {"text": "In Salesforce, open Setup, then External Client App Manager, and create an app."},
+        {
+          "text": "Turn on OAuth, type http://localhost:1717/OauthRedirect as the callback URL and add the scopes api, openid and refresh_token."
+        },
+        {"text": "Ask for PKCE and do not ask for a secret. Save and copy the Consumer Key. It can take some minutes to work."}
+      ]
+    },
+    "test": {"url": "https://{login}.salesforce.com/services/oauth2/userinfo", "needs": "user_id", "account": "preferred_username | email"},
+    "unsure": [
+      "Everything but the addresses. The help pages of Salesforce did not open, so check the steps and the test with a free Developer Edition.",
+      "Whether the refresh token changes at each use depends on a setting of the app. Racky saves a new one when it comes."
+    ],
+    "docs": ["https://login.salesforce.com/.well-known/openid-configuration"]
+  },
+  "meta": {
+    "title": "WhatsApp",
+    "logo": "whatsapp",
+    "kind": "key",
+    "sure": true,
+    "rotates": false,
+    "scopes": {"whatsapp": ["business_management", "whatsapp_business_management", "whatsapp_business_messaging"]},
+    "key": {
+      "fields": [
+        {"name": "access_token", "title": "System user token", "secret": true},
+        {"name": "phone_number_id", "title": "Phone number ID", "hint": "In API Setup, under the number."},
+        {
+          "name": "webhook_secret",
+          "title": "App secret",
+          "hint": "In the settings of the app, Basic. It proves that a message came from Meta.",
+          "secret": true
+        },
+        {
+          "name": "verify_token",
+          "title": "Verify token",
+          "hint": "A long text you make up. Type the same one in the webhook settings at Meta.",
+          "secret": true
+        }
+      ],
+      "steps": [
+        {
+          "text": "Open your Meta apps, click Create App and choose Connect with customers through WhatsApp.",
+          "url": "https://developers.facebook.com/apps"
+        },
+        {"text": "Click Start using the API and connect the WhatsApp account. Copy the phone number ID."},
+        {"text": "Open Business settings, then System users, and add one.", "url": "https://business.facebook.com/settings/"},
+        {"text": "Click Assign assets and give it the app and the WhatsApp account."},
+        {
+          "text": "Click Generate token, choose the app, the longest expiration, and the permissions business_management, whatsapp_business_management and whatsapp_business_messaging. Copy the token."
+        }
+      ]
+    },
+    "test": {
+      "url": "https://graph.facebook.com/v27.0/{phone_number_id}?fields=display_phone_number,verified_name",
+      "needs": "display_phone_number",
+      "account": "verified_name | display_phone_number"
+    },
+    "unsure": ["Meta has no way to ask for old messages. They only arrive at a public address, so a pipeline on this Mac cannot read WhatsApp."],
+    "docs": [
+      "https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started",
+      "https://developers.facebook.com/documentation/business-messaging/whatsapp/access-tokens",
+      "https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/phone-numbers"
+    ]
+  },
+  "aws": {
+    "title": "AWS",
+    "logo": "aws",
+    "kind": "cloud",
+    "sure": true,
+    "rotates": false,
+    "terminal": {"sign_in": ["aws", "login"], "who": ["aws", "sts", "get-caller-identity", "--output", "json"], "account": "Arn"},
+    "docs": [
+      "https://docs.aws.amazon.com/cli/latest/reference/login/",
+      "https://docs.aws.amazon.com/cli/latest/reference/sts/get-caller-identity.html"
+    ]
+  },
+  "gcp": {
+    "title": "Google Cloud",
+    "logo": "gcp",
+    "kind": "cloud",
+    "sure": true,
+    "rotates": false,
+    "terminal": {"sign_in": ["gcloud", "auth", "login"], "who": ["gcloud", "auth", "list", "--filter=status:ACTIVE", "--format=value(account)"]},
+    "docs": ["https://docs.cloud.google.com/sdk/gcloud/reference/auth/login", "https://docs.cloud.google.com/sdk/gcloud/reference/auth/list"]
+  },
+  "azure": {
+    "title": "Azure",
+    "logo": "azure",
+    "kind": "cloud",
+    "sure": true,
+    "rotates": false,
+    "terminal": {"sign_in": ["az", "login"], "who": ["az", "account", "show", "--output", "json"], "account": "user.name"},
+    "docs": ["https://learn.microsoft.com/en-us/cli/azure/authenticate-azure-cli", "https://learn.microsoft.com/en-us/cli/azure/account"]
+  },
+  "postgres": {
+    "title": "Postgres",
+    "logo": "postgres",
+    "kind": "key",
+    "sure": true,
+    "rotates": false,
+    "key": {
+      "send": {},
+      "fields": [
+        {"name": "host", "title": "Host", "hint": "db.example.com"},
+        {"name": "port", "title": "Port", "default": "5432"},
+        {"name": "database", "title": "Database"},
+        {"name": "user", "title": "User"},
+        {"name": "password", "title": "Password", "secret": true},
+        {
+          "name": "ca",
+          "title": "Certificate of the server",
+          "hint": "Only when the server uses its own certificate authority. Paste the PEM text.",
+          "optional": true
+        }
+      ],
+      "steps": [{"text": "Create a user for Racky that can only write to its own schema, or only read if the data comes from here."}]
+    },
+    "docs": ["https://www.postgresql.org/docs/current/sql-createrole.html"]
+  }
+}

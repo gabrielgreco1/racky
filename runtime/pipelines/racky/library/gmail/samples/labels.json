@@ -1,0 +1,32 @@
+{
+  "labels": [
+    {
+      "id": "INBOX",
+      "name": "INBOX",
+      "messageListVisibility": "show",
+      "labelListVisibility": "labelShow",
+      "type": "system"
+    },
+    {
+      "id": "SENT",
+      "name": "SENT",
+      "messageListVisibility": "show",
+      "labelListVisibility": "labelShow",
+      "type": "system"
+    },
+    {
+      "id": "SPAM",
+      "name": "SPAM",
+      "messageListVisibility": "hide",
+      "labelListVisibility": "labelHide",
+      "type": "system"
+    },
+    {
+      "id": "Label_7",
+      "name": "Suppliers",
+      "messageListVisibility": "show",
+      "labelListVisibility": "labelShow",
+      "type": "user"
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+; O que um passo pode tocar neste Mac. Tudo que não está aqui é negado. Quem monta os parâmetros é sandbox.py; todos são caminhos reais,
+; porque o macOS compara o caminho de verdade (/private/tmp, nunca /tmp).
+;
+; Sem process-fork: um passo não deixa processo escondido para trás, nem abre /bin/sh.
+; Sem mach-lookup: nada de Chaves, área de transferência, Apple Events nem DNS.
+(version 1)
+(deny default)
+; `deny default` não alcança estes quatro (os perfis da própria Apple também os negam um a um). Sem esta linha um passo lê o ambiente de
+; qualquer programa da pessoa, que é onde muita gente guarda chave, e o número de série do Mac. O próprio processo pode se ver: sem isso o
+; macOS o derruba
+(deny process-info* iokit-get-properties nvram* file-map-executable)
+(allow process-info* (target self))
+
+(allow process-exec (subpath (param "PYTHON")))
+
+; o que a biblioteca do C e o Python leem para começar
+(allow sysctl-read
+  (sysctl-name-prefix "hw.") (sysctl-name-prefix "machdep.cpu.") (sysctl-name-prefix "vm.") (sysctl-name-prefix "kern.os")
+  (sysctl-name "kern.version") (sysctl-name "kern.hostname") (sysctl-name "kern.argmax") (sysctl-name "kern.usrstack64")
+  (sysctl-name "kern.maxfilesperproc"))
+(allow file-read-data (literal "/"))
+(allow file-read-metadata (literal "/") (literal "/etc") (literal "/tmp") (literal "/var")
+  (literal "/private/etc") (literal "/private/tmp") (literal "/private/var"))
+(allow file-read* file-map-executable (subpath "/usr/lib") (subpath "/System/Library") (subpath "/System/Volumes/Preboot/Cryptexes"))
+(allow file-read* (subpath "/private/etc/ssl")
+  (subpath "/usr/share/zoneinfo") (subpath "/usr/share/zoneinfo.default") (subpath "/private/var/db/timezone"))
+(allow file-read* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom") (subpath "/dev/fd"))
+(allow file-write-data (literal "/dev/null"))
+
+; só leitura: o Python com as bibliotecas dele, os pacotes do pipeline, o motor e a pasta do conector ou do pipeline
+(allow file-read* file-map-executable
+  (subpath (param "PYTHON")) (subpath (param "LIBRARIES")) (subpath (param "LINKS")) (subpath (param "PACKAGES")))
+(allow file-read* (subpath (param "RACKY")) (subpath (param "CODE")))
+(allow file-read-data (literal (param "ABOVE_RACKY"))) ; o `import racky` lista a pasta de cima
+(deny file-read* (require-all (subpath (param "CODE")) (regex #"/(\.git|\.env[^/]*)(/|$)")))
+; das pastas de cima, só nome e data
+(allow file-read-metadata
+  (path-ancestors (param "PYTHON")) (path-ancestors (param "LIBRARIES")) (path-ancestors (param "LINKS"))
+  (path-ancestors (param "PACKAGES")) (path-ancestors (param "RACKY")) (path-ancestors (param "CODE")) (path-ancestors (param "SCRATCH"))
+  (path-ancestors (param "TABLES")))
+
+; leitura e escrita: só o rascunho deste processo. A pasta em si não pode sair do lugar: trocada por um link, nossa limpeza apagaria o alvo
+(allow file-read* file-write* (subpath (param "SCRATCH")))
+; um link físico é o mesmo arquivo com outro nome: escrever ou limpar aqui mexeria no de fora. Uma ACL não deixaria a nossa limpeza apagar
+(deny file-link file-write-acl (subpath (param "SCRATCH")))
+(deny file-write-create file-write-unlink (literal (param "SCRATCH")))
+
+; as tabelas do pipeline, um arquivo SQLite: só o processo do nó que mexe nelas recebe o caminho. Nos outros TABLES fica dentro do rascunho.
+; Este arquivo não pode ser trocado, e o que o SQLite cria ao lado tem que ser arquivo mesmo: por um link, o serviço, que está fora do
+; sandbox, abriria outra coisa
+(define (tables end) (literal (string-append (param "TABLES") end)))
+(allow file-read* file-write-data (tables "") (tables ".turn") (tables "-wal") (tables "-shm") (tables "-journal"))
+(allow file-write-create file-write-unlink
+  (require-all (vnode-type REGULAR-FILE) (require-any (tables "-wal") (tables "-shm") (tables "-journal"))))
+(deny file-link (tables "-wal") (tables "-shm") (tables "-journal"))
+
+; rede: só a porta do intermediário deste processo (proxy.py), que confere o endereço. tcp4: em ::1 a mesma porta pode ser de outro programa
+(allow network-outbound (remote tcp4 (string-append "localhost:" (param "PORT"))))

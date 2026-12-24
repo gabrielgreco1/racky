@@ -1,0 +1,36 @@
+[
+  {
+    "event": "Signed up",
+    "properties": {
+      "time": 1798020000,
+      "distinct_id": "91304156-cafc-4673-a237-623d1129c801",
+      "$insert_id": "hpuDqcvpltpCjBsebtxwadtEBDnFAdycabFb",
+      "$browser": "Chrome",
+      "$city": "Sao Paulo",
+      "$current_url": "https://app.example.com/signup",
+      "$os": "Mac OS X",
+      "$region": "Sao Paulo",
+      "mp_country_code": "BR",
+      "mp_lib": "web",
+      "mp_processing_time_ms": 1798020002874,
+      "utm_source": "newsletter",
+      "plan": "Pro"
+    },
+    "at": 1798020000,
+    "id": "hpuDqcvpltpCjBsebtxwadtEBDnFAdycabFb"
+  },
+  {
+    "event": "Purchase",
+    "properties": {
+      "time": 1797933600,
+      "distinct_id": "91304156-cafc-4673-a237-623d1129c801",
+      "$insert_id": "935d87b1-00cd-41b7-be34-b9d98dd08b42",
+      "$import": true,
+      "Item": "Coffee",
+      "Amount": 5.5,
+      "mp_processing_time_ms": 1797940801561
+    },
+    "at": 1797933600,
+    "id": "935d87b1-00cd-41b7-be34-b9d98dd08b42"
+  }
+]

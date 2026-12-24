@@ -1,0 +1,409 @@
+{
+ "object": "list",
+ "results": [
+  {
+   "object": "page",
+   "id": "be633bf1-dfa0-436d-b259-571129a590e5",
+   "created_time": "2026-12-22T18:02:00.000Z",
+   "last_edited_time": "2026-12-23T09:40:00.000Z",
+   "created_by": {
+    "object": "user",
+    "id": "c2f20311-9e54-4d11-8c79-7398424ae41e"
+   },
+   "last_edited_by": {
+    "object": "user",
+    "id": "c2f20311-9e54-4d11-8c79-7398424ae41e"
+   },
+   "cover": null,
+   "icon": null,
+   "parent": {
+    "type": "data_source_id",
+    "data_source_id": "2f26ee68-df30-4251-aad4-8ddc420cba3d",
+    "database_id": "1a44be12-0953-4631-b498-9e5817518db8"
+   },
+   "in_trash": false,
+   "properties": {
+    "Order": {
+     "id": "title",
+     "type": "title",
+     "title": [
+      {
+       "type": "text",
+       "text": {
+        "content": "Order 1042",
+        "link": null
+       },
+       "annotations": {
+        "bold": false,
+        "italic": false,
+        "strikethrough": false,
+        "underline": false,
+        "code": false,
+        "color": "default"
+       },
+       "plain_text": "Order 1042",
+       "href": null
+      }
+     ]
+    },
+    "Status": {
+     "id": "sTaT",
+     "type": "status",
+     "status": {
+      "id": "Z%3ClH",
+      "name": "Paid",
+      "color": "green"
+     }
+    },
+    "Order total (R$)": {
+     "id": "toT%3A",
+     "type": "number",
+     "number": 1249.9
+    },
+    "Discount": {
+     "id": "dIsc",
+     "type": "number",
+     "number": 0.125
+    },
+    "Items": {
+     "id": "iTem",
+     "type": "number",
+     "number": 2
+    },
+    "Due date": {
+     "id": "dueD",
+     "type": "date",
+     "date": {
+      "start": "2026-12-28",
+      "end": "2026-12-30",
+      "time_zone": null
+     }
+    },
+    "Gift": {
+     "id": "giFt",
+     "type": "checkbox",
+     "checkbox": true
+    },
+    "E-mail": {
+     "id": "emlA",
+     "type": "email",
+     "email": "Ana@example.com"
+    },
+    "Phone": {
+     "id": "phnA",
+     "type": "phone_number",
+     "phone_number": "+55 11 98765-4321"
+    },
+    "Notes": {
+     "id": "nOte",
+     "type": "rich_text",
+     "rich_text": [
+      {
+       "type": "text",
+       "text": {
+        "content": "Ring the bell. ",
+        "link": null
+       },
+       "annotations": {
+        "bold": false,
+        "italic": false,
+        "strikethrough": false,
+        "underline": false,
+        "code": false,
+        "color": "default"
+       },
+       "plain_text": "Ring the bell. ",
+       "href": null
+      },
+      {
+       "type": "text",
+       "text": {
+        "content": "Twice.",
+        "link": null
+       },
+       "annotations": {
+        "bold": true,
+        "italic": false,
+        "strikethrough": false,
+        "underline": false,
+        "code": false,
+        "color": "default"
+       },
+       "plain_text": "Twice.",
+       "href": null
+      }
+     ]
+    },
+    "Tags": {
+     "id": "tAgs",
+     "type": "multi_select",
+     "multi_select": [
+      {
+       "id": "f1a0",
+       "name": "Gift",
+       "color": "pink"
+      },
+      {
+       "id": "f1a1",
+       "name": "Fragile",
+       "color": "orange"
+      }
+     ]
+    },
+    "Owner": {
+     "id": "oWnr",
+     "type": "people",
+     "people": [
+      {
+       "object": "user",
+       "id": "c2f20311-9e54-4d11-8c79-7398424ae41e",
+       "name": "Ana Souza",
+       "avatar_url": null,
+       "type": "person",
+       "person": {
+        "email": "ana@example.com"
+       }
+      }
+     ]
+    },
+    "Customer": {
+     "id": "cUst",
+     "type": "relation",
+     "relation": [
+      {
+       "id": "0c1f7cb2-8090-4f18-924e-d92965055e32"
+      }
+     ],
+     "has_more": false
+    },
+    "Customer city": {
+     "id": "cItY",
+     "type": "rollup",
+     "rollup": {
+      "type": "array",
+      "array": [
+       {
+        "type": "rich_text",
+        "rich_text": [
+         {
+          "type": "text",
+          "text": {
+           "content": "Recife",
+           "link": null
+          },
+          "annotations": {
+           "bold": false,
+           "italic": false,
+           "strikethrough": false,
+           "underline": false,
+           "code": false,
+           "color": "default"
+          },
+          "plain_text": "Recife",
+          "href": null
+         }
+        ]
+       }
+      ],
+      "function": "show_original"
+     }
+    },
+    "Net": {
+     "id": "neT0",
+     "type": "formula",
+     "formula": {
+      "type": "number",
+      "number": 1093.6625
+     }
+    },
+    "Files": {
+     "id": "fiLe",
+     "type": "files",
+     "files": [
+      {
+       "name": "label.pdf",
+       "type": "file",
+       "file": {
+        "url": "https://prod-files-secure.s3.us-west-2.amazonaws.com/label.pdf",
+        "expiry_time": "2026-12-23T13:00:00.000Z"
+       }
+      }
+     ]
+    },
+    "Number": {
+     "id": "uNid",
+     "type": "unique_id",
+     "unique_id": {
+      "prefix": "ORD",
+      "number": 1
+     }
+    },
+    "Send update": {
+     "id": "btnA",
+     "type": "button",
+     "button": {}
+    }
+   },
+   "url": "https://app.notion.com/p/Order-1042-be633bf1dfa0436db259571129a590e5",
+   "public_url": null
+  },
+  {
+   "object": "page",
+   "id": "d093f1d2-0046-4ce7-8b36-e58a3f0d8043",
+   "created_time": "2026-12-23T09:14:00.000Z",
+   "last_edited_time": "2026-12-23T09:14:00.000Z",
+   "created_by": {
+    "object": "user",
+    "id": "c2f20311-9e54-4d11-8c79-7398424ae41e"
+   },
+   "last_edited_by": {
+    "object": "user",
+    "id": "c2f20311-9e54-4d11-8c79-7398424ae41e"
+   },
+   "cover": null,
+   "icon": null,
+   "parent": {
+    "type": "data_source_id",
+    "data_source_id": "2f26ee68-df30-4251-aad4-8ddc420cba3d",
+    "database_id": "1a44be12-0953-4631-b498-9e5817518db8"
+   },
+   "in_trash": false,
+   "properties": {
+    "Order": {
+     "id": "title",
+     "type": "title",
+     "title": [
+      {
+       "type": "text",
+       "text": {
+        "content": "Order 1043",
+        "link": null
+       },
+       "annotations": {
+        "bold": false,
+        "italic": false,
+        "strikethrough": false,
+        "underline": false,
+        "code": false,
+        "color": "default"
+       },
+       "plain_text": "Order 1043",
+       "href": null
+      }
+     ]
+    },
+    "Status": {
+     "id": "sTaT",
+     "type": "status",
+     "status": {
+      "id": "8a2c",
+      "name": "Waiting",
+      "color": "yellow"
+     }
+    },
+    "Order total (R$)": {
+     "id": "toT%3A",
+     "type": "number",
+     "number": 80
+    },
+    "Discount": {
+     "id": "dIsc",
+     "type": "number",
+     "number": null
+    },
+    "Items": {
+     "id": "iTem",
+     "type": "number",
+     "number": null
+    },
+    "Due date": {
+     "id": "dueD",
+     "type": "date",
+     "date": {
+      "start": "2026-12-24T15:00:00.000-03:00",
+      "end": null,
+      "time_zone": null
+     }
+    },
+    "Gift": {
+     "id": "giFt",
+     "type": "checkbox",
+     "checkbox": false
+    },
+    "E-mail": {
+     "id": "emlA",
+     "type": "email",
+     "email": null
+    },
+    "Phone": {
+     "id": "phnA",
+     "type": "phone_number",
+     "phone_number": null
+    },
+    "Notes": {
+     "id": "nOte",
+     "type": "rich_text",
+     "rich_text": []
+    },
+    "Tags": {
+     "id": "tAgs",
+     "type": "multi_select",
+     "multi_select": []
+    },
+    "Owner": {
+     "id": "oWnr",
+     "type": "people",
+     "people": []
+    },
+    "Customer": {
+     "id": "cUst",
+     "type": "relation",
+     "relation": [],
+     "has_more": false
+    },
+    "Customer city": {
+     "id": "cItY",
+     "type": "rollup",
+     "rollup": {
+      "type": "array",
+      "array": [],
+      "function": "show_original"
+     }
+    },
+    "Net": {
+     "id": "neT0",
+     "type": "formula",
+     "formula": {
+      "type": "unsupported",
+      "unsupported": {}
+     }
+    },
+    "Files": {
+     "id": "fiLe",
+     "type": "files",
+     "files": []
+    },
+    "Number": {
+     "id": "uNid",
+     "type": "unique_id",
+     "unique_id": {
+      "prefix": "ORD",
+      "number": 2
+     }
+    },
+    "Send update": {
+     "id": "btnA",
+     "type": "button",
+     "button": {}
+    }
+   },
+   "url": "https://app.notion.com/p/Order-1043-d093f1d200464ce78b36e58a3f0d8043",
+   "public_url": null
+  }
+ ],
+ "next_cursor": null,
+ "has_more": false,
+ "type": "page_or_data_source",
+ "page_or_data_source": {},
+ "request_id": "9f1c1d52-6a0e-4a53-8f0b-0b7a4f2f6f0e"
+}

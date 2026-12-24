@@ -1,0 +1,131 @@
+{
+ "headers": {
+  "Content-Type": "application/json", "User-Agent": "Shopify-Captain-Hook", "X-Shopify-Topic": "orders/updated",
+  "X-Shopify-Shop-Domain": "acme.myshopify.com", "X-Shopify-API-Version": "2026-10",
+  "X-Shopify-Webhook-Id": "0c1f3a52-6f0e-4c0e-9d0b-52e1b8a7c114", "X-Shopify-Triggered-At": "2026-12-22T13:12:41.102938475Z",
+  "X-Shopify-Event-Id": "5f0b3a9e-51c4-4f43-9a55-0f7a3f1f2c77"
+ },
+ "body": {
+  "id": 5824360906931, "admin_graphql_api_id": "gid://shopify/Order/5824360906931", "app_id": 580111, "browser_ip": null,
+  "buyer_accepts_marketing": false, "cancel_reason": null, "cancelled_at": null, "cart_token": null, "checkout_token": null,
+  "client_details": null, "closed_at": null, "confirmation_number": "T4QW1ZX8R", "confirmed": true,
+  "contact_email": "ana.souza@example.com", "created_at": "2026-12-20T15:00:27-03:00", "currency": "BRL",
+  "current_shipping_price_set": {
+   "shop_money": {"amount": "20.00", "currency_code": "BRL"}, "presentment_money": {"amount": "20.00", "currency_code": "BRL"}
+  },
+  "current_subtotal_price": "196.45",
+  "current_subtotal_price_set": {
+   "shop_money": {"amount": "196.45", "currency_code": "BRL"}, "presentment_money": {"amount": "196.45", "currency_code": "BRL"}
+  },
+  "current_total_additional_fees_set": null, "current_total_discounts": "0.00",
+  "current_total_discounts_set": {
+   "shop_money": {"amount": "0.00", "currency_code": "BRL"}, "presentment_money": {"amount": "0.00", "currency_code": "BRL"}
+  },
+  "current_total_duties_set": null, "current_total_price": "216.45",
+  "current_total_price_set": {
+   "shop_money": {"amount": "216.45", "currency_code": "BRL"}, "presentment_money": {"amount": "216.45", "currency_code": "BRL"}
+  },
+  "current_total_tax": "0.00",
+  "current_total_tax_set": {
+   "shop_money": {"amount": "0.00", "currency_code": "BRL"}, "presentment_money": {"amount": "0.00", "currency_code": "BRL"}
+  },
+  "customer_locale": "pt-BR", "device_id": null, "discount_codes": [], "duties_included": false, "email": "ana.souza@example.com",
+  "estimated_taxes": false, "financial_status": "partially_refunded", "fulfillment_status": "fulfilled", "landing_site": null,
+  "landing_site_ref": null, "location_id": null, "merchant_business_entity_id": "MTU0ODM4MDAwOQ", "merchant_of_record_app_id": null,
+  "name": "#1042", "note": null, "note_attributes": [], "number": 42, "order_number": 1042,
+  "order_status_url": "https://acme.example/orders/a1b2c3/authenticate?key=invented", "original_total_additional_fees_set": null,
+  "original_total_duties_set": null, "payment_gateway_names": ["shopify_payments"], "phone": null, "po_number": null,
+  "presentment_currency": "BRL", "processed_at": "2026-12-20T15:00:26-03:00", "reference": null, "referring_site": null,
+  "source_identifier": null, "source_name": "web", "source_url": null, "subtotal_price": "392.90",
+  "subtotal_price_set": {
+   "shop_money": {"amount": "392.90", "currency_code": "BRL"}, "presentment_money": {"amount": "392.90", "currency_code": "BRL"}
+  },
+  "tags": "vip, wholesale", "tax_exempt": false, "tax_lines": [], "taxes_included": false, "test": false, "token": "a1b2c3",
+  "total_cash_rounding_payment_adjustment_set": {
+   "shop_money": {"amount": "0.00", "currency_code": "BRL"}, "presentment_money": {"amount": "0.00", "currency_code": "BRL"}
+  },
+  "total_cash_rounding_refund_adjustment_set": {
+   "shop_money": {"amount": "0.00", "currency_code": "BRL"}, "presentment_money": {"amount": "0.00", "currency_code": "BRL"}
+  },
+  "total_discounts": "0.00",
+  "total_discounts_set": {
+   "shop_money": {"amount": "0.00", "currency_code": "BRL"}, "presentment_money": {"amount": "0.00", "currency_code": "BRL"}
+  },
+  "total_line_items_price": "392.90",
+  "total_line_items_price_set": {
+   "shop_money": {"amount": "392.90", "currency_code": "BRL"}, "presentment_money": {"amount": "392.90", "currency_code": "BRL"}
+  },
+  "total_outstanding": "0.00", "total_price": "412.90",
+  "total_price_set": {
+   "shop_money": {"amount": "412.90", "currency_code": "BRL"}, "presentment_money": {"amount": "412.90", "currency_code": "BRL"}
+  },
+  "total_shipping_price_set": {
+   "shop_money": {"amount": "20.00", "currency_code": "BRL"}, "presentment_money": {"amount": "20.00", "currency_code": "BRL"}
+  },
+  "total_tax": "0.00",
+  "total_tax_set": {
+   "shop_money": {"amount": "0.00", "currency_code": "BRL"}, "presentment_money": {"amount": "0.00", "currency_code": "BRL"}
+  },
+  "total_tip_received": "0.00", "total_weight": 800, "updated_at": "2026-12-22T10:12:40-03:00", "user_id": null,
+  "billing_address": {
+   "first_name": "Ana", "address1": "Rua das Flores, 120", "phone": "+55 11 98765-4321", "city": "São Paulo", "zip": "01310-100",
+   "province": "São Paulo", "country": "Brazil", "last_name": "Souza", "address2": null, "company": null, "latitude": null,
+   "longitude": null, "name": "Ana Souza", "country_code": "BR", "province_code": "SP"
+  },
+  "customer": {
+   "id": 7309412532403, "created_at": "2026-12-20T14:58:03-03:00", "updated_at": "2026-12-20T15:00:28-03:00", "first_name": "Ana",
+   "last_name": "Souza", "state": "disabled", "note": null, "verified_email": true, "multipass_identifier": null, "tax_exempt": false,
+   "email": "ana.souza@example.com", "phone": "+5511987654321", "currency": "BRL", "tax_exemptions": [],
+   "admin_graphql_api_id": "gid://shopify/Customer/7309412532403",
+   "default_address": {
+    "id": 9412345678003, "customer_id": 7309412532403, "first_name": "Ana", "last_name": "Souza", "company": null,
+    "address1": "Rua das Flores, 120", "address2": null, "city": "São Paulo", "province": "São Paulo", "country": "Brazil",
+    "zip": "01310-100", "phone": "+55 11 98765-4321", "name": "Ana Souza", "province_code": "SP", "country_code": "BR",
+    "country_name": "Brazil", "default": true
+   }
+  },
+  "discount_applications": [], "fulfillments": [],
+  "line_items": [
+   {
+    "id": 14872360419507, "admin_graphql_api_id": "gid://shopify/LineItem/14872360419507", "attributed_staffs": [], "current_quantity": 1,
+    "fulfillable_quantity": 0, "fulfillment_service": "manual", "fulfillment_status": "fulfilled", "gift_card": false, "grams": 400,
+    "name": "Canvas bag", "price": "196.45",
+    "price_set": {
+     "shop_money": {"amount": "196.45", "currency_code": "BRL"}, "presentment_money": {"amount": "196.45", "currency_code": "BRL"}
+    },
+    "product_exists": true, "product_id": 8051234567347, "properties": [], "quantity": 2, "requires_shipping": true,
+    "sales_line_item_group_id": null, "selling_plan_id": null, "sku": "BAG-01", "taxable": true, "title": "Canvas bag",
+    "total_discount": "0.00",
+    "total_discount_set": {
+     "shop_money": {"amount": "0.00", "currency_code": "BRL"}, "presentment_money": {"amount": "0.00", "currency_code": "BRL"}
+    },
+    "variant_id": null, "variant_inventory_management": null, "variant_title": null, "vendor": "Acme", "tax_lines": [], "duties": [],
+    "discount_allocations": []
+   }
+  ],
+  "payment_terms": null, "refunds": [],
+  "shipping_address": {
+   "first_name": "Ana", "address1": "Rua das Flores, 120", "phone": "+55 11 98765-4321", "city": "São Paulo", "zip": "01310-100",
+   "province": "São Paulo", "country": "Brazil", "last_name": "Souza", "address2": null, "company": null, "latitude": null,
+   "longitude": null, "name": "Ana Souza", "country_code": "BR", "province_code": "SP"
+  },
+  "shipping_lines": [
+   {
+    "id": 4612345678003, "carrier_identifier": null, "code": null,
+    "current_discounted_price_set": {
+     "shop_money": {"amount": "20.00", "currency_code": "BRL"}, "presentment_money": {"amount": "20.00", "currency_code": "BRL"}
+    },
+    "discounted_price": "20.00",
+    "discounted_price_set": {
+     "shop_money": {"amount": "20.00", "currency_code": "BRL"}, "presentment_money": {"amount": "20.00", "currency_code": "BRL"}
+    },
+    "is_removed": false, "phone": null, "price": "20.00",
+    "price_set": {
+     "shop_money": {"amount": "20.00", "currency_code": "BRL"}, "presentment_money": {"amount": "20.00", "currency_code": "BRL"}
+    },
+    "requested_fulfillment_service_id": null, "source": "shopify", "title": "Standard", "tax_lines": [], "discount_allocations": []
+   }
+  ],
+  "returns": [], "line_item_groups": []
+ }
+}

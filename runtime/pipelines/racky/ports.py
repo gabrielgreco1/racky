@@ -68,7 +68,7 @@ class Message:
     id: str
     body: dict[str, Any]
     handle: Any = None
-    deliveries: int = 1  # quantas vezes a fila já entregou esta mensagem
+    deliveries: int = 1  # quantas vezes ela já foi entregue, contando também quando foi gravada de novo para esperar
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,7 +134,8 @@ class Queue(Protocol):
         """Pronto: a mensagem não volta."""
 
     def retry(self, message: Message, delay: int) -> None:
-        """Devolve para tentar de novo depois de `delay` segundos."""
+        """Devolve para tentar de novo depois de `delay` segundos. `deliveries` continua de onde estava, e a fila só desiste depois de 20: quem
+        decide segurar é o motor, bem antes."""
 
     def depth(self) -> Depth: ...
 
@@ -147,7 +148,7 @@ class Queue(Protocol):
 
 @runtime_checkable
 class Secrets(Protocol):
-    """Credenciais do pipeline: Parameter Store, Secret Manager, Key Vault ou o cofre do Racky. Um documento por conexão."""
+    """Credenciais do pipeline: Parameter Store, Secret Manager, Key Vault ou o cofre do Racky. Um documento por conexão, de até 64 KB."""
 
     def get(self, name: str) -> dict[str, Any] | None: ...
 

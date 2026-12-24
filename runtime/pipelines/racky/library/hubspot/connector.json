@@ -1,0 +1,125 @@
+{
+  "racky": 1,
+  "app": "hubspot",
+  "title": "HubSpot",
+  "logo": "hubspot",
+  "kind": "app",
+  "about": "Contacts, companies and deals. The webhook is part of an app that you create in HubSpot; asking needs only a key.",
+  "hosts": ["api.hubapi.com"],
+  "auth": {"provider": "hubspot", "scopes": ["crm.objects.contacts.read", "crm.objects.companies.read", "crm.objects.deals.read"]},
+  "settings": [
+    {"name": "start_from", "title": "Since", "hint": "A date like 2026-01-01. Empty brings everything."}
+  ],
+  "receives": {
+    "signature": {"scheme": "hubspot"},
+    "type": "body:[0].subscriptionType | [0].eventType",
+    "time": "body:[0].occurredAt",
+    "events": [
+      "object.creation", "object.propertyChange", "object.associationChange", "object.deletion", "object.merge", "object.restore",
+      "contact.privacyDeletion"
+    ],
+    "register": "hand",
+    "answer_in": 5
+  },
+  "asks": {"every": "15m", "overlap": "5m", "about": "Deleted records leave once a day. The ones deleted for good leave only by webhook."},
+  "gives": {
+    "contacts": {
+      "about": "One row per contact. The company is the main one, when there are several.",
+      "key": ["contact_id"],
+      "fields": {
+        "contact_id": {"from": "id", "type": "id", "needed": true},
+        "email": {"from": "properties.email", "type": "email"},
+        "first_name": {"from": "properties.firstname", "type": "name"},
+        "last_name": {"from": "properties.lastname", "type": "name"},
+        "phone": {"from": "properties.phone | properties.mobilephone", "type": "text"},
+        "company_id": {"type": "id"},
+        "company_name": {"from": "properties.company", "type": "text"},
+        "job_title": {"from": "properties.jobtitle", "type": "text"},
+        "lifecycle_stage": {"from": "properties.lifecyclestage", "type": "text"},
+        "lead_status": {"from": "properties.hs_lead_status", "type": "text"},
+        "source": {"from": "properties.hs_analytics_source", "type": "text"},
+        "city": {"from": "properties.city", "type": "text"},
+        "state": {"from": "properties.state", "type": "text"},
+        "country": {"from": "properties.country", "type": "text"},
+        "owner_id": {"from": "properties.hubspot_owner_id", "type": "id"},
+        "created_at": {"from": "properties.createdate", "type": "time"},
+        "updated_at": {"from": "properties.lastmodifieddate", "type": "time"}
+      }
+    },
+    "companies": {
+      "about": "One row per company.",
+      "key": ["company_id"],
+      "fields": {
+        "company_id": {"from": "id", "type": "id", "needed": true},
+        "company_name": {"from": "properties.name", "type": "text"},
+        "domain": {"from": "properties.domain", "type": "text"},
+        "phone": {"from": "properties.phone", "type": "text"},
+        "industry": {"from": "properties.industry", "type": "text"},
+        "employees": {"from": "properties.numberofemployees", "type": "number", "decimal": "."},
+        "annual_revenue": {"from": "properties.annualrevenue", "type": "money", "decimal": "."},
+        "lifecycle_stage": {"from": "properties.lifecyclestage", "type": "text"},
+        "city": {"from": "properties.city", "type": "text"},
+        "state": {"from": "properties.state", "type": "text"},
+        "country": {"from": "properties.country", "type": "text"},
+        "parent_company_id": {"from": "properties.hs_parent_company_id", "type": "id"},
+        "owner_id": {"from": "properties.hubspot_owner_id", "type": "id"},
+        "created_at": {"from": "properties.createdate", "type": "time"},
+        "updated_at": {"from": "properties.hs_lastmodifieddate", "type": "time"}
+      }
+    },
+    "deals": {
+      "about": "One row per deal. To add up deals in different currencies, use amount_in_company_currency.",
+      "key": ["deal_id"],
+      "fields": {
+        "deal_id": {"from": "id", "type": "id", "needed": true},
+        "deal_name": {"from": "properties.dealname", "type": "text"},
+        "amount": {"from": "properties.amount", "type": "money", "decimal": "."},
+        "currency": {"from": "properties.deal_currency_code", "type": "currency"},
+        "amount_in_company_currency": {"from": "properties.amount_in_home_currency", "type": "money", "decimal": "."},
+        "pipeline": {"from": "names.pipeline | properties.pipeline", "type": "text"},
+        "stage": {"from": "names.dealstage | properties.dealstage", "type": "text"},
+        "stage_id": {"from": "properties.dealstage", "type": "id"},
+        "probability": {"from": "properties.hs_deal_stage_probability", "type": "percent", "fraction": true, "decimal": "."},
+        "deal_type": {"from": "properties.dealtype", "type": "text"},
+        "closed": {"from": "properties.hs_is_closed", "type": "boolean"},
+        "won": {"from": "properties.hs_is_closed_won", "type": "boolean"},
+        "lost_reason": {"from": "properties.closed_lost_reason", "type": "text"},
+        "closes_at": {"from": "properties.closedate", "type": "time"},
+        "company_id": {"type": "id"},
+        "owner_id": {"from": "properties.hubspot_owner_id", "type": "id"},
+        "created_at": {"from": "properties.createdate", "type": "time"},
+        "updated_at": {"from": "properties.hs_lastmodifieddate", "type": "time"}
+      }
+    }
+  },
+  "says": {
+    "contacts": "Contact {email}",
+    "companies": "Company {company_name}",
+    "deals": "Deal {deal_name}: {stage}, {amount:money} {currency}",
+    "object.deletion": "A record was deleted",
+    "contact.privacyDeletion": "A contact was deleted for good"
+  },
+  "docs": [
+    "https://developers.hubspot.com/docs/api-reference/latest/crm/search-the-crm",
+    "https://developers.hubspot.com/docs/api-reference/latest/crm/understanding-the-crm",
+    "https://developers.hubspot.com/docs/api-reference/latest/crm/objects/contacts/guide",
+    "https://developers.hubspot.com/docs/api-reference/latest/crm/objects/companies/guide",
+    "https://developers.hubspot.com/docs/api-reference/latest/crm/objects/deals/guide",
+    "https://developers.hubspot.com/docs/api-reference/latest/crm/objects/contacts/get-contacts",
+    "https://developers.hubspot.com/docs/api-reference/latest/crm/objects/contacts/batch/get-contacts",
+    "https://developers.hubspot.com/docs/api-reference/latest/crm/associations/associate-records/guide",
+    "https://developers.hubspot.com/docs/api-reference/latest/crm/pipelines/get-pipelines",
+    "https://developers.hubspot.com/docs/api-reference/latest/account/account-information/get-account-details",
+    "https://developers.hubspot.com/docs/api-reference/latest/webhooks/guide",
+    "https://developers.hubspot.com/docs/apps/developer-platform/add-features/configure-webhooks",
+    "https://developers.hubspot.com/docs/apps/legacy-apps/public-apps/create-generic-webhook-subscriptions",
+    "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/authentication/request-validation",
+    "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/authentication/account-service-keys",
+    "https://developers.hubspot.com/docs/developer-tooling/platform/usage-guidelines",
+    "https://knowledge.hubspot.com/properties/hubspots-default-contact-properties",
+    "https://knowledge.hubspot.com/properties/hubspot-crm-default-company-properties",
+    "https://knowledge.hubspot.com/properties/hubspots-default-deal-properties",
+    "https://knowledge.hubspot.com/records/restore-deleted-records"
+  ],
+  "built": {"by": "racky", "at": "2026-12-23", "tested": "sample"}
+}
