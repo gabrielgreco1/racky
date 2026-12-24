@@ -10,12 +10,17 @@ import datetime as dt
 import re
 import unicodedata
 import zoneinfo
+from typing import Any
 
 OPEN_RACKY = "Open Racky to use this."
+KEYCHAIN = {"locked": "Racky needs your Keychain to go on. Click Unlock in Racky.",
+            "denied": "macOS did not let Racky use your Keychain. Quit and reopen Racky, then choose Always Allow."}
 PLACES = {"aws": "AWS", "gcp": "Google Cloud", "azure": "Azure", "mac": "This Mac"}
 AGENTS = {"claude": "Claude", "codex": "Codex", "cloud": "Claude, in your cloud", "person": "You"}
 STEPS_VIEW, WHERE_VIEW = "Steps", "Where it runs"
 _HIDDEN = re.compile("[\u00ad\u034f\u115f\u1160\u17b4\u17b5\u3164\uffa0\ufe00-\ufe0f]|[\U000e0000-\U000e0fff]")
+_EMOJI = re.compile("((?<=[\u203c-\u3299\U0001f000-\U0001faff#*0-9])\ufe0f|(?<=[\ufe0f\U0001f000-\U0001faff])\u200d(?=[\u2640-\u27a1\U0001f000-\U0001faff]))")
+_COLOR = re.compile("\x1b\\[[0-9;:?]*[A-Za-z]")
 
 
 def count(number: float) -> str:
@@ -92,7 +97,7 @@ def sentence(text: str) -> str:
 
 def visible(text: str) -> str:
     """Escreve por extenso (`\\u202e`) todo caractere de controle, de direção ou invisível, menos fim de linha e tab."""
-    if text.isascii() and text.isprintable():
+    if text.replace("\n", "").replace("\t", "").isprintable() and not _HIDDEN.search(text):
         return text
     return "".join(one if one in "\n\t" or not _unseen(one) else _spelled(one) for one in text)
 
@@ -100,6 +105,23 @@ def visible(text: str) -> str:
 def hides(text: str) -> bool:
     """Tem alguma coisa que a pessoa não veria."""
     return visible(text) != text
+
+
+def said(text: str, most: int) -> str:
+    """Fala de gente ou de agente, e o que um terminal mostrou: igual a `visible`, mas um emoji de várias partes fica inteiro e as cores do
+    terminal saem. Cortada em `most`."""
+    text = _COLOR.sub("", text.replace("\r\n", "\n"))
+    cut = "…" if len(text) > most else ""
+    return "".join(part if n % 2 else visible(part) for n, part in enumerate(_EMOJI.split(text[:most]))) + cut
+
+
+def tidy(data: Any, most: int) -> Any:
+    """Um documento de fora com todo texto passado por `said`."""
+    if isinstance(data, str):
+        return said(data, most)
+    if isinstance(data, dict):
+        return {name: tidy(one, most) for name, one in data.items()}
+    return [tidy(one, most) for one in data] if isinstance(data, list) else data
 
 
 def short(text: str, most: int) -> str:
@@ -124,4 +146,5 @@ def _spelled(one: str) -> str:
 
 
 def _local(at: float, zone: str) -> dt.datetime:
-    return dt.datetime.fromtimestamp(at, zoneinfo.ZoneInfo(zone))
+    """Sem `zone`, a deste Mac."""
+    return dt.datetime.fromtimestamp(at, zoneinfo.ZoneInfo(zone) if zone else None)

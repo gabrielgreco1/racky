@@ -110,7 +110,7 @@ class JobsTests(unittest.TestCase):
 class HouseTests(unittest.TestCase):
     def test_every_piece_has_its_double_and_the_double_keeps_the_contract(self):
         parts = house(self)
-        self.assertEqual(set(PIECES), {name for name in Parts.__annotations__ if name not in ("home", "store", "work", "hub", "jobs", "dev", "now", "log", "version")})
+        self.assertEqual(set(PIECES), {name for name in Parts.__annotations__ if name not in ("home", "store", "work", "hub", "jobs", "dev", "now", "log", "version", "gate")})
         with self.assertRaises(TypeError):
             parts.plans.make("only-the-name")
         with self.assertRaises(AttributeError):

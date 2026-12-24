@@ -1,0 +1,102 @@
+/* Cores, letra e as peças que toda tela usa. As medidas são as das imagens aprovadas (docs/pipelines/telas/fonte). */
+
+@font-face { font-family: Geist; src: url("/assets/fonts/Geist.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+@font-face { font-family: "Geist Mono"; src: url("/assets/fonts/GeistMono.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+
+:root {
+  color-scheme: dark;
+  --chrome: #141518; --canvas: #0e0f11; --card: #16171a; --raised: #1c1d21; --hover: #23252a; --active: #2c2e33; --segment: #3a3c42;
+  --rule: #222429; --line: #2c2e33; --outline: #44474e;
+  --ink: #ecedef; --ink-2: #b4b7be; --ink-3: #a4a7ae; --ink-4: #9a9da5; --focus: #8ab4ff;
+}
+
+/* Um tom diz quatro cores: `--dot` (ponto e barra), `--text` e `--back` (selo) e `--soft` (texto solto na mesma cor). */
+.t-neutral { --dot: #565a64; --text: #ecedef; --back: #2c2e33; --soft: #a4a7ae; }
+.t-good { --dot: #3ecf8e; --text: #8fe3b4; --back: #17301f; --soft: #8fe3b4; }
+.t-info { --dot: #8ab4ff; --text: #a9c8ff; --back: #1d2a40; --soft: #a9c8ff; }
+.t-ai { --dot: #a685ff; --text: #c9b6ff; --back: #2b2342; --soft: #c9b6ff; }
+.t-warn { --dot: #eab308; --text: #f2d38a; --back: #332a14; --soft: #f2d38a; }
+.t-bad { --dot: #ff6568; --text: #ffb0b1; --back: #3d1e20; --soft: #ff9a9c; }
+.ink { color: var(--soft); }
+
+* { box-sizing: border-box; scrollbar-color: #3a3c42 transparent; scrollbar-width: thin; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font: 13px/18px Geist, system-ui, sans-serif; }
+h1, h2, p { margin: 0; font: inherit; }
+a { color: var(--ink); text-decoration: none; }
+button { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+input, textarea, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+main:focus-visible, .panel:focus-visible, .dialog:focus-visible, .sheet:focus-visible, .menu-pop:focus-visible, .rail:focus-visible { outline: none; }
+.mono { font-family: "Geist Mono", ui-monospace, Menlo, monospace; }
+
+.icon, .logo { flex: none; display: block; }
+.icon { stroke-linecap: round; stroke-linejoin: round; }
+.tile-mark { border-radius: 7px; }
+.letters { flex: none; display: flex; align-items: center; justify-content: center; width: var(--size); height: var(--size); border-radius: 25%; background: var(--segment); font-size: calc(var(--size) * .5); font-weight: 600; line-height: 1; }
+.ico { flex: none; display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px; background: #23252a; color: #d6d8dc; }
+.ico.big { width: 38px; height: 38px; border-radius: 11px; }
+
+.words { flex: 1; min-width: 0; }
+.words > span { display: block; }
+.cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.strong { font-weight: 600; }
+.small { font-size: 12px; }
+.dim { color: var(--ink-4); }
+.gap { flex: 1 1 0; }
+.marks { display: flex; align-items: center; gap: 5px; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dot); }
+.dot.off { background: #6b6f78; }
+.bars { display: flex; align-items: flex-end; gap: 2px; height: 22px; }
+.bar { width: 5px; border-radius: 2px; background: var(--dot); }
+.t-neutral.bar.now { background: #ecedef; }
+.bars.little { height: 18px; }
+.bars.little .bar { width: 4px; border-radius: 1px; }
+
+/* Botões: `do` é uma `Action`; `quiet` é só o fundo quando o mouse passa. */
+.do { flex: none; display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 32px; padding: 0 12px; border-radius: 8px; font-weight: 500; white-space: nowrap; }
+.do.outline { border: 1px solid var(--outline); }
+.do.primary { padding: 0 14px; background: #e6e8ec; color: #141518; font-weight: 600; }
+.do.danger { border: 1px solid #6b2f32; color: #ffb0b1; }
+.do.bare, .square { flex: none; display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; min-height: 0; padding: 0; border-radius: 8px; color: #d6d8dc; }
+.quiet:hover, .do:hover { background: #23252a; }
+.do.primary:hover { background: #fff; }
+.do.danger:hover { background: #3d1e20; }
+.do[aria-disabled], .do[aria-disabled]:hover { background: none; border-color: var(--line); color: #8b8f98; cursor: default; }
+.do.primary[aria-disabled], .do.primary[aria-disabled]:hover { background: var(--active); }
+.row { display: flex; align-items: center; gap: 8px; }
+.row.end { justify-content: flex-end; }
+
+.choices { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--raised); }
+.choices button { display: flex; align-items: center; gap: 7px; min-height: 28px; padding: 0 10px; border-radius: 6px; color: var(--ink-2); font-weight: 500; white-space: nowrap; }
+.choices button:hover { background: #23252a; }
+.choices button[aria-pressed="true"] { background: var(--segment); color: #fff; }
+.choices button[aria-disabled] { color: #8b8f98; cursor: default; }
+.badge { padding: 3px 10px; border-radius: 99px; background: var(--back); color: var(--text); font-size: 12px; font-weight: 500; }
+
+/* Movimento. Nada anda sozinho: cada um destes está num estado que o documento disse. */
+.spin { animation: spin .9s linear infinite; }
+.pop { animation: pop .35s cubic-bezier(.2, .9, .3, 1.15); }
+.flow { stroke-dasharray: 5 6; animation: flow .5s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes pop { from { opacity: 0; transform: scale(.93); } }
+@keyframes flow { to { stroke-dashoffset: -11; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* Por cima da página. */
+.catch, .veil { position: fixed; inset: 0; z-index: 20; }
+.veil { display: flex; align-items: center; justify-content: center; padding: 24px; background: #0009; }
+.menu-pop, .rail, .sheet, .dialog { border: 1px solid var(--outline); border-radius: 14px; background: var(--raised); box-shadow: 0 18px 44px #000000a6; }
+.menu-pop { position: absolute; min-width: 200px; max-width: 320px; padding: 6px; }
+.menu-pop .do { width: 100%; justify-content: flex-start; gap: 10px; padding: 0 10px; border: 0; }
+.menu-pop .do.danger { color: #ffb0b1; }
+.dialog { width: 400px; padding: 18px; }
+.dialog p { margin-bottom: 18px; font-size: 14px; line-height: 21px; }
+.sheet { display: flex; flex-direction: column; width: 520px; max-width: 100%; max-height: 100%; }
+.sheet > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 49px; padding: 9px 10px 9px 18px; }
+.sheet h2 { font-size: 15px; line-height: 20px; font-weight: 600; }
+.sheet > p { padding: 0 18px 18px; }
+.says { position: fixed; left: 0; right: 0; bottom: 18px; z-index: 30; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+.say { display: flex; align-items: center; gap: 10px; max-width: min(560px, calc(100vw - 32px)); min-height: 42px; padding: 6px 14px; border: 1px solid var(--outline); border-radius: 12px; background: var(--raised);
+  box-shadow: 0 18px 44px #000000a6; font-weight: 500; pointer-events: auto; }
+.say:has(button) { padding-right: 6px; }
+.say[role="alert"] > span { color: #ffb0b1; }

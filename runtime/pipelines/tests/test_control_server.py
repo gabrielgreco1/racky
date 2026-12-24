@@ -343,6 +343,13 @@ class StreamTests(ServerCase):
         listener.close()
         self.assertEqual(list(messages), [])
 
+    def test_the_first_document_of_a_screen_does_not_hide_a_newer_one(self):
+        """A tela abriu, o documento dela demorou a ficar pronto, e no meio a coisa mudou."""
+        listener = Listener(["a"])
+        listener.put("a", {"rev": 7})
+        listener.put("a", {"rev": 6})
+        self.assertEqual(next(listener.messages())["doc"], {"rev": 7})
+
     def test_nobody_watching_means_no_work(self):
         hub = Hub()
         listener = hub.listen(["home"])

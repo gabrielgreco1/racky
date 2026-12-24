@@ -2,10 +2,16 @@
 
 Só a pessoa abre estes arquivos (0600, pasta 0700), e nenhum tem segredo. Documento é trocado inteiro (arquivo novo e troca de nome): quem morre no
 meio deixa o de antes. Registro (`.jsonl`) só cresce, uma linha por vez; linha cortada por uma queda é ignorada na leitura.
+
+Uma tela aberta tira quatro fotos por segundo, e um ano de história são centenas de arquivos: cada um só é lido de novo quando muda. Por isso o que
+sai daqui é de todos: ninguém muda uma linha ou um registro que recebeu.
 """
 
 from __future__ import annotations
 
+import contextlib
+import errno
+import fcntl
 import json
 import os
 import re
@@ -13,17 +19,21 @@ import secrets
 import shutil
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from racky.control import words
 from racky.control.server import Problem
+from racky.model import TAKEN
 from racky.places.base import Account, Deployment, Item, Plan
 
 NAME = re.compile(r"[a-z][a-z0-9-]{1,38}[a-z0-9]")
 ID = re.compile(r"[a-z]{1,3}-[a-z0-9]{6,24}")
 SHELVES = ("plans", "changes", "repairs")
+RECORDS = ("deployment.json", "deployment.copy.json")
+GONE = ".gone-"
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,7 +125,9 @@ class Store:
         self.root, self.now = root, now
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._shelves: dict[str, Shelf] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        for left in self.root.glob(f"{GONE}*"):
+            _erase(left)
 
     def names(self) -> list[str]:
         """Os pipelines da casa, por nome."""
@@ -123,26 +135,42 @@ class Store:
 
     def of(self, name: str) -> Shelf:
         if not NAME.fullmatch(name) or not (self.root / name / "link.json").is_file():
-            raise Problem(f"There is no pipeline called {name[:40]}.", 404)
+            raise _nothing(name)
         return self._shelf(name)
 
     def add(self, name: str, link: Link) -> Shelf:
         if not NAME.fullmatch(name):
             raise Problem("Use 3 to 40 lowercase letters, numbers and -, like daily-orders.")
-        if (self.root / name / "link.json").is_file():
-            raise Problem(f"There is already a pipeline called {name}.", 409)
-        shelf = self._shelf(name)
-        shelf.folder.mkdir(mode=0o700, exist_ok=True)
-        shelf.link = replace(link, created=link.created or self.now())
-        return shelf
+        if name in TAKEN:
+            raise Problem(f"Racky uses the name {name} itself. Choose another one.")
+        with self._lock:
+            if (self.root / name / "link.json").is_file():
+                raise Problem(f"There is already a pipeline called {name}.", 409)
+            shelf = self._shelf(name)
+            if shelf.folder.exists() and shelf.deployment is None:
+                self._drop(shelf.folder)        # sobra de um que já saiu: nada dele aparece neste. O que ainda está criado fica, com o registro dele
+            shelf.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            shelf.link = replace(link, created=link.created or self.now())
+            return shelf
 
     def forget(self, name: str) -> None:
-        """Tira da casa o que é do Racky. A pasta com o pipeline.json é da pessoa e fica."""
+        """Tira da casa o que é do Racky. A pasta com o pipeline.json é da pessoa e fica. Enquanto algo dele existe num lugar, não sai: o registro do
+        que custa dinheiro iria junto."""
         shelf = self.of(name)
-        (shelf.folder / "link.json").unlink()
-        shutil.rmtree(shelf.folder, ignore_errors=True)
+        if made := shelf.deployment:
+            raise Problem(f"{name} still exists in {words.PLACES.get(made.place, made.place)}. Remove it from there first.", 409)
         with self._lock:
             self._shelves.pop(name, None)
+            try:
+                self._drop(shelf.folder)
+            except FileNotFoundError:
+                raise _nothing(name) from None
+
+    def _drop(self, folder: Path) -> None:
+        """Sai numa troca de nome: quem morre no meio deixa lixo que a próxima partida apaga, nunca meio pipeline."""
+        gone = self.root / f"{GONE}{secrets.token_hex(6)}"
+        os.rename(folder, gone)
+        _erase(gone)
 
     def _shelf(self, name: str) -> Shelf:
         with self._lock:
@@ -156,12 +184,17 @@ class Shelf:
         self.name, self.folder, self.now = name, folder, now
         self.turn = threading.RLock()   # quem vai mudar este pipeline (aprovar, publicar, ajustar) fica com a vez até o fim
         self._lock = threading.RLock()
+        self._known: dict[str, tuple[tuple[int, int, int], Any]] = {}       # arquivo → como ele era quando foi lido, e o que tinha
+        self._logs: dict[str, tuple[int, int, list[dict[str, Any]]]] = {}   # registro → qual arquivo, até onde foi lido, as linhas
+        self._last = 0
 
     # Um documento cada --------------------------------------------------------------------------------------------------------------
     @property
     def link(self) -> Link:
-        data = self.read("link.json") or {}
-        return Link(**{name: data[name] for name in Link.__slots__ if name in data} | {"folder": data.get("folder", "")})
+        """Um registro estragado perde a pasta (`folder` vazio), nunca o pipeline: ele pode estar rodando."""
+        if not (self.folder / "link.json").exists():
+            raise _nothing(self.name)
+        return _made(Link, {"folder": "", **self._object("link.json")})
 
     @link.setter
     def link(self, link: Link) -> None:
@@ -169,20 +202,27 @@ class Shelf:
 
     @property
     def deployment(self) -> Deployment | None:
-        data = self.read("deployment.json")
-        return deployment(data) if data else None
+        """None = nada criado. Registro estragado não vale como nada: a cópia responde por ele e, sem ela, `Problem`. Senão a pessoa pagaria por algo
+        que a tela diz que não existe."""
+        for name in RECORDS:
+            if found := self._thing(name, deployment):
+                return found
+        if any((self.folder / name).exists() for name in RECORDS):
+            raise Problem(f"Racky cannot read its record of what it created for {self.name}. It may still be running. Open Connections and choose Bring it here.", 500)
+        return None
 
     @deployment.setter
     def deployment(self, new: Deployment | None) -> None:
-        if new is None:
-            (self.folder / "deployment.json").unlink(missing_ok=True)
-        else:
-            self.write("deployment.json", asdict(new))
+        for name in RECORDS if new else reversed(RECORDS):   # a cópia sai primeiro: sozinha, ela diria que ainda existe
+            if new:
+                self.write(name, asdict(new))
+            else:
+                (self.folder / name).unlink(missing_ok=True)
 
     @property
     def positions(self) -> dict[str, list[int]]:
         """Onde a pessoa pôs cada caixa da vista Steps."""
-        return self.read("view.json") or {}
+        return self._object("view.json")
 
     def move(self, node: str, x: int, y: int) -> None:
         with self._lock:
@@ -191,7 +231,7 @@ class Shelf:
     @property
     def choice(self) -> dict[str, Any]:
         """Onde cada passo roda: {"claude": {nó: {"runs", "why"}}, "mine": {...}, "account": {...}|None}."""
-        return {"claude": {}, "mine": {}, "account": None, **(self.read("choice.json") or {})}
+        return {"claude": {}, "mine": {}, "account": None, **self._object("choice.json")}
 
     def choose(self, **new: Any) -> None:
         with self._lock:
@@ -201,79 +241,98 @@ class Shelf:
         """Um JSON desta pasta, ou None. Arquivo estragado vale como ausente: quem escreve troca o arquivo inteiro, então só estraga quem mexeu."""
         try:
             return json.loads((self.folder / name).read_text("utf-8"))
-        except (FileNotFoundError, ValueError):
+        except (FileNotFoundError, ValueError, RecursionError):
             return None
 
     def write(self, name: str, data: Any) -> None:
-        save(self.folder / name, json.dumps(data, ensure_ascii=False, indent=1).encode())
+        with _room():
+            save(self.folder / name, _text(data, indent=1))
+
+    def _object(self, name: str) -> dict[str, Any]:
+        data = self.read(name)
+        return data if isinstance(data, dict) else {}
+
+    def _thing(self, name: str, make: Callable[[Any], Any]) -> Any:
+        """O que `make` fez deste arquivo, ou None: não existe, está estragado, ou é de um Racky que esta versão não entende."""
+        try:
+            about = os.stat(f"{self.folder}/{name}")
+            print_ = about.st_ino, about.st_mtime_ns, about.st_size
+            known = self._known.get(name)
+            if known is None or known[0] != print_:
+                known = self._known[name] = print_, make(json.loads((self.folder / name).read_text("utf-8")))
+            return known[1]
+        except (FileNotFoundError, ValueError, RecursionError, TypeError, KeyError, AttributeError):
+            self._known.pop(name, None)
+            return None
 
     # Um arquivo por coisa: planos, mudanças, consertos ------------------------------------------------------------------------------
     def new_id(self, kind: str) -> str:
-        """`p-…` plano, `c-…` mudança, `r-…` conserto. Em ordem de criação."""
-        return f"{kind}-{int(self.now() * 1000):011x}{secrets.token_hex(3)}"
+        """`p-…` plano, `c-…` mudança, `r-…` conserto. Em ordem de criação, também dentro do mesmo milésimo: o mais novo é o que a tela mostra."""
+        with self._lock:
+            self._last = max(int(self.now() * 1000), self._last + 1)
+            return f"{kind}-{self._last:011x}{secrets.token_hex(3)}"
 
     @property
     def versions(self) -> list[Version]:
-        return [Version(**line) for line in self.lines("versions.jsonl")]
+        found = []
+        for line in self.lines("versions.jsonl"):
+            with contextlib.suppress(TypeError):
+                found.append(_made(Version, line))
+        return found
 
     def add_version(self, version: Version) -> Version:
         """O número é dado aqui."""
         with self._lock:
             known = self.versions
-            version = replace(version, number=known[-1].number + 1 if known else 1)
+            version = replace(version, number=max((one.number for one in known), default=0) + 1)
             self.append("versions.jsonl", asdict(version))
             return version
 
     @property
     def changes(self) -> list[Change]:
         """As mais novas primeiro."""
-        return [_tupled(Change, data) for data in self._all("changes")]
+        return self._all(Change)
 
     def change(self, id: str) -> Change:
-        return _tupled(Change, self._one("changes", id, "This change is not here any more."))
+        return self._one(Change, id, "This change is not here any more.")
 
     @property
     def plans(self) -> list[Planned]:
-        return [_planned(data) for data in self._all("plans")]
+        return self._all(Planned)
 
     def plan(self, id: str) -> Planned:
-        return _planned(self._one("plans", id, "This plan is not here any more."))
+        return self._one(Planned, id, "This plan is not here any more.")
 
     @property
     def repairs(self) -> list[Repair]:
-        found = [json.loads(file.read_text("utf-8")) for file in sorted((self.folder / "repairs").glob("*/repair.json"), reverse=True)]
-        return [Repair(**data) for data in found]
+        return self._all(Repair)
 
     def repair(self, id: str) -> Repair:
-        data = self.read(f"repairs/{_id(id)}/repair.json")
-        if data is None:
-            raise Problem("This fix is not here any more.", 404)
-        return Repair(**data)
+        return self._one(Repair, id, "This fix is not here any more.")
 
     def keep(self, thing: Change | Planned | Repair) -> None:
         """Grava por cima do que tinha o mesmo id."""
-        name = {Change: "changes/{}.json", Planned: "plans/{}.json", Repair: "repairs/{}/repair.json"}[type(thing)]
-        self.write(name.format(_id(thing.id)), asdict(thing))
+        self.write(_FILES[type(thing)].format(_id(thing.id)), asdict(thing))
 
     def pack(self, shelf: str, id: str) -> Path:
         """O pacote congelado de um plano ou de uma mudança."""
         assert shelf in SHELVES
         return self.folder / shelf / f"{_id(id)}.zip"
 
-    def _all(self, shelf: str) -> list[dict[str, Any]]:
-        found = []
-        for file in sorted((self.folder / shelf).glob("*.json"), reverse=True):
-            try:
-                found.append(json.loads(file.read_text("utf-8")))
-            except (FileNotFoundError, ValueError):
-                continue
-        return found
+    def _all(self, kind: type) -> list[Any]:
+        shelf, _, inner = _FILES[kind].partition("/{}")
+        try:
+            names = sorted(os.listdir(self.folder / shelf), reverse=True)
+        except FileNotFoundError:
+            return []
+        ids = [name.removesuffix(inner) for name in names if inner[0] == "/" or name.endswith(inner)]
+        return [found for id in ids if ID.fullmatch(id) and (found := self._thing(_FILES[kind].format(id), _READ[kind]))]
 
-    def _one(self, shelf: str, id: str, gone: str) -> dict[str, Any]:
-        data = self.read(f"{shelf}/{_id(id)}.json")
-        if data is None:
+    def _one(self, kind: type, id: str, gone: str) -> Any:
+        found = self._thing(_FILES[kind].format(_id(id)), _READ[kind])
+        if found is None:
             raise Problem(gone, 404)
-        return data
+        return found
 
     # Registros ----------------------------------------------------------------------------------------------------------------------
     def log(self, kind: str, **more: Any) -> dict[str, Any]:
@@ -288,26 +347,34 @@ class Shelf:
         self.append("who.jsonl", {"at": self.now(), "who": who, "did": did, **more})
 
     def lines(self, name: str) -> list[dict[str, Any]]:
-        try:
-            text = (self.folder / name).read_text("utf-8")
-        except FileNotFoundError:
-            return []
-        found = []
-        for line in text.split("\n"):
+        """Um registro inteiro. Do disco só vem o que ele cresceu desde a última vez."""
+        with self._lock:
             try:
-                found.append(json.loads(line)) if line else None
-            except ValueError:
-                continue
-        return found
+                file = open(self.folder / name, "rb")
+            except FileNotFoundError:
+                self._logs.pop(name, None)
+                return []
+            with file:
+                about = os.fstat(file.fileno())
+                which, end, found = self._logs.get(name, (0, 0, []))
+                if which != about.st_ino or end > about.st_size:
+                    end, found = 0, []
+                file.seek(end)
+                *whole, last = file.read().split(b"\n")   # em bytes: uma letra partida por uma queda estraga só a linha dela
+            found += [line for one in whole if (line := _line(one))]
+            self._logs[name] = about.st_ino, end + sum(len(one) + 1 for one in whole), found
+            return [*found, *([line] if (line := _line(last)) else [])]
 
     def append(self, name: str, line: Mapping[str, Any]) -> None:
-        with self._lock:
+        with self._lock, _room():
             self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
             file = os.open(self.folder / name, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
             try:
                 size = os.fstat(file).st_size
                 cut = b"\n" if size and os.pread(file, 1, size - 1) != b"\n" else b""  # a última escrita foi cortada: não estraga esta
-                os.write(file, cut + json.dumps(line, ensure_ascii=False).encode() + b"\n")
+                data = cut + _text(line) + b"\n"
+                while data:                            # disco quase cheio grava só um pedaço, e não reclama
+                    data = data[os.write(file, data):]
             finally:
                 os.close(file)
 
@@ -321,7 +388,7 @@ def save(file: Path, data: bytes) -> None:
         with os.fdopen(handle, "wb") as out:
             out.write(data)
             out.flush()
-            os.fsync(out.fileno())
+            _sync(out.fileno())
         os.replace(part, file)
     except BaseException:
         part.unlink(missing_ok=True)
@@ -329,20 +396,65 @@ def save(file: Path, data: bytes) -> None:
 
 
 def deployment(data: Mapping[str, Any]) -> Deployment:
-    return Deployment(**{**data, "account": Account(**data["account"]), "things": tuple(data.get("things") or ())})
+    return _made(Deployment, {**data, "account": _made(Account, data["account"])})
 
 
 def _planned(data: Mapping[str, Any]) -> Planned:
     plan = data["plan"]
-    plan = Plan(**{**plan, "account": Account(**plan["account"]), "items": tuple(Item(**item) for item in plan["items"]), "warnings": tuple(plan["warnings"])})
-    return _tupled(Planned, {**data, "plan": plan})
+    return _made(Planned, {**data, "plan": _made(Plan, {**plan, "account": _made(Account, plan["account"]), "items": [_made(Item, item) for item in plan["items"]]})})
 
 
-def _tupled(kind: Any, data: Mapping[str, Any]) -> Any:
-    return kind(**{name: tuple(value) if isinstance(value, list) else value for name, value in data.items()})
+def _made(kind: Any, data: Mapping[str, Any]) -> Any:
+    """Um registro de volta do disco. O que esta versão não conhece fica de fora: quem voltou de um Racky mais novo ainda vê o que tem."""
+    return kind(**{name: tuple(value) if isinstance(value, list) else value for name, value in data.items() if name in kind.__slots__})
+
+
+_FILES = {Change: "changes/{}.json", Planned: "plans/{}.json", Repair: "repairs/{}/repair.json"}
+_READ: dict[type, Callable[[Any], Any]] = {Change: lambda data: _made(Change, data), Planned: _planned, Repair: lambda data: _made(Repair, data)}
 
 
 def _id(id: str) -> str:
     if not ID.fullmatch(id):
         raise Problem("There is nothing here.", 404)
     return id
+
+
+def _nothing(name: str) -> Problem:
+    """Letra que não é ASCII aparece por extenso: um nome com um "а" russo é igual, na tela, ao do pipeline que existe."""
+    return Problem(f"There is no pipeline called {ascii(name[:40])[1:-1]}.", 404)
+
+
+def _text(data: Any, indent: int | None = None) -> bytes:
+    """Um emoji cortado ao meio por quem escreveu vira "?": sozinha, a metade não cabe em arquivo nenhum."""
+    return json.dumps(data, ensure_ascii=False, indent=indent).encode("utf-8", "replace")
+
+
+def _line(text: bytes) -> dict[str, Any] | None:
+    try:
+        data = json.loads(text.decode("utf-8")) if text else None
+    except (ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+@contextlib.contextmanager
+def _room() -> Iterator[None]:
+    try:
+        yield
+    except OSError as error:
+        if error.errno in (errno.ENOSPC, errno.EDQUOT):
+            raise Problem("This Mac has no space left. Free some and try again.", 507) from None
+        raise
+
+
+def _sync(handle: int) -> None:
+    """Até o disco de verdade: no macOS o `fsync` não esvazia a memória dele, e uma queda de luz deixaria o arquivo novo sem o conteúdo."""
+    try:
+        fcntl.fcntl(handle, fcntl.F_FULLFSYNC)
+    except (AttributeError, OSError):    # outro sistema, ou um disco de rede que não sabe fazer isto
+        os.fsync(handle)
+
+
+def _erase(folder: Path) -> None:
+    """Um link sai, e o que está do outro lado dele fica."""
+    folder.unlink() if folder.is_symlink() else shutil.rmtree(folder, ignore_errors=True)

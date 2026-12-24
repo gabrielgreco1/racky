@@ -34,6 +34,14 @@ class WordsTests(unittest.TestCase):
         for plain in ("São Paulo, R$ 249,90", "\tindented\nline", "注文", "naïve", "\u00a0"):
             self.assertFalse(words.hides(plain), plain)
 
+    def test_what_an_agent_says_keeps_its_emoji_and_hides_nothing(self):
+        for whole in ("\u26a0\ufe0f 1\ufe0f\u20e3 done", "\U0001f468\u200d\U0001f469\u200d\U0001f467", "\U0001f3f3\ufe0f\u200d\U0001f308"):
+            self.assertEqual(words.said(whole, 100), whole)
+        self.assertEqual(words.said("pay\u200dpal a\ufe0f \u202e \U0001f600\u200dx", 100), "pay\\u200dpal a\\ufe0f \\u202e \U0001f600\\u200dx")
+        self.assertEqual(words.said("\x1b[1;32mok\x1b[0m\r\nnext\x1b]0;title\x07", 100), "ok\nnext\\u001b]0;title\\u0007")
+        self.assertEqual(words.said("x" * 11, 10), "x" * 10 + "\u2026")
+        self.assertEqual(words.tidy({"rows": [{"n": 1, "text": "a\u200b"}], "off": None}, 100), {"rows": [{"n": 1, "text": "a\\u200b"}], "off": None})
+
     def test_cut(self):
         self.assertEqual(words.short("one  two\nthree", 9), "one two…")
         middle = words.middle("connectors/hotels_example/connector.py", 20)

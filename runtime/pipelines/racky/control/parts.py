@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from racky.control.gate import Who
+from racky.control.gate import Gate, Who
 from racky.control.jobs import Jobs
 from racky.control.look import Look, Seen
 from racky.control.store import Change, Planned, Repair, Store
@@ -93,17 +93,21 @@ class Dev:
 
 
 class Bridge(Protocol):
-    """`bridge.py`. O lado de cá da ponte com o app; `attach`, `answer` e `push` são de `server.Bridge`."""
+    """`bridge.py`. O lado de cá da ponte com o app; `attach`, `answer` e `push` são de `server.Bridge`. O que se pode pedir está em `bridge.OPS`."""
 
     @property
     def on(self) -> bool:
         """Há um app do outro lado."""
 
-    def ask(self, op: str, args: Mapping[str, Any] | None = None, *, wait: float = 20.0) -> Any:
-        """Pede ao app e espera. `Problem` com o texto dele, "Open Racky to use this." sem app, ou o aviso de prazo. Nunca repete."""
+    def ask(self, op: str, args: Mapping[str, Any] | None = None, *, wait: float | None = None) -> Any:
+        """Pede ao app e espera: 20 s, ou 5 minutos no que é uma pessoa que responde (`bridge.OPS`): esses, só dentro de um `Job`. `Problem` com o texto
+        dele, "Open Racky to use this." sem app, ou o aviso de prazo. Nunca repete. Não chame segurando uma trava."""
 
     def pushed(self, topic: str) -> Doc | None:
-        """O último documento que o app empurrou neste tópico (`sessions`, `computers`, `status`, `session/<id>`, `chat/<id>`)."""
+        """O último documento que o app empurrou neste tópico (`bridge.PUSHES`), já com o que não se vê escrito por extenso. Não mude: é de todos."""
+
+    def close(self) -> None:
+        """O serviço vai parar: solta o app e quem espera por ele."""
 
 
 class Vault(Protocol):
@@ -113,16 +117,19 @@ class Vault(Protocol):
     """
 
     def read(self, name: str) -> str | None:
-        """None = não existe. Trancado ou negado = `Unavailable` ou `PlaceError`: a corrida espera, e a tela pede um clique."""
+        """None = não existe. Trancado, negado ou sem app = `PlaceError`, e nunca `Unavailable`, que o motor conta como tentativa: a corrida espera, e
+        a tela pede um clique."""
 
-    def write(self, name: str, text: str) -> None: ...
+    def write(self, name: str, text: str) -> None:
+        """`PlaceError` quando não ficou guardado; `Unavailable` quando vale insistir. Trancado: chame `unlock` antes, no clique da pessoa."""
+
     def delete(self, name: str) -> None: ...
 
     def state(self, name: str) -> str:
         """ok, missing, locked ou denied. Nunca abre um diálogo."""
 
     def unlock(self) -> str:
-        """A pessoa clicou em Unlock: aqui o macOS pode perguntar. Devolve o estado novo."""
+        """A pessoa clicou em Unlock: aqui o macOS pode perguntar, e isto espera por ela até 5 minutos: só dentro de um `Job`. Devolve o estado novo."""
 
 
 class Reader(Protocol):
@@ -173,6 +180,9 @@ class Watch(Protocol):
 
     def stopped(self, name: str) -> None: ...
 
+    def saw(self, name: str, notice: str) -> None:
+        """A pessoa abriu este aviso (`Seen.notices`, pela "key"): ele sai de Needs You."""
+
 
 class Approvals(Protocol):
     """`approvals.py`. O único lugar onde nasce um `Approval`."""
@@ -182,7 +192,10 @@ class Approvals(Protocol):
 
     def take(self, who: Who, hash: str, title: str, lines: Sequence[str]) -> Approval:
         """O sim da pessoa. Confere: é gente, não é automação, o `hash` foi entregue a ela há mais de 1 s, ainda não foi usado. Da página, pede
-        `person.confirm` com `title` e `lines`. `Refused` ou `Problem` quando não vale."""
+        `person.confirm` com `title` e `lines`: espera por ela até 5 minutos, só dentro de um `Job`. `Refused` ou `Problem` quando não vale."""
+
+    def confirm(self, who: Who, title: str, lines: Sequence[str]) -> None:
+        """O mesmo sim para o que não tem `hash` (voltar uma versão, ligar o conserto automático)."""
 
 
 class Plans(Protocol):
@@ -345,9 +358,13 @@ class Connections(Protocol):
     """`connections.py`. O que já está ligado: `connections.json`, sem segredo."""
 
     def saved(self) -> list[Doc]:
-        """[{"id", "provider", "app", "account", "scopes", "at", "for": [{"pipeline", "app", "hosts"}], "places": [...]}]"""
+        """[{"id", "provider", "app", "account", "scopes", "at", "for": [{"pipeline", "app", "hosts"}], "places": [{"place", "pipeline"}]}], e o que
+        `signin.py` precisa sem abrir o cofre. `places`: as nuvens que têm uma cópia ou um login próprio, e de que pipeline. Não mude: é de todos."""
 
     def save(self, id: str, about: Doc) -> None: ...
+    def fresh(self, place: str) -> None:
+        """A pessoa acabou de entrar nesta nuvem: o que se sabia dela não vale mais."""
+
     def document(self) -> Doc: ...
     def do(self, id: str, args: Doc, who: Who) -> Doc: ...
 
@@ -359,7 +376,7 @@ class Chat(Protocol):
         """As últimas falas, da memória: [{"id", "who": "user"|"agent", "text", "at"}], a mais antiga primeiro."""
 
     def document(self, topic: str, query: Mapping[str, str]) -> Doc | None:
-        """`chat/<id>`, `sessions` e `computers`."""
+        """`chat/<id>`, `sessions` e `computers`, já com `rev`. Quando o app muda um deles, `heard` mesmo o publica no `hub`."""
 
     def send(self, session: str, text: str) -> Doc: ...
     def stop(self, session: str) -> Doc: ...
@@ -409,6 +426,7 @@ class Parts:
     now: Callable[[], float] = time.time
     log: logging.Logger = field(default_factory=lambda: logging.getLogger("racky.control"))
     version: str = ""
+    gate: Gate | None = None                                    # para a tela Connections contar e fechar as páginas abertas
 
     bridge: Bridge = field(init=False)
     vault: Vault = field(init=False)

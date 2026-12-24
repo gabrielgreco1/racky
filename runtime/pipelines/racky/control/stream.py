@@ -35,7 +35,8 @@ class Listener:
 
     def put(self, topic: str, doc: dict[str, Any]) -> None:
         with self._ready:
-            self._docs[topic] = doc
+            if (doc.get("rev") or 0) >= (self._docs.get(topic, {}).get("rev") or 0):    # o da abertura fica pronto depois de um que mudou no meio
+                self._docs[topic] = doc
             self._ready.notify()
 
     def pulse(self, topic: str, pulse: dict[str, Any]) -> None:

@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from racky.control.parts import Missing, Parts, Stage
 
 SIGN_IN, NO_ANSWER = "sign_in", "no_answer"
-_IGNORED = {".git", "__pycache__", "packages", ".venv", "node_modules"}
+_IGNORED = {".git", ".racky", "__pycache__", "packages", ".venv", "node_modules"}
 
 
 @dataclass(frozen=True, slots=True)
