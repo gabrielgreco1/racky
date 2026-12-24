@@ -22,14 +22,13 @@ from tests.fakes.gcp.wire import Asked, Raw, Wrong
 PERSON, LOGIN = "ana@acme.com", "ya29.of-a-person"
 AGENT = f"service-{NUMBER}@gcp-sa-pubsub.iam.gserviceaccount.com"
 BILLING = "billingAccounts/AAAAAA-BBBBBB-CCCCCC"
-RUN = "services/152E-C115-5142"
 NEW = ("bigquery", "storage", "logging", "monitoring")  # o que um projeto novo já traz ligado
 _ROBOT = "ya29.of-the-account."
 _ROOT = f"projects/{PROJECT}"
 _NEEDS = {"firestore": "firestore", "storage": "storage", "pubsub": "pubsub", "secrets": "secretmanager", "run": "run", "run_v1": "run",
           "monitoring": "monitoring", "scheduler": "cloudscheduler", "artifacts": "artifactregistry", "iam": "iam", "logs": "logging",
-          "sql": "sqladmin", "bigquery": "bigquery", "budgets": "billingbudgets", "agents": "workloadidentity"}
-_QUOTA = {"firestore", "secrets", "run", "run_v1", "monitoring", "scheduler", "artifacts", "logs", "sql", "budgets"}
+          "sql": "sqladmin", "bigquery": "bigquery", "agents": "workloadidentity"}
+_QUOTA = {"firestore", "secrets", "run", "run_v1", "monitoring", "scheduler", "artifacts", "logs", "sql"}
 ROLES = {
     "roles/owner": set(),  # o da pessoa: o dela não é conferido
     "roles/datastore.user": {"datastore.entities"},
@@ -47,7 +46,7 @@ ROLES = {
 _MOMENT = {"etag", "revision", "ready", "generation", "client.knative.dev/nonce", "next", "lastAttemptTime", "status"}
 _NAMES = {  # o que cada nome aceita
     "serviceAccounts": r"[a-z][a-z0-9-]{4,28}[a-z0-9]", "b": r"(?!goog)(?!.*g[o0]{2}g)[a-z0-9][a-z0-9_.-]{1,61}[a-z0-9]",
-    "databases": r"[a-z][a-z0-9-]{2,61}[a-z0-9]", "topics": r"(?!goog)[A-Za-z][\w.~+%-]{2,254}", "secrets": r"[\w-]{1,255}",
+    "databases": r"\(default\)|[a-z][a-z0-9-]{2,61}[a-z0-9]", "topics": r"(?!goog)[A-Za-z][\w.~+%-]{2,254}", "secrets": r"[\w-]{1,255}",
     "subscriptions": r"(?!goog)[A-Za-z][\w.~+%-]{2,254}", "repositories": r"[a-z]([a-z0-9-]{0,61}[a-z0-9])?",
     "services": r"[a-z]([a-z0-9-]{0,47}[a-z0-9])?", "jobs": r"[a-z]([a-z0-9-]{0,61}[a-z0-9])?", "clocks": r"[\w-]{1,500}",
 }
@@ -73,8 +72,6 @@ class Cloud(FakeGoogle):
         self.since: dict[tuple[str, ...], float] = {}        # quando cada coisa e cada permissão nasceu
         self.projects: dict[str, dict[str, Any]] = {PROJECT: {"projectId": PROJECT, "projectNumber": NUMBER, "name": "Demo project",
                                                               "lifecycleState": "ACTIVE", "billing": BILLING, "can": None}}
-        self.billing = {"currency": "USD", "rate": 1.0, "can": True}
-        self.budgets: dict[str, dict[str, Any]] = {}
         self.logs: list[dict[str, Any]] = []
         self.databases: list[dict[str, Any]] = []            # instâncias do Cloud SQL
         self.datasets: list[dict[str, Any]] = []
@@ -88,7 +85,7 @@ class Cloud(FakeGoogle):
         """`account`: as de um contêiner, com os metadados da conta de serviço dele."""
         more = {name: f"{self.url}/{name}/{version}" for name, version in (
             ("scheduler", "v1"), ("artifacts", "v1"), ("iam", "v1"), ("projects", "v1"), ("apis", "v1"), ("logs", "v2"), ("sql", "v1"),
-            ("bigquery", "bigquery/v2"), ("billing", "v1"), ("budgets", "v1"))}
+            ("bigquery", "bigquery/v2"), ("billing", "v1"))}
         return {**super().addresses(), **more, "run_v1": f"{self.url}/run_v1", "metadata": f"{self.url}/metadata/{account}",
                 "receiver": f"{self.url}/receiver"}
 
@@ -102,8 +99,8 @@ class Cloud(FakeGoogle):
                                 for one in policy["bindings"]) for key, policy in sorted(self.policies.items()) if policy["bindings"]}
         return copy.deepcopy({"on": sorted(self.on), "things": bare(self.things), "policies": policies,
                               "files": {name: sorted(files) for name, files in self.objects.items()},
-                              "secrets": {name: len(versions) for name, versions in self.secrets.items()},
-                              "budgets": [{**bare(one), "name": ""} for one in self.budgets.values()]})  # o nome quem dá é o Google
+                              "documents": sorted({name.split("/")[-2] for docs in self.firestore.databases.values() for name in docs}),
+                              "secrets": {name: sum(one["state"] == "ENABLED" for one in versions) for name, versions in self.secrets.items()}})
 
     def log(self, key: str, text: str, *, severity: str = "ERROR", request: bool = False, ago: float = 0) -> None:
         kind, name = key.split("/")
@@ -297,7 +294,14 @@ class Cloud(FakeGoogle):
         self.operations[made["name"]] = made
         return made
 
+    def _all(self, kind: str, field: str) -> Any:
+        """A lista de tudo de um tipo. Vazia, o Google responde sem o campo."""
+        found = [thing for key, thing in self.things.items() if key.startswith(kind) and "name" in thing]
+        return {field: found} if found else {}
+
     def _iam(self, asked: Asked, path: str) -> Any:
+        if (asked.method, path) == ("GET", f"v1/{_ROOT}/serviceAccounts"):
+            return self._all("serviceAccounts/", "accounts")
         if (asked.method, path) == ("POST", f"v1/{_ROOT}/serviceAccounts"):
             body = asked.json()
             only(body, "accountId", "serviceAccount")
@@ -330,7 +334,7 @@ class Cloud(FakeGoogle):
         return self._policy(f"projects/{project}", verb, asked) if verb else _bare(held)
 
     def _can(self, project: dict[str, Any], permission: str) -> bool:
-        return self.billing["can"] if permission.startswith("billing.") else project["can"] is None or permission in project["can"]
+        return project["can"] is None or permission in project["can"]
 
     def _apis(self, asked: Asked, path: str) -> Any:
         root = f"v1/projects/(?:{PROJECT}|{NUMBER})/services"
@@ -362,7 +366,7 @@ class Cloud(FakeGoogle):
         if path == "storage/v1/b":
             only(asked.query, "project", "alt", "fields", "projection", "maxResults", "enableObjectRetention", "prettyPrint")
             if asked.method == "GET":
-                return {"items": [thing for key, thing in self.things.items() if key.startswith("b/")]}
+                return self._all("b/", "items")
             body = asked.json()
             self._make(f"b/{body['name']}", {**body, "location": body["location"].upper()}, "Your previous request to create the named "
                        "bucket succeeded and you already own it.")
@@ -403,25 +407,30 @@ class Cloud(FakeGoogle):
                        "another database_id")
             self.firestore.databases[name] = {}
             return self._done(f"{_ROOT}/databases/{name}", self.things[f"databases/{name}"])
-        name, rest = _split(path, rf"v1/{_ROOT}/databases/([^/]+)(/collectionGroups/docs/fields/expires)?")
+        if path.endswith(":bulkDeleteDocuments"):
+            name = path.removeprefix(f"v1/{_ROOT}/databases/").partition(":")[0]
+            self._found(f"databases/{name}")
+            only(asked.json(), "collectionIds")
+            self.firestore.forget(name, asked.json()["collectionIds"])
+            return self._done(f"{_ROOT}/databases/{name}")
+        name, group = _split(path, rf"v1/{_ROOT}/databases/([^/]+)(?:/collectionGroups/([\w-]+)/fields/expires)?")
         thing = self._found(f"databases/{name}")
-        if rest:
+        if group:
+            rules = thing.setdefault("rules", {})  # o campo de cada grupo existe sempre, com ou sem a regra
             if asked.method == "PATCH":
+                only(asked.json(), "name", "ttlConfig")
                 if asked.query.get("updateMask") != "ttlConfig":
                     raise Wrong(400, "INVALID_ARGUMENT", "Unexpected update mask.")
-                thing["ttl"] = "ACTIVE"
+                rules.update({group: "ACTIVE"}) if "ttlConfig" in asked.json() else rules.pop(group, None)
                 return self._done(f"{_ROOT}/databases/{name}")
-            return {"name": path.removeprefix("v1/"), **({"ttlConfig": {"state": thing["ttl"]}} if "ttl" in thing else {})}
-        if asked.method == "DELETE":
-            self._drop(f"databases/{name}")
-            del self.firestore.databases[name]
-            return self._done(f"{_ROOT}/databases/{name}")
+            return {"name": path.removeprefix("v1/"), **({"ttlConfig": {"state": rules[group]}} if group in rules else {})}
         return thing
 
     # Pub/Sub -----------------------------------------------------------------------------------------------------------------------
     def _pubsub(self, asked: Asked, path: str) -> Any:
-        if path == f"v1/{_ROOT}/topics":
-            return {"topics": [thing for key, thing in self.things.items() if key.startswith("topics/")]}
+        if path in (f"v1/{_ROOT}/topics", f"v1/{_ROOT}/subscriptions"):
+            kind = path.rpartition("/")[2]
+            return self._all(f"{kind}/", kind)
         key, verb = _split(path, rf"v1/{_ROOT}/((?:topics|subscriptions)/[^/:]+)(?::(\w+))?")
         kind, _, name = key.partition("/")
         if verb in ("getIamPolicy", "setIamPolicy"):
@@ -478,6 +487,8 @@ class Cloud(FakeGoogle):
                        f"Secret [projects/{NUMBER}/secrets/{name}] already exists.")
             self.secrets[name] = []
             return self.things[f"secrets/{name}"]
+        if path == f"v1/{_ROOT}/secrets":
+            return self._all("secrets/", "secrets")
         plain = re.fullmatch(rf"v1/projects/(?:{PROJECT}|{NUMBER})/(secrets/[^/:]+)(?::(getIamPolicy|setIamPolicy))?", path)
         if not plain:
             return super()._secrets(asked, path)
@@ -495,14 +506,20 @@ class Cloud(FakeGoogle):
     # Cloud Run ---------------------------------------------------------------------------------------------------------------------
     def _run(self, asked: Asked, path: str) -> Any:
         """A versão 2: é nela que o Racky pergunta."""
+        every = re.fullmatch(rf"v2/{_ROOT}/locations/{REGION}/(services|jobs)", path)
+        if every:
+            found = [self._shown_v2(key) for key in self.things if key.startswith(f"{every[1]}/")]
+            return {every[1]: found} if found else {}
         plain = re.fullmatch(rf"v2/{_ROOT}/locations/{REGION}/((?:services|jobs)/[^/:]+)(?::(getIamPolicy))?", path)
         if not plain:
             return super()._run(asked, path)
-        thing = self._found(plain[1])
-        if plain[2]:
-            return self._policy(plain[1], plain[2], asked)
+        self._found(plain[1])
+        return self._policy(plain[1], plain[2], asked) if plain[2] else self._shown_v2(plain[1])
+
+    def _shown_v2(self, key: str) -> Any:
+        thing = self.things[key]
         state = {None: "CONDITION_RECONCILING", "": "CONDITION_SUCCEEDED"}.get(thing["revision"].get("trouble"), "CONDITION_FAILED")
-        return {"name": f"{_ROOT}/locations/{REGION}/{plain[1]}", "labels": thing["metadata"].get("labels", {}),
+        return {"name": f"{_ROOT}/locations/{REGION}/{key}", "labels": thing["metadata"].get("labels", {}),
                 "terminalCondition": {"type": "Ready", "state": state},
                 **({"latestReadyRevision": thing["ready"]["name"]} if thing["ready"] else {})}
 
@@ -577,6 +594,8 @@ class Cloud(FakeGoogle):
     def _scheduler(self, asked: Asked, path: str) -> Any:
         if path == f"v1/{_ROOT}/locations":
             return self._places()
+        if (asked.method, path) == ("GET", f"v1/{_ROOT}/locations/{REGION}/jobs"):
+            return self._all("clocks/", "jobs")
         name, _ = _split(path, rf"v1/{_ROOT}/locations/{REGION}/jobs(?:/([^/:]+))?()")
         key = f"clocks/{name}"
         if asked.method in ("POST", "PATCH"):
@@ -601,6 +620,8 @@ class Cloud(FakeGoogle):
             only(asked.json(), "name", "format", "mode", "remoteRepositoryConfig", "labels", "description")
             self._make(f"repositories/{name}", {**asked.json(), "name": f"{root}/repositories/{name}"}, "the repository already exists")
             return self._done(root)
+        if path == f"v1/{root}/repositories":
+            return self._all("repositories/", "repositories")
         key, _ = _split(path, rf"v1/{root}/(repositories/[^/:]+)()")
         if asked.method == "DELETE":
             self._drop(key)
@@ -621,7 +642,8 @@ class Cloud(FakeGoogle):
         if (body["resourceNames"], body["orderBy"]) != ([_ROOT], "timestamp desc") or not (services and since and text):
             raise Wrong(400, "INVALID_ARGUMENT", f"Unparseable filter: {body['filter']}")
         names = {json.loads(one) for found in (services, jobs) if found for one in found[1].split(" OR ")}
-        found = [one for one in self.logs if one["timestamp"] >= stamp(dt.datetime.fromisoformat(since[1]).timestamp()) and one["severity"] in ("ERROR", "CRITICAL")
+        began = stamp(dt.datetime.fromisoformat(since[1]).timestamp())
+        found = [one for one in self.logs if one["timestamp"] >= began and one["severity"] in ("ERROR", "CRITICAL")
                  and (not one["request"] or one.get("textPayload"))
                  and (one["resource"]["labels"].get("service_name") or one["resource"]["labels"].get("job_name")) in names]
         return {"entries": sorted(found, key=lambda one: one["timestamp"], reverse=True)[:body["pageSize"]]} if found else {}
@@ -637,53 +659,7 @@ class Cloud(FakeGoogle):
         if project:
             paid = self.projects[project[1]]["billing"]
             return {"name": path.removeprefix("v1/"), "billingAccountName": paid, "billingEnabled": bool(paid)}
-        if not self.billing["can"]:
-            raise Wrong(403, "PERMISSION_DENIED", "The caller does not have permission")
-        if path == f"v1/{BILLING}":
-            return {"name": BILLING, "open": True, "currencyCode": self.billing["currency"]}
-        if path != f"v1/{RUN}/skus" or asked.query != {"currencyCode": self.billing["currency"], "pageSize": "1"}:
-            raise Wrong(404, "NOT_FOUND", path)
-        return {"skus": [{"pricingInfo": [{"currencyConversionRate": self.billing["rate"]}]}]}
-
-    def _budgets(self, asked: Asked, path: str) -> Any:
-        if not self.billing["can"]:
-            raise Wrong(403, "PERMISSION_DENIED", "The caller does not have permission")
-        if path == f"v1/{BILLING}/budgets":
-            if asked.method == "GET":
-                if asked.query.get("scope") != _ROOT:
-                    raise Wrong(400, "INVALID_ARGUMENT", "Unexpected scope.")
-                return {"budgets": list(self.budgets.values())} if self.budgets else {}
-            body = asked.json()
-            only(body, "displayName", "budgetFilter", "amount", "thresholdRules", "notificationsRule", "spendCap")
-            self._capped(body)
-            self.count += 1
-            name = f"{BILLING}/budgets/b-{self.count}"
-            self.budgets[name] = {**body, "name": name}
-            return self.budgets[name]
-        name = path.removeprefix("v1/")
-        if name not in self.budgets:
-            raise Wrong(404, "NOT_FOUND", "Budget not found.")
-        if asked.method == "DELETE":
-            del self.budgets[name]
-            return {}
-        if asked.query.get("updateMask") != "amount" or list(asked.json()) != ["amount"]:
-            raise Wrong(400, "INVALID_ARGUMENT", "Unexpected update.")
-        if self.budgets[name].get("spendCap", {}).get("outputState") == "ENFORCED":
-            raise Wrong(400, "FAILED_PRECONDITION", "The spend cap is enforced.")
-        self.budgets[name] |= asked.json()
-        return self.budgets[name]
-
-    def _capped(self, body: dict[str, Any]) -> None:
-        """As regras da página do limite de gasto."""
-        if "spendCap" not in body:
-            return
-        only_run = {"projects": [f"projects/{NUMBER}"], "services": [RUN], "creditTypesTreatment": "EXCLUDE_ALL_CREDITS",
-                    "calendarPeriod": "MONTH"}
-        rules = [{"thresholdPercent": share, "spendBasis": "CURRENT_SPEND"} for share in (0.5, 0.8, 1.0)]
-        money = body["amount"]["specifiedAmount"]
-        if (body["budgetFilter"], body["thresholdRules"], body["spendCap"]) != (only_run, rules, {"inputState": "CONFIGURED"}) or \
-                body["notificationsRule"] != {"enableProjectLevelRecipients": True} or money["currencyCode"] != self.billing["currency"]:
-            raise Wrong(400, "INVALID_ARGUMENT", "Request contains an invalid argument.")
+        raise Wrong(404, "NOT_FOUND", path)
 
 
 def _split(path: str, pattern: str) -> tuple[Any, Any]:
@@ -699,6 +675,9 @@ def _bare(project: dict[str, Any]) -> dict[str, Any]:
 
 def _holds(when: str, full: str) -> bool:
     """As condições que o Racky usa, em CEL."""
+    if " && " in when or " || " in when:
+        parts = [_holds(one, full) for one in re.split(r" (?:&&|\|\|) ", when)]
+        return all(parts) if " && " in when else any(parts)
     if not when:
         return True
     found = re.fullmatch(r'(!?)resource\.name(?:=="([^"]+)"|\.startsWith\("([^"]+)"\))', when)
@@ -706,5 +685,3 @@ def _holds(when: str, full: str) -> bool:
         raise AssertionError(f"this fake does not know the condition {when}")
     held = full == found[2] if found[2] else full.startswith(found[3])
     return held != bool(found[1])
-
-

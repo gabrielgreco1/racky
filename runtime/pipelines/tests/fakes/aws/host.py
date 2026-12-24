@@ -25,13 +25,11 @@ from subprocess import PIPE, Popen, run  # guardados aqui: os testes trocam o `s
 from typing import Any
 from unittest import mock
 
-from racky.engine import worker
+from racky.engine import start, worker
 from racky.engine.core import Engine
 from racky.http import Client
 from racky.places.aws import entry, ports
-from racky.places.aws.brake import Day
 from tests.fakes.aws.cli import FakeCli
-from tests.fakes.aws.clock import fires
 from tests.fakes.aws.server import ACCOUNT, ID, REGION, SECRET, TOKEN, FakeAws, Wrong
 from tests.fakes.aws.shapes import LAMBDA, web_event
 from tests.fakes.aws.stacks import Rights, Stacks
@@ -42,21 +40,19 @@ class Died(BaseException):
 
 
 class Host:
-    """O que a AWS faz sozinha: entrega a fila, toca o relógio, liga contêiner, atende o endereço público e obedece as chaves do freio."""
+    """O que a AWS faz sozinha: entrega a fila, toca o relógio, liga contêiner, atende o endereço público e obedece ao freio."""
 
     def __init__(self, cli: FakeCli, folder: Path, real: bool = False):
         self.cli, self.aws, self.folder, self.real = cli, cli.aws, folder, real
-        self.belt = True  # a fila está ligada na função
+        self.workers = 0  # quantos lotes ao mesmo tempo o freio pediu; 0 é o que o molde diz
         self.codes: list[int] = []   # como terminou cada contêiner
         self.denied: list[str] = []  # o que um papel tentou e não podia: o motor poderia tentar de novo e esconder a falha
         self._open: dict[tuple[str, str], Inside | Process] = {}
         self._minute = int(self.aws.now() // 60)
         self.aws.door = self._door
-        url, mapping = r"/2021-10-31/functions/racky-[\w-]+-receive/url", r"/2015-03-31/event-source-mappings/[\w-]+"
         self.aws.functions = {
             r"POST /2015-03-31/functions/racky-[\w-]+-work/invocations": functools.partial(self._asked, "work"),
-            r"POST /2015-03-31/functions/racky-[\w-]+-brake/invocations": functools.partial(self._asked, "brake"),
-            f"GET {url}": lambda _: (200, {"AuthType": cli.door}), f"PUT {url}": self._switch_door, f"PUT {mapping}": self._switch_belt}
+            r"PUT /2015-03-31/event-source-mappings/[\w-]+": self._change_workers}
 
     def close(self) -> None:
         for function in self._open.values():
@@ -77,7 +73,7 @@ class Host:
         made = self.cli.made()
         for id, one in made.resources.items():
             given = made.properties(id) if one["Type"] == "AWS::Scheduler::Schedule" else None
-            if given and fires(given["ScheduleExpression"], given["ScheduleExpressionTimezone"], at):
+            if given and int(at // 60) % {"rate(1 minute)": 1, "rate(1 day)": 1440}[given["ScheduleExpression"]] == 0:
                 self.call(given["Target"]["Arn"].rpartition("-")[2], json.loads(given["Target"]["Input"]))
 
     def settle(self) -> None:
@@ -91,8 +87,6 @@ class Host:
         made, names = self.cli.made(), self.aws.names()
         mapping, queue = made.properties("WorkQueue"), made.properties("Queue")
         self._bury(queue["RedrivePolicy"]["maxReceiveCount"])
-        if not self.belt:
-            return 0
         held = {"QueueUrl": names["queue"], "MaxNumberOfMessages": mapping["BatchSize"], "VisibilityTimeout": queue["VisibilityTimeout"]}
         got = self.aws.sqs_ReceiveMessage(held).get("Messages", [])
         if got:
@@ -132,7 +126,7 @@ class Host:
         with self.as_role(made, "job"):
             if self.real:
                 return self._program(container["Command"], env)
-            function = Inside(self.aws, {**env, **_keys(self.aws)}, self.package(f"code/{env['RACKY_VERSION']}-aws.zip"))
+            function = Inside(self.aws, {**env, **_keys(self.aws)}, self.package(f"racky/{env['RACKY_VERSION']}.zip"))
             try:
                 return function.program("node")
             finally:
@@ -208,17 +202,13 @@ class Host:
             return 200, {"errorType": type(error).__name__, "errorMessage": str(error)}, {"x-amz-function-error": "Unhandled"}
 
     def _door(self, method: str, target: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], bytes]:
-        if self.cli.door == "AWS_IAM":
-            return 403, {}, b'{"Message": "Forbidden"}'
         answer = self.call("receive", web_event(method, target, headers, body))
         return answer["statusCode"], answer["headers"], base64.b64decode(answer["body"])
 
-    def _switch_door(self, fields: Mapping[str, Any]) -> tuple[int, Any]:
-        self.cli.door = fields["AuthType"]
-        return 200, fields
-
-    def _switch_belt(self, fields: Mapping[str, Any]) -> tuple[int, Any]:
-        self.belt = fields["Enabled"]
+    def _change_workers(self, fields: Mapping[str, Any]) -> tuple[int, Any]:
+        assert set(fields) == {"ScalingConfig"}, fields  # `Enabled` pararia a fila
+        self.workers = fields["ScalingConfig"]["MaximumConcurrency"]
+        assert 2 <= self.workers <= 1000, fields
         return 202, fields
 
 
@@ -249,8 +239,7 @@ class Inside:
             found.loader.exec_module(self._module)
         now = aws.now
         vars(self._module).update(
-            ROOT=root, Engine=functools.partial(Engine, now=now), Day=functools.partial(Day, now=now),
-            ports=types.SimpleNamespace(place=functools.partial(ports.place, now=now)),
+            ROOT=root, ports=types.SimpleNamespace(place=functools.partial(ports.place, now=now)),
             time=types.SimpleNamespace(time=now, strftime=time.strftime, gmtime=time.gmtime))
 
     def __call__(self, event: Any, timeout: int) -> Any:
@@ -274,7 +263,8 @@ class Inside:
     def _here(self) -> Iterator[None]:
         clock = types.SimpleNamespace(time=self._aws.now, sleep=self._aws.pass_time, monotonic=time.monotonic)
         with mock.patch.dict(os.environ, self._env, clear=True), mock.patch.object(worker, "time", clock), \
-                mock.patch.object(os, "_exit", _die), mock.patch.object(worker, "explain", functools.partial(_explain, worker.explain)):
+                mock.patch.object(start, "Engine", functools.partial(Engine, now=self._aws.now)), mock.patch.object(os, "_exit", _die), \
+                mock.patch.object(worker, "explain", functools.partial(_explain, worker.explain)):
             yield
 
 

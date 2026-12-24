@@ -11,7 +11,7 @@ from pathlib import Path
 from racky.places.aws import template
 from tests.fakes.aws import live, shop
 from tests.fakes.aws.server import ACCOUNT, REGION
-from tests.test_aws_template import large
+from tests.test_aws_template import ENGINE, large
 
 DAILY = {"mode": "runs", "schedule": {"at": "02:30", "zone": "America/New_York", "days": "weekdays"}, "nodes": {"shop": {"start": None}}}
 # I3011 pede proteção para quando a AWS troca um recurso que guarda dados: aqui essa troca é recusada antes, em `cloudformation.py`.
@@ -22,8 +22,8 @@ def shapes(folder: Path) -> Iterator[template.Here]:
     """Cada forma que um pipeline pode ter: ao vivo, com contêiner, com hora marcada, numa conta pequena e o maior que faz sentido."""
     for changes in ({}, {"nodes": shop.LONG}, DAILY, {"nodes": {"shop": {"start": {"every": "15m"}}}}):
         for room in (True, False):
-            yield template.Here(shop.folder(folder, **changes), ACCOUNT, REGION, room)
-    yield template.Here(large(), ACCOUNT, REGION, True)
+            yield template.Here(shop.folder(folder, **changes), ACCOUNT, REGION, ENGINE, room)
+    yield template.Here(large(), ACCOUNT, REGION, ENGINE, True)
 
 
 @unittest.skipIf(live.missing(), live.missing())

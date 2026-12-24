@@ -1,4 +1,5 @@
-"""O que a pessoa já tem na AWS: as contas que a ferramenta conhece neste Mac, e os bancos, buckets e filas de uma delas. Só lê."""
+"""O que a pessoa já tem na AWS: as contas que a ferramenta conhece neste Mac, os bancos, buckets e filas de uma delas, e os pipelines que o Racky
+já pôs lá. Só lê."""
 
 from __future__ import annotations
 
@@ -6,8 +7,10 @@ import functools
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
+from racky.places.aws import ports, record
+from racky.places.aws.cloudformation import Stacks
 from racky.places.aws.session import HOME, Cli, Refusal, Session, together
-from racky.places.base import Account, CommandFailed, SignInNeeded, Thing
+from racky.places.base import Account, CommandFailed, Deployment, SignInNeeded, Thing
 from racky.ports import PlaceError
 
 _OURS = "racky-"
@@ -58,6 +61,32 @@ def found(session: Session, account: Account) -> list[Thing]:
     if len(refused) == len(asks):
         raise refused[0]
     return [thing for answer in answers if isinstance(answer, list) for thing in answer]
+
+
+def running(session: Session, account: Account) -> list[Deployment]:
+    """Os pipelines que já estão nesta conta. A região de cada um sai do bucket dele: perguntar às pilhas de todas as regiões levaria um minuto."""
+    session.owner(account)
+    held = session.cli(account, HOME).ask("s3api", "list-buckets", "--prefix", _OURS)["Buckets"]
+    regions = sorted({one["BucketRegion"] for one in held})
+    return [one for some in together([functools.partial(_there, session, account, region) for region in regions]) for one in some]
+
+
+def _there(session: Session, account: Account, region: str) -> list[Deployment]:
+    cli, found = session.cli(account, region), []
+    stacks = Stacks(cli, session.now, session.sleep)
+    labels = [{one["Key"]: one["Value"] for one in stack.get("Tags") or ()} for stack in cli.ask("cloudformation", "describe-stacks")["Stacks"]]
+    for name in sorted({one["racky-pipeline"] for one in labels if ports.labels(one.get("racky-pipeline", "")).items() <= one.items()}):
+        held, app = stacks.look(f"racky-{name}-data"), stacks.look(f"racky-{name}-app")
+        copy = ports.S3Files(session.access(account, region), held.names["bucket"]).get(record.COPY) if held and held.names else None
+        if copy:
+            found.append(record.read(copy, account))
+            continue
+        log = record.Record(Deployment("aws", name, account, region, app.version if app else "", 0.0, state="creating"), lambda _: None)
+        log.only(record.standing(name, (held, app), cli.sign_ins(name)))
+        log.know(held, app)
+        log.note()
+        found.append(log.deployment)
+    return found
 
 
 def _allowed(ask: Callable[[Cli], Iterator[Thing]], cli: Cli) -> list[Thing] | Refusal:

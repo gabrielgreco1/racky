@@ -6,6 +6,7 @@ arquivo garante que só um serviço no Mac cuida de cada um, e é ela que deixa 
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import fcntl
 import logging
@@ -14,13 +15,14 @@ import resource
 import secrets
 import threading
 import time
+import traceback
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 from racky.engine.core import Engine
-from racky.model import Pipeline
+from racky.model import Node, Pipeline
 from racky.places import mac
 from racky.places.mac.ports import Clock, Vault
 from racky.places.mac.sandbox import Sandboxed
@@ -52,7 +54,7 @@ class Keeper:
 
     def __init__(self, home: Path, vault: Vault, *, computers: Computers | None = None, changed: Callable[[str], None] = lambda name: None,
                  engine: Callable[..., Any] = Engine, now: Clock = time.time):
-        self._home, self._vault, self._now = home, vault, now
+        self.home, self.vault, self.now = home, vault, now
         self._computers, self._changed, self._engine = computers, changed, engine
         self._running: dict[str, Local] = {}
         self._lock = threading.Lock()
@@ -60,13 +62,13 @@ class Keeper:
         if soft < FILES:  # um programa aberto pelo Finder começa com 256, e cada passo vivo usa uns dez
             resource.setrlimit(resource.RLIMIT_NOFILE, (min(FILES, hard), hard))
 
-    def start(self, pipeline: Pipeline, *, version: str = "", packages: Path | None = None) -> Local:
-        """Põe para andar a cópia aprovada de um pipeline, que é a `version`. `packages`: os de `requirements.txt`, já instalados.
+    def start(self, pipeline: Pipeline, *, version: str = "") -> Local:
+        """Põe para andar a cópia aprovada de um pipeline, que é a `version`.
 
         Lança `PlaceError` quando ele já está rodando ou quando os dados dele não abrem.
         """
-        local = Local(pipeline, self._home, self._vault, version=version, packages=packages, engine=self._engine, computers=self._computers,
-                      changed=self._changed, now=self._now)
+        local = Local(pipeline, self.home, self.vault, version=version, engine=self._engine, computers=self._computers, changed=self._changed,
+                      now=self.now)
         with self._lock:
             self._running[pipeline.name] = local
         return local
@@ -95,19 +97,20 @@ class Local:
     Quem quer mexer nele usa o `place` e o `engine` DAQUI: é por esta fila que as threads ficam sabendo do que chegou.
     """
 
-    def __init__(self, pipeline: Pipeline, home: Path, vault: Vault, *, version: str, packages: Path | None, engine: Callable[..., Any],
-                 computers: Computers | None, changed: Callable[[str], None], now: Clock):
+    def __init__(self, pipeline: Pipeline, home: Path, vault: Vault, *, version: str, engine: Callable[..., Any], computers: Computers | None,
+                 changed: Callable[[str], None], now: Clock):
         self.name = pipeline.name
         self.problem: str | None = None
+        self.crashes: collections.deque[dict[str, Any]] = collections.deque(maxlen=100)  # o que o motor não conseguiu registrar
         self._changed, self._now = changed, now
         folder = mac.folder_of(self.name, home)
         with contextlib.ExitStack() as undo:
-            undo.enter_context(_only_one(self.name, folder / "keeper.lock"))
+            undo.enter_context(only_one(self.name, folder / "keeper.lock"))
             self.place = mac.place(self.name, home, vault, now, version=version)
             undo.callback(mac.close, self.place)
             self.place.files.clear_leftovers()
             self.place.queue.recover()
-            self._sandbox = Sandboxed(folder / "scratch", packages=packages, tables=self.place.info["tables"])
+            self._sandbox = Sandboxed(Path(self.place.info["scratch"]), tables=self.place.info["tables"])
             undo.callback(self._sandbox.close)
             self._jobs = self.place.jobs = Jobs()
             self.engine = engine(self.place, pipeline, _Code(self._sandbox, self.place, computers, lambda: self.engine.pipeline), now)
@@ -153,15 +156,20 @@ class Local:
                 rest = PAUSE
                 if str(error) != self.problem:
                     log.error("%s: %s", self.name, error)
+                    self._crashed(error, str(error))
                 self.problem = str(error)
-            except Exception:
+            except Exception as error:
                 rest, self.problem = PAUSE, UNEXPECTED
                 log.exception("%s", self.name)
+                self._crashed(error, traceback.format_exc()[-3000:])
             try:
                 self._changed(self.name)
             except Exception:
                 log.exception("The screen was not told about a change in %s", self.name)
             self._stopping.wait(rest)
+
+    def _crashed(self, error: Exception, text: str) -> None:
+        self.crashes.append({"at": self._now(), "where": "work", "kind": type(error).__name__, "text": text})
 
     def _message(self) -> float:
         """Uma mensagem, da fila até o fim dela. Se o motor não chegou ao fim, ela volta, esperando mais a cada vez."""
@@ -266,8 +274,9 @@ class _Code:
         self._sandbox, self._place, self._computers, self._pipeline = sandbox, place, computers, pipeline
 
     def run(self, job: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
-        node = job["node"]
-        if any(one.id == node["id"] and one.runs == "browser" for one in self._pipeline().nodes):
+        node, pipeline = job["node"], self._pipeline()
+        here = next((one for one in pipeline.nodes if one.id == node["id"]), None)
+        if here and here.runs == "browser":
             yield from self._computers(job) if self._computers else [_stop(NO_COMPUTER)]
             return
         if job.get("app") == "sqlite":
@@ -277,7 +286,15 @@ class _Code:
                 yield _stop(f"A pipeline on this Mac only uses its own tables, so it cannot open {file}. Leave the file empty to use them.")
                 return
             job = {**job, "node": {**node, "config": {**node["config"], "file": file}}}
-        yield from self._sandbox.run(job, self._place.jobs.wanted())
+        yield from self._sandbox.run(job, self._place.jobs.wanted(), near=self._near(pipeline, here))
+
+    def _near(self, pipeline: Pipeline, node: Node | None) -> str:
+        """O endereço que a PESSOA digitou na conexão deste nó, quando é um banco ou uma caixa de e-mail: pode ser um da rede dela. Vem do cofre,
+        nunca do pedido: ali há o que um agente escreveu."""
+        connector = pipeline.connectors.get(node.connector or "") if node else None
+        if not node or not node.connection or not connector or connector.kind not in ("database", "mail"):
+            return ""
+        return (self._place.secrets.get(node.connection) or {}).get("dial", "")
 
 
 def _stop(text: str) -> dict[str, Any]:
@@ -290,7 +307,7 @@ def slept() -> float:
 
 
 @contextlib.contextmanager
-def _only_one(name: str, path: Path) -> Iterator[None]:
+def only_one(name: str, path: Path) -> Iterator[None]:
     """Um serviço por pipeline. O macOS solta a trava sozinho quando o processo morre."""
     with path.open("ab") as file:
         try:

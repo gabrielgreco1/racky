@@ -22,6 +22,7 @@ from tests.fakes.aws import shop
 from tests.fakes.aws.shop import order
 from tests.test_aws_engine import Running
 
+HOOK = {"shop": {"start": {"webhook": True, "every": "24h"}}}
 DAILY = {"mode": "runs", "schedule": {"at": "06:00", "zone": "UTC"}, "nodes": {"shop": {"start": None}}}
 
 
@@ -30,6 +31,7 @@ class Measured(Running):
 
     def setUp(self) -> None:
         super().setUp()
+        self.aws.pass_time(86_400 - self.aws.now() % 86_400 + 3_600)  # uma da manhã: nenhuma pergunta de um em um dia cai no meio da medida
         self.used: collections.Counter[str] = collections.Counter()
         self.enterContext(mock.patch.object(self.aws, "answer", self.meter(self.aws.answer)))
         self.enterContext(mock.patch.object(self.host, "call", self.counted(self.host.call)))
@@ -75,7 +77,7 @@ class Measured(Running):
         self.assertLess(told.dollars({}) / found.dollars({}), most, found)
 
     def test_an_event(self) -> None:
-        self.start(nodes={"shop": {"start": {"webhook": True}}})
+        self.start(nodes=HOOK)
         door = self.address()
         self.outside.send(door, order(1))
         self.host.minutes(2)
@@ -84,7 +86,7 @@ class Measured(Running):
             self.host.settle()
 
     def test_an_idle_minute(self) -> None:
-        self.start(nodes={"shop": {"start": {"webhook": True}}})
+        self.start(nodes=HOOK)
         self.outside.send(self.address(), order(1))
         self.host.minutes(20)
         with self.spending(cost._tick(0.5) * 20):
@@ -100,9 +102,12 @@ class Measured(Running):
     def test_a_run(self) -> None:
         self.outside.orders = [order(1), order(2)]
         self.start(**DAILY)
-        self.host.minutes(24 * 60)
-        with self.spending(cost._tick(0.5) + cost._once(self.pipeline.node("shop"), 30, 0.5) * 3, most=4):  # centavos por mês
-            self.host.minutes(24 * 60)
+        self.host.minutes(2)
+        self.aws.pass_time(4.5 * 3600)
+        self.host.minutes(2)
+        with self.spending(cost._tick(0.5) * 60 + cost._once(self.pipeline.node("shop"), 30, 0.5) * 3, most=2.5):  # três nós, com a busca
+            self.host.minutes(60)
+        self.assertEqual(self.outside.totals(), {"1": "1.50", "2": "2.50"})
 
 
 class Price(unittest.TestCase):

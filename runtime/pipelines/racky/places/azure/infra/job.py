@@ -1,10 +1,11 @@
-"""O começo de um nó longo ou com navegador. Roda na imagem pública do Playwright, onde ainda não existe nenhum código nosso: espera o
-pedido, baixa o código da versão que ele diz, instala os pacotes e começa. Vai inteiro dentro do molde, então só usa biblioteca padrão."""
+"""O começo de um nó longo ou com navegador. Roda numa imagem pública, a do Python ou a do Playwright, onde ainda não existe nenhum código
+nosso: espera o pedido, baixa o código da versão que ele diz e começa. Vai inteiro dentro do molde, então só usa biblioteca padrão."""
 
 import email.utils
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -56,12 +57,15 @@ def main():
     code = fetch(files + "code/" + version + ".zip", headers)
     if not code:
         sys.exit("The code " + version + " is gone. Publish the pipeline again.")
-    app, packages = HOME + "/app", HOME + "/packages"
+    app = HOME + "/app"
+    packages = app + "/pipeline/packages"
     zipfile.ZipFile(io.BytesIO(code)).extractall(app)
-    wanted = ["playwright==" + os.environ["PLAYWRIGHT"]] if os.environ.get("PLAYWRIGHT") else []
-    if os.path.exists(app + "/pipeline/requirements.txt"):
-        wanted += ["-r", app + "/pipeline/requirements.txt"]
-    if wanted:
+    if os.environ.get("PLAYWRIGHT"):
+        # A imagem do navegador traz outro Python, e nem o pacote do Playwright nem os fusos: os que vieram no código não servem nela.
+        shutil.rmtree(packages, ignore_errors=True)
+        wanted = ["playwright==" + os.environ["PLAYWRIGHT"], "tzdata"]
+        if os.path.exists(app + "/pipeline/requirements.txt"):
+            wanted += ["-r", app + "/pipeline/requirements.txt"]
         install = [sys.executable, "-m", "pip", "install", "--quiet", "--no-cache-dir", "--only-binary", ":all:", "--target", packages]
         subprocess.run(install + wanted, check=True)
     os.environ.update(PYTHONPATH=app + ":" + packages, RACKY_VERSION=version)

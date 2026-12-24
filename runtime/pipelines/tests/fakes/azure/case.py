@@ -7,21 +7,23 @@ import copy
 import datetime as dt
 import functools
 import shutil
+import subprocess
 import tempfile
 import time
 import types
 import unittest
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, ClassVar
 from unittest import mock
 from zoneinfo import ZoneInfo
 
 from racky import model
+from racky.connect import auth
 from racky.engine import worker
 from racky.places import package
-from racky.places.azure import build, deploy, entry, ports
-from racky.places.base import Account, Approval, Deployment, Plan
+from racky.places.azure import deploy, entry, listing, ports
+from racky.places.base import Account, Approval, Deployment, Item, Plan, Unfinished
 from tests.fakes.azure import cli, functions, shop
 from tests.fakes.azure.account import SUBSCRIPTION
 from tests.fakes.azure.cloud import EMAIL, FakeAzure, clients
@@ -30,6 +32,12 @@ ACCOUNT = Account("azure", SUBSCRIPTION, "Acme", EMAIL, choice=SUBSCRIPTION)
 SECRET = "whsec-9f8e7d6c5b4a"
 SECRETS = {"shop-acme": {"provider": "shop", "kind": "key", "account": "Acme", "fields": {"key": "the-shop-key"}, "webhook_secret": SECRET,
                          "signed_in_at": 1_766_000_000}}
+
+
+def allowed(pipeline: model.Pipeline, secrets: Mapping[str, Mapping[str, Any]] = SECRETS) -> dict[str, Mapping[str, Any]]:
+    """O que o app entrega: cada credencial, com os usos que a pessoa permitiu."""
+    return {name: functools.reduce(lambda kept, app: auth.allow(kept, pipeline.name, app), listing.connections(pipeline)[name], one)
+            for name, one in secrets.items()}
 
 
 def yes(plan: Plan) -> Approval:
@@ -45,10 +53,23 @@ def _engine() -> tempfile.TemporaryDirectory[str]:
     return folder
 
 
+class Closed(BaseException):
+    """O app fechou, ou o Mac desligou: ninguém trata este erro."""
+
+
 class Engine:
     """Para criar não é preciso motor: quem responde à conferência é `entry.py`. O de verdade anda em `test_azure_engine.py`."""
 
-    def __init__(self, *_: Any, **__: Any): ...
+    def __init__(self, place: Any, pipeline: model.Pipeline, *_: Any, **__: Any):
+        self.place, self.pipeline = place, pipeline
+
+    def work(self, messages: list[Any], deadline: float) -> None:
+        """O que o lugar manda no fim: fica anotado."""
+        for message in messages:
+            self.done.append(dict(message.body))
+            self.place.queue.ack(message)
+
+    done: ClassVar[list[dict[str, Any]]] = []
 
 
 class Case(unittest.TestCase):
@@ -69,7 +90,10 @@ class Case(unittest.TestCase):
             self.addCleanup(lambda: self.host.close())  # um teste pode trocar o `self.host`
         else:
             self.enterContext(mock.patch.object(entry, "Engine", Engine))
+            self.enterContext(mock.patch.object(subprocess, "run", self.az.instead))
+            self.enterContext(mock.patch.object(Engine, "done", []))
         self.said: list[str] = []
+        self.saved: list[Deployment] = []
         self.deployer = deploy.AzureDeployer(addresses=self.cloud.addresses_of, now=self.cloud.now, sleep=self.sleep)
 
     def sleep(self, seconds: float) -> None:
@@ -98,8 +122,15 @@ class Case(unittest.TestCase):
     def create(self, pipeline: model.Pipeline | None = None, current: Deployment | None = None,
                secrets: Mapping[str, Mapping[str, Any]] = SECRETS) -> Deployment:
         pipeline = pipeline or self.pipeline()
-        plan = self.plan(pipeline, current)
-        return self.deployer.create(pipeline, plan, yes(plan), secrets, self.said.append)
+        return self.follow(pipeline, self.plan(pipeline, current), secrets)
+
+    def follow(self, pipeline: model.Pipeline, plan: Plan, secrets: Mapping[str, Mapping[str, Any]] = SECRETS) -> Deployment:
+        """O sim a este plano, e o que vem dele."""
+        return self.deployer.create(pipeline, plan, yes(plan), allowed(pipeline, secrets), self.said.append, self.saved.append)
+
+    def remove(self, made: Deployment, data: bool = True) -> list[Item]:
+        plan = self.deployer.removal(made.pipeline, made, data)
+        return self.deployer.remove(plan, made, yes(plan), self.said.append, self.saved.append)
 
     def made(self) -> Deployment:
         """Um pipeline já criado, com o `self.az` ainda sem nenhum comando.
@@ -113,19 +144,46 @@ class Case(unittest.TestCase):
         if not Case._kept:
             Case._kept.append(self.create())
             Case._kept.append(copy.deepcopy([where[name] for where, name in parts]))
-            self.az.ran.clear()
-            self.said.clear()
+            for told in (self.az.ran, self.said, self.saved):
+                told.clear()
         deployment, contents = Case._kept
         for (where, name), content in zip(parts, copy.deepcopy(contents), strict=True):
             where[name] = content
         return deployment
 
     def stops(self, pipeline: model.Pipeline, current: Deployment | None = None,
-              secrets: Mapping[str, Mapping[str, Any]] = SECRETS) -> build.Unfinished:
+              secrets: Mapping[str, Mapping[str, Any]] = SECRETS) -> Unfinished:
         """Cria esperando que pare no meio."""
-        with self.assertRaises(build.Unfinished) as found:
+        with self.assertRaises(Unfinished) as found:
             self.create(pipeline, current, secrets)
         return found.exception
+
+    def closes(self, at: int, kept: bool, do: Callable[[], Any]) -> bool:
+        """Faz e morre na gravação `at` do registro: logo antes dela (o que acabou de acontecer na conta fica sem anotação), ou logo depois, se
+        `kept`. O que ficou gravado está em `self.saved`. False: acabou antes."""
+        self.saved.clear()
+
+        class Saved(list[Deployment]):
+            def append(self, one: Deployment) -> None:
+                if len(self) == at and not kept:
+                    raise Closed
+                super().append(one)
+                if len(self) == at + 1 and kept:
+                    raise Closed
+        self.saved = Saved()
+        try:
+            do()
+        except Closed:
+            return True
+        finally:
+            self.saved = list(self.saved)
+        return False
+
+    def left(self) -> tuple[list[str], list[str]]:
+        """O que sobrou na assinatura: os grupos e as coisas inteiras, e o que ela guarda fora deles."""
+        account = self.cloud.account
+        whole = sorted(one["name"] for id, one in account.resources.items() if id.count("/") <= 8)
+        return whole, [*account.records, *account.buried, *account.budgets]
 
     def changes(self, plan: Plan) -> dict[str, list[str]]:
         """O que muda, por tipo de mudança: {"create": ["Storage account racky..."]}. O que fica como está não entra."""

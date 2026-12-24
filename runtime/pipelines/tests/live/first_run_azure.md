@@ -8,7 +8,7 @@ de mentira (`tests/test_azure_first_run.py`). O que só esta conta prova está n
 
 ## 0. Antes
 
-- `az version` diz `"azure-cli": "2.76.0"` ou mais. Python 3.11 ou mais.
+- `az version` diz `"azure-cli": "2.76.0"` ou mais. Python 3.11 ou mais. `uv --version` responde: é ele que prepara os pacotes do passo 11.
 - Uma assinatura em que você é Owner. Só Contributor não basta: o pipeline precisa receber permissões, e quem as dá é você.
 - Assinatura com menos de dois dias funciona, mas o Azure recusa o orçamento dela. O resto segue.
 - Tudo daqui em diante roda no mesmo terminal, que fica aberto até o fim: o que ele mostrou é o registro desta vez.
@@ -44,9 +44,9 @@ first-run new $F --region $R
 first-run plan $F --subscription $S
 az group list --subscription $S --tag racky-managed=true --query "[].name" --output tsv
 ```
-- São 17 linhas, todas `create`. Só `Function App` diz `(public)`.
+- São 19 linhas, todas `create`. Só `Web address` diz `(public)`, e `Sign-in` diz que o segredo não vai para lugar nenhum.
 - Numa assinatura nova há também linhas `Azure service`: ligar cada um é de graça, e só acontece no passo 5.
-- O preço diz `US$ 1 to 4 a month`, e um aviso diz o limite de 20,000 execuções por dia.
+- O preço diz `Under US$ 4 a month`, e um aviso diz que depois de 20,000 eventos num dia o pipeline pausa e pergunta.
 - O último comando não mostra nada: planejar não criou nada.
 - Se aparecer `Azure would also create ...`, pare e guarde a frase inteira. É o Azure de verdade falando de algo que a nossa lista não tem, e o
   conserto é em `racky/places/azure/listing.py`. Nada foi criado.
@@ -67,9 +67,11 @@ Repita o comando do passo 4 e responda `yes`. Leva de 8 a 20 minutos. Cada passo
 | `Turning on Microsoft.Web` e outros | só na primeira vez da assinatura |
 | `Creating everything on the list` | o molde inteiro, de uma vez. De 2 a 6 minutos |
 | `Setting the budget e-mail` | numa assinatura nova ele diz que o Azure não aceitou, e segue |
-| `Saving the sign-ins`, `Saving a copy of the code` | pode dizer `This is normal right after creating` por até 10 minutos: a sua permissão nova demora a valer |
-| `Publishing the code` | o Azure instala os pacotes do lado dele |
+| `Saving the sign-in first-run-webhook` | pode dizer `This is normal right after creating` por até 10 minutos: a sua permissão nova demora a valer |
+| `Publishing the code` | o motor sobe, e o Azure instala os dois pacotes de que ele precisa |
+| `Saving the code that runs` | a cópia do código que o motor troca sozinho |
 | `Waiting for the pipeline to answer` | o pipeline leu a tabela, a fila, os arquivos e o cofre com a identidade dele, já com o código novo |
+| `Starting it` | a fila recebeu os primeiros pedidos: criar o endereço e perguntar o câmbio |
 
 A última linha é `Done in ... seconds.` Anote o tempo de cada passo.
 
@@ -80,6 +82,11 @@ apaga.
 first-run plan $F --subscription $S
 ```
 Agora todas as linhas dizem `keep`: criar de novo não mudaria nada.
+
+```
+first-run running --subscription $S
+```
+Diz `first-run: ready, <versão>`. Quem responde é a conta, e não este Mac.
 
 ## 6. O endereço público
 
@@ -122,35 +129,33 @@ O passo `clean` que está no ar mata o programa quando a observação é `break`
 first-run send $F 5 --note break   # 200
 first-run look $F                  # em até 10 minutos: Crash at ... in work
 ```
-- O pedido volta para a fila a cada morte: em 30 segundos, ou em 10 minutos se caiu a máquina inteira. Na quinta a fila desiste dele e `look` diz
-  `1 given up`. Em mais 10 minutos aparece `Incident dead-letters, open`. Os outros pedidos passam enquanto isso.
-- Anote quanto tempo levou até `Crash` e até `1 given up`.
+- O pedido volta para a fila a cada morte: em 30 segundos, ou em 10 minutos se caiu a máquina inteira. Na vigésima a fila desiste dele e `look`
+  diz `1 given up`, mas o motor pode separar o pedido antes disso, e aí o que aparece é um `Incident` com a fonte. Os outros passam enquanto isso.
+- Anote quanto tempo levou até `Crash`, e o nome do `Incident` que apareceu.
 
 ```
 first-run new $F --region $R --step works
 first-run create $F --subscription $S
-first-run release $F dead-letters
+first-run release $F dead-letters   # ou o nome que você anotou
 first-run look $F
 ```
-- Na lista só a linha `Code` diz `update`. O resto diz `keep`. Responda `yes`.
-- O pedido 5 chega à tabela com a observação `BREAK`. Se você consertar antes da quinta morte, ele chega sozinho, sem o `release`.
+- Na lista só a linha `Code` diz `update`. O resto diz `keep`. Responda `yes`. Leva segundos: não há `Publishing the code`, porque o motor de lá
+  troca o código sozinho.
+- O pedido 5 chega à tabela com a observação `BREAK`. Se você consertar antes de ele ser separado, ele chega sozinho, sem o `release`.
 
-## 10. O freio
+## 10. O limite do dia
 
 ```
 first-run new $F --region $R --step works --limit 300
 first-run create $F --subscription $S
-first-run send $F 100 --many 500
-first-run plan $F --subscription $S
+first-run send $F 100 --many 500   # 200 x 500: o endereço nunca fecha
+first-run look $F
 first-run resume $F
-first-run send $F 900              # em até um minuto: 200
 first-run look $F
 ```
-- Os 500 pedidos mostram as respostas contadas, como `200 x 312, 503 x 4, 403 x 184`. Perto de 300 ele passa a recusar, e segundos depois o app está
-  desligado. Quem recusa com 403 é o Azure.
-- O plano avisa `This pipeline is turned off now. This turns it on again.`
-- Depois do `resume`, tudo o que teve 200 está na tabela.
-- O relógio também conta, uma vez por minuto: com o limite em 300, cinco horas no ar no mesmo dia desligam o app do mesmo jeito.
+- O primeiro `look` diz `Paused`, e a tabela tem menos de 300 pedidos.
+- O `resume` libera mais 300 para hoje. Se ele pausar de novo, repita. No fim todos os 500 estão na tabela.
+- Conte as respostas: qualquer uma que não seja 200 é um erro nosso.
 
 ## 11. Pacotes de fora
 
@@ -160,7 +165,8 @@ first-run create $F --subscription $S
 first-run send $F 7 --note packed
 first-run look $F
 ```
-O pedido 7 chega à tabela com `Packed`: o pacote, que tem código nativo, foi instalado pelo Azure e abriu na função.
+O `create` prepara o pacote neste Mac, já pronto para o Linux, e ele vai junto com a troca de código. O pedido 7 chega à tabela com `Packed`: o
+pacote, que tem código nativo, abriu na função.
 
 ## 12. Contêiner e navegador
 
@@ -197,7 +203,8 @@ first-run remove $F --data
 first-run remove $F-daily --data
 ```
 - O primeiro guarda os dados: `Storage account` diz `keep`. Criar de novo aproveita a conta, e os pedidos de antes ainda estão na tabela.
-- Os outros dois apagam tudo. Cada um termina com `Removed.`
+- Os outros dois apagam tudo. O de `$F-daily` termina com `Removed. Nothing left.` O de `$F` mostra uma linha só, `/in/orders`: é o endereço que
+  você colou no app, e quem o tira de lá é você. Aqui não há app nenhum.
 
 ## 15. Conferir que não ficou nada
 
@@ -249,13 +256,14 @@ Troque `NOME` por cada nome que o comando de cima mostrou.
 |---|---|
 | Que o Azure aceita o molde, e que o que ele diz que faria é igual à nossa lista | 3, 12 |
 | Que as permissões do pipeline e as suas bastam, e que passam a valer dentro dos 10 minutos que esperamos | 5 a 13 |
-| Que o Azure instala os pacotes, acha as três funções e troca o código sem parar | 5, 9, 11 |
+| Que o Azure acha as três funções, que o motor de lá troca o código sozinho e que um pacote preparado no Mac abre lá | 5, 9, 11 |
+| Que `uv` acha os pacotes prontos para o Linux do Azure | 11 |
 | Que a função acorda a tempo de responder a um app, e que o relógio não falha | 6, 7 |
-| Que uma função morta devolve o pedido, que a quinta morte o tira da fila, e que o registro dela é lido como esperamos | 9 |
-| Que o pipeline consegue desligar a si mesmo, e que ligar de novo não perde nada | 10 |
+| Que uma função morta devolve o pedido, que vinte mortes o tiram da fila, e que o registro dela é lido como esperamos | 9 |
+| Que o limite do dia pausa sem recusar nada, e que soltar não perde nada | 10 |
 | Que o contêiner começa com a identidade do pipeline, pega o código e abre o Chromium | 12, 13 |
 | Que o horário marcado respeita o fuso, com o relógio do Azure em UTC | 13 |
-| Que a lista de coisas da conta é a que você vê no portal | 2 |
+| Que a lista de coisas da conta é a que você vê no portal, e que a conta sabe dizer que pipelines tem | 2, 5 |
 | Que o orçamento é aceito, e que apagar o grupo o leva junto | 5, 15 |
 | Que apagar não deixa nada, e que dá para criar de novo com o mesmo nome | 14, 15 |
 | Que o preço cabe na faixa que mostramos | o dia seguinte |

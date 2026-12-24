@@ -1,6 +1,7 @@
 """A definição de cada contêiner, exata: o JSON que o `gcloud run ... replace` manda e que a pessoa pode ler no plano.
 
-A imagem é pública e não leva nada nosso. O começo dela é `boot.py`, inteiro na própria definição, que baixa o código aprovado e confere.
+A imagem é pública e não leva nada nosso. O começo dela é `boot.py`, inteiro na própria definição, que baixa o pacote aprovado e confere. Todos
+começam pelo pacote de quando a definição mudou, em `boot/`, e dali o motor passa sozinho para o código que vale agora: um conserto não mexe aqui.
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ import functools
 import hashlib
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,7 @@ from racky.model import Node, Pipeline
 from racky.places.gcp.entry import SECONDS, THREADS
 from racky.places.gcp.names import account
 
-PYTHON = "3.12"        # a mesma nos contêineres e nos pacotes de `requirements.txt`
+PYTHON, BROWSER_PYTHON = "3.14", "3.12"  # o segundo é o que vem na imagem do Playwright
 PLAYWRIGHT = "1.66.0"  # a mesma versão na imagem, que traz os navegadores, e no pacote
 RECEIVERS, WORKERS = 3, 5  # contêineres ao mesmo tempo, no máximo. Quem trabalha faz uma mensagem por vez
 NONCE = "changes-every-time"  # `build.py` troca por letras sorteadas: sem isso o Cloud Run ignora um pedido igual ao anterior
@@ -30,7 +31,8 @@ class Code:
 
     version: str
     sha256: str
-    packages: str = ""  # onde está, no bucket, o zip dos pacotes de `requirements.txt`; vazio quando não há
+    engine: str     # o resumo do que não troca com o pipeline no ar
+    packages: bool  # se leva os de `requirements.txt`
 
 
 def receiver(pipeline: Pipeline, names: Mapping[str, str], code: Code) -> dict[str, Any]:
@@ -83,7 +85,7 @@ def _service(pipeline: Pipeline, name: str, code: Code, most: int, settings: Map
 
 def _container(pipeline: Pipeline, names: Mapping[str, str], code: Code, role: str, cpu: int, memory: float) -> dict[str, Any]:
     env = {"RACKY_PLACE": "gcp", "RACKY_PIPELINE": pipeline.name, "RACKY_VERSION": code.version, "RACKY_CODE_SHA256": code.sha256,
-           "RACKY_NAMES": json.dumps(dict(names), separators=(",", ":")), **({"RACKY_PACKAGES": code.packages} if code.packages else {})}
+           "RACKY_NAMES": json.dumps(dict(names), separators=(",", ":"))}
     memory += 1 if code.packages else 0  # no Cloud Run o disco é a memória, e os pacotes são abertos nele
     return {"image": f"docker.io/library/python:{PYTHON}-slim", "command": ["python3"], "args": ["-c", _boot(), role],
             "env": [{"name": name, "value": value} for name, value in env.items()],
@@ -91,9 +93,9 @@ def _container(pipeline: Pipeline, names: Mapping[str, str], code: Code, role: s
 
 
 def _marked(pipeline: Pipeline, code: Code, make: Callable[[Code, dict[str, str]], dict[str, Any]]) -> dict[str, Any]:
-    """`racky-shape` muda quando muda a definição, menos quando é só o código que muda: aí muda `racky-version`."""
-    shape = digest(json.dumps(make(Code("", "", "some" if code.packages else ""), {}), sort_keys=True))
-    return make(code, {"racky-managed": "true", "racky-pipeline": pipeline.name, "racky-shape": shape, "racky-version": code.version})
+    """`racky-shape` muda quando muda a definição ou o motor. O código do pipeline troca sem publicar nada."""
+    shape = digest(code.engine, json.dumps(make(replace(code, version="", sha256=""), {}), sort_keys=True))
+    return make(code, {"racky-managed": "true", "racky-pipeline": pipeline.name, "racky-shape": shape})
 
 
 @functools.cache

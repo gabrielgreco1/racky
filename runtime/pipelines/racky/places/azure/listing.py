@@ -7,12 +7,14 @@ que não está nela, ou apagar qualquer coisa, o plano para ali.
 from __future__ import annotations
 
 import dataclasses
+import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from racky.model import Node, Pipeline
+from racky.model import Connector, Node, Pipeline
 from racky.places.azure.names import address
+from racky.places.azure.ports import StorageQueue
 from racky.places.base import Item
 from racky.ports import PlaceError
 
@@ -20,10 +22,9 @@ from racky.ports import PlaceError
 BLOB_OWNER, BLOB = "b7e6dc6d-f1e8-4753-8033-0f276bb0955b", "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
 QUEUE, TABLE = "974c5e8b-45b9-4653-ba55-5f855dd0fb88", "0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3"
 SECRETS, METRICS = "b86a8fe4-44ce-4948-aee5-eccb2c155cd7", "3913510d-42f4-4e42-8a64-420c390055eb"
-SITE, JOBS = "de139f84-1756-47ae-9be6-808fbbe84772", "b9a307c4-5aa3-4b52-ba60-2b17c136cd7b"
+JOBS = "b9a307c4-5aa3-4b52-ba60-2b17c136cd7b"
 # O que a identidade do pipeline recebe, e em quê.
-GRANTS = (("storage", BLOB_OWNER), ("storage", QUEUE), ("storage", TABLE), ("vault", SECRETS), ("insights", METRICS), ("app", SITE),
-          ("job", JOBS))
+GRANTS = (("storage", BLOB_OWNER), ("storage", QUEUE), ("storage", TABLE), ("vault", SECRETS), ("insights", METRICS), ("job", JOBS))
 _GRANT = "/providers/microsoft.authorization/roleassignments/"
 
 
@@ -59,21 +60,21 @@ def parts(pipeline: Pipeline, subscription: str, names: Mapping[str, str], perso
     return [
         _part("azure", "Resource group", names["group"], "Holds everything below", at["group"]),
         _part("azure_functions", "Function App", names["app"], _does(pipeline), at["app"],
-              *(f"{at['app']}/basicPublishingCredentialsPolicies/{one}" for one in ("scm", "ftp")), public=receives(pipeline)),
+              *(f"{at['app']}/basicPublishingCredentialsPolicies/{one}" for one in ("scm", "ftp"))),
         _part("azure_functions", "Functions plan", names["plan"],
               f"Pay per use. At most {instances} machines of {memory:,} MB per function", at["plan"]),
         *([_part("azure_container_apps", "Container job", names["job"],
-                 f"Runs {_words([node.title for node in heavy])}, then stops", at["job"]),
+                 f"Runs {_steps(heavy)}, then stops. Starts from the public {_image(heavy)} image", at["job"]),
            _part("azure_container_apps", "Container environment", names["environment"],
                  "Where the job runs. Free while it is empty", at["environment"])] if heavy else ()),
         *_stored(names["storage"], at["storage"]),
-        _part("azure_keyvault", "Key Vault", names["vault"], _sign_ins(pipeline), at["vault"]),
+        _part("azure_keyvault", "Key Vault", names["vault"], "Holds the sign-ins this pipeline uses", at["vault"]),
         _part("azure_logs", "Log store", names["logs"], "Errors, for 30 days. At most 1 GB a day", at["logs"]),
         _part("azure_monitor", "Monitoring", names["insights"],
               "Sends errors to the log store. Azure may add its own free alert to it", at["insights"]),
         _part("azure_identity", "Identity", names["identity"], "How the pipeline proves who it is, without a password", at["identity"]),
         _part("azure_identity", "Permissions", "This pipeline",
-              "Reads and writes its own data and sign-ins, and can turn itself off", at["identity"],
+              f"Reads and writes its own data and sign-ins{', and starts the container job' if heavy else ''}", at["identity"],
               grants=[(at[what], role) for what, role in GRANTS if what != "job" or heavy]),
         _part("azure_identity", "Permissions", person.name,
               "Lets you see and change the data and sign-ins of this pipeline", at["storage"],
@@ -90,7 +91,7 @@ def _stored(name: str, at: str) -> list[Part]:
               f"{blobs}/containers/files", keeps=True),
         _part("azure_storage", "Blob container", "deploy", "The published code", f"{blobs}/containers/deploy"),
         _part("azure_queue", "Queue", "work", "Each event waits here until it is done", f"{queues}/queues/work", keeps=True),
-        _part("azure_queue", "Queue", "work-poison", "What broke 5 times in a row, so you can send it again",
+        _part("azure_queue", "Queue", "work-poison", f"What was not done in {StorageQueue.LIVES} tries, so you can send it again",
               f"{queues}/queues/work-poison", keeps=True),
         _part("azure_table", "Table", "state", "The rows and events already seen", f"{tables}/tables/state", keeps=True),
     ]
@@ -150,27 +151,60 @@ def _sum(part: Part, changes: Sequence[tuple[str, str]], there: Collection[str])
     return "update" if changes else "keep"
 
 
-def _part(logo: str, service: str, name: str, detail: str, *ids: str, grants: Iterable[tuple[str, str]] = (), public: bool = False,
-          keeps: bool = False) -> Part:
-    return Part(Item(logo, service, name, detail, public=public, keeps=keeps), tuple(id.lower() for id in ids),
+def _part(logo: str, service: str, name: str, detail: str, *ids: str, grants: Iterable[tuple[str, str]] = (), keeps: bool = False) -> Part:
+    return Part(Item(logo, service, name, detail, keeps=keeps), tuple(id.lower() for id in ids),
                 frozenset((where.lower(), role) for where, role in grants))
+
+
+def connections(pipeline: Pipeline) -> dict[str, list[Connector]]:
+    """Cada credencial que o pipeline usa, e os apps que a recebem."""
+    found: dict[str, list[Connector]] = {}
+    for node in sorted(pipeline.nodes, key=lambda node: node.id):
+        if node.connection and node.connector:
+            apps = found.setdefault(node.connection, [])
+            apps += [app for app in [pipeline.connectors[node.connector]] if app not in apps]
+    return dict(sorted(found.items()))
+
+
+def sign_ins(pipeline: Pipeline, copied: Collection[str]) -> list[Item]:
+    """Uma linha por conexão que vai para o cofre deste pipeline, com todo endereço para onde ela pode ir."""
+    found = []
+    for name, apps in connections(pipeline).items():
+        goes = sorted({_goes(host) for app in apps for host in app.hosts})
+        text = f"goes only to {_and(goes)}" if goes else "only checks what arrives and goes nowhere"
+        found.append(Item(apps[0].logo, "Sign-in", name, f"Your {_and([app.title for app in apps])} sign-in, {text}",
+                          change="keep" if name in copied else "create"))
+    return found
+
+
+def doors(pipeline: Pipeline, opened: Collection[str]) -> list[Item]:
+    """Uma linha por endereço aberto para a internet."""
+    return [Item(app.logo, "Web address", f"/in/{node.id}", f"Open to the internet, for what {app.title} sends. Its key is in the address",
+                 change="keep" if node.id in opened else "create", public=True)
+            for node in pipeline.nodes if node.webhook for app in [pipeline.connectors[node.connector or ""]]]
+
+
+def _goes(host: str) -> str:
+    """O plano não recebe as conexões: do endereço que muda com a conta (`{shop}.myshopify.com`) ele só sabe o pedaço fixo."""
+    fixed = re.sub(r"\{\w+\}\.?", "", host)
+    return host if fixed == host else f"your {fixed} address" if fixed else "the address you typed when you signed in"
 
 
 def _does(pipeline: Pipeline) -> str:
     if pipeline.mode == "live":
         start = "Receives the events and works on them" if receives(pipeline) else "Asks the apps for new data and works on it"
         return f"{start}. Wakes up every minute"
-    if pipeline.schedule:
-        return f"Runs the steps. {pipeline.schedule.words()}"
-    return f"Runs the steps. {'When an event arrives' if receives(pipeline) else 'At the times of each source'}"
+    when = pipeline.schedule.words() if pipeline.schedule else "When an event arrives" if receives(pipeline) else "At the times of each source"
+    return f"Runs the steps. {when}. Checked every minute"
 
 
-def _sign_ins(pipeline: Pipeline) -> str:
-    names = sorted({node.connection for node in pipeline.nodes if node.connection})
-    return f"Sign-ins: {', '.join(names)}" if names else "For sign-ins. This pipeline has none yet"
+def _image(heavy: Sequence[Node]) -> str:
+    return "Playwright" if any(node.runs == "browser" for node in heavy) else "Python"
 
 
-def _words(titles: Sequence[str]) -> str:
-    if len(titles) > 4:
-        return f"{len(titles)} steps"
-    return " and ".join(filter(None, (", ".join(titles[:-1]), titles[-1])))
+def _steps(nodes: Sequence[Node]) -> str:
+    return f"{len(nodes)} steps" if len(nodes) > 4 else _and([node.title for node in nodes])
+
+
+def _and(words: Sequence[str]) -> str:
+    return " and ".join(filter(None, (", ".join(words[:-1]), words[-1])))

@@ -17,6 +17,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+from racky.engine import start
 from racky.engine.kit import GRACE
 from racky.http import Request
 from racky.places.aws import boot, entry
@@ -25,8 +26,7 @@ from racky.ports import PlaceError, Unavailable
 from tests.fakes.aws import shop
 from tests.fakes.aws.server import ACCOUNT, ID, REGION, SECRET, TOKEN, FakeAws, Wrong
 
-ALARMS = "racky-shop-orders-money,racky-shop-orders-flood"
-URL, BELT = r"PUT /2021-10-31/functions/racky-x-receive/url", r"PUT /2015-03-31/event-source-mappings/[0-9-]+"
+BELT = "PUT /2015-03-31/event-source-mappings/11111111-2222-3333-4444-555555555555"
 
 
 class Engine:
@@ -34,8 +34,15 @@ class Engine:
 
     def __init__(self, place, pipeline, code):
         self.place, self.pipeline = place, pipeline
-        self.asked, self.worked, self.jobs, self.paused = [], [], [], []
-        self.ticks = 0
+        self.asked, self.worked, self.jobs = [], [], []
+        self.ticks, self.swap = 0, self
+        self.version = place.info["version"]
+
+    def look(self, now=False):
+        """O código que vale agora: aqui, um conserto trocado depois da criação."""
+        assert now
+        self.place.state.get("meta", "code")
+        self.version = "fixed"
 
     def receive(self, request):
         self.asked.append(request)
@@ -63,9 +70,6 @@ class Engine:
             raise RuntimeError("the site changed")
         self.jobs.append(payload)
 
-    def pause(self, on):
-        self.paused.append(on)
-
 
 class Context:
     """O que a Lambda passa junto: aqui, só o relógio dela."""
@@ -80,20 +84,19 @@ class OnAws(unittest.TestCase):
     def setUp(self):
         self.aws = self.enterContext(FakeAws())
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.pipeline = shop.folder(folder / "pipeline", limits={"events_per_day": 5})
+        shop.folder(folder / "pipeline")
         env = {"AWS_REGION": REGION, "AWS_ACCESS_KEY_ID": ID, "AWS_SECRET_ACCESS_KEY": SECRET, "AWS_SESSION_TOKEN": TOKEN,
                "AWS_ENDPOINT_URL": self.aws.url, "RACKY_PLACE": "aws", "RACKY_PIPELINE": "shop-orders", "RACKY_VERSION": "abc123",
-               "RACKY_ALARMS": ALARMS, **{f"RACKY_{name.upper()}": value for name, value in self.aws.names().items()}}
+               "RACKY_MAPPING": BELT.rpartition("/")[2], "RACKY_ALARM": "racky-shop-orders-money", "RACKY_WORKERS": "10", **{f"RACKY_{name.upper()}": value for name, value in self.aws.names().items()}}
         self.enterContext(mock.patch.dict(os.environ, env))
-        self.enterContext(mock.patch.object(entry, "Engine", Engine))
+        self.enterContext(mock.patch.object(start, "Engine", Engine))
         self.enterContext(mock.patch.object(entry, "ROOT", folder))
         self.enterContext(mock.patch.object(entry.ports, "place", functools.partial(entry.ports.place, now=self.aws.now)))
         self.folder = folder
-        kept = (entry._names, entry._access, entry._pipeline, entry._place, entry._engine, entry._day)
+        kept = (entry._names, entry._access, entry._place, entry._engine)
         self.addCleanup(lambda: [one.cache_clear() for one in kept])
         self.addCleanup(lambda: entry._access().close())
-        for operation in (URL, BELT):
-            self.aws.functions[operation] = lambda fields: (202, fields)
+        self.aws.functions[BELT] = lambda fields: (202, fields)
 
     def asked(self, operation):
         return [fields for name, fields in self.aws.seen if name == operation]
@@ -198,83 +201,51 @@ class Work(OnAws):
         self.assertEqual(self.engine.worked, [])
         self.assertAlmostEqual(self.waits()[0], 3600 - 901, delta=2)
 
-    def test_over_the_limit_of_the_day_everything_waits_for_midnight(self):
-        with mock.patch.object(entry.Day, "wait", side_effect=[5000, 5000]):
-            left = self.give({"do": "ok"}, {"do": "ok"})
-            entry.work({"racky": "tick"}, Context())
-        self.assertEqual((len(left), self.waits(), self.engine.worked, self.engine.ticks), (2, [5000, 5000], [], 0))
-
-    def test_the_limit_counts_messages_and_the_next_day_starts_from_zero(self):
-        now = [86400 * 100 + 80_000]
-        day = entry.Day(self.engine.place.state, 5, lambda: now[0])
-        self.assertEqual((day.wait(5), day.wait()), (0, 0))
-        with self.assertLogs(level="ERROR") as said:
-            self.assertEqual((day.wait(2), day.wait(1), day.wait()), (6400, 6400, 6400))
-        self.assertEqual(len(said.output), 1)  # avisa quem passou do teto, não todos os que vêm depois
-        self.assertIn("reached its limit of 5 events", said.output[0])
-        now[0] += 6400
-        self.assertEqual(day.wait(3), 0)
-
     def test_the_clock(self):
         self.assertIsNone(entry.work({"racky": "tick"}, Context()))
         self.assertEqual(self.engine.ticks, 1)
 
     def test_the_check_reads_everything_the_engine_uses(self):
-        self.engine.place.secrets.put("shop-acme", shop.CONNECTIONS["shop-acme"])
+        self.engine.place.secrets.put("shop-acme", {"kind": "key"})
         self.aws.seen.clear()
-        self.assertEqual(entry.work({"racky": "check"}, Context()), {"version": "abc123", "missing": ["sheet-acme"]})
-        self.assertLessEqual({"GetItem", "ListObjects", "GetQueueAttributes", "GetParameter"}, {name for name, _ in self.aws.seen})
+        self.assertEqual(entry.work({"racky": "check"}, Context()), {"version": "fixed", "missing": ["sheet-acme"]})
+        self.assertLessEqual({"GetItem", "ListObjects", "GetQueueAttributes", "GetParameters"}, {name for name, _ in self.aws.seen})
         self.aws.refuse["GetItem"] = [Wrong(400, "AccessDeniedException", "not authorized to perform dynamodb:GetItem")]
         with self.assertRaisesRegex(PlaceError, "not authorized"):
             entry.work({"racky": "check"}, Context())
 
 
 class Brake(OnAws):
-    def alarm(self, name):
-        state = {"value": "ALARM", "reason": "Threshold Crossed", "timestamp": "2023-08-04T12:36:15.490+0000"}
-        data = {"alarmName": name, "state": state, "previousState": {**state, "value": "OK"}, "configuration": {"metrics": []}}
-        return {"source": "aws.cloudwatch", "alarmArn": f"arn:aws:cloudwatch:{REGION}:{ACCOUNT}:alarm:{name}", "accountId": ACCOUNT,
-                "time": "2023-08-04T12:36:15.490+0000", "region": REGION, "alarmData": data}
+    """O alarme da AWS só diminui quantos lotes trabalham ao mesmo tempo. A fila nunca para e o endereço nunca fecha."""
 
-    def switches(self):
-        return [fields for name, fields in self.aws.seen if name.startswith("PUT /")]
+    ALARM = {"source": "aws.cloudwatch", "alarmArn": f"arn:aws:cloudwatch:{REGION}:{ACCOUNT}:alarm:racky-shop-orders-money",
+             "accountId": ACCOUNT, "time": "2023-08-04T12:36:15.490+0000", "region": REGION, "alarmData": {
+                 "alarmName": "racky-shop-orders-money", "configuration": {"metrics": []}, "previousState": {"value": "OK"},
+                 "state": {"value": "ALARM", "reason": "Threshold Crossed", "timestamp": "2023-08-04T12:36:15.490+0000"}}}
 
-    def test_a_flood_closes_the_door_and_nothing_else(self):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.object(start, "Engine", side_effect=RuntimeError("a broken engine")))  # o defeito pode ser nele
+
+    def changes(self):
+        return [(name, fields) for name, fields in self.aws.seen if name.startswith("PUT /")]
+
+    def test_the_alarm_only_slows_the_work_down(self):
         with self.assertLogs(level="ERROR") as said:
-            entry.brake(self.alarm("racky-shop-orders-flood"), Context())
-        self.assertEqual(self.switches(), [{"AuthType": "AWS_IAM"}])
+            entry.brake(self.ALARM, Context())
+        self.assertEqual(self.changes(), [(BELT, {"ScalingConfig": {"MaximumConcurrency": 2}})])
         self.assertIsNone(entry._place().state.get("meta", "paused"))
-        self.assertIn("too many calls came in. Threshold Crossed", said.output[0])
+        self.assertIn("slowed this pipeline down: it was costing too much. Threshold Crossed", said.output[0])
 
-    def test_money_stops_the_work_even_with_a_broken_engine(self):
-        job = entry._place().jobs.start("hotels", {"run": 1})
-        with mock.patch.object(entry, "Engine", side_effect=RuntimeError("cannot start")), self.assertLogs(level="ERROR"):
-            entry.brake(self.alarm("racky-shop-orders-money"), Context())
-        self.assertEqual(self.switches(), [{"Enabled": False}])
-        self.assertEqual(self.aws.tasks[job]["lastStatus"], "STOPPED")
-        self.assertEqual(entry._place().state.get("meta", "paused").data["why"], "cost")
+    def test_once_a_day_it_goes_back_to_full_speed_and_the_alarm_starts_again(self):
+        entry.brake({"racky": "arm"}, Context())
+        self.assertEqual(self.changes(), [(BELT, {"ScalingConfig": {"MaximumConcurrency": 10}})])
+        self.assertEqual([(one["AlarmName"], one["StateValue"]) for one in self.asked("SetAlarmState")], [("racky-shop-orders-money", "OK")])
 
-    def test_one_part_that_fails_does_not_leave_the_others_on(self):
+    def test_a_brake_that_fails_is_called_again(self):
         self.aws.functions[BELT] = lambda fields: (409, {"Message": "in use"}, {"x-amzn-errortype": "ResourceInUseException"})
         with self.assertLogs(level="ERROR"), self.assertRaisesRegex(PlaceError, "UpdateEventSourceMapping: in use"):
-            entry.brake(self.alarm("racky-shop-orders-money"), Context())  # a AWS chama de novo quem lança
-        self.assertIsNotNone(entry._place().state.get("meta", "paused"))
-
-    def test_a_person_pauses_and_resumes(self):
-        entry.brake({"racky": "pause", "on": True}, Context())
-        self.assertEqual((self.engine.paused, self.switches()), ([True], []))  # a fila segue ligada: é o motor que guarda o que chega
-        entry.brake({"racky": "pause", "on": False}, Context())
-        self.assertEqual(self.engine.paused, [True, False])
-        self.assertEqual(self.switches(), [{"Enabled": True}, {"AuthType": "NONE"}])
-
-    def test_the_alarms_start_again_once_a_day_but_not_right_after_a_resume(self):
-        entry.brake({"racky": "arm"}, Context())
-        self.assertEqual([one["AlarmName"] for one in self.asked("SetAlarmState")], ALARMS.split(","))
-        self.assertEqual({one["StateValue"] for one in self.asked("SetAlarmState")}, {"OK"})
-        self.aws.seen.clear()
-        entry.brake({"racky": "pause", "on": False}, Context())
-        entry.brake({"racky": "arm"}, Context())
-        self.assertEqual(self.asked("SetAlarmState"), [])
+            entry.brake(self.ALARM, Context())  # a AWS chama de novo quem lança
 
 
 class Job(OnAws):
@@ -312,9 +283,9 @@ class Job(OnAws):
         (inner / "entry.py").write_text(f"import os, signal, sys, time\nassert sys.argv[1:] == ['node']\n{code}\n")
         for package in (inner, inner.parent, inner.parent.parent):
             (package / "__init__.py").touch()
-        node = types.SimpleNamespace(node=lambda id: types.SimpleNamespace(timeout=seconds))
-        with self.container(RACKY_NODE="hotels") as lines, mock.patch.object(entry, "SPARE", 0), \
-                mock.patch.object(entry, "_pipeline", lambda: node):
+        pipeline = types.SimpleNamespace(node=lambda id: types.SimpleNamespace(timeout=seconds if self.engine.version == "fixed" else 0))
+        self.engine.pipeline = pipeline
+        with self.container(RACKY_NODE="hotels") as lines, mock.patch.object(entry, "SPARE", 0):
             code = entry.main("job")
         return code, [line.get("errorType") for line in lines]
 
@@ -335,7 +306,7 @@ class Boot(OnAws):
     """O primeiro programa do contêiner, que ainda não tem nenhum arquivo nosso."""
 
     def test_the_signature_is_the_same_as_ours(self):
-        host, path, now = "data.s3.us-east-1.amazonaws.com", "/code/abc-aws.zip", 1_700_000_000
+        host, path, now = "data.s3.us-east-1.amazonaws.com", "/racky/abc.zip", 1_700_000_000
         ours = Request("GET", f"https://{host}{path}", {}, b"")
         sign(ours, Keys(ID, SECRET, TOKEN), "s3", REGION, now)
         theirs = boot.signed(host, path, REGION, {"AccessKeyId": ID, "SecretAccessKey": SECRET, "Token": TOKEN}, now)
@@ -365,7 +336,7 @@ class Boot(OnAws):
         out = io.BytesIO()
         with zipfile.ZipFile(out, "w") as archive:
             archive.writestr("pipeline/pipeline.json", "{}")
-        self.aws.objects["code/abc123-aws.zip"] = (out.getvalue(), 0, {})
+        self.aws.objects["racky/abc123.zip"] = (out.getvalue(), 0, {})
         self.aws.refuse["GetObject"] = [Wrong(503, "SlowDown")]  # a primeira vez falha
         self.assertEqual(self.start(), [])
         self.assertEqual((self.folder / "home/pipeline/pipeline.json").read_text(), "{}")

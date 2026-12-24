@@ -1,4 +1,4 @@
-"""O que roda DENTRO do sandbox antes de qualquer código de fora: `inside.py <pid do serviço> [pasta de pacotes]`. Só `sandbox.py` chama.
+"""O que roda DENTRO do sandbox antes de qualquer código de fora: `inside.py <pid do serviço>`. Só `sandbox.py` chama.
 
 Prepara o canal de respostas e os limites que o processo impõe a si mesmo, e entrega o resto a `racky.engine.worker`.
 """
@@ -37,7 +37,6 @@ def timed(lines: Iterator[str]) -> Iterator[str]:
 
 def main() -> None:
     sys.path.insert(0, str(Path(__file__).parents[3]))
-    sys.path += sys.argv[2:]
     from racky.engine import worker  # não com `-m`: o `worker.Stop` que um passo importa tem que ser a mesma classe que o worker espera
     threading.Thread(target=leave_with, args=(int(sys.argv[1]),), daemon=True).start()
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))

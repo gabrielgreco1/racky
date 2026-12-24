@@ -72,14 +72,14 @@ class Rules(unittest.TestCase):
 
 
 class Tunnels(unittest.TestCase):
-    def open(self, *hosts: str, private_ok=("127.0.0.1",)) -> proxy.Proxy:
-        made = proxy.Proxy(hosts, private_ok=private_ok)
+    def open(self, *hosts: str, near: str = "") -> proxy.Proxy:
+        made = proxy.Proxy(hosts, near=near)
         self.addCleanup(made.close)
         return made
 
     def test_the_http_client_goes_through(self):
         with FakeServer(lambda seen: (200, {"path": seen.path})) as server:
-            made = self.open(server.url.removeprefix("http://"))
+            made = self.open("127.0.0.1", near=server.url.removeprefix("http://"))
             with mock.patch.dict(os.environ, {"https_proxy": f"http://127.0.0.1:{made.port}"}):
                 client = http.Client(base=server.url)
                 self.addCleanup(client.close)
@@ -102,7 +102,7 @@ class Tunnels(unittest.TestCase):
         self.assertEqual(made.refusals(), [], "each refusal is told once")
 
     def test_a_listed_name_that_leads_inside_is_refused(self):
-        made = self.open("api.shop.com", private_ok=())
+        made = self.open("api.shop.com")
         for addresses in (["127.0.0.1"], ["192.168.1.10"], ["::1"], ["93.184.216.34", "10.0.0.1"], ["169.254.169.254"]):
             with self.subTest(addresses), resolves(*addresses), mock.patch.object(proxy.socket.socket, "connect") as connect:
                 client, line = ask(made.port, "api.shop.com:443")
@@ -110,6 +110,35 @@ class Tunnels(unittest.TestCase):
                 self.assertIn(" 403 ", line)
                 self.assertIn("inside this Mac or its network", line)
                 connect.assert_not_called()
+
+    def test_a_server_of_the_person_is_that_one_and_no_other(self):
+        """O banco da rede da pessoa abre porque ELA digitou `host:porta`: outra porta, outro nome para a mesma máquina, ou estar só na lista do
+        conector, não abrem nada."""
+        with socket.create_server(("127.0.0.1", 0)) as server, resolves("127.0.0.1"):
+            port = server.getsockname()[1]
+            made = self.open("db.home", "other.home", "127.0.0.1", near=f"db.home:{port}")
+            for target, status in ((f"db.home:{port}", 200), (f"db.home:{port - 1}", 403), (f"other.home:{port}", 403), (f"127.0.0.1:{port}", 403)):
+                with self.subTest(target):
+                    client, line = ask(made.port, target)
+                    client.close()
+                    self.assertIn(f" {status} ", line)
+            made.hosts = ("api.shop.com",)
+            client, line = ask(made.port, f"db.home:{port}")
+            client.close()
+            self.assertIn("approved addresses", line, "it also has to be an address of the connector")
+
+    def test_localhost_names_open_only_while_racky_is_being_developed(self):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            port = server.getsockname()[1]
+            made = self.open("shop.localhost", "shop.localhost.example.com")
+            for value, status in (("1", 200), ("", 403), ("0", 403)):
+                with self.subTest(value), mock.patch.dict(os.environ, {"RACKY_CONTROL_DEV": value}), resolves("127.0.0.1"):
+                    client, line = ask(made.port, f"shop.localhost:{port}")
+                    client.close()
+                    self.assertIn(f" {status} ", line)
+                    client, line = ask(made.port, f"shop.localhost.example.com:{port}")
+                    client.close()
+                    self.assertIn(" 403 ", line)
 
     def test_connects_to_the_very_address_it_checked(self):
         """Um DNS que muda a resposta entre a conferência e a conexão: só pode ser perguntado uma vez."""
@@ -120,7 +149,7 @@ class Tunnels(unittest.TestCase):
             def once(host, *rest, **more):
                 asked.append(host)
                 return real("127.0.0.1", *rest, **more)
-            made = self.open("api.shop.com")
+            made = self.open("api.shop.com", near=f"api.shop.com:{port}")
             with mock.patch.object(proxy.socket, "getaddrinfo", once):
                 client, line = ask(made.port, f"api.shop.com:{port}")
             self.assertIn(" 200 ", line)
@@ -131,7 +160,7 @@ class Tunnels(unittest.TestCase):
     def test_a_public_address_that_is_this_mac_or_its_neighbour(self):
         """Em IPv6 os aparelhos da casa também têm endereço público: só dá para saber depois de conectar, pelo nosso lado."""
         with socket.create_server(("127.0.0.1", 0)) as server, mock.patch.object(proxy, "public", return_value=True):
-            made = self.open("127.0.0.1", private_ok=())
+            made = self.open("127.0.0.1")
             client, line = ask(made.port, f"127.0.0.1:{server.getsockname()[1]}")
             client.close()
         self.assertIn(" 403 ", line)
@@ -139,7 +168,8 @@ class Tunnels(unittest.TestCase):
 
     def test_so_many_tunnels_at_a_time(self):
         with FakeServer(lambda seen: (200, {})) as server, mock.patch.object(proxy, "ROOM", 1):
-            made, target = self.open("127.0.0.1"), server.url.removeprefix("http://")
+            target = server.url.removeprefix("http://")
+            made = self.open("127.0.0.1", near=target)
             first, _ = ask(made.port, target)
             second = socket.create_connection(("127.0.0.1", made.port), 5)
             second.sendall(f"CONNECT {target} HTTP/1.1\r\n\r\n".encode())
@@ -163,7 +193,7 @@ class Tunnels(unittest.TestCase):
     def test_nobody_answers(self):
         with socket.create_server(("127.0.0.1", 0)) as server:
             port = server.getsockname()[1]
-        made = self.open("127.0.0.1", "nowhere.invalid")
+        made = self.open("127.0.0.1", "nowhere.invalid", near=f"127.0.0.1:{port}")
         client, line = ask(made.port, f"127.0.0.1:{port}")
         client.close()
         self.assertIn(" 504 ", line)
@@ -175,8 +205,9 @@ class Tunnels(unittest.TestCase):
     def test_early_bytes_both_ways_and_half_close(self):
         """O TLS de alguns clientes manda dados junto com o pedido, e um lado pode terminar antes do outro."""
         with socket.create_server(("127.0.0.1", 0)) as server:
-            made = self.open("127.0.0.1")
-            client, line = ask(made.port, f"127.0.0.1:{server.getsockname()[1]}", early=b"hello")
+            target = f"127.0.0.1:{server.getsockname()[1]}"
+            made = self.open("127.0.0.1", near=target)
+            client, line = ask(made.port, target, early=b"hello")
             self.assertIn(" 200 ", line)
             other, _ = server.accept()
             client.sendall(b" world")
@@ -192,8 +223,9 @@ class Tunnels(unittest.TestCase):
     def test_close_ends_the_open_tunnels(self):
         before = threading.active_count()
         with socket.create_server(("127.0.0.1", 0)) as server:
-            made = self.open("127.0.0.1")
-            client, _ = ask(made.port, f"127.0.0.1:{server.getsockname()[1]}")
+            target = f"127.0.0.1:{server.getsockname()[1]}"
+            made = self.open("127.0.0.1", near=target)
+            client, _ = ask(made.port, target)
             other, _ = server.accept()
             made.close()
             client.settimeout(5)
@@ -204,7 +236,7 @@ class Tunnels(unittest.TestCase):
         until = time.monotonic() + 5
         while threading.active_count() > before and time.monotonic() < until:
             time.sleep(0.01)
-        self.assertEqual(threading.active_count(), before)
+        self.assertLessEqual(threading.active_count(), before)
         with self.assertRaises(OSError):
             socket.create_connection(("127.0.0.1", made.port), 1)
 

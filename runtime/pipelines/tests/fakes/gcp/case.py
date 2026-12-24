@@ -6,24 +6,21 @@ import json
 import tempfile
 import time
 import unittest
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
 from racky import model
-from racky.places.base import Account, Approval, Deployment, Plan
-from racky.places.gcp.build import Unfinished
+from racky.places.base import Account, Approval, Deployment, Item, Plan, Unfinished
 from racky.places.gcp.deploy import GcpDeployer
 from tests.fakes.gcp import shop
 from tests.fakes.gcp.cloud import PERSON, Cloud
 from tests.fakes.gcp.containers import Pretend
 from tests.fakes.gcp.gcloud import Gcloud
 from tests.fakes.gcp.server import PROJECT
+from tests.fakes.gcp.shop import SIGN_INS
 
-SIGN_INS = {"store-main": {"provider": "store", "kind": "key", "account": "Acme", "webhook_secret": "very-secret-1", "fields": {}, "signed_in_at": 100},
-            "google-acme": {"provider": "google", "kind": "oauth", "account": "Acme", "access_token": "very-secret-2", "refresh_token": "very-secret-3",
-                            "client_id": "x", "client_secret": "", "expires_at": 4e9, "scopes": ["sheets"], "fields": {}, "signed_in_at": 100}}
 ACCOUNT = Account("gcp", PROJECT, "Demo project", PERSON, choice=PROJECT)
 
 
@@ -39,6 +36,7 @@ class Case(unittest.TestCase):
         self.enterContext(mock.patch("racky.places.base.subprocess.run", self.gcloud))
         self.deployer = self.new_deployer()
         self.said: list[str] = []
+        self.saved: list[Deployment] = []  # o registro, a cada vez que mandaram gravar
 
     def published(self) -> Path:
         """O que vai em `racky/` no pacote. Aqui quase nada: os contêineres rodam neste mesmo processo, com o motor que está em disco."""
@@ -61,7 +59,7 @@ class Case(unittest.TestCase):
         return self.deployer.plan(pipeline, ACCOUNT, current)
 
     def create(self, pipeline: model.Pipeline, plan: Plan, sign_ins: Mapping[str, Any] = SIGN_INS) -> Deployment:
-        return self.deployer.create(pipeline, plan, yes(plan), sign_ins, self.said.append)
+        return self.deployer.create(pipeline, plan, yes(plan), sign_ins, self.said.append, self.saved.append)
 
     def made(self, pipeline: model.Pipeline | None = None, current: Deployment | None = None) -> Deployment:
         """Planeja, diz sim e cria."""
@@ -74,10 +72,13 @@ class Case(unittest.TestCase):
             self.made(pipeline, current)
         return stopped.exception
 
-    def removed(self, deployment: Deployment, data: bool = True) -> Plan:
+    def remove(self, plan: Plan, deployment: Deployment) -> list[Item]:
+        return self.deployer.remove(plan, deployment, yes(plan), self.said.append, self.saved.append)
+
+    def removed(self, deployment: Deployment, data: bool = True) -> tuple[Plan, list[Item]]:
+        """Planeja, diz sim e apaga. O segundo é o que ficou."""
         plan = self.deployer.removal(deployment.pipeline, deployment, data)
-        self.deployer.remove(plan, deployment, yes(plan), self.said.append)
-        return plan
+        return plan, self.remove(plan, deployment)
 
     def everything(self) -> str:
         """Tudo o que a conta guarda, como texto."""
@@ -88,9 +89,9 @@ def yes(plan: Plan) -> Approval:
     return Approval(plan.hash, "app", time.time())
 
 
-def changes(plan: Plan, *, but: str = "keep") -> dict[str, str]:
-    """As linhas do plano que mudam alguma coisa."""
-    return {f"{item.service} {item.name}": item.change for item in plan.items if item.change != but}
+def changes(items: Iterable[Item], *, but: str = "keep") -> dict[str, str]:
+    """As linhas que mudam alguma coisa."""
+    return {f"{item.service} {item.name}": item.change for item in items if item.change != but}
 
 
 def lines(plan: Plan) -> list[str]:

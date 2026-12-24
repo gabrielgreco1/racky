@@ -19,13 +19,14 @@ from typing import Any
 from unittest import mock
 
 from racky import model
+from racky.connect import auth
 from racky.engine.core import Engine
 from racky.engine.worker import InProcess
 from racky.http import Client
 from racky.places import package
 from racky.places.base import Account, Approval, Deployment, Plan
-from racky.places.gcp.build import Unfinished
 from racky.places.gcp.deploy import GcpDeployer
+from racky.places.gcp.names import webhook
 from racky.ports import PlaceError
 
 SHAPES = ("live", "long", "daily")
@@ -51,6 +52,7 @@ def clean(row):
 PACKAGES = "pydantic==2.12.0\n"  # tem código nativo: só o contêiner de verdade prova que ele abre lá
 # O destino grava no bucket do próprio pipeline, com a identidade dele: nenhuma chave, e nenhuma conta em outro lugar.
 FILES = {"racky": 1, "app": "own_files", "title": "Own files", "logo": "gcp_storage", "kind": "files",
+         "settings": [{"name": "pipeline", "title": "Pipeline"}, {"name": "folder", "title": "Folder"}],
          "hosts": ["metadata.google.internal", "storage.googleapis.com"], "writes": {"how": ["append"], "every": "1m"}}
 WRITES = '''import hashlib
 import json
@@ -142,8 +144,7 @@ def found(given: argparse.Namespace, deployer: GcpDeployer) -> None:
 
 
 def plan(given: argparse.Namespace, deployer: GcpDeployer) -> Plan:
-    made = _made(given.folder)
-    asked = deployer.plan(model.load(given.folder / "pipeline"), _account(deployer, given.project), made and made[0])
+    asked = deployer.plan(model.load(given.folder / "pipeline"), _account(deployer, given.project), _made(given.folder))
     _show(asked, given.commands)
     return asked
 
@@ -158,17 +159,11 @@ def _create(given: argparse.Namespace, deployer: GcpDeployer) -> None:
     loaded = model.load(given.folder / "pipeline")
     if not (yes := _yes(asked)):
         return
-    sign_in = {"kind": "key", "provider": "webhook", "webhook_secret": (given.folder / "secret").read_text(), "fields": {}, "signed_in_at": 0}
+    secret, orders = (given.folder / "secret").read_text(), loaded.connectors.get("webhook")
+    sign_in = {"kind": "key", "provider": "webhook", "webhook_secret": secret, "fields": {}, "signed_in_at": 0}
+    connections = {"first-run-webhook": auth.allow(sign_in, loaded.name, orders)} if orders else {}
     began = time.monotonic()
-    try:
-        done = deployer.create(loaded, asked, yes, {"first-run-webhook": sign_in}, _say(began))
-    except Unfinished as error:
-        _write(given.folder, error.deployment, "")
-        raise
-    _write(given.folder, done, "")  # se o endereço falhar, o que foi criado já está anotado
-    if done.address:
-        with _engine(deployer, done, loaded) as engine:
-            _write(given.folder, done, engine.register("orders", done.address))
+    deployer.create(loaded, asked, yes, connections, _say(began), lambda done: _write(given.folder, done))
     print(f"Done in {time.monotonic() - began:.0f} seconds.")
 
 
@@ -178,13 +173,18 @@ def _broken(pipeline: model.Pipeline, place: str, real: Any = package.files) -> 
 
 
 def remove(given: argparse.Namespace, deployer: GcpDeployer) -> None:
-    done, _ = _needed(given.folder)
+    done = _needed(given.folder)
     asked = deployer.removal(done.pipeline, done, given.data)
     _show(asked, given.commands)
-    if yes := _yes(asked):
-        deployer.remove(asked, done, yes, _say(time.monotonic()))
-        (given.folder / "made.json").unlink()
+    if not (yes := _yes(asked)):
+        return
+    left = deployer.remove(asked, done, yes, _say(time.monotonic()), lambda done: _write(given.folder, done))
+    for item in left:
+        print(f"{'Still there' if item.change == 'delete' else 'Kept'}: {item.service} {item.name}. {item.detail}")
+    if not any(item.change == "delete" and item.logo.startswith("gcp_") for item in left):
         print("Removed.")
+        if given.data:
+            (given.folder / "made.json").unlink()
 
 
 def _account(deployer: GcpDeployer, project: str) -> Account:
@@ -196,7 +196,7 @@ def _account(deployer: GcpDeployer, project: str) -> Account:
 
 def _show(asked: Plan, commands: bool) -> None:
     for item in asked.items:
-        print(f"{item.change:8}{item.service:17}{item.name}: {item.detail}{' (public)' if item.public else ''}")
+        print(f"{item.change:8}{item.service:21}{item.name}: {item.detail}{' (public)' if item.public else ''}")
     for text in (f"Project {asked.account.id}, {asked.region}. {asked.cost}", *asked.warnings):
         print(text)
     for name, text in asked.files.items() if commands else ():
@@ -217,18 +217,20 @@ def _say(began: float) -> Any:
 
 
 # O que está rodando --------------------------------------------------------------------------------------------------------------------
-def send(given: argparse.Namespace, _: GcpDeployer) -> None:
+def send(given: argparse.Namespace, deployer: GcpDeployer) -> None:
     """Um pedido como o de uma loja. A resposta 200 só vem depois que ele está na fila. `--large` põe 1 MB num campo que não é coluna."""
-    _, address = _needed(given.folder)
+    hook = deployer.connect(_needed(given.folder)).secrets.get(webhook("orders")) or {}
+    if "address" not in hook:
+        raise PlaceError("The address is not ready yet. Try again in a minute.")
     headers = {"x-webhook-secret": "wrong" if given.wrong else (given.folder / "secret").read_text(), "webhook-id": f"order-{given.number}"}
     order = {"id": given.number, "total": f"{given.number}.50", "note": given.note, "photo": "x" * 1_000_000 if given.large else ""}
     with contextlib.closing(Client(tries=1, timeout=30.0)) as client:
-        answer = client.post(address, json=order, headers=headers, ok=range(600))
+        answer = client.post(hook["address"], json=order, headers=headers, ok=range(600))
         print(f"{answer.status} in {answer.seconds:.1f} seconds")
 
 
 def look(given: argparse.Namespace, deployer: GcpDeployer) -> None:
-    done, _ = _needed(given.folder)
+    done = _needed(given.folder)
     place = deployer.connect(done)
     depth = place.queue.depth()
     print(f"Queue: {depth.waiting} waiting, {depth.working} working, {depth.dead} given up")
@@ -240,37 +242,34 @@ def look(given: argparse.Namespace, deployer: GcpDeployer) -> None:
         nodes = ", ".join(f"{id} {node['state']}" for id, node in doc.data["nodes"].items())
         print(f"Run {doc.data['id']}: {doc.data['state']}, {nodes}")
     for doc in place.state.list("incident"):
-        print(f"Incident {doc.key}, {doc.data.get('state')}: {doc.data['title']}. {doc.data['text']}")
+        print(f"Incident, {doc.data.get('state')}: {doc.data['title']}. {doc.data['text']}")
     for crash in deployer.crashes(done, time.time() - 3600 * given.hours):
         print(f"Crash at {time.strftime('%H:%M:%S', time.localtime(crash['at']))} in {crash['where']}: {crash['kind']} {crash['text'][:300]}")
 
 
 def rows(given: argparse.Namespace, deployer: GcpDeployer) -> None:
     """As linhas que o pipeline gravou no bucket dele."""
-    files = deployer.connect(_needed(given.folder)[0]).files
+    files = deployer.connect(_needed(given.folder)).files
     for file in files.list(f"rows/{given.destination}/"):
         print((files.get(file.key) or b"").decode(), end="")
 
 
 def release(given: argparse.Namespace, deployer: GcpDeployer) -> None:
-    done, _ = _needed(given.folder)
-    with _engine(deployer, done, model.load(given.folder / "pipeline")) as engine:
-        print(f"Sent again: {engine.release(given.incident)}")
+    """Depois do conserto: o que o motor separou volta para a fila."""
+    place = deployer.connect(_needed(given.folder))
+    with contextlib.closing(Engine(place, model.load(given.folder / "pipeline"), InProcess())) as engine:
+        for doc in place.state.list("incident"):
+            print(f"{doc.data['title']}: {engine.release(doc.key)} sent back")
 
 
 def pause(given: argparse.Namespace, deployer: GcpDeployer) -> None:
-    deployer.pause(_needed(given.folder)[0], True)
+    deployer.pause(_needed(given.folder), True)
     print("Paused.")
 
 
 def resume(given: argparse.Namespace, deployer: GcpDeployer) -> None:
-    deployer.pause(_needed(given.folder)[0], False)
+    deployer.pause(_needed(given.folder), False)
     print("Running.")
-
-
-def _engine(deployer: GcpDeployer, done: Deployment, loaded: model.Pipeline) -> contextlib.closing[Engine]:
-    """O do Mac, com o login da pessoa."""
-    return contextlib.closing(Engine(deployer.connect(done), loaded, InProcess()))
 
 
 # O que fica neste Mac ------------------------------------------------------------------------------------------------------------------
@@ -279,29 +278,28 @@ def _keep(path: Path, text: str) -> None:
         file.write(text)
 
 
-def _write(folder: Path, done: Deployment, address: str) -> None:
-    """O endereço tem a chave dele dentro: por isso 0600."""
-    _keep(folder / "made.json", json.dumps({"deployment": dataclasses.asdict(done), "address": address}, indent=1))
+def _write(folder: Path, done: Deployment) -> None:
+    _keep(folder / "made.json", json.dumps(dataclasses.asdict(done), indent=1))
 
 
-def _made(folder: Path) -> tuple[Deployment, str] | None:
+def _made(folder: Path) -> Deployment | None:
     path = folder / "made.json"
     if not path.exists():
         return None
     kept = json.loads(path.read_text("utf-8"))
-    return Deployment(**{**kept["deployment"], "account": Account(**kept["deployment"]["account"])}), kept["address"]
+    return Deployment(**{**kept, "account": Account(**kept["account"]), "things": tuple(kept["things"])})
 
 
-def _needed(folder: Path) -> tuple[Deployment, str]:
+def _needed(folder: Path) -> Deployment:
     made = _made(folder)
     if made is None:
         raise PlaceError(f"There is no made.json in {folder}: nothing was created from this folder.")
     return made
 
 
-def main(arguments: Sequence[str] | None = None, deployer: GcpDeployer | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="first_run", description="The first run of a pipeline in a real Google Cloud project.")
-    every = parser.add_subparsers(required=True, metavar="command")
+def parser() -> argparse.ArgumentParser:
+    commands = argparse.ArgumentParser(prog="first-run", description="The first run of a pipeline in a real Google Cloud project.")
+    every = commands.add_subparsers(required=True, metavar="command")
     for do in (accounts, found, new, plan, create, send, look, rows, release, pause, resume, remove):
         one = every.add_parser(do.__name__)
         one.set_defaults(do=do)
@@ -329,11 +327,13 @@ def main(arguments: Sequence[str] | None = None, deployer: GcpDeployer | None = 
             one.add_argument("--hours", type=float, default=1)
         elif do is rows:
             one.add_argument("destination")
-        elif do is release:
-            one.add_argument("incident")
         elif do is remove:
             one.add_argument("--data", action="store_true")
-    given = parser.parse_args(arguments)
+    return commands
+
+
+def main(arguments: Sequence[str] | None = None, deployer: GcpDeployer | None = None) -> int:
+    given = parser().parse_args(arguments)
     try:
         given.do(given, deployer or GcpDeployer())
     except PlaceError as error:

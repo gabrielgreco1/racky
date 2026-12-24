@@ -18,6 +18,7 @@
    "id": "11111111-aaaa-4bbb-8ccc-222222222222",
    "type": "User"
   },
+  "python": "3.14",
   "functions": {
    "memory": 512,
    "instances": 2
@@ -406,10 +407,6 @@
        "value": "racky-0c7be53798c029d5"
       },
       {
-       "name": "RACKY_SITE",
-       "value": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Web/sites/racky-shop-orders-0c7be537"
-      },
-      {
        "name": "RACKY_JOB",
        "value": ""
       }
@@ -437,7 +434,7 @@
      },
      "runtime": {
       "name": "python",
-      "version": "3.13"
+      "version": "3.14"
      }
     }
    }
@@ -522,17 +519,6 @@
    "apiVersion": "2022-04-01",
    "properties": {
     "roleDefinitionId": "/subscriptions/77777777-0000-4000-8000-888888888888/providers/Microsoft.Authorization/roleDefinitions/3913510d-42f4-4e42-8a64-420c390055eb",
-    "principalId": "[reference('/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.ManagedIdentity/userAssignedIdentities/racky-shop-orders', '2023-01-31').principalId]",
-    "principalType": "ServicePrincipal"
-   }
-  },
-  {
-   "id": "/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.Web/sites/racky-shop-orders-0c7be537/providers/Microsoft.Authorization/roleAssignments/f5c9d868-6418-51f8-8cea-cea4a565820c",
-   "type": "Microsoft.Authorization/roleAssignments",
-   "name": "f5c9d868-6418-51f8-8cea-cea4a565820c",
-   "apiVersion": "2022-04-01",
-   "properties": {
-    "roleDefinitionId": "/subscriptions/77777777-0000-4000-8000-888888888888/providers/Microsoft.Authorization/roleDefinitions/de139f84-1756-47ae-9be6-808fbbe84772",
     "principalId": "[reference('/subscriptions/77777777-0000-4000-8000-888888888888/resourceGroups/racky-shop-orders/providers/Microsoft.ManagedIdentity/userAssignedIdentities/racky-shop-orders', '2023-01-31').principalId]",
     "principalType": "ServicePrincipal"
    }

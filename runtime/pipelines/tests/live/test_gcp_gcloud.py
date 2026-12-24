@@ -13,8 +13,7 @@ from racky.places.gcp.recipe import APIS, IMAGES, deletion
 from racky.places.gcp.token import signed_in
 from tests.fakes.gcp import live
 from tests.fakes.gcp.case import Case, changes
-from tests.fakes.gcp.cloud import BILLING, LOGIN
-from tests.fakes.gcp.gcloud import RUN
+from tests.fakes.gcp.cloud import LOGIN
 from tests.fakes.gcp.server import NUMBER, PROJECT, REGION
 
 BASE = "racky-hotel-prices"
@@ -51,11 +50,11 @@ class RealGcloud(Case):
         clock["description"] = clock["description"].replace("racky-shape=", "racky-shape=older")
         newer = self.pipeline(nodes={"maps": {**MAPS["maps"], "timeout": 1800}}, files={"steps/tidy.py": "def tidy(row):\n    return None\n"})
         plan = self.plan(newer, made)
-        self.assertEqual({name.rpartition(" ")[0] for name in changes(plan)}, {
-            "Cloud Run job", "Cloud Storage", "Pub/Sub", "Cloud Scheduler", "Code"})
+        self.assertEqual({name.rpartition(" ")[0] for name in changes(plan.items)}, {
+            "Cloud Run job", "Cloud Storage", "Pub/Sub subscription", "Cloud Scheduler", "Code"})
         made = self.create(newer, plan)
         found.append(("update", self.cloud.picture()))
-        self.assertEqual(changes(self.plan(newer, made)), {})
+        self.assertEqual(changes(self.plan(newer, made).items), {})
         self.removed(made, data=False)
         found.append(("remove", self.cloud.picture()))
         self.removed(made)
@@ -79,17 +78,11 @@ class RealGcloud(Case):
         self.cloud.on = dict.fromkeys(APIS | IMAGES, 0.0)
         self.take_over()
         for kind, name in (("clock", BASE), ("service", BASE), ("job", BASE), ("subscription", BASE), ("topic", BASE), ("secret", BASE),
-                           ("repository", BASE), ("account", f"{BASE}@{PROJECT}.iam.gserviceaccount.com"), ("database", BASE),
+                           ("repository", BASE), ("account", f"{BASE}@{PROJECT}.iam.gserviceaccount.com"), ("documents", BASE),
                            ("bucket", f"{NUMBER}-{BASE}")):
-            with self.subTest(kind):
-                self.assertRegex(self.refused(*deletion(kind, name, {"region": REGION}), f"--project={PROJECT}", "--quiet").said, clear._GONE)
-
-    def test_the_limit_is_deleted_at_the_right_address(self):
-        """Este ele só sabe pedir ao Google, e daqui não chega lá: o erro diz o endereço que ele procurou."""
-        program = live.gcloud(self.root, self.cloud.url, LOGIN)
-        said = RUN([program, "billing", "budgets", "delete", f"{BILLING}/budgets/b-7", f"--project={PROJECT}", "--quiet"],
-                   capture_output=True, text=True, timeout=120).stderr
-        self.assertRegex(said, f"host='billingbudgets.googleapis.com', port=443.*url: /v1/{BILLING}/budgets/b-7")
+            for order in deletion(kind, name, {"region": REGION, "base": BASE, "database": "(default)"}):
+                with self.subTest(" ".join(order[:4])):
+                    self.assertRegex(self.refused(*order, f"--project={PROJECT}", "--quiet").said, clear._GONE)
 
     def test_a_service_that_is_not_on_yet_passes_by_itself(self):
         self.take_over()
@@ -102,7 +95,8 @@ class RealGcloud(Case):
         made = self.made()
         self.cloud.containers.breaks = "ModuleNotFoundError: No module named 'pandas'"
         self.take_over()
-        stopped = self.broken(self.pipeline(files={"steps/tidy.py": "import pandas\n"}), made)
+        (self.root / "engine" / "core.py").write_text("import pandas\n")
+        stopped = self.broken(self.pipeline(), made)
         self.assertTrue(f"{stopped}".startswith("The code did not start in Google Cloud. It wrote: ModuleNotFoundError: No module named 'pandas'. "
                                                 "The code from before is still running."), f"{stopped}")
 

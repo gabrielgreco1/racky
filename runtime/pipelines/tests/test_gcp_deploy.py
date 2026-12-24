@@ -1,7 +1,9 @@
 """Criar, mudar e apagar um pipeline no Google Cloud, contra uma conta inteira de mentira (`fakes/gcp/cloud.py`)."""
 
+import base64
 import dataclasses
 import json
+import re
 import shlex
 import sys
 import tempfile
@@ -11,15 +13,19 @@ from pathlib import Path
 from unittest import mock
 
 from racky.places.base import Approval, Command, NotApproved, Plan, SignInNeeded
-from racky.places.gcp import clear, session
+from racky.places.gcp import clear, record, session
 from racky.ports import PlaceError
-from tests.fakes.gcp.case import ACCOUNT, SIGN_INS, Case, changes, lines, yes
-from tests.fakes.gcp.cloud import AGENT, BILLING, NEW, PERSON, RUN
+from tests.fakes.gcp import shop
+from tests.fakes.gcp.case import ACCOUNT, Case, changes, lines, yes
+from tests.fakes.gcp.cloud import AGENT, BILLING, NEW, PERSON
 from tests.fakes.gcp.server import NUMBER, PROJECT
+from tests.fakes.gcp.shop import SIGN_INS
 from tests.fakes.gcp.wire import Wrong
 
 BASE = "racky-hotel-prices"
 WORK, IN, CALL = (f"{BASE}-{which}@{PROJECT}.iam.gserviceaccount.com" for which in ("work", "in", "call"))
+BUCKET, DATABASE = f"{NUMBER}-{BASE}", f"projects/{PROJECT}/databases/(default)"
+NEWER = {"steps/tidy.py": "def tidy(row):\n    return {**row, 'new': True}\n"}
 MAPS = {"maps": {"kind": "step", "after": ["store"], "runs": "browser", "code": "steps/tidy.py", "text": "x", "timeout": 900}}
 
 
@@ -29,23 +35,69 @@ class Planning(Case):
         self.plan(self.pipeline())
         self.assertEqual((self.everything(), self.gcloud.changes()), (before, []))
 
-    def test_the_list_has_the_real_names_and_says_what_is_public(self):
+    def test_each_real_thing_has_its_line(self):
         plan = self.plan(self.pipeline(nodes=MAPS))
+        made = self.made(self.pipeline(nodes=MAPS))
         found = {(item.service, item.name) for item in plan.items}
         self.assertLessEqual({
-            ("Cloud Run", f"{BASE}-in"), ("Cloud Run", f"{BASE}-work"), ("Cloud Scheduler", BASE), ("Pub/Sub", BASE),
-            ("Pub/Sub", f"{BASE}_dead"), ("Cloud Storage", f"{NUMBER}-{BASE}"), ("Firestore", BASE), ("Artifact Registry", BASE),
-            ("Secret Manager", f"{BASE}_store-main"), ("Secret Manager", f"{BASE}_google-acme"), ("Service account", f"{BASE}-work"),
-            ("Code", plan.version)}, found)
-        self.assertEqual([item.name for item in plan.items if item.public], [f"{BASE}-in"])
+            ("Cloud Run", f"{BASE}-in"), ("Cloud Run", f"{BASE}-work"), ("Cloud Scheduler", BASE), ("Pub/Sub topic", BASE), ("Pub/Sub topic", f"{BASE}_dead"),
+            ("Pub/Sub subscription", BASE), ("Pub/Sub subscription", f"{BASE}_dead"), ("Cloud Storage", BUCKET), ("Firestore database", "(default)"),
+            ("Firestore", BASE), ("Artifact Registry", BASE), ("Secret Manager", f"{BASE}_store-main"), ("Secret Manager", f"{BASE}_google-acme"),
+            ("Service account", f"{BASE}-work"), ("Code", plan.version)}, found)
         self.assertEqual({item.change for item in plan.items}, {"create"})
+        # O que se criou é o que foi mostrado: nada a mais na conta, e nada só no papel.
+        shown = sorted(item.name for item in plan.items if item.service not in ("Google services", "Sign-in", "Web address", "Code"))
+        self.assertEqual(sorted(one["name"].partition("@")[0] for one in made.things), shown)
+        self.assertEqual(len([key for key in self.cloud.things if AGENT not in key]) + 1, len(shown))  # o grupo do Firestore não é uma coisa à parte
         self.assertRegex(plan.cost, r"^US\$ \d+ to \d+ a month$")
+
+    def test_the_price_says_what_it_counted(self):
+        """Um contêiner só de um nó custa mais que o resto do pipeline inteiro, e o motor o liga nos dois modos."""
+        def told(**more):
+            plan = self.plan(self.pipeline(**more))
+            return max(map(int, re.findall(r"\d+", plan.cost))), plan.warnings[-1]
+        few, counts = told()
+        self.assertEqual(counts, "The price counts 40,000 events a month.")
+        every = {"store": {"start": {"every": "1h"}, "runs": "browser", "timeout": 900}}
+        many, counts = told(nodes=every)
+        self.assertEqual(counts, "The price counts 40,000 events a month, and 730 times of 5 minutes in a container of its own.")
+        self.assertGreater(many, few + 5)
+        self.assertGreater(told(nodes=MAPS)[0], few + 5)
+
+    def test_each_sign_in_says_where_it_can_go(self):
+        shopify = {**shop.STORE, "hosts": ["{shop}.myshopify.com", "store.example.com"], "settings": [{"name": "shop", "title": "Shop", "on": "connection"}]}
+        plan = self.plan(self.pipeline(files={"connectors/store/connector.json": json.dumps(shopify)}))
+        self.assertEqual([(item.name, item.detail, item.logo) for item in plan.items if item.service == "Sign-in"], [
+            ("store-main", "Your Store sign-in, goes only to store.example.com and your myshopify.com address", "shopify"),
+            ("google-acme", "Your Sheet sign-in, goes only to sheets.example.com", "google_sheets")])
+
+    def test_only_the_address_of_a_source_is_open_to_the_internet(self):
+        plan = self.plan(self.pipeline(nodes=MAPS))
+        self.assertEqual([(item.service, item.name, item.detail) for item in plan.items if item.public],
+                         [("Web address", "/in/store", "Open to the internet, for what Store sends. Its key is in the address")])
+        closed = self.plan(self.pipeline(nodes={"store": {"start": {"every": "1h"}}}))
+        self.assertEqual([item for item in closed.items if item.public or item.name == f"{BASE}-in"], [])
+
+    def test_the_schedule_is_in_the_words_of_the_person(self):
+        plan = self.plan(self.pipeline(mode="runs", schedule={"at": "06:00"}, zone="America/Sao_Paulo", nodes={"store": {"start": None}}))
+        self.assertEqual([item.detail for item in plan.items if item.service == "Cloud Scheduler"], ["Every day, 06:00, checked every minute"])
+
+    def test_what_cannot_be_undone_is_also_a_warning(self):
+        plan = self.plan(self.pipeline())
+        self.assertIn("The free database of this project will be created in us-central1. Google never moves it, and every pipeline of this project "
+                      "uses it.", plan.warnings)
+        made = self.made()
+        self.assertFalse([one for one in self.plan(self.pipeline(), made).warnings if "database" in one])
+        plan = self.plan(self.pipeline(nodes={"sheet": {"connection": "google-new"}}), made)
+        self.assertIn(f"{BASE}_google-acme leaves your account for good, because nothing uses it any more.", plan.warnings)
 
     def test_everything_that_will_run_is_written_and_no_text_has_a_dash_for_a_pause(self):
         plan = self.plan(self.pipeline(nodes=MAPS))
-        self.create(self.pipeline(nodes=MAPS), plan)
-        self.assertEqual(sorted(self.gcloud.changes()), sorted(argv_of(line) for line in lines(plan) if line.startswith("gcloud ")))
-        for text in (*(item.detail for item in plan.items), *plan.warnings, plan.cost, *self.said):
+        made = self.create(self.pipeline(nodes=MAPS), plan)
+        self.assertEqual(sorted(self.gcloud.changes()), sorted(argv_of(line) for line in lines(plan)))
+        self.assertFalse([line for line in lines(plan) if " beta " in line or " alpha " in line])
+        gone, left = self.removed(made)
+        for text in (*(item.detail for item in (*plan.items, *gone.items, *left)), *plan.warnings, *gone.warnings, plan.cost, *self.said):
             self.assertNotRegex(text, r" [-–—] |—")
 
     def test_the_same_input_gives_the_same_plan(self):
@@ -53,6 +105,9 @@ class Planning(Case):
         self.deployer = self.new_deployer()
         self.assertEqual(self.plan(self.pipeline()).hash, first.hash)
         self.assertNotEqual(self.plan(self.pipeline(limits={"events_per_day": 10})).hash, first.hash)
+        made = self.made()
+        self.assertEqual(self.plan(self.pipeline(), made).hash, self.plan(self.pipeline(), made).hash)
+        self.assertEqual(self.deployer.removal("hotel-prices", made, True).hash, self.deployer.removal("hotel-prices", made, True).hash)
 
     def test_a_project_where_nothing_can_be_created(self):
         with self.assertRaisesRegex(PlaceError, "Ask for the Owner role"):
@@ -76,22 +131,31 @@ class Planning(Case):
             self.plan(self.pipeline(region="southamerica-east1"), made)
 
     def test_a_thing_of_someone_else_with_our_name_is_not_taken(self):
-        self.cloud.things[f"b/{NUMBER}-{BASE}"] = {"name": f"{NUMBER}-{BASE}", "labels": {"team": "sales"}, "location": "US"}
-        self.cloud.objects[f"{NUMBER}-{BASE}"] = {}
+        self.cloud.things[f"b/{BUCKET}"] = {"name": BUCKET, "labels": {"team": "sales"}, "location": "US"}
+        self.cloud.objects[BUCKET] = {}
         with self.assertRaisesRegex(PlaceError, "already a bucket called .* and Racky did not create it"):
             self.plan(self.pipeline())
 
-    def test_a_database_with_other_data_is_not_taken(self):
+    def test_the_free_database_the_project_already_has_is_used_wherever_it_is(self):
         self.cloud.on |= {"firestore": 0.0}
-        root = f"projects/{PROJECT}/databases/{BASE}"
-        self.cloud.things[f"databases/{BASE}"] = {"name": root, "locationId": "us-central1"}
-        self.cloud.firestore.databases[BASE] = {f"{root}/documents/orders/1": {}}
-        with self.assertRaisesRegex(PlaceError, "already a Firestore database"):
+        theirs = f"{DATABASE}/documents/orders/1"
+        self.cloud.things["databases/(default)"] = {"name": DATABASE, "locationId": "nam5", "type": "FIRESTORE_NATIVE", "databaseEdition": "STANDARD"}
+        self.cloud.firestore.databases["(default)"] = {theirs: {"fields": {}}}
+        plan = self.plan(self.pipeline())
+        found = {item.service: item.change for item in plan.items if "Firestore" in item.service}
+        self.assertEqual(found, {"Firestore database": "keep", "Firestore": "create"})
+        self.removed(self.made())
+        self.assertEqual(self.cloud.firestore.databases["(default)"], {theirs: {"fields": {}}})
+
+    def test_a_free_database_of_another_kind_cannot_be_used(self):
+        self.cloud.on |= {"firestore": 0.0}
+        self.cloud.things["databases/(default)"] = {"name": DATABASE, "locationId": "nam5", "type": "DATASTORE_MODE"}
+        with self.assertRaisesRegex(PlaceError, "was made for another kind of use, and Google allows only one. Choose another project"):
             self.plan(self.pipeline())
 
     def test_a_thing_left_in_another_region(self):
         self.made()
-        self.cloud.things[f"b/{NUMBER}-{BASE}"]["location"] = "EUROPE-WEST1"
+        self.cloud.things[f"b/{BUCKET}"]["location"] = "EUROPE-WEST1"
         with self.assertRaisesRegex(PlaceError, "already in europe-west1"):
             self.plan(self.pipeline())
 
@@ -103,8 +167,23 @@ class Creating(Case):
         old = Approval(plan.hash, "app", time.time() - 1801)
         for approval in (Approval("other", "app", time.time()), old):
             with self.assertRaises(NotApproved):
-                self.deployer.create(pipeline, plan, approval, SIGN_INS, self.said.append)
-        self.assertEqual((self.everything(), self.gcloud.changes(), self.said), (before, [], []))
+                self.deployer.create(pipeline, plan, approval, SIGN_INS, self.said.append, self.saved.append)
+        self.assertEqual((self.everything(), self.gcloud.changes(), self.said, self.saved), (before, [], [], []))
+
+    def test_another_person_signed_in_stops_everything(self):
+        pipeline = self.pipeline()
+        plan, before = self.plan(pipeline), self.everything()
+        self.gcloud.person = "bob@acme.com"
+        with self.assertRaisesRegex(NotApproved, "This plan is for ana@acme.com, and the sign-in of Google Cloud is now bob@acme.com. Review it again"):
+            self.create(pipeline, plan)
+        self.assertEqual((self.everything(), self.gcloud.changes(), self.saved), (before, [], []))
+        self.gcloud.person = PERSON
+        made = self.create(pipeline, plan)
+        gone, before = self.deployer.removal("hotel-prices", made, True), self.everything()
+        self.gcloud.person = "bob@acme.com"
+        with self.assertRaises(NotApproved):
+            self.remove(gone, made)
+        self.assertEqual(self.everything(), before)
 
     def test_the_first_time(self):
         made = self.made()
@@ -115,7 +194,33 @@ class Creating(Case):
         self.assertEqual(place.state.get("meta", "code").data["by"], "app")
         self.assertIsNotNone(place.files.get(f"code/{made.version}.zip"))
         self.assertEqual(place.secrets.get("google-acme"), SIGN_INS["google-acme"])
-        self.assertEqual(place.queue.depth().waiting, 0)
+        self.assertEqual((made.state, {one["state"] for one in made.things}), ("ready", {"made"}))
+        self.assertEqual(self.saved[-1], made)
+
+    def test_at_the_end_the_record_is_in_the_account_and_the_first_work_is_in_the_queue(self):
+        made = self.made()
+        place = self.deployer.connect(made)
+        self.assertEqual(dataclasses.replace(record.read(place.files, ACCOUNT), at=made.at), made)
+        bodies = [json.loads(base64.b64decode(one["message"]["data"]))["body"] for one in self.cloud.subscriptions[BASE]["messages"]]
+        waiting = sorted((one["t"], one["source"], one.get("base", "")) for one in bodies)
+        self.assertEqual(waiting, [("hook", "store", made.address), ("poll", "store", "")])
+        self.cloud.sleep(5)
+        self.assertEqual(place.secrets.get("webhook-store")["registered"], {"id": "1"})
+
+    def test_each_thing_is_written_down_before_and_after_it_is_made(self):
+        pipeline, seen = self.pipeline(nodes=MAPS), {}
+
+        def save(deployment):
+            self.saved.append(deployment)
+            for one in deployment.things:
+                place = {"account": "serviceAccounts", "bucket": "b", "repository": "repositories", "clock": "clocks"}.get(one["kind"], f"{one['kind']}s")
+                seen.setdefault((one["kind"], one["name"]), []).append((one["state"], f"{place}/{one['name']}" in self.cloud.things))
+        plan = self.plan(pipeline)
+        self.deployer.create(pipeline, plan, yes(plan), SIGN_INS, self.said.append, save)
+        self.assertEqual({one.state for one in self.saved[:-1]}, {"creating"})
+        for thing, moments in seen.items():
+            if thing[0] != "documents":
+                self.assertEqual(list(dict.fromkeys(moments)), [("making", False), ("made", True)], thing)
 
     def test_each_account_has_only_what_it_uses(self):
         self.made(self.pipeline(nodes=MAPS))
@@ -127,10 +232,10 @@ class Creating(Case):
                     rights.setdefault(member.removeprefix("serviceAccount:"), set()).add((key.split("/")[0], one["role"][6:], when))
         self.assertEqual(rights[CALL], {("services", "run.servicesInvoker", "")})
         self.assertEqual(rights[IN], {
-            ("projects", "datastore.user", "own_database"), ("topics", "pubsub.publisher", ""), ("b", "storage.objectViewer", "code"),
+            ("projects", "datastore.user", "database"), ("topics", "pubsub.publisher", ""), ("b", "storage.objectViewer", "code"),
             ("b", "storage.objectUser", "queue"), ("secrets", "secretmanager.secretAccessor", "")})
         self.assertEqual(rights[WORK], {
-            ("projects", "datastore.user", "own_database"), ("topics", "pubsub.publisher", ""), ("b", "storage.objectViewer", "code"),
+            ("projects", "datastore.user", "database"), ("topics", "pubsub.publisher", ""), ("b", "storage.objectViewer", "code"),
             ("b", "storage.objectUser", "not_code"), ("secrets", "secretmanager.secretAccessor", ""),
             ("secrets", "secretmanager.secretVersionManager", ""), ("jobs", "run.jobsExecutorWithOverrides", ""), ("jobs", "run.viewer", "")})
         self.assertEqual({key for key, *_ in rights[AGENT]}, {"serviceAccounts", "topics", "subscriptions"})
@@ -141,34 +246,58 @@ class Creating(Case):
         pipeline = self.pipeline()
         plan = self.plan(pipeline)
         made = self.create(pipeline, plan)
-        seen = json.dumps([self.gcloud.ran, dict(plan.files), dataclasses.asdict(made), self.said, plan.facts, self.cloud.things])
+        kept = self.cloud.objects[BUCKET]["racky/deployment.json"][0].decode()
+        seen = json.dumps([self.gcloud.ran, dataclasses.asdict(plan), [dataclasses.asdict(one) for one in (made, *self.saved)], kept, self.said,
+                           self.cloud.things, self.cloud.firestore.databases, list(self.cloud.objects[BUCKET])], default=str)
         for number in (1, 2, 3):
             self.assertNotIn(f"very-secret-{number}", seen)
 
     def test_a_second_time_changes_nothing(self):
         pipeline, made = self.pipeline(), self.made()
+        self.cloud.sleep(5)  # o motor cadastra o endereço no app
         before, ran = self.everything(), len(self.gcloud.changes())
         plan = self.plan(pipeline, made)
-        self.assertEqual((changes(plan), lines(plan)), ({}, []))
+        self.assertEqual((changes(plan.items), lines(plan), plan.does), ({}, [], "create"))
         again = self.create(pipeline, plan)
         self.assertEqual((self.everything(), len(self.gcloud.changes())), (before, ran))
         self.assertEqual((again.version, again.names), (made.version, made.names))
 
-    def test_new_code_is_one_change(self):
+    def test_new_code_is_one_change_and_touches_no_resource(self):
         made = self.made()
-        pipeline = self.pipeline(files={"steps/tidy.py": "def tidy(row):\n    return {**row, 'new': True}\n"})
+        pipeline, ran, before = self.pipeline(files=NEWER), len(self.gcloud.changes()), self.cloud.picture()
         plan = self.plan(pipeline, made)
-        self.assertEqual(changes(plan), {f"Code {plan.version}": "update"})
-        self.assertEqual([line.rpartition("< ")[2] for line in lines(plan)], ["worker.json", "receiver.json"])
+        self.assertEqual((plan.does, [(item.service, item.name, item.change) for item in plan.items]), ("code", [("Code", plan.version, "update")]))
+        self.assertEqual(lines(plan), [])
         after = self.create(pipeline, plan)
-        self.assertNotEqual(after.version, made.version)
+        self.assertEqual((after.version, after.code, after.state), (plan.version, plan.code, "ready"))
+        self.assertEqual((len(self.gcloud.changes()), self.cloud.picture()["things"]), (ran, before["things"]))
+        self.assertEqual({one.state for one in self.saved[-3:]}, {"ready"})  # o pipeline nunca deixou de trabalhar
         self.assertEqual(self.deployer.connect(after).state.get("meta", "code").data["version"], after.version)
-        self.assertEqual(changes(self.plan(pipeline, after)), {})
+        self.assertEqual(changes(self.plan(pipeline, after).items), {})
+
+    def test_new_code_the_pipeline_cannot_use_puts_the_old_one_back(self):
+        made = self.made()
+        self.cloud.containers.refuses = "steps/tidy.py does not open."
+        stopped = self.broken(self.pipeline(files=NEWER), made)
+        self.assertEqual(f"{stopped}", "The new code could not be used. steps/tidy.py does not open. The code from before is still running. "
+                                       "Plan again to go on from here.")
+        self.assertEqual((stopped.deployment.code, stopped.deployment.state), (made.code, "ready"))
+        self.assertEqual(self.deployer.connect(made).state.get("meta", "code").data["version"], made.version)
+        self.assertEqual(changes(self.plan(self.pipeline(), stopped.deployment).items), {})
+
+    def test_a_new_engine_is_published_again(self):
+        made = self.made()
+        (self.root / "engine" / "core.py").write_text("newer = True\n")
+        plan = self.plan(self.pipeline(), made)
+        self.assertEqual((plan.does, changes(plan.items)),
+                         ("create", {f"Cloud Run {BASE}-in": "update", f"Cloud Run {BASE}-work": "update", f"Code {plan.version}": "update"}))
+        self.assertEqual([line.rpartition("< ")[2] for line in lines(plan)], ["worker.json", "receiver.json"])
+        self.assertEqual(self.create(self.pipeline(), plan).version, plan.version)
 
     def test_going_back_to_an_older_version_is_the_same_as_new_code(self):
         first = self.pipeline()
         made = self.made(first)
-        newer = self.made(self.pipeline(files={"steps/tidy.py": "def tidy(row):\n    return None\n"}), made)
+        newer = self.made(self.pipeline(files=NEWER), made)
         back = self.made(self.pipeline(), newer)
         self.assertEqual(back.version, made.version)
 
@@ -182,28 +311,29 @@ class Creating(Case):
     def test_a_permission_someone_took_away_comes_back(self):
         pipeline, made = self.pipeline(), self.made()
         self.cloud.policies[f"topics/{BASE}"]["bindings"] = []
+        self.cloud.policies[f"projects/{PROJECT}"]["bindings"] = self.cloud.policies[f"projects/{PROJECT}"]["bindings"][:1]
         plan = self.plan(pipeline, made)
-        self.assertEqual(changes(plan), {f"Service account {BASE}-work": "update", f"Service account {BASE}-in": "update"})
+        self.assertEqual(changes(plan.items), {f"Pub/Sub topic {BASE}": "update", f"Service account {BASE}-work": "update",
+                                               f"Service account {BASE}-in": "update"})
         self.create(pipeline, plan)
-        self.assertEqual(changes(self.plan(pipeline, made)), {})
+        self.assertEqual(changes(self.plan(pipeline, made).items), {})
 
     def test_what_the_pipeline_stops_using_goes_away(self):
-        clean = self.pipeline()
         made = self.made(self.pipeline(nodes=MAPS))
+        clean = self.pipeline()
         plan = self.plan(clean, made)
-        gone = {name: change for name, change in changes(plan).items() if change == "delete"}
+        gone = {name: change for name, change in changes(plan.items).items() if change == "delete"}
         self.assertEqual({name.rpartition(" ")[0] for name in gone}, {"Cloud Run job", "Artifact Registry"})
         after = self.create(clean, plan)
         self.assertFalse([key for key in self.cloud.things if key.startswith(("jobs/", "repositories/"))])
         self.assertFalse([name for name in after.names if name.startswith("job:") or name == "repository"])
 
     def test_what_it_stopped_using_is_not_forgotten_when_something_fails_before(self):
-        clean = self.pipeline()
         made = self.made(self.pipeline(nodes=MAPS))
+        clean = self.pipeline()
         self.gcloud.trouble["run services replace"] = ["ERROR: (gcloud.run.services.replace) FAILED_PRECONDITION: Not now."]
         stopped = self.broken(clean, made)
-        for name in (f"Cloud Run job {made.names['job:maps']}", f"Artifact Registry {BASE}"):
-            self.assertIn(name, f"{stopped}")
+        self.assertLessEqual({("job", made.names["job:maps"]), ("repository", BASE)}, {(one["kind"], one["name"]) for one in stopped.deployment.things})
         self.made(clean, stopped.deployment)
         self.assertFalse([key for key in self.cloud.things if key.startswith(("jobs/", "repositories/"))])
 
@@ -211,7 +341,7 @@ class Creating(Case):
         made = self.made()
         other = self.pipeline(nodes={"sheet": {"connection": "google-new"}})
         plan = self.plan(other, made)
-        self.assertEqual(changes(plan)[f"Secret Manager {BASE}_google-acme"], "delete")
+        self.assertEqual(changes(plan.items)[f"Secret Manager {BASE}_google-acme"], "delete")
         self.create(other, plan, {"google-new": {"access_token": "x"}})
         self.assertEqual(set(self.cloud.secrets), {f"{BASE}_google-new", f"{BASE}_store-main", f"{BASE}_webhook-store"})
 
@@ -226,26 +356,51 @@ class Creating(Case):
         self.create(pipeline, self.plan(pipeline, made), {"google-acme": again})
         self.assertEqual(vault.get("google-acme"), again)
 
-    def test_packages_are_prepared_once(self):
-        pipeline = self.pipeline(files={"requirements.txt": "tiny==1.0\n"})
-        made = self.made(pipeline)
-        held = self.cloud.objects[f"{NUMBER}-{BASE}"]
-        self.assertEqual(len([name for name in held if name.startswith("code/packages-")]), 1)
-        worker = self.cloud.things[f"services/{BASE}-work"]["spec"]["template"]["spec"]["containers"][0]
-        self.assertIn("RACKY_PACKAGES", {one["name"] for one in worker["env"]})
-        self.made(self.pipeline(files={"requirements.txt": "tiny==1.0\n", "steps/tidy.py": "def tidy(row):\n    return None\n"}), made)
-        self.assertEqual(len([argv for argv in self.gcloud.ran if argv[0] == "uv"]), 1)
+    def test_a_source_that_leaves_takes_its_address_out_of_the_app_first(self):
+        made, order = self.made(), []
+        self.cloud.sleep(5)
+        vault, ring = self.deployer.connect(made).secrets, self.cloud._ring
+
+        def tick(clock):
+            """O que o relógio do motor faz com a fonte que saiu."""
+            order.append(f"secrets/{BASE}_webhook-store" in self.cloud.things)
+            if order[-1]:
+                vault.put("webhook-store", {"key": "k", "address": "x"})
+            ring(clock)
+        self.cloud._ring = tick
+        after = self.made(self.pipeline(nodes={"store": {"start": {"every": "1h"}}}), made)
+        self.assertIn(True, order)
+        self.assertFalse({f"secrets/{BASE}_webhook-store", f"services/{BASE}-in"} & self.cloud.things.keys())
+        self.assertEqual((after.address, [one for one in self.said if "may still have" in one]), ("", []))
+
+    def test_an_app_that_keeps_the_old_address_does_not_hold_the_change(self):
+        made = self.made()
+        self.cloud.sleep(5)
+        self.made(self.pipeline(nodes={"store": {"start": {"every": "1h"}}}), made)
+        self.assertIn("The app behind store may still have the old address. Take it out there.", self.said)
+        self.assertNotIn(f"secrets/{BASE}_webhook-store", self.cloud.things)
+
+    def test_packages_go_inside_the_package_and_a_code_change_takes_them(self):
+        made = self.made(self.pipeline(files={"requirements.txt": "tiny==1.0\n"}))
+        content = record.published(self.deployer.connect(made).files, made.code)
+        self.assertEqual(content["pipeline/packages/tiny/__init__.py"], b"x = 1\n")
+        plan = self.plan(self.pipeline(files={"requirements.txt": "tiny==1.0\n", **NEWER}), made)
+        self.assertEqual((plan.does, lines(plan)), ("code", []))
 
     def test_a_package_without_a_ready_wheel_says_so(self):
         self.gcloud.trouble["pip install"] = ["  × No solution found when resolving dependencies:\n  ╰─▶ Because tiny has no usable wheels"]
-        error = self.broken(self.pipeline(files={"requirements.txt": "tiny\n"}))
-        self.assertIn("could not be prepared for Linux: No solution found when resolving dependencies: Because tiny has no usable wheels", f"{error}")
+        with self.assertRaisesRegex(PlaceError, "could not be prepared for Linux: No solution found when resolving dependencies: Because tiny has no "
+                                                "usable wheels"):
+            self.plan(self.pipeline(files={"requirements.txt": "tiny\n"}))
+        self.assertEqual(self.gcloud.changes(), [])
 
     def test_a_paused_pipeline_stays_paused(self):
         pipeline, made = self.pipeline(), self.made()
+        receiver = self.cloud.things[f"services/{BASE}-in"]
         self.deployer.pause(made, True)
+        self.assertEqual(self.cloud.things[f"services/{BASE}-in"], receiver)  # o endereço continua aberto
         self.assertEqual(self.deployer.connect(made).state.get("meta", "paused").data["why"], "person")
-        newer = self.pipeline(files={"steps/tidy.py": "def tidy(row):\n    return None\n"})
+        newer = self.pipeline(files=NEWER)
         plan = self.plan(newer, made)
         self.assertIn("This pipeline is paused, and stays paused after this.", plan.warnings)
         made = self.create(newer, plan)
@@ -280,13 +435,20 @@ class Changed(Case):
         self.create(pipeline, plan)
         self.assertEqual(len(self.gcloud.changes()), ran)
 
+    def test_code_someone_else_published_needs_another_look(self):
+        made = self.made()
+        plan = self.plan(self.pipeline(files=NEWER), made)
+        self.made(self.pipeline(files={"steps/tidy.py": "def tidy(row):\n    return None\n"}), made)
+        with self.assertRaisesRegex(NotApproved, "Something changed in your account"):
+            self.create(self.pipeline(files=NEWER), plan)
+
     def test_a_plan_is_only_for_what_it_does(self):
         pipeline, made = self.pipeline(), self.made()
         plan, gone = self.plan(pipeline, made), self.deployer.removal("hotel-prices", made, True)
         with self.assertRaisesRegex(NotApproved, "not a plan to create"):
-            self.deployer.create(pipeline, gone, yes(gone), {}, self.said.append)
+            self.create(pipeline, gone)
         with self.assertRaisesRegex(NotApproved, "not a plan to remove"):
-            self.deployer.remove(plan, made, yes(plan), self.said.append)
+            self.remove(plan, made)
 
 
 class Stopping(Case):
@@ -299,49 +461,71 @@ class Stopping(Case):
         self.gcloud.trouble["secrets create"] = ["", self.REFUSED.format("secrets.create")]
         stopped = self.broken(pipeline)
         self.assertEqual(f"{stopped}", (
-            f"FAILED_PRECONDITION: The quota for this project was reached. In your account now: Cloud Storage {NUMBER}-{BASE}, Firestore {BASE}, "
-            f"Secret Manager {BASE}_store-main, Service account {BASE}-work, Service account {BASE}-in, Service account {BASE}-call. "
+            f"FAILED_PRECONDITION: The quota for this project was reached. In your account now: Service account {BASE}-work, Service account {BASE}-in, "
+            f"Service account {BASE}-call, Cloud Storage {BUCKET}, Firestore database (default), Firestore {BASE}, Secret Manager {BASE}_store-main. "
             "Plan again to go on from here, or remove the pipeline."))
+        self.assertEqual(stopped.deployment.state, "creating")
         plan = self.plan(pipeline, stopped.deployment)
         half = {f"Service account {BASE}-{which}": "update" for which in ("work", "in", "call")}  # existem, sem as permissões
-        self.assertEqual(changes(plan, but="create"), {
-            f"Cloud Storage {NUMBER}-{BASE}": "keep", f"Firestore {BASE}": "keep", f"Secret Manager {BASE}_store-main": "keep", **half})
+        self.assertEqual(changes(plan.items, but="create"), {
+            f"Cloud Storage {BUCKET}": "update", "Firestore database (default)": "keep", f"Firestore {BASE}": "keep",
+            f"Secret Manager {BASE}_store-main": "update", **half})
         self.assertEqual(self.create(pipeline, plan).version, plan.version)
 
-    def test_wherever_it_stops_going_on_ends_in_the_same_place(self):
-        pipeline = self.pipeline(nodes=MAPS)
+    def test_wherever_a_command_fails_going_on_ends_in_the_same_place(self):
+        pipeline, empty = self.pipeline(nodes=MAPS), self.cloud.picture()
         made = self.made(pipeline)
+        self.cloud.sleep(5)
         whole, orders = self.cloud.picture(), self.gcloud.changes()
         self.removed(made)
-        for place, order in enumerate(orders):
-            if place % 4:
-                continue
+        for order in orders[::3]:
             with self.subTest(order[:70]):
                 self.as_new(order)
                 stopped = self.broken(pipeline)
                 self.assertIn("The quota for this project was reached.", f"{stopped}")
                 again = self.made(pipeline, stopped.deployment)
+                self.cloud.sleep(5)
                 self.assertEqual(self.cloud.picture(), whole)
                 self.removed(again)
+                self.assertEqual(what_is_ours(self.cloud.picture()), what_is_ours(empty))
 
-    def test_wherever_it_stops_it_can_be_removed(self):
+    def test_wherever_the_app_closes_the_record_is_enough_to_go_on_or_to_remove(self):
         pipeline, empty = self.pipeline(nodes=MAPS), self.cloud.picture()
         made = self.made(pipeline)
-        orders = self.gcloud.changes()
+        self.cloud.sleep(5)
+        whole, moments = self.cloud.picture(), len(self.saved)
         self.removed(made)
-        self.assertEqual(without_services(self.cloud.picture()), without_services(empty))
-        for place, order in enumerate(orders):
-            if place % 4 != 2:
-                continue
-            with self.subTest(order[:70]):
-                self.as_new(order)
-                self.removed(self.broken(pipeline).deployment)
-                self.assertEqual(without_services(self.cloud.picture()), without_services(empty))
+        for moment in range(1, moments):
+            goes_on = moment % 4 < 2  # uma coisa ainda por gravar e outra já gravada, para cada caminho
+            with self.subTest(moment=moment, goes_on=goes_on):
+                self.as_new()
+                plan = self.plan(pipeline)
+                with self.assertRaises(Closed):
+                    self.deployer.create(pipeline, plan, yes(plan), SIGN_INS, self.said.append, self.closes(moment))
+                self.deployer, left = self.new_deployer(), self.saved[-1]
+                if goes_on:
+                    left = self.made(pipeline, left)
+                    self.cloud.sleep(5)
+                    self.assertEqual(self.cloud.picture(), whole)
+                self.removed(left)
+                self.assertEqual(what_is_ours(self.cloud.picture()), what_is_ours(empty))
 
-    def as_new(self, order):
+    def closes(self, moment):
+        """O app fecha antes de gravar o registro pela vez `moment`: o que acabou de nascer ainda está como "making"."""
+        left = iter(range(moment))
+
+        def save(deployment):
+            if next(left, None) is None:
+                raise Closed
+            self.saved.append(deployment)
+        return save
+
+    def as_new(self, order=""):
         """Um projeto sem nada, em que este comando é recusado uma vez."""
         self.cloud.on = dict.fromkeys(NEW, 0.0)
-        self.gcloud.trouble = {order: [self.REFUSED.format("x")]}
+        self.cloud.things.pop("databases/(default)", None)
+        self.cloud.firestore.databases.clear()
+        self.gcloud.trouble = {order: [self.REFUSED.format("x")]} if order else {}
 
     def test_the_first_command_already_fails(self):
         self.gcloud.trouble["services enable"] = [self.REFUSED.format("services.enable")]
@@ -355,7 +539,7 @@ class Stopping(Case):
                             "run services replace", "run jobs replace", "projects add-iam-policy-binding"]
         made = self.made(pipeline)
         self.assertEqual(self.gcloud.lost, [])
-        self.assertEqual(changes(self.plan(pipeline, made)), {})
+        self.assertEqual(changes(self.plan(pipeline, made).items), {})
         self.assertIn("UNAVAILABLE: The service is currently unavailable. This usually passes by itself. Trying again in 5 seconds.", self.said)
 
     def test_permissions_that_take_minutes_to_reach_everywhere(self):
@@ -372,21 +556,21 @@ class Stopping(Case):
         self.assertIn("Permission 'iam.serviceAccounts.create' denied", f"{self.broken(self.pipeline())}")
         self.assertLessEqual(self.cloud.now() - began, session.PATIENCE)
 
-    def test_code_that_does_not_start_leaves_the_old_one_working(self):
+    def test_an_engine_that_does_not_start_leaves_the_old_one_working(self):
         made = self.made()
         self.cloud.containers.breaks = "ModuleNotFoundError: No module named 'pandas'"
-        newer = self.pipeline(files={"steps/tidy.py": "import pandas\n"})
-        stopped = self.broken(newer, made)
-        self.assertTrue(f"{stopped}".startswith("The code did not start in Google Cloud. It wrote: ModuleNotFoundError: No module named 'pandas'. "
-                                                "The code from before is still running. In your account now: "), f"{stopped}")
+        (self.root / "engine" / "core.py").write_text("import pandas\n")
+        stopped = self.broken(self.pipeline(), made)
+        self.assertEqual(f"{stopped}", "The code did not start in Google Cloud. It wrote: ModuleNotFoundError: No module named 'pandas'. "
+                                       "The code from before is still running. Plan again to go on from here.")
         self.assertEqual(stopped.deployment.version, made.version)
         self.assertEqual(self.deployer.connect(made).state.get("meta", "code").data["version"], made.version)
         self.cloud.sleep(120)
         self.assertEqual(self.cloud.containers.heard[-1][1:], ("/tick", 204))
         self.cloud.containers.breaks = ""
-        plan = self.plan(newer, stopped.deployment)
-        self.assertEqual(changes(plan), {f"Code {plan.version}": "update", f"Cloud Run {BASE}-work": "update"})
-        self.assertEqual(self.create(newer, plan).version, plan.version)
+        plan = self.plan(self.pipeline(), stopped.deployment)
+        self.assertEqual(changes(plan.items), {f"Code {plan.version}": "update", f"Cloud Run {BASE}-work": "update", f"Cloud Run {BASE}-in": "update"})
+        self.assertEqual(self.create(self.pipeline(), plan).version, plan.version)
 
     def test_a_pipeline_that_does_not_answer(self):
         self.cloud.containers.call = lambda *_: 500
@@ -409,137 +593,106 @@ class Stopping(Case):
         self.assertTrue(f"{stopped}".startswith("Sign in to Google Cloud again. In your account now: "), f"{stopped}")
 
 
-class Limits(Case):
-    """O limite de gasto do Google: um por projeto."""
-
-    def item(self, plan):
-        return next(item for item in plan.items if item.service == "Spending limit")
-
-    def test_the_first_pipeline_creates_it(self):
-        self.made()
-        (budget,) = self.cloud.budgets.values()
-        self.assertEqual(budget["spendCap"], {"inputState": "CONFIGURED"})
-        self.assertEqual(budget["budgetFilter"]["services"], [RUN])
-
-    def test_the_request_is_in_the_plan_and_only_that_is_sent(self):
-        plan = self.plan(self.pipeline())
-        self.assertEqual(lines(plan)[-1], f"POST https://billingbudgets.googleapis.com/v1/{BILLING}/budgets < spending-limit.json")
-        self.create(self.pipeline(), plan)
-        (budget,) = self.cloud.budgets.values()
-        self.assertEqual({name: value for name, value in budget.items() if name != "name"}, json.loads(plan.files["spending-limit.json"]))
-
-    def test_a_second_pipeline_raises_it(self):
-        self.made()
-        before = self.item(self.plan(self.pipeline()))
-        other = self.pipeline("stock")
-        plan = self.plan(other)
-        self.assertEqual((before.change, self.item(plan).change), ("keep", "update"))
-        self.create(other, plan)
-        (budget,) = self.cloud.budgets.values()
-        self.assertEqual(self.item(plan).name, f"USD {budget['amount']['specifiedAmount']['units']} a month")
-        self.assertEqual(self.item(self.plan(other)).change, "keep")
-
-    def test_the_one_that_a_person_made_is_kept(self):
-        plan = self.plan(self.pipeline())
-        theirs = {**json.loads(plan.files["spending-limit.json"]), "displayName": "My limit", "name": f"{BILLING}/budgets/mine",
-                  "amount": {"specifiedAmount": {"currencyCode": "USD", "units": "5"}}}
-        self.cloud.budgets[theirs["name"]] = theirs
-        self.cloud.on |= {"billingbudgets": 0.0}
-        plan = self.plan(self.pipeline())
-        self.assertEqual((self.item(plan).change, self.item(plan).name), ("keep", "USD 5 a month"))
-        self.assertIn("The spending limit of this project is USD 5 a month. With this pipeline it may be too low: 30 is safer.", plan.warnings)
-        self.removed(self.create(self.pipeline(), plan))
-        self.assertEqual(self.cloud.budgets, {theirs["name"]: theirs})
-
-    def test_with_another_system_in_cloud_run_it_only_e_mails(self):
-        self.cloud.on |= {"run": 0.0}
-        self.cloud.things["services/shop"] = {"metadata": {"name": "shop", "labels": {}, "generation": 1}, "spec": {}, "ready": {"name": "shop-1"},
-                                              "revision": {"name": "shop-1", "trouble": ""}, "url": "https://shop.run.app"}
-        plan = self.plan(self.pipeline())
-        self.assertIn("It stops nothing: something else here uses Cloud Run", self.item(plan).detail)
-        self.create(self.pipeline(), plan)
-        (budget,) = self.cloud.budgets.values()
-        self.assertNotIn("spendCap", budget)
-
-    def test_another_currency(self):
-        self.cloud.billing |= {"currency": "BRL", "rate": 5.4}
-        self.assertRegex(self.item(self.plan(self.pipeline())).name, r"^BRL \d+ a month$")
-
-    def test_without_access_to_billing_the_rest_goes_on(self):
-        self.cloud.billing["can"] = False
-        plan = self.plan(self.pipeline())
-        self.assertFalse([item for item in plan.items if item.service == "Spending limit"])
-        self.assertTrue([one for one in plan.warnings if one.startswith("Racky cannot set a spending limit in Google")])
-        self.create(self.pipeline(), plan)
-        self.assertEqual(self.cloud.budgets, {})
-
-    def test_a_limit_that_google_refuses_does_not_undo_the_rest(self):
-        pipeline = self.pipeline()
-        plan = self.plan(pipeline)
-        self.cloud._capped = lambda body: self.fail_with(400, "INVALID_ARGUMENT", "Spend caps are not available for resellers.")
-        made = self.create(pipeline, plan)
-        self.assertEqual(self.said[-1], "The spending limit was not set. Google Cloud Billing refused: Spend caps are not available for "
-                                        "resellers. Everything else is done. Plan again to try once more.")
-        self.assertEqual(changes(self.plan(pipeline, made)), {self.name_of(plan): "create"})
-
-    def fail_with(self, *wrong):
-        raise Wrong(*wrong)
-
-    def name_of(self, plan):
-        return f"Spending limit {self.item(plan).name}"
-
-
 class Removing(Case):
-    def test_everything_goes_and_the_project_is_as_before(self):
+    def test_everything_goes_but_the_database_of_the_project(self):
         empty = self.cloud.picture()
         made = self.made(self.pipeline(nodes=MAPS))
-        plan = self.removed(made)
-        self.assertEqual({item.change for item in plan.items}, {"delete"})
+        plan, left = self.removed(made)
+        self.assertEqual(changes(plan.items, but="delete"), {"Firestore database (default)": "keep"})
         self.assertEqual(plan.cost, "Nothing after this")
-        self.assertEqual(without_services(self.cloud.picture()), without_services(empty))
-        self.assertEqual(self.deployer.removal("hotel-prices", made, True).items, ())
+        self.assertEqual(what_is_ours(self.cloud.picture()), what_is_ours(empty))
+        self.assertEqual([(item.name, item.change, item.detail) for item in left], [("(default)", "keep", "Stays: every pipeline of this project uses it")])
+        self.assertEqual([one["kind"] for one in self.saved[-1].things], ["database"])
+        self.assertEqual(changes(self.deployer.removal("hotel-prices", made, True).items), {})
 
     def test_everything_that_will_run_is_written(self):
         made, ran = self.made(self.pipeline(nodes=MAPS)), len(self.gcloud.changes())
-        plan = self.removed(made)
+        plan, _ = self.removed(made)
         self.assertEqual(self.gcloud.changes()[ran:], [argv_of(line) for line in lines(plan)])
+
+    def test_the_address_leaves_the_app_before_anything_is_deleted(self):
+        made = self.made()
+        self.cloud.sleep(5)  # o motor cadastra
+        began = self.cloud.now()
+        _, left = self.removed(made)
+        asked, first = (next(place for place, one in enumerate(self.said) if one.startswith(start)) for start in ("Taking the address", "Deleting"))
+        self.assertEqual(self.said[asked], "Taking the address of this pipeline out of Store")
+        self.assertLess(asked, first)
+        self.assertEqual([item.name for item in left], ["(default)"])
+        self.assertLess(self.cloud.now() - began, 30)
+
+    def test_an_app_that_keeps_the_address_is_what_the_person_still_has_to_do(self):
+        made = self.made()
+        self.cloud.sleep(5)
+        self.cloud.containers.stuck, began = True, self.cloud.now()
+        _, left = self.removed(made)
+        self.assertEqual([(item.service, item.name, item.change, item.detail) for item in left if item.change == "delete"], [
+            ("Store", "/in/store", "delete",
+             "It still sends events to this pipeline. Take the address out there: https://store.example.com/admin/webhooks")])
+        self.assertTrue(60 <= self.cloud.now() - began < 90)
+        self.assertEqual([key for key in self.cloud.things if AGENT not in key], ["databases/(default)"])  # o resto saiu do mesmo jeito
+
+    def test_an_address_the_person_pasted_is_for_the_person_to_take_out(self):
+        by_hand = {**shop.STORE, "receives": {**shop.STORE["receives"], "register": "hand", "where": "Settings"}}
+        made = self.made(self.pipeline(files={"connectors/store/connector.json": json.dumps(by_hand)}))
+        self.deployer.connect(made).secrets.put("webhook-store", {"key": "k", "address": "x"})
+        began = self.cloud.now()
+        _, left = self.removed(made)
+        self.assertIn("You pasted the address of this pipeline there. Take it out: Settings", [item.detail for item in left])
+        self.assertLess(self.cloud.now() - began, 30)  # esperar não adianta
 
     def test_the_data_stays_unless_the_person_wants_it_gone(self):
         made = self.made()
-        plan = self.removed(made, data=False)
-        self.assertEqual(changes(plan, but="delete"), {f"Firestore {BASE}": "keep", f"Cloud Storage {NUMBER}-{BASE}": "keep"})
+        plan, left = self.removed(made, data=False)
+        stays = {f"Firestore {BASE}": "keep", f"Cloud Storage {BUCKET}": "keep", "Firestore database (default)": "keep"}
+        self.assertEqual((changes(plan.items, but="delete"), changes(left, but="")), (stays, stays))
         self.assertEqual(plan.cost, "A few cents a month for what stays")
-        self.assertEqual({key for key in self.cloud.things if AGENT not in key}, {f"databases/{BASE}", f"b/{NUMBER}-{BASE}"})
-        self.assertIn(f"code/{made.version}.zip", self.cloud.objects[f"{NUMBER}-{BASE}"])
+        self.assertEqual({key for key in self.cloud.things if AGENT not in key}, {"databases/(default)", f"b/{BUCKET}"})
+        self.assertIn(f"code/{made.version}.zip", self.cloud.objects[BUCKET])
         self.assertNotIn("serviceAccount:", json.dumps(self.cloud.picture()["policies"]))  # de uma conta que não existe mais
-        self.assertEqual(set(changes(self.removed(made))), {f"Firestore {BASE}", f"Cloud Storage {NUMBER}-{BASE}"})
+        (kept,) = self.deployer.running(ACCOUNT)  # em outro Mac
+        self.assertEqual((kept.state, {one["kind"] for one in kept.things}), ("removing", {"database", "documents", "bucket"}))
+        plan, _ = self.removed(kept)
+        self.assertEqual(changes(plan.items), {f"Firestore {BASE}": "delete", f"Cloud Storage {BUCKET}": "delete"})
+        self.assertIn("Everything this pipeline stored is erased for good. It cannot be undone.", plan.warnings)
 
     def test_the_other_pipeline_of_the_project_is_not_touched(self):
         other = self.pipeline("stock")
-        self.made(other)
-        alone, plan = self.cloud.picture(), self.plan(other)
+        made = self.made(other)
+        self.cloud.sleep(5)
+        alone, documents = self.cloud.picture(), dict(self.cloud.firestore.databases["(default)"])
         self.removed(self.made())
-        after = self.cloud.picture()
-        self.assertEqual({**after, "budgets": []}, {**alone, "budgets": []})
-        self.assertEqual({**changes(self.plan(other)), "x": lines(plan)}, {"x": []})
+        self.assertEqual(self.cloud.picture(), alone)
+        kept = self.cloud.firestore.databases["(default)"]
+        self.assertTrue(documents)
+        self.assertEqual(kept.keys(), documents.keys())
+        self.assertEqual(changes(self.plan(other, made).items), {})
 
     def test_nothing_happens_without_the_right_yes(self):
         made = self.made()
         plan, before = self.deployer.removal("hotel-prices", made, True), self.everything()
         with self.assertRaises(NotApproved):
-            self.deployer.remove(plan, made, Approval("other", "app", time.time()), self.said.append)
+            self.deployer.remove(plan, made, Approval("other", "app", time.time()), self.said.append, self.saved.append)
         self.assertEqual(self.everything(), before)
 
-    def test_a_removal_that_stops_can_be_repeated(self):
+    def test_what_did_not_go_is_said_and_can_be_tried_again(self):
         empty, made = self.cloud.picture(), self.made()
         self.gcloud.trouble["pubsub topics delete"] = ["ERROR: (gcloud.pubsub.topics.delete) FAILED_PRECONDITION: Not now."]
-        plan = self.deployer.removal("hotel-prices", made, True)
-        with self.assertRaisesRegex(PlaceError, "FAILED_PRECONDITION: Not now. What was not removed yet is still in your account. "
-                                                "Remove the pipeline again to go on."):
-            self.deployer.remove(plan, made, yes(plan), self.said.append)
-        self.assertNotEqual(without_services(self.cloud.picture()), without_services(empty))
-        self.removed(made)
-        self.assertEqual(without_services(self.cloud.picture()), without_services(empty))
+        _, left = self.removed(made)
+        self.assertEqual([(item.service, item.name, item.detail) for item in left if item.change == "delete"],
+                         [("Pub/Sub topic", f"{BASE}_dead", "Not deleted. FAILED_PRECONDITION: Not now.")])
+        self.assertEqual(({one["kind"] for one in self.saved[-1].things}, self.saved[-1].state), ({"topic", "database"}, "removing"))
+        self.removed(self.saved[-1])
+        self.assertEqual(what_is_ours(self.cloud.picture()), what_is_ours(empty))
+
+    def test_a_login_that_ends_in_the_middle_stops_it_and_the_record_knows_what_is_left(self):
+        made = self.made()
+        self.gcloud.trouble["pubsub topics delete"] = ["ERROR: (gcloud.pubsub.topics.delete) There was a problem refreshing your current auth tokens: "
+                                                       "Reauthentication failed. Please run:\n\n  $ gcloud auth login\n"]
+        with self.assertRaises(SignInNeeded):
+            self.removed(made)
+        left = {one["kind"] for one in self.saved[-1].things}
+        self.assertEqual((left & {"clock", "service", "topic", "bucket"}, self.saved[-1].state), ({"topic", "bucket"}, "removing"))
 
     def test_what_someone_already_deleted_is_not_an_error(self):
         made = self.made(self.pipeline(nodes=MAPS))
@@ -554,24 +707,25 @@ class Removing(Case):
                     self.cloud._drop(key)
             return found
         with mock.patch.object(clear, "_every", late):
-            self.deployer.remove(plan, made, yes(plan), self.said.append)
-        self.assertEqual(self.deployer.removal("hotel-prices", made, True).items, ())
+            left = self.remove(plan, made)
+        self.assertEqual([item.name for item in left], ["(default)"])
 
     def test_what_is_not_ours_stays(self):
         made = self.made()
         self.cloud.things[f"topics/{BASE}"]["labels"] = {"team": "sales"}
-        self.cloud.firestore.databases[BASE][f"projects/{PROJECT}/databases/{BASE}/documents/orders/1"] = {}
-        plan = self.removed(made)
+        plan, left = self.removed(made)
         self.assertIn(f"topics/{BASE}", self.cloud.things)
-        self.assertEqual(changes(plan, but="delete"), {f"Firestore {BASE}": "keep"})
-        self.assertIn("Racky did not write everything that is in it", next(item.detail for item in plan.items if item.service == "Firestore"))
+        self.assertEqual({item.name: item.detail for item in plan.items if item.change == "keep"}, {
+            BASE: "Stays: it does not have the label of this pipeline any more", "(default)": "Stays: every pipeline of this project uses it"})
+        self.assertEqual({item.name for item in left}, {BASE, "(default)"})
 
-    def test_a_spending_limit_that_is_holding_the_project_stays(self):
-        made = self.made()
-        (budget,) = self.cloud.budgets.values()
-        budget["spendCap"] = {"inputState": "CONFIGURED", "outputState": "ENFORCED"}
-        self.assertEqual(changes(self.removed(made), but="delete"), {f"Spending limit USD {budget['amount']['specifiedAmount']['units']} a month": "keep"})
-        self.assertEqual(len(self.cloud.budgets), 1)
+    def test_what_has_our_label_and_is_not_in_the_record_is_found(self):
+        made, empty = self.made(), {}
+        lost = dataclasses.replace(made, things=tuple(one for one in made.things if one["kind"] not in ("topic", "account", "clock", "service")))
+        plan, left = self.removed(lost)
+        self.assertEqual({item.service for item in plan.items if item.detail.startswith("Found, made by Racky. ")},
+                         {"Pub/Sub topic", "Service account", "Cloud Scheduler", "Cloud Run"})
+        self.assertEqual(([item.name for item in left], what_is_ours(self.cloud.picture())["things"]), (["(default)"], empty))
 
     def test_a_project_that_was_shut_down(self):
         made = self.made()
@@ -597,6 +751,21 @@ class Reading(Case):
             with self.assertRaises(SignInNeeded) as needed:
                 ask()
             self.assertEqual((f"{needed.exception}", needed.exception.command), (words, ["gcloud", "auth", "login"]))
+
+    def test_another_mac_finds_the_pipelines_of_the_project(self):
+        self.assertEqual(self.deployer.running(ACCOUNT), [])
+        made = self.made()
+        self.gcloud.trouble["secrets create"] = [Stopping.REFUSED.format("secrets.create")]
+        self.broken(half := self.pipeline("stock"))
+        self.cloud.things["b/acme-files"] = {"name": "acme-files", "location": "US", "labels": {"racky-pipeline": "x"}}
+        bob = dataclasses.replace(ACCOUNT, person="bob@acme.com")
+        self.deployer = self.new_deployer()
+        ready, stopped = self.deployer.running(ACCOUNT)
+        self.assertEqual((ready.names, ready.things, ready.code, ready.state), (made.names, made.things, made.code, "ready"))
+        self.assertEqual((stopped.pipeline, stopped.state, stopped.region), ("stock", "creating", "us-central1"))
+        self.assertEqual(self.made(half, stopped).state, "ready")
+        self.assertEqual(changes(self.plan(self.pipeline(), ready).items), {})
+        self.assertEqual(record.read(self.deployer.connect(made).files, bob).account.person, "bob@acme.com")
 
     def test_what_the_project_has(self):
         self.made()
@@ -655,13 +824,15 @@ class Program(unittest.TestCase):
             with mock.patch.dict("os.environ", {"PATH": f"{folder}:/usr/bin:/bin", "CLOUDSDK_CONFIG": folder}):
                 gcloud = Command("gcloud", env=session.GCLOUD)
                 plan = Plan("gcp", "x", ACCOUNT, "us-central1", "1", (), "", files={session.COMMANDS: "gcloud secrets create 'a b' < x.json\n"})
-                opened = session.Session(gcloud).allowed(plan, yes(plan))
-                opened.change(session.Order(("secrets", "create", "a b"), "x.json"), '{"a": 1}')
-                with self.assertRaises(NotApproved):
-                    session.Session(gcloud).change(session.Order(("secrets", "create", "a b"), "x.json"), "")
-                with self.assertRaises(NotApproved):
-                    opened.change(session.Order(("secrets", "delete", "a b")), "")
-            (said,) = map(json.loads, heard.read_text().splitlines())
+                order = session.Order(("secrets", "create", "a b"), "x.json")
+                with session.Session(gcloud).allowed(plan, yes(plan)) as opened:
+                    opened.change(order, '{"a": 1}')
+                    with self.assertRaises(NotApproved):  # não está no plano
+                        opened.change(session.Order(("secrets", "delete", "a b")), "")
+                for closed in (opened, session.Session(gcloud, approved=opened.approved)):  # horas depois, o sim não vale mais
+                    with self.assertRaises(NotApproved):
+                        closed.change(order, "")
+            _, said = map(json.loads, heard.read_text().splitlines())  # o primeiro perguntou quem está com o login
         self.assertEqual((said["argv"], said["stdin"]), (["secrets", "create", "a b"], '{"a": 1}'))
         self.assertEqual(said["env"], {**session.GCLOUD, "CLOUDSDK_CONFIG": folder})
 
@@ -670,6 +841,11 @@ def argv_of(line: str) -> str:
     return " ".join(shlex.split(line.partition(" < ")[0])[1:])
 
 
-def without_services(picture):
-    """O que fica depois de apagar tudo: os serviços ligados e a conta do próprio Pub/Sub."""
-    return {**picture, "on": [], "things": {key: thing for key, thing in picture["things"].items() if AGENT not in key}}
+def what_is_ours(picture):
+    """Sem o que fica depois de apagar tudo: os serviços ligados, a conta do próprio Pub/Sub e o banco do projeto."""
+    stays = lambda key: AGENT in key or key == "databases/(default)"
+    return {**picture, "on": [], "things": {key: thing for key, thing in picture["things"].items() if not stays(key)}}
+
+
+class Closed(BaseException):
+    """O app fechou, no meio de tudo."""

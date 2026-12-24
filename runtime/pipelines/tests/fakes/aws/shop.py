@@ -10,24 +10,25 @@ from pathlib import Path
 from typing import Any
 
 from racky import model
+from racky.connect import auth
 from racky.http import Client
 from tests.helpers import FakeServer, Seen
 
 SECRET = "shop-webhook-secret"
 _KEY = {"kind": "key", "access_token": "", "client_id": "", "client_secret": "", "refresh_token": "", "expires_at": None, "scopes": [],
         "fields": {}, "signed_in_at": 1_700_000_000}
-CONNECTIONS = {
-    "shop-acme": {**_KEY, "provider": "shop", "account": "acme", "webhook_secret": SECRET},
-    "sheet-acme": {**_KEY, "provider": "sheet", "account": "ana@acme.com", "access_token": "sheet-token-value"},
-}
 SHOP = {"racky": 1, "app": "shop", "title": "Shop", "logo": "shopify", "hosts": ["shop.example.com"],
+        "settings": [{"name": "url", "title": "Address"}],
         "auth": {"fields": [{"name": "webhook_secret", "title": "Webhook secret", "secret": True}]},
         "receives": {"signature": {"scheme": "token", "header": "x-shop-token"}, "id": "header:x-shop-id", "type": "header:x-shop-topic"},
         "asks": {"every": "1h"},
         "gives": {"orders": {"key": ["order_id"], "fields": {
             "order_id": {"from": "id", "type": "id", "needed": True}, "total": {"from": "total", "type": "money", "decimal": "."}}}}}
 SHEET = {"racky": 1, "app": "sheet", "title": "Sheet", "logo": "google_sheets", "kind": "files", "hosts": ["sheets.example.com"],
+         "settings": [{"name": "url", "title": "Address"}, {"name": "table", "title": "Table"}],
          "auth": {"fields": [{"name": "key", "title": "Key", "secret": True}]}, "writes": {"how": ["merge", "append"]}}
+_ACCOUNTS = {"shop-acme": {**_KEY, "provider": "shop", "account": "acme", "webhook_secret": SECRET},
+             "sheet-acme": {**_KEY, "provider": "sheet", "account": "ana@acme.com", "access_token": "sheet-token-value"}}
 FILES = {
     "connectors/shop/connector.json": json.dumps(SHOP),
     "connectors/shop/connector.py": 'def fetch(ctx):\n    yield {"orders": []}\n',
@@ -57,6 +58,15 @@ def folder(at: Path, *, nodes: Mapping[str, Mapping[str, Any] | None] | None = N
         (at / path).parent.mkdir(parents=True, exist_ok=True)
         (at / path).write_text(text, encoding="utf-8")
     return model.load(at)
+
+
+def connections(pipeline: model.Pipeline) -> dict[str, dict[str, Any]]:
+    """Como `control` os entrega: com o sim da pessoa a cada app deste pipeline."""
+    found = {name: dict(one) for name, one in _ACCOUNTS.items()}
+    for node in pipeline.nodes:
+        if node.connection in found:
+            found[node.connection] = auth.allow(found[node.connection], pipeline.name, pipeline.connectors[node.connector or ""])
+    return found
 
 
 _FETCH = '''

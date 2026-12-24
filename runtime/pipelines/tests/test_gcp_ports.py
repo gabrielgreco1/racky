@@ -9,12 +9,12 @@ from racky.places.gcp.names import names
 from racky.places.gcp.ports import PubSubQueue, StorageFiles, place
 from racky.places.gcp.token import Token
 from racky.ports import ABSENT, Conflict, PlaceError, Unavailable
-from tests.fakes.gcp.server import NUMBER, PROJECT, REGION, TOKEN, FakeGoogle, packet
+from tests.fakes.gcp.server import NUMBER, PROJECT, REGION, FakeGoogle, packet
 from tests.fakes.gcp.wire import Wrong
 from tests.ports_contract import PortsContract
 
 NAMES = {"project": PROJECT, "number": NUMBER, "region": REGION, "base": "racky-hotel-prices", "bucket": f"{NUMBER}-racky-hotel-prices",
-         "database": "racky-hotel-prices", "topic": "racky-hotel-prices", "dead": "racky-hotel-prices_dead", "job:hotels": "racky-hotel-prices-hotels"}
+         "database": "(default)", "topic": "racky-hotel-prices", "dead": "racky-hotel-prices_dead", "job:hotels": "racky-hotel-prices-hotels"}
 
 
 class OnFakeGoogle(unittest.TestCase):
@@ -159,6 +159,16 @@ class FilesOnGoogle(OnFakeGoogle):
 
 
 class State(OnFakeGoogle):
+    def test_two_pipelines_in_the_same_database_never_meet(self):
+        ours, theirs = self.here.state, place(self.google, "stock", {**NAMES, "base": "racky-stock"}, now=self.cloud.now).state
+        ours.put("meta", "code", {"of": "ours"})
+        theirs.put("meta", "code", {"of": "theirs"})
+        self.assertEqual([one.get("meta", "code").data["of"] for one in (ours, theirs)], ["ours", "theirs"])
+        self.assertEqual([[doc.data["of"] for doc in one.list("meta")] for one in (ours, theirs)], [["ours"], ["theirs"]])
+        names = self.cloud.firestore.databases[NAMES["database"]]
+        self.assertEqual(sorted(name.partition("/documents/")[2].rpartition("/")[0] for name in names),
+                         ["racky/hotel-prices/parts/kmeta/racky-hotel-prices", "racky/stock/parts/kmeta/racky-stock"])
+
     def test_a_key_never_goes_in_an_address(self):
         state = self.here.state
         state.put("row:people", "ana@example.com", {"a": 1})

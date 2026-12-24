@@ -40,6 +40,7 @@ def clean_env(folder: Path, **more: str) -> dict[str, str]:
     (folder / "config").touch()
     (folder / "credentials").touch()
     return {"PATH": os.environ["PATH"], "HOME": str(folder), "TMPDIR": tempfile.gettempdir(), "UV_CACHE_DIR": str(CACHE),
+            **{name: os.environ[name] for name in ("UV_OFFLINE",) if name in os.environ},
             "AWS_CONFIG_FILE": str(folder / "config"), "AWS_SHARED_CREDENTIALS_FILE": str(folder / "credentials"), "AWS_PAGER": "",
             "AWS_ACCESS_KEY_ID": KEY, "AWS_SECRET_ACCESS_KEY": KEY, "AWS_DEFAULT_REGION": "us-east-1", "AWS_EC2_METADATA_DISABLED": "true",
             **more}

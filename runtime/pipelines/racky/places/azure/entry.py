@@ -8,14 +8,12 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import os
 import sys
 import threading
 import time
 import urllib.parse
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +21,6 @@ from racky import model
 from racky.engine.core import Engine, WebRequest
 from racky.engine.worker import InProcess
 from racky.places.azure import ports, sign
-from racky.places.azure.brake import Brake, OverLimit, Site, limit
 from racky.places.azure.names import CHECK
 from racky.ports import Message, Place, PlaceError, Unavailable
 
@@ -31,14 +28,6 @@ ROOT = Path(__file__).parents[3]   # onde ficam `racky/`, `pipeline/` e `host.js
 MORE = 31                          # quantas mensagens a mais entram na mesma execução
 LEASE = 720                        # segundos que elas ficam comigo: o `functionTimeout` do host.json
 WORK = 660                         # segundos de trabalho por execução: sobra um minuto para gravar
-AGAIN = 60                         # segundos até tentar de novo quando foi o Azure que não respondeu
-
-
-@dataclass(frozen=True, slots=True)
-class _Inside:
-    place: Place
-    engine: Engine
-    brake: Brake
 
 
 class Doors:
@@ -47,19 +36,18 @@ class Doors:
     def __init__(self, pipeline: model.Pipeline, env: Mapping[str, str] = os.environ, now: Callable[[], float] = time.time):
         self._pipeline, self._env, self._now = pipeline, env, now
         self._lock = threading.Lock()
-        self._inside: dict[str, _Inside] = {}
+        self._engines: dict[str, Engine] = {}
 
     def receive(self, request: Any) -> tuple[int, Mapping[str, str], bytes]:
         """Um webhook: (status, cabeçalhos, corpo). Só diz 200 depois que a mensagem está na fila."""
         try:
-            inside = self._open("receive")
-            inside.brake.count("receive")
+            engine = self._open("receive")
             headers = {name.lower(): value for name, value in request.headers.items()}
             path = urllib.parse.urlsplit(request.url).path
-            said = inside.engine.receive(WebRequest(request.method, path, dict(request.params), headers, request.get_body()))
-        except (Unavailable, OverLimit) as error:
+            said = engine.receive(WebRequest(request.method, path, dict(request.params), headers, request.get_body()))
+        except Unavailable as error:
             logging.warning("%s", error)
-            return 503, {"retry-after": str(AGAIN)}, b""  # quem mandou guarda e tenta de novo
+            return 503, {"retry-after": "60"}, b""  # quem mandou guarda e tenta de novo
         return said.status, said.headers, said.body
 
     def work(self, given: Any) -> None:
@@ -67,88 +55,63 @@ class Doors:
 
         A que já voltou uma vez vai sozinha e no fim. Se é ela que mata o processo, não leva as outras junto.
         """
-        inside = self._open("work")
-        queue = inside.place.queue
+        engine = self._open("work")
+        queue = engine.place.queue
         first = queue.open(given.id, given.get_body(), given.dequeue_count)
         if first is None:
-            return
-        try:
-            inside.brake.count("work")
-        except OverLimit as error:
-            logging.warning("%s", error)
-            queue.retry(first, 60 * AGAIN)
             return
         deadline = self._now() + WORK
         fresh, again = [], []
         for message in (first, *(queue.receive(MORE, LEASE) if self._pipeline.mode == "live" else ())):
             if CHECK in message.body:
-                self._check(inside.place, message)
+                self._check(engine, message)
             else:
                 (fresh if message.deliveries == 1 else again).append(message)
         for some in ([fresh] if fresh else []) + [[message] for message in again]:
-            self._work(inside, some, deadline)
+            engine.work(some, deadline)
 
     def clock(self) -> None:
-        inside = self._open("clock")
-        try:
-            inside.brake.count("clock")
-        except OverLimit as error:
-            logging.warning("%s", error)
-            return
-        inside.engine.tick()
+        self._open("clock").tick()
 
-    @staticmethod
-    def _work(inside: _Inside, messages: list[Message], deadline: float) -> None:
-        try:
-            inside.engine.work(messages, deadline)
-        except Unavailable as error:  # não é culpa da mensagem: volta para a fila sem contar como uma morte dela
-            logging.warning("%s", error)
-            for message in messages:
-                inside.place.queue.retry(message, AGAIN)
-
-    def _check(self, place: Place, message: Message) -> None:
+    def _check(self, engine: Engine, message: Message) -> None:
         """Lê cada coisa que o motor usa, com a identidade do pipeline e não com o login da pessoa, e diz que versão está rodando.
         Permissão nova demora a valer e o código antigo demora a sair: tenta de novo até a hora que o pedido diz."""
-        asked = message.body[CHECK]
+        place, asked = engine.place, message.body[CHECK]
         try:
             if asked["version"] == self._env["RACKY_VERSION"]:
-                place.state.put(CHECK, asked["id"], {"missing": self._missing(place)}, ttl=86_400)
+                place.state.put(CHECK, asked["id"], {"missing": self._missing(engine)}, ttl=86_400)
                 place.queue.ack(message)
                 return
         except PlaceError as error:
             logging.warning("The check found a problem: %s", error)
         if self._now() < asked["until"]:
-            place.queue.retry(message, 20)
+            place.queue.retry(message, 5 * message.deliveries)  # dez minutos cabem em quinze entregas, e a fila desiste depois de vinte
         else:
             place.queue.ack(message)
 
-    def _missing(self, place: Place) -> list[str]:
+    @staticmethod
+    def _missing(engine: Engine) -> list[str]:
+        place = engine.place
         place.files.list("code/", limit=1)
         if place.jobs:
             place.jobs.state("none")
-        connections = sorted({node.connection for node in self._pipeline.nodes if node.connection})
+        connections = sorted({node.connection for node in engine.pipeline.nodes if node.connection})
         return [name for name in connections if place.secrets.get(name) is None]
 
-    def _open(self, function: str) -> _Inside:
+    def _open(self, function: str) -> Engine:
         with self._lock:
-            if function not in self._inside:
-                signer = sign.Signer(sign.managed(self._env), self._now)
-                here = place(self._env, signer, "Azure Functions", self._now)
-                site = Site(_addresses(self._env).management + self._env["RACKY_SITE"], signer.bearer(sign.MANAGEMENT))
-                brake = Brake(here.state, limit(self._pipeline), site.stop, self._now)
-                self._inside[function] = _Inside(here, Engine(here, self._pipeline, InProcess(), now=self._now), brake)
-            return self._inside[function]
+            if function not in self._engines:
+                here = place(self._env, sign.Signer(sign.managed(self._env), self._now), "Azure Functions", self._now)
+                self._engines[function] = Engine(here, self._pipeline, InProcess(), now=self._now)
+            return self._engines[function]
 
 
 def place(env: Mapping[str, str], signer: sign.Signer, worker: str, now: Callable[[], float] = time.time) -> Place:
     """Os nomes vêm do molde, em `RACKY_*`. `worker` é quem aparece na tela como autor do trabalho."""
     info = {"worker": worker, "address": f"https://{env['WEBSITE_HOSTNAME']}" if "WEBSITE_HOSTNAME" in env else ""}
-    return ports.place(env["RACKY_PIPELINE"], _addresses(env), signer, job=env.get("RACKY_JOB", ""), version=env["RACKY_VERSION"], now=now,
+    addresses = ports.Addresses.of(env["RACKY_STORAGE"], env["RACKY_VAULT"])
+    return ports.place(env["RACKY_PIPELINE"], addresses, signer, job=env.get("RACKY_JOB", ""), version=env["RACKY_VERSION"], now=now,
                        info=info)
-
-
-def _addresses(env: Mapping[str, str]) -> ports.Addresses:
-    return ports.Addresses.of(env["RACKY_STORAGE"], env["RACKY_VAULT"])
 
 
 def app() -> Any:
@@ -175,30 +138,11 @@ def app() -> Any:
         doors.work(message)
 
     @made.function_name("clock")
-    @made.timer_trigger(arg_name="timer", schedule=schedule(pipeline, time.time()), use_monitor=pipeline.mode == "runs")
+    @made.timer_trigger(arg_name="timer", schedule="0 * * * * *", use_monitor=False)  # a cada minuto: quem sabe a hora e o fuso é o motor
     def clock(timer):
         doors.clock()
 
     return made
-
-
-def schedule(pipeline: model.Pipeline, now: float) -> str:
-    """Quando chamar o relógio, em UTC, com os seis campos do Azure: segundo, minuto, hora, dia, mês, dia da semana.
-
-    O Azure não conhece fuso. No modo runs entram todos os horários até eles se repetirem: quem tem horário de verão ganha as duas horas em
-    UTC, e na errada o motor confere e volta para dormir. Sem horário marcado, uma vez por dia, para apagar o que venceu.
-    """
-    if pipeline.mode == "live":
-        return "0 * * * * *"
-    timings = [timing for timing in (pipeline.schedule, *(node.timing for node in pipeline.nodes)) if timing]
-    slots = {time.gmtime(slot)[3:5] for timing in timings for slot in timing.slots(now, now + _cycle(timing), limit=1440)} or {(3, 0)}
-    hours, minutes = (",".join(map(str, sorted({slot[i] for slot in slots}))) for i in (0, 1))
-    return f"0 {minutes} {hours} * * *"
-
-
-def _cycle(timing: model.Timing) -> int:
-    """Segundos até as horas em UTC se repetirem. A hora local precisa de um ano, por causa do horário de verão."""
-    return math.lcm(timing.every, 86_400) if timing.every else 366 * 86_400
 
 
 def job(env: Mapping[str, str] = os.environ, now: Callable[[], float] = time.time) -> None:

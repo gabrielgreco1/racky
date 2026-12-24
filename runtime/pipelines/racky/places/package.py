@@ -15,7 +15,7 @@ from pathlib import Path
 from racky.model import Pipeline
 
 ENGINE = Path(__file__).parent.parent
-_SKIP = {"__pycache__", ".git", ".claude", ".codex", ".DS_Store", ".venv", "node_modules", "tests", "infra"}
+_SKIP = {"__pycache__", ".git", ".claude", ".codex", ".agents", ".racky", ".DS_Store", ".venv", "node_modules", "tests", "infra"}
 _LEAVE = ("control", "library")  # o serviço local e os conectores que ninguém usa ficam no Mac
 _KEY = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----|\"private_key\"\s*:\s*\"-----BEGIN")
 _KEY_FILE = re.compile(r"(id_(rsa|dsa|ecdsa|ed25519)|.*\.(p12|pfx|p8|jks|keystore)|(client_secret|credentials|service[-_]account).*\.json|\.(npmrc|netrc|pypirc|pgpass))", re.IGNORECASE)

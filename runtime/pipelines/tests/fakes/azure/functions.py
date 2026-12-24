@@ -120,22 +120,21 @@ def deliver(cloud: Any, doors: Any) -> bool:
 
 @dataclass
 class Host:
-    """Sobe o último código publicado, com as configurações que o molde deu ao app. Cada publicação, e cada vez que o app é ligado de novo, é
-    um processo novo."""
+    """Sobe o último código publicado, com as configurações que o molde deu ao app. Cada publicação é um processo novo."""
 
     cloud: Any
     folder: Path                     # onde abrir os pacotes
-    _open: dict[tuple[int, int], Any] = field(default_factory=dict)
+    _open: dict[int, Any] = field(default_factory=dict)
 
     @property
-    def site(self) -> dict[str, Any]:
-        return next(one for one in self.cloud.account.resources.values() if one["type"] == "Microsoft.Web/sites")
+    def site(self) -> dict[str, Any] | None:
+        return next((one for one in self.cloud.account.resources.values() if one["type"] == "Microsoft.Web/sites"), None)
 
     @property
     def doors(self) -> Any:
-        process = len(self.cloud.cli.packages), self.cloud.account.starts
+        process = len(self.cloud.cli.packages)
         if process not in self._open:
-            at, content = self.folder / "-".join(map(str, process)), self.cloud.cli.packages[-1]
+            at, content = self.folder / str(process), self.cloud.cli.packages[-1]
             for name, data in content.items():
                 (at / name).parent.mkdir(parents=True, exist_ok=True)
                 (at / name).write_bytes(data)
@@ -151,12 +150,12 @@ class Host:
     def close(self) -> None:
         """Fecha as threads dos motores que subiram aqui."""
         for doors in self._open.values():
-            for inside in doors._inside.values():
-                inside.engine.close()
+            for engine in doors._engines.values():
+                engine.close()
 
     @property
     def running(self) -> bool:
-        return bool(self.cloud.cli.packages) and self.site["properties"]["state"] == "Running"
+        return bool(self.cloud.cli.packages and self.site)
 
     def receive(self, method: str, url: str, headers: Mapping[str, str], body: bytes) -> int:
         """Um pedido de fora. Só o status: o corpo da resposta é do motor."""

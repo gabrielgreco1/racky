@@ -36,12 +36,14 @@ class Gcloud:
         self.trouble: dict[str, list[str]] = {}
         self.lost: list[str] = []
         self.program = ""
-        self.wheels: dict[str, bytes] = {"tiny/__init__.py": b"x = 1\n"}  # o que o `uv` traz
+        # O que o `uv` traz: um pacote com uma parte compilada para cada Python, e o programa dele, que guarda o caminho do Python daqui.
+        self.wheels: dict[str, bytes] = {"tiny/__init__.py": b"x = 1\n", "tiny/fast.cpython-{}.so": b"", "tiny-1.0.dist-info/METADATA": b"",
+                                         "bin/tiny": b"#!/Users/ana/python\n"}
 
     def __call__(self, argv: list[str], *, input: str, capture_output: bool, text: bool, timeout: float,
                  env: dict[str, str]) -> subprocess.CompletedProcess[str]:
         self.ran.append(argv)
-        if self.program and argv[0] == "gcloud" and argv[1] != "billing":  # a cobrança ele só sabe procurar no Google: não há como desviar
+        if self.program and argv[0] == "gcloud":
             return RUN([self.program, *argv[1:]], input=input, capture_output=capture_output, text=text, timeout=timeout, env=env)
         line = " ".join(argv[1:])
         try:
@@ -65,7 +67,7 @@ class Gcloud:
         if argv[:2] != ["pip", "install"] or options["--only-binary"] != ":all:":
             raise Failed(f"error: unexpected argument {argv}")
         for name, data in self.wheels.items():
-            path = Path(options["--target"], name)
+            path = Path(options["--target"], name.format(options["--python-version"].replace(".", "")))
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
         return ""
@@ -106,15 +108,15 @@ class Gcloud:
             "services enable": self._enable, "workload-identity service-agents generate": self._agent,
             "iam service-accounts create": self._account, "storage buckets create": self._bucket, "storage buckets update": self._rules,
             "storage rm": self._remove, "firestore databases create": self._database, "firestore fields ttls update": self._expiry,
-            "firestore databases delete": lambda _, options, __: self._ask(
-                "DELETE", f"firestore/v1/{_ROOT}/databases/{options.pop('database')}"),
+            "firestore bulk-delete": lambda _, options, __: self._ask(
+                "POST", f"firestore/v1/{_ROOT}/databases/{options.pop('database')}:bulkDeleteDocuments",
+                {"collectionIds": options.pop("collection-ids").split(",")}),
             "secrets create": self._secret, "artifacts repositories create": self._repository, "pubsub topics create": self._topic,
             "pubsub subscriptions create": self._subscribe, "pubsub subscriptions update": self._subscribe,
             "run services replace": lambda *given: self._replace("services", *given),
             "run jobs replace": lambda *given: self._replace("jobs", *given),
             "scheduler jobs create http": lambda *given: self._clock("POST", *given),
             "scheduler jobs update http": lambda *given: self._clock("PATCH", *given),
-            "billing budgets delete": lambda words, *_: self._ask("DELETE", f"budgets/v1/{words[0]}"),
         }
         for group, place in _PLACES.items():
             made[f"{group} delete"] = lambda words, options, _, place=place: self._delete(place, words[0], options)
@@ -176,10 +178,12 @@ class Gcloud:
         self._ask("POST", f"firestore/v1/{_ROOT}/databases", body, databaseId=options.pop("database"))
 
     def _expiry(self, words: list[str], options: dict[str, str], stdin: str) -> None:
-        if options.pop("enable-ttl") or options.pop("async"):
+        if options.pop("async") or ("enable-ttl" in options) == ("disable-ttl" in options):
             raise Failed("ERROR: unexpected ttl options")
+        config = {"ttlConfig": {}} if "enable-ttl" in options else {}
+        options.pop("enable-ttl" if config else "disable-ttl")
         name = f"{_ROOT}/databases/{options.pop('database')}/collectionGroups/{options.pop('collection-group')}/fields/{words[0]}"
-        self._ask("PATCH", f"firestore/v1/{name}", {"name": name, "ttlConfig": {}}, updateMask="ttlConfig")
+        self._ask("PATCH", f"firestore/v1/{name}", {"name": name, **config}, updateMask="ttlConfig")
 
     def _secret(self, words: list[str], options: dict[str, str], stdin: str) -> None:
         if options.pop("replication-policy") != "user-managed":

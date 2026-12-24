@@ -244,12 +244,12 @@ class Queue(Case):
         self.here.queue.ack(self.trigger(self.cloud.queue.queues["work"][0]))
         self.assertEqual(len(self.cloud.seen), before)
 
-    def test_a_message_that_kills_five_times_is_dead_and_can_be_sent_again(self):
+    def test_a_message_that_kills_twenty_times_is_dead_and_can_be_sent_again(self):
         self.here.queue.send([{"n": 1}, {"body": "x" * 60_000}])
-        self.kill(5)
+        self.kill(20)
         self.assertEqual(self.here.queue.receive(32, 30), [])
         self.assertEqual(self.here.queue.depth(), Depth(waiting=0, working=0, dead=2))
-        self.assertEqual({one.deliveries for one in self.here.queue.dead(10)}, {6})
+        self.assertEqual({one.deliveries for one in self.here.queue.dead(10)}, {21})
         self.cloud.pass_time(30 * 86_400)
         self.assertCountEqual([one.body for one in self.here.queue.dead(10)], [{"n": 1}, {"body": "x" * 60_000}])
         self.assertEqual(self.here.queue.redrive(1), 1)
@@ -259,18 +259,15 @@ class Queue(Case):
         self.assertIn({"body": "x" * 60_000}, [one.body for one in again])
         self.assertEqual(self.here.queue.depth().dead, 0)
 
-    def test_trying_again_on_purpose_is_not_dying(self):
+    def test_what_is_put_back_keeps_counting_and_stops_after_twenty(self):
+        """Dentro da Function cada volta é uma cópia nova, e o Azure recomeça a conta dela do 1."""
         self.here.queue.send([{"n": 1}])
-        for _ in range(12):
-            given = self.cloud.queue.queues["work"].pop()
-            self.here.queue.retry(self.trigger(given), 0)
-        self.assertEqual((self.here.queue.receive(1, 30)[0].deliveries, self.here.queue.depth().dead), (13, 0))
-
-    def test_a_message_that_goes_in_circles_stops_one_day(self):
-        """A de um nó que saiu do pipeline: o motor a devolve sempre, porque o código novo pode estar a caminho."""
-        for tries, dead in ((999, 0), (1000, 1)):
-            self.cloud.queue.queues["work"] = [OneMessage(base64.b64encode(b'{"body": {"n": 1}, "tries": %d}' % tries).decode(), 0, None)]
-            self.assertEqual((len(self.here.queue.receive(1, 30)), self.here.queue.depth().dead), (1 - dead, dead))
+        for tried in range(1, 21):
+            message = self.trigger(self.cloud.queue.queues["work"].pop())
+            self.assertEqual(message.deliveries, tried)
+            self.here.queue.retry(message, 0)
+        self.assertIsNone(self.trigger(self.cloud.queue.queues["work"].pop()))
+        self.assertEqual(self.here.queue.depth(), Depth(waiting=0, working=0, dead=1))
 
     def test_what_did_not_come_from_the_queue_can_be_confirmed(self):
         self.here.queue.ack(Message("", {"t": "node", "node": "prices", "run": 1}))
@@ -328,10 +325,32 @@ class Secrets(Case):
             self.here.secrets.put("shopify", {"token": "shpat_secret"})
         self.assertNotIn("shpat_secret", str(said.exception) + "".join(one.raw + str(one.query) for one in self.cloud.seen))
 
-    def test_too_large_is_said_before_sending(self):
-        with self.assertRaisesRegex(PlaceError, "larger than Key Vault accepts"):
-            self.here.secrets.put("shopify", {"token": "x" * 26_000})
-        self.assertEqual(self.cloud.asked("vault"), [])
+    def test_a_large_one_goes_in_parts_and_leaves_no_old_ones_behind(self):
+        """Os cookies de um site passam dos 25 KB que o Azure aceita. O nome de uma parte apagada fica preso: a próxima usa outro."""
+        for size in (24_000, 60_000, 60_001, 200):
+            self.here.secrets.put("site", {"cookies": "ç" * 1000 + "x" * size})
+            self.assertEqual(self.here.secrets.get("site"), {"cookies": "ç" * 1000 + "x" * size})
+        self.assertEqual(list(self.cloud.vault.secrets), ["site"])
+
+    def test_who_reads_during_a_change_sees_one_of_the_two(self):
+        self.here.secrets.put("site", {"n": 1, "cookies": "x" * 60_000})
+        other, seen = self.open(), []
+
+        def change(asked):
+            """O outro processo troca tudo depois de este ter lido a lista das partes."""
+            if asked.service == "vault" and "site-" in asked.path and not seen:
+                seen.append(asked.path)
+                other.secrets.put("site", {"n": 2, "cookies": "y" * 60_000})
+        self.cloud.refuse = change
+        self.assertEqual(self.here.secrets.get("site"), {"n": 2, "cookies": "y" * 60_000})
+
+    def test_a_change_that_stops_in_the_middle_leaves_the_one_from_before(self):
+        self.here.secrets.put("site", {"n": 1, "cookies": "x" * 60_000})
+        self.cloud.refuse = lambda asked: Answer(
+            403, {"error": {"code": "Forbidden", "message": "no"}}) if asked.method == "PUT" and asked.path == "secrets/site" else None
+        with self.assertRaises(ports.NoPermission):
+            self.here.secrets.put("site", {"n": 2, "cookies": "y" * 60_000})
+        self.assertEqual(self.here.secrets.get("site"), {"n": 1, "cookies": "x" * 60_000})
 
 
 class Jobs(Case):
@@ -340,6 +359,11 @@ class Jobs(Case):
         kept = json.loads(self.here.files.get(f"jobs/{name}.json"))
         self.assertEqual(kept, {"node": "prices", "version": "abc123", "payload": {"run": 7, "node": "prices"}})
         self.assertEqual(self.cloud.asked("arm")[0].body, b"")
+
+    def test_the_container_runs_the_code_of_who_asked(self):
+        """Depois de dez trocas o código publicado com o app já não está em `code/`."""
+        name = self.here.jobs.start("prices", {"t": "node", "code": "def456"})
+        self.assertEqual(json.loads(self.here.files.get(f"jobs/{name}.json"))["version"], "def456")
 
     def test_every_word_azure_uses_has_a_meaning(self):
         name = self.here.jobs.start("prices", {})

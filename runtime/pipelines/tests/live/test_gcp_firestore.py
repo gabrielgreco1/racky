@@ -17,7 +17,8 @@ from tests.ports_contract import PortsContract
 from tests.test_gcp_ports import NAMES
 
 OWNER = "owner"  # o emulador só abre tudo para este token
-ROOT = f"projects/{PROJECT}/databases/racky-same/documents"
+ROOT = f"projects/{PROJECT}/databases/(default)/documents"
+KIND = "racky-hotel-prices"
 
 
 @unittest.skipIf(live.missing_firestore(), live.missing_firestore())
@@ -73,7 +74,7 @@ class TheFakeIsLikeTheEmulator(unittest.TestCase):
     """Os mesmos pedidos nos dois: a resposta tem o mesmo formato, o mesmo status e o mesmo nome de erro."""
 
     def test_same_answers(self):
-        with live.firestore() as url, FakeGoogle("racky-same") as cloud:
+        with live.firestore() as url, FakeGoogle() as cloud:
             cloud.tokens = [OWNER]
             real, fake = play(url), play(cloud.addresses()["firestore"])
         for step, (one, other) in enumerate(zip(real, fake, strict=True)):
@@ -83,7 +84,7 @@ class TheFakeIsLikeTheEmulator(unittest.TestCase):
 def play(url):
     """Os status e a forma das respostas de uma conversa que passa por todas as regras que o Racky usa."""
     client = http.Client(headers={"authorization": f"Bearer {OWNER}"}, tries=1)
-    name, times, said = f"{ROOT}/racky/klock/docs/kflush", [], []
+    name, times, said = f"{ROOT}/racky/hotel-prices/parts/klock/{KIND}/kflush", [], []
 
     def ask(path, body):
         answer = client.post(f"{url}/{ROOT}{path}", json=body, ok=range(600))
@@ -117,11 +118,13 @@ def play(url):
     write(updateTransforms=[{"fieldPath": "sum.`a b`", "increment": {"integerValue": "2"}}, {"fieldPath": "sum.c", "increment": {"integerValue": "3"}}])
     write(updateTransforms=[{"fieldPath": "sum.a b", "increment": {"integerValue": "2"}}])
     ask(":batchGet", {"documents": [name]})
-    every = {"from": [{"collectionId": "docs"}]}
-    ask("/racky/klock:runQuery", {"structuredQuery": every})
-    ask("/racky/kempty:runQuery", {"structuredQuery": every})
-    ask("/racky/klock:runQuery", {"structuredQuery": {**every, "limit": 0}})
-    ask("/racky/klock:runAggregationQuery",
+    every, here = {"from": [{"collectionId": KIND}]}, "/racky/hotel-prices/parts"
+    ask(f"{here}/klock:runQuery", {"structuredQuery": every})
+    ask(f"{here}/kempty:runQuery", {"structuredQuery": every})
+    ask(f"{here}/klock:runQuery", {"structuredQuery": {**every, "limit": 0}})
+    for kind in (KIND, "racky-stock"):  # o que o plano pergunta: há algum documento deste pipeline?
+        ask(":runQuery", {"structuredQuery": {"from": [{"collectionId": kind, "allDescendants": True}], "limit": 1}})
+    ask(f"{here}/klock:runAggregationQuery",
         {"structuredAggregationQuery": {"structuredQuery": every, "aggregations": [{"alias": "n", "count": {}}]}})
     client.close()
     return said

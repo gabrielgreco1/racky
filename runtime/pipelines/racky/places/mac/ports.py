@@ -332,16 +332,18 @@ def _save(db: sqlite3.Connection, part: str, key: str, text: str, expires: float
     return version
 
 
+DEATHS = 20  # o motor separa bem antes o trabalho que derruba o processo; isto é para quando nem ele chega a rodar
+
+
 class Queue:
     """A fila. Uma mensagem entregue fica com quem a pegou até `ack`, `retry` ou o prazo; a senha do prazo prova quem é o dono.
 
-    `news` acorda quem espera (`send` e `retry` ligam). Depois de `dead_after` mortes no meio do trabalho a mensagem para e espera alguém.
+    `news` acorda quem espera (`send` e `retry` ligam). Depois de `DEATHS` mortes no meio do trabalho a mensagem para e espera alguém.
     """
 
-    def __init__(self, database: Database, now: Clock = time.time, *, dead_after: int = 5):
+    def __init__(self, database: Database, now: Clock = time.time):
         self._database = database
         self._now = now
-        self._dead_after = dead_after
         self.news = threading.Event()
 
     def send(self, bodies: Sequence[Mapping[str, Any]], *, delay: int = 0) -> None:
@@ -407,7 +409,7 @@ class Queue:
     def _give_back(self, db: sqlite3.Connection, which: str, *values: Any) -> int:
         """Quem tinha a mensagem não respondeu: conta a morte e devolve, ou desiste dela."""
         return db.execute(f"UPDATE messages SET lease=NULL, until=NULL, lost=lost+1, dead=lost+1>=? WHERE lease IS NOT NULL AND {which}",
-                          (self._dead_after, *values)).rowcount
+                          (DEATHS, *values)).rowcount
 
 
 def _json(value: Mapping[str, Any]) -> str:
@@ -424,8 +426,10 @@ class Vault(Protocol):
 
 
 class Secrets:
-    def __init__(self, vault: Vault):
-        self._vault = vault
+    """O cofre é um só para todos os pipelines deste Mac. `locks`: a pasta das travas de `turn`, também uma só."""
+
+    def __init__(self, vault: Vault, locks: Path):
+        self._vault, self._locks = vault, locks
 
     def get(self, name: str) -> dict[str, Any] | None:
         text = self._vault.read(name)
@@ -433,6 +437,20 @@ class Secrets:
 
     def put(self, name: str, value: Mapping[str, Any]) -> None:
         self._vault.write(name, _json(value))
+
+    @contextlib.contextmanager
+    def turn(self, name: str) -> Iterator[bool]:
+        """A vez de renovar esta conexão: True para um só no Mac inteiro. Se quem a tem morre, o macOS solta sozinho."""
+        with _explained():
+            self._locks.mkdir(mode=0o700, parents=True, exist_ok=True)
+            file = (self._locks / name).open("ab")
+        with file:
+            try:
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                mine = True
+            except BlockingIOError:
+                mine = False
+            yield mine
 
 
 class FileVault:

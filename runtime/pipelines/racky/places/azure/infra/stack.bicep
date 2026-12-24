@@ -11,6 +11,7 @@ param location string
 param pipeline string
 param names Names
 param person Person
+param python string
 param functions Functions
 param job Job?
 
@@ -31,6 +32,7 @@ module main 'main.bicep' = {
     tags: tags
     names: names
     person: person
+    python: python
     functions: functions
     job: job
   }

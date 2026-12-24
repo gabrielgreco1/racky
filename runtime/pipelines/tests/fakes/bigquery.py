@@ -143,6 +143,12 @@ def cast(value: Any, type: str) -> Any:
     raise Refused(400, "invalidQuery", f"the fake cannot cast to {type}")
 
 
+def named(column: str) -> None:
+    """https://docs.cloud.google.com/bigquery/docs/schemas#flexible-column-names"""
+    if len(column) > 300 or re.search(r'[!"$()*,./;?@\[\\\]^`{}~]', column):
+        raise Refused(400, "invalid", f'Invalid field name "{column}". Fields must contain the allowed characters, and be at most 300 characters long.')
+
+
 def digits(value: Any) -> str:
     text = format(Decimal(repr(value) if isinstance(value, float) else value), "f")
     return text.rstrip("0").rstrip(".") if "." in text else text
@@ -255,6 +261,7 @@ class BigQuery:
         self.jobs: dict[str, Job] = {}
         self.ran: list[Job] = []            # as consultas que rodaram de verdade, na ordem
         self.now = 1798027200.0
+        self.listed = 2                     # tabelas por página de uma lista
         self.slow = 0                       # quantas perguntas o próximo trabalho que muda linhas leva para terminar
         self.before: Callable[[Seen], tuple | None] = lambda seen: None
         self.lost: Callable[[Seen], bool] = lambda seen: False
@@ -320,6 +327,12 @@ class BigQuery:
                     raise Refused(409, "duplicate", f"Already Exists: Table {name}")
                 self._create(name, {one: value for one, value in body.items() if one != "tableReference"})
                 return 200, self._shown(name)
+            case ("GET", "projects", project, "datasets", dataset, "tables"):
+                names = [name for name in [*self.tables] if name.startswith(f"{project}.{dataset}.") and self._find(name)]
+                at = int(seen.query.get("pageToken", 0))
+                end = at + self.listed
+                some = [{"tableReference": {"projectId": project, "datasetId": dataset, "tableId": name.rsplit(".", 1)[1]}} for name in names[at:end]]
+                return 200, {"tables": some, **({"nextPageToken": str(end)} if end < len(names) else {})}
             case (method, "projects", project, "datasets", dataset, "tables", table, *rest):
                 return self._one(method, f"{project}.{dataset}.{table}", rest, seen)
             case ("POST", "projects", project, "jobs"):
@@ -363,7 +376,9 @@ class BigQuery:
         return 200, self._shown(name)
 
     def _create(self, name: str, about: dict[str, Any]) -> Table:
-        table = self.tables[name] = Table(name, about, self.datasets[name.split(".")[1]], born=int(self.now * 1000) + next(self._count))
+        for one in about.get("schema", {}).get("fields", []):
+            named(one["name"])
+        table = self.tables[name] = Table(name, about, self.datasets[name.rsplit(".", 2)[1]], born=int(self.now * 1000) + next(self._count))
         self._db.execute(f"CREATE TABLE `{name}` ({', '.join(f'`{one}`' for one in table.types) or '_nothing'})")
         return table
 
@@ -381,7 +396,7 @@ class BigQuery:
 
     def _shown(self, name: str) -> dict[str, Any]:
         table = self.tables[name]
-        project, dataset, short = name.split(".", 2)
+        project, dataset, short = name.rsplit(".", 2)
         rows = self._db.execute(f"SELECT count(*) FROM `{name}`").fetchone()[0]
         return {"kind": "bigquery#table", "etag": self._etag(table), "type": "TABLE", "location": table.location, "creationTime": str(table.born),
                 "tableReference": {"projectId": project, "datasetId": dataset, "tableId": short}, "numRows": str(rows),
@@ -405,6 +420,8 @@ class BigQuery:
         what = body["configuration"]
         if what.get("dryRun"):
             assert "jobReference" not in body
+            if ";" in what["query"]["query"]:  # vários comandos: ele diz o que é e não mostra colunas
+                return 200, {"configuration": what, "status": {"state": "DONE"}, "statistics": {"query": {"statementType": "SCRIPT"}}}
             fields, _ = self._select(what["query"]["query"])
             return 200, {"configuration": what, "status": {"state": "DONE"}, "statistics": {"query": {"statementType": "SELECT", "schema": {"fields": fields}}}}
         id = body["jobReference"]["jobId"]
@@ -542,7 +559,7 @@ class BigQuery:
         table = self._find(name)
         if table is None:
             raise Refused(404, "notFound", f"Not found: Table {name}")
-        if change := re.fullmatch(r"ALTER COLUMN `(\w+)` SET DATA TYPE (\w+)", rest):
+        if change := re.fullmatch(r"ALTER COLUMN `([^`]+)` SET DATA TYPE (\w+)", rest):
             one = next(one for one in table.fields if one["name"] == change[1])
             if change[2] not in WIDER.get(kind(one), ()):
                 raise Refused(400, "invalidQuery", f"ALTER TABLE ALTER COLUMN SET DATA TYPE requires that the existing column type ({kind(one)}) "
@@ -550,7 +567,8 @@ class BigQuery:
             one["type"] = change[2]
         else:
             for part in rest.split(", "):
-                column, type = re.fullmatch(r"ADD COLUMN IF NOT EXISTS `(\w+)` (\w+)", part).groups()
+                column, type = re.fullmatch(r"ADD COLUMN IF NOT EXISTS `([^`]+)` (\w+)", part).groups()
+                named(column)
                 if column.lower() not in map(str.lower, table.types):
                     table.about.setdefault("schema", {"fields": []})["fields"].append({"name": column, "type": type})
                     self._db.execute(f"ALTER TABLE `{name}` ADD COLUMN `{column}`")

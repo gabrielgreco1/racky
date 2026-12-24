@@ -5,16 +5,20 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import shutil
 import time
+from unittest import mock
 
+from racky.engine import opening
 from racky.places import package
 from racky.places.azure import planner
-from racky.places.azure.names import names
-from racky.places.base import Account, Approval, NotApproved, SignInNeeded
+from racky.places.azure.names import RECORD, names
+from racky.places.base import Account, Approval, NotApproved, SignInNeeded, Unfinished
 from racky.ports import PlaceError
-from tests.fakes.azure import shop
+from tests.fakes.azure import cloud, shop
 from tests.fakes.azure.account import HOME, SUBSCRIPTION
-from tests.fakes.azure.case import ACCOUNT, SECRET, SECRETS, Case, yes
+from tests.fakes.azure.case import ACCOUNT, SECRET, SECRETS, Case, Engine, allowed, yes
+from tests.fakes.azure.cli import READS
 from tests.fakes.azure.cloud import EMAIL
 from tests.fakes.azure.wire import Answer
 
@@ -93,10 +97,25 @@ class Approvals(Case):
         for wrong, why in ((Approval("other", "app", time.time()), "changed after it was approved"),
                            (Approval(plan.hash, "app", time.time() - 1801), "older than 30 minutes")):
             with self.assertRaisesRegex(NotApproved, why):
-                self.deployer.create(pipeline, plan, wrong, SECRETS, self.said.append)
+                self.deployer.create(pipeline, plan, wrong, SECRETS, self.said.append, self.saved.append)
         with self.assertRaisesRegex(NotApproved, "The code changed after this plan was made"):
-            self.deployer.create(self.with_new_code(), plan, yes(plan), SECRETS, self.said.append)
-        self.assertEqual((self.az.changed, self.cloud.account.resources), ([], {}))
+            self.follow(self.with_new_code(), plan)
+        self.assertEqual((self.az.changed, self.cloud.account.resources, self.saved), ([], {}, []))
+
+    def test_another_person_signed_in_stops_everything(self):
+        """Quem leu o plano foi uma, e o `az` agora usaria a conta de outra."""
+        pipeline, made = self.pipeline(), self.made()
+        creation, removal = self.plan(pipeline, made), self.deployer.removal("shop-orders", made, True)
+        with_another = {
+            "in the same company": lambda: setattr(self.cloud, "token", lambda audience, expires: cloud.token(audience, "bob", expires)),
+            "in another": lambda: setattr(self.az, "trouble", lambda command: "ERROR: The subscription doesn't exist in cloud 'AzureCloud'.")}
+        for who, signs_in in with_another.items():
+            signs_in()
+            with self.subTest(who), self.assertRaisesRegex(NotApproved, f"^Azure is signed in with another account now. Sign in as {EMAIL}, or make"):
+                self.follow(pipeline, creation)
+            with self.subTest(who), self.assertRaisesRegex(NotApproved, "signed in with another account"):
+                self.deployer.remove(removal, made, yes(removal), self.said.append, self.saved.append)
+        self.assertEqual((self.az.changed, self.saved), ([], []))
 
     def test_the_yes_to_one_plan_opens_nothing_else(self):
         self.create(current=self.made())
@@ -107,9 +126,9 @@ class Approvals(Case):
         made, pipeline = self.made(), self.pipeline()
         removal, creation = self.deployer.removal("shop-orders", made, True), self.plan(pipeline, made)
         with self.assertRaises(NotApproved):
-            self.deployer.create(pipeline, removal, yes(removal), {}, self.said.append)
+            self.follow(pipeline, removal)
         with self.assertRaises(NotApproved):
-            self.deployer.remove(creation, made, yes(creation), self.said.append)
+            self.deployer.remove(creation, made, yes(creation), self.said.append, self.saved.append)
         self.assertEqual(self.az.changed, [])
 
 
@@ -124,16 +143,42 @@ class Create(Case):
         self.assertEqual({name: value for name, value in made.names.items() if name in NAMES},
                          {name: value for name, value in NAMES.items() if name not in ("job", "environment")})
         self.assertEqual(self.said, ["Creating everything on the list. This takes a few minutes", "Setting the budget e-mail",
-                                     "Saving the sign-ins", "Saving a copy of the code",
-                                     "Publishing the code. This takes two or three minutes",
-                                     "Waiting for the pipeline to answer"])
-        self.assertEqual(self.deployer.connect(made).secrets.get("shop-acme"), SECRETS["shop-acme"])
+                                     "Saving the sign-in shop-acme", "Publishing the code. This takes two or three minutes",
+                                     "Saving the code that runs", "Waiting for the pipeline to answer", "Starting it"])
+        self.assertEqual(self.deployer.connect(made).secrets.get("shop-acme"), allowed(pipeline)["shop-acme"])
+
+    def test_at_the_end_the_record_stays_with_the_data_and_the_pipeline_is_told_to_start(self):
+        """A cópia é por onde outro Mac o assume. O endereço de cada webhook só entra no app de lá de dentro, onde a credencial está."""
+        pipeline = self.pipeline()
+        made = self.create(pipeline)
+        self.assertEqual(json.loads(self.deployer.connect(made).files.get(RECORD)), json.loads(json.dumps(dataclasses.asdict(made))))
+        self.assertEqual((made.state, made.code), ("ready", package.digest(planner.content(pipeline))))
+        self.host.work()
+        self.assertEqual(Engine.done, opening.opening(pipeline, made.address, made.version))
+        self.assertEqual([one["t"] for one in Engine.done], ["hook", "poll"])
+
+    def test_the_record_is_written_before_and_after_each_thing(self):
+        """Se o app fechar no meio, nada fica na conta sem ninguém saber."""
+        nascent = {}
+
+        def look(what):
+            nascent[what] = [thing["kind"] for thing in self.saved[-1].things if thing["state"] == "making"]
+        self.az.trouble = lambda command: None if command in READS else look(command)
+        self.cloud.refuse = lambda asked: look("vault") if (asked.service, asked.method) == ("vault", "PUT") else None
+        self.create()
+        whole = ["group", "identity", "storage", "vault", "app", "plan", "logs", "insights"]
+        self.assertEqual(nascent, {"deployment sub create": ["record", *whole], "rest": ["budget"], "vault": ["sign-in"], FIRST[-1]: []})
+        self.assertEqual({one.state for one in self.saved[:-1]}, {"creating"})
+        last = self.saved[-1]
+        self.assertEqual((last.state, {thing["state"] for thing in last.things}), ("ready", {"made"}))
+        self.assertEqual([thing["kind"] for thing in last.things], ["record", *whole, "budget", "sign-in", "address"])
+        self.assertLessEqual({thing["id"].lower() for thing in last.things if thing["kind"] in whole}, set(self.cloud.account.resources))
 
     def test_no_secret_goes_to_a_command_the_plan_or_the_record(self):
         pipeline = self.pipeline()
         plan = self.plan(pipeline)
-        made = self.deployer.create(pipeline, plan, yes(plan), SECRETS, self.said.append)
-        told = [json.dumps(self.az.ran), json.dumps(dataclasses.asdict(plan)), json.dumps(dataclasses.asdict(made)), *self.said,
+        made = self.follow(pipeline, plan)
+        told = [json.dumps(self.az.ran), json.dumps(dataclasses.asdict(plan)), *(json.dumps(dataclasses.asdict(one)) for one in (made, *self.saved)), *self.said,
                 *(str(data) for content in self.az.packages for data in content.values())]
         self.assertEqual([one for one in told if SECRET in one], [])
 
@@ -149,20 +194,42 @@ class Create(Case):
         self.cloud.pass_time(3600)
         plan = self.plan(pipeline, made)
         self.assertEqual(self.changes(plan), {})
-        again = self.deployer.create(pipeline, plan, yes(plan), SECRETS, self.said.append)
-        self.assertEqual((self.az.changed, self.said), ([], ["Saving the sign-ins"]))
+        again = self.follow(pipeline, plan)
+        self.assertEqual((self.az.changed, self.said), ([], ["Saving the sign-in shop-acme", "Saving the code that runs", "Starting it"]))
         self.assertEqual(json.dumps(self.cloud.account.resources, sort_keys=True), before)
         self.assertEqual(dataclasses.replace(again, at=made.at), made)
 
-    def test_new_code_is_one_change_and_one_command(self):
+    def test_new_code_is_one_change_and_no_command(self):
+        """O motor que já está lá troca o código sozinho, em segundos."""
         made, _ = self.made(), self.pipeline()
         pipeline = self.with_new_code()
         plan = self.plan(pipeline, made)
-        self.assertEqual(self.changes(plan), {"update": [f"Code {plan.version}"]})
-        after = self.deployer.create(pipeline, plan, yes(plan), {}, self.said.append)
-        self.assertEqual(self.az.changed, ["functionapp deployment source config-zip"])
-        self.assertEqual((after.version, after.names, after.address), (plan.version, made.names, made.address))
+        self.assertEqual((plan.does, self.changes(plan)), ("code", {"update": [f"Code {plan.version}"]}))
+        after = self.follow(pipeline, plan, {})
+        self.assertEqual(self.az.changed, [])
+        self.assertEqual((after.version, after.code, after.names, after.address), (plan.version, plan.code, made.names, made.address))
         self.assertNotEqual(after.version, made.version)
+        place = self.deployer.connect(after)
+        self.assertEqual((place.state.get("meta", "code").data["version"], place.files.get(f"code/{after.version}.zip") is not None), (plan.version, True))
+
+    def test_a_new_racky_is_published_and_the_pipeline_answers_before_it_counts(self):
+        """O motor não troca a si mesmo."""
+        made, engine = self.made(), self.root / "engine"
+        shutil.copytree(package.ENGINE, engine)
+        shop.write(engine / "engine/newer.py", "")
+        with mock.patch.object(package, "ENGINE", engine):
+            after = self.create(current=made)
+            self.assertEqual(self.az.changed, ["functionapp deployment source config-zip"])
+            self.assertIn("Waiting for the pipeline to answer", self.said)
+            self.assertEqual(self.changes(self.plan(self.pipeline(), after)), {})
+            self.az.ran.clear()
+            new = self.create(self.with_new_code(), after)
+        self.assertEqual((self.az.changed, new.names["published"]), ([], after.version))
+
+    def test_a_pipeline_that_stops_receiving_loses_the_function_that_receives(self):
+        made = self.made()
+        self.create(self.pipeline(source={"start": {"every": "6h"}}), made)
+        self.assertEqual((self.az.changed, self.cloud.account.functions), (["functionapp deployment source config-zip"], ["clock", "work"]))
 
     def test_the_published_code_is_the_one_in_the_files_and_the_one_the_engine_looks_for(self):
         """O motor troca de código por `meta/code`: um conserto antigo ali desfaria a publicação nova."""
@@ -192,11 +259,20 @@ class SignIns(Case):
         return self.deployer.connect(made).secrets.get("shop-acme")
 
     def test_the_old_token_of_the_mac_never_replaces_the_one_the_pipeline_renewed(self):
-        old, new = {"token": "1", "signed_in_at": 100, "renewed_at": 100}, {"token": "2", "signed_in_at": 100, "renewed_at": 900}
+        old = {"token": "1", "signed_in_at": 100, "renewed_at": 100}
         made = self.create(secrets={"shop-acme": old})
+        new = {**self.kept(made), "token": "2", "renewed_at": 900}
         self.renew(made, **new)
         self.create(current=made, secrets={"shop-acme": old})
         self.assertEqual(self.kept(made), new)
+
+    def test_but_a_new_app_the_person_allowed_still_gets_in(self):
+        """Quem diz para quais apps a credencial serve é o Mac; o token que vale continua sendo o do pipeline."""
+        old = {"token": "1", "signed_in_at": 100, "renewed_at": 100}
+        made = self.create(secrets={"shop-acme": old})
+        self.renew(made, **{**self.kept(made), "token": "2", "renewed_at": 900})
+        self.create(self.pipeline(sheet={"connection": "shop-acme"}, sheet_auth=True), made, {"shop-acme": old})
+        self.assertEqual((self.kept(made)["token"], [one["app"] for one in self.kept(made)["for"]]), ("2", ["sheet", "shop"]))
 
     def test_a_new_sign_in_replaces_it(self):
         made = self.create(secrets={"shop-acme": {"token": "1", "signed_in_at": 100, "renewed_at": 100}})
@@ -207,6 +283,11 @@ class SignIns(Case):
     def test_the_same_document_is_not_written_again(self):
         self.create(current=self.made())
         self.assertEqual([len(versions) for versions in self.cloud.vault.secrets.values()], [1])
+
+    def test_a_long_one_gets_there_whole(self):
+        """Os cookies de um site passam dos 25 KB que o Key Vault aceita."""
+        made = self.create(secrets={"shop-acme": {**SECRETS["shop-acme"], "cookies": "c" * 60_000}})
+        self.assertEqual(self.kept(made)["cookies"], "c" * 60_000)
 
     def test_says_which_one_is_missing(self):
         self.create(secrets={})
@@ -349,23 +430,117 @@ class InTheMiddle(Case):
                          f"^The scm site is locked. In your account now: .*Function App {NAMES['app']}.*, or remove the pipeline.$")
         self.assertEqual((stopped.deployment.version, stopped.deployment.address), ("", f"https://{NAMES['app']}.azurewebsites.net"))
         plan = self.plan(pipeline, stopped.deployment)
-        self.assertEqual(self.changes(plan), {"create": [f"Code {plan.version}"]})
+        self.assertEqual(self.changes(plan), {"create": ["Web address /in/shop", f"Code {plan.version}"]})
         self.goes_on(stopped, pipeline)
 
     def test_an_update_says_that_the_old_code_still_runs(self):
-        made, _ = self.made(), self.pipeline()
-        pipeline = self.with_new_code()
+        made, pipeline = self.made(), self.pipeline(source={"start": {"every": "6h"}})
         self.fails("functionapp deployment source config-zip", "ERROR: The scm site is locked")
         stopped = self.stops(pipeline, made)
         self.assertRegex(str(stopped), "^The scm site is locked. The code from before is still running. In your account now: ")
         self.assertEqual(stopped.deployment.version, made.version)
         self.goes_on(stopped, pipeline)
 
+    def test_an_update_that_adds_things_says_what_is_there(self):
+        made, pipeline = self.made(), self.pipeline(**shop.PORTAL)
+        self.fails("deployment sub create")
+        stopped = self.stops(pipeline, made)
+        self.assertRegex(str(stopped), "^Azure broke here. The code from before is still running. In your account now: Resource group ")
+        self.assertNotIn("Container job", str(stopped))
+        self.goes_on(stopped, pipeline)
+
+    def test_what_is_there_cannot_be_seen(self):
+        """Sem saber, nada sai do registro: tudo aquilo pode existir."""
+        def answer(asked):
+            return Answer(400, {"error": {"code": "Broken"}}) if self.az.changed and asked.service == "arm" else None
+        self.cloud.refuse = answer
+        self.fails("deployment sub create")
+        stopped = self.stops(self.pipeline())
+        self.assertRegex(str(stopped), "^Azure broke here. Racky could not see what is in your account now. Plan again to go on")
+        self.assertEqual({thing["state"] for thing in stopped.deployment.things}, {"making"})
+        self.assertEqual(self.saved[-1], stopped.deployment)
+
     def test_a_sign_in_that_expires_in_the_middle_can_be_told_apart(self):
         self.fails("functionapp deployment source config-zip", "ERROR: AADSTS70043: expired.\nTo re-authenticate, please run:\naz login")
         stopped = self.stops(self.pipeline())
         self.assertIsInstance(stopped.__cause__, SignInNeeded)
         self.assertIn("Sign in to Azure again. In your account now:", str(stopped))
+
+
+class Closed(Case):
+    """O app fecha, ou o Mac desliga, em qualquer ponto: o registro que ficou basta para continuar e para apagar."""
+
+    def at_every_point(self, kept, then):
+        """`then` recebe o registro que ficou, e deixa a conta vazia de novo."""
+        pipeline, at = self.pipeline(), 0
+        while self.closes(at, kept, lambda: self.create(pipeline)):
+            record = self.saved[-1] if self.saved else None
+            with self.subTest(at, kept=kept, making=[thing["kind"] for thing in record.things if thing["state"] == "making"] if record else None):
+                then(pipeline, record)
+                self.assertEqual(self.left(), ([], []))
+            at += 1
+        self.assertGreater(at, 12)
+        self.remove(self.saved[-1])
+
+    def test_a_second_creation_goes_on(self):
+        def goes_on(pipeline, record):
+            made = self.create(pipeline, record)
+            self.assertEqual((made.state, {thing["state"] for thing in made.things}), ("ready", {"made"}))
+            self.assertEqual(self.changes(self.plan(pipeline, made)), {})
+            self.assertEqual(self.remove(made), [])
+        self.at_every_point(False, goes_on)
+
+    def test_a_removal_cleans(self):
+        for kept in (False, True):
+            self.at_every_point(kept, lambda _, record: self.assertEqual(self.remove(record) if record else [], []))
+
+
+class InThisAccount(Case):
+    """Os pipelines que já estão na conta: é como outro Mac os assume."""
+
+    def test_the_copy_of_the_record_says_everything(self):
+        made = self.made()
+        self.cloud.account.add("Microsoft.Storage/storageAccounts", "photos")
+        self.assertEqual(self.deployer.running(ACCOUNT), [made])
+        other = dataclasses.replace(ACCOUNT, person="bob@acme.example")
+        self.assertEqual(self.deployer.running(other), [dataclasses.replace(made, account=other)])
+        self.assertEqual(self.az.changed, [])
+
+    def test_without_permission_to_read_the_copy_the_group_still_shows_it(self):
+        """Quem continuar daqui recebe a permissão, e quem quiser pode apagar."""
+        made = self.made()
+        self.cloud.refuse = lambda asked: Answer(403, {"error": {"code": "ForbiddenByRbac"}}) if asked.service == "blob" else None
+        found, = self.deployer.running(ACCOUNT)
+        self.cloud.refuse = lambda asked: None
+        self.assertEqual((found.pipeline, found.region, found.state, found.version), ("shop-orders", "eastus2", "creating", ""))
+        again = self.create(current=found)
+        self.assertEqual((again.state, again.address, again.version), ("ready", made.address, made.version))
+
+    def test_a_creation_that_stopped_and_a_removal_that_kept_the_data(self):
+        self.cloud.account.breaks_after = 12
+        self.stops(self.pipeline())
+        self.cloud.account.breaks_after = None
+        found, = self.deployer.running(ACCOUNT)
+        self.assertEqual((found.state, "app" in {thing["kind"] for thing in found.things}), ("creating", False))
+        self.remove(self.create(current=found), data=False)
+        found, = self.deployer.running(ACCOUNT)
+        self.assertEqual((found.state, found.version != ""), ("removing", True))
+        self.assertEqual((self.remove(found), self.left()), ([], ([], [])))
+        self.assertEqual(self.deployer.running(ACCOUNT), [])
+
+    def test_a_removal_that_stopped_does_not_look_ready(self):
+        made = self.made()
+        self.az.trouble = lambda command: "ERROR: Azure broke here." if self.az.changed.count("resource delete") > 1 else None
+        with self.assertRaises(Unfinished):
+            self.remove(made, data=False)
+        self.az.trouble = lambda command: None
+        found, = self.deployer.running(ACCOUNT)
+        self.assertEqual((found.state, found.address), ("removing", made.address))
+
+    def test_a_group_the_person_labelled_by_hand_is_not_one(self):
+        self.cloud.account.add("Microsoft.Storage/storageAccounts", "photos")
+        self.cloud.account.find(f"{HOME}/resourceGroups/other")["tags"] = {"racky-managed": "true", "racky-pipeline": "shop-orders"}
+        self.assertEqual(self.deployer.running(ACCOUNT), [])
 
 
 class Running(Case):
@@ -388,29 +563,6 @@ class Running(Case):
         self.deployer.pause(made, False)
         self.assertIsNone(state.get("meta", "paused"))
         self.assertEqual(self.az.changed, [])
-
-    def test_letting_go_turns_on_the_app_that_the_brake_turned_off(self):
-        made = self.made()
-        self.spend(made)
-        self.deployer.pause(made, False)
-        self.assertEqual(self.host.site["properties"]["state"], "Running")
-        self.assertIsNone(self.deployer.connect(made).state.get("brake", self.today()))
-
-    def test_publishing_also_turns_it_on_and_the_plan_says_so(self):
-        made = self.made()
-        self.spend(made)
-        pipeline = self.pipeline()
-        plan = self.plan(pipeline, made)
-        self.assertIn("This pipeline is turned off now. This turns it on again.", plan.warnings)
-        self.deployer.create(pipeline, plan, yes(plan), {}, self.said.append)
-        self.assertEqual(self.host.site["properties"]["state"], "Running")
-
-    def spend(self, made):
-        self.deployer.connect(made).state.add("brake", self.today(), {"work": 20_001})
-        self.host.site["properties"]["state"] = "Stopped"
-
-    def today(self):
-        return time.strftime("%Y-%m-%d", time.gmtime(self.cloud.now()))
 
     def test_crashes_come_from_the_log_of_azure(self):
         made = self.made()

@@ -1,6 +1,5 @@
 """O que roda nos contêineres do Google Cloud, com os pedidos no formato exato que o Google manda. O motor aqui é um pequeno de mentira."""
 
-import hashlib
 import http.client
 import io
 import json
@@ -18,7 +17,8 @@ from unittest import mock
 
 from racky import model
 from racky.places import package
-from racky.places.gcp import boot, brake, entry, serve
+from racky.places.base import Command, CommandFailed
+from racky.places.gcp import boot, entry, packages, serve
 from racky.places.gcp.names import names
 from racky.ports import PlaceError, Unavailable
 from tests.fakes.gcp import shop
@@ -32,7 +32,7 @@ import json, types
 
 class Engine:
     """Um motor pequeno: faz com cada mensagem o que ela pede."""
-    def __init__(self, place, pipeline, code, now=None):
+    def __init__(self, place, pipeline, code):
         self.place, self.pipeline = place, pipeline
     def receive(self, request):
         self.place.queue.send([{"t": "event", "path": request.path, "body": request.body.decode()}])
@@ -51,12 +51,17 @@ class Engine:
 class Engine:
     """Faz com as mensagens o que o de verdade promete: cada uma termina em `ack` ou `retry`."""
 
-    def __init__(self, place, pipeline, code, now=None):
-        self.place = place
+    def __init__(self, place, pipeline):
+        self.place, self.pipeline, self.swap = place, pipeline, self
+        self.version = "abc123"
         self.asked, self.worked, self.jobs = [], [], []
         self.ticks = 0
         self.trouble = None
         self.wait = None
+
+    def look(self, *, now):
+        """O `swap` dele: o código que vale acabou de mudar."""
+        self.version = "def456"
 
     def _maybe(self):
         if self.trouble:
@@ -88,20 +93,19 @@ class Engine:
 
 class Case(unittest.TestCase):
     role = "work"
-    limits = {}
 
     def setUp(self):
         self.enterContext(warnings.catch_warnings(action="ignore", category=ResourceWarning))  # as threads do servidor ficam com a conexão delas
         self.cloud = self.enterContext(FakeGoogle())
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.pipeline = model.load(shop.folder(self.root / "pipeline", limits=self.limits))
+        self.pipeline = model.load(shop.folder(self.root / "pipeline"))
         self.names = names(self.pipeline, PROJECT, NUMBER, REGION)
         self.env = {"RACKY_PLACE": "gcp", "RACKY_PIPELINE": "hotel-prices", "RACKY_VERSION": "abc123", "RACKY_NAMES": json.dumps(self.names),
                     "RACKY_ADDRESSES": json.dumps(self.cloud.addresses())}
         self.place = entry.place(self.role, self.env)
         self.addCleanup(self.place.files._google.close)
         self.place.state._now = self.place.queue._now = self.cloud.now
-        self.engine = Engine(self.place, self.pipeline, None)
+        self.engine = Engine(self.place, self.pipeline)
         self.log = io.StringIO()
         handler = entry._lines()
         handler.setStream(self.log)
@@ -109,7 +113,7 @@ class Case(unittest.TestCase):
         self.url = self.listen()
 
     def listen(self):
-        doors = entry.Doors(self.engine, self.pipeline, self.place, "abc123", self.cloud.now)
+        doors = entry.Doors(self.engine, self.place, self.cloud.now)
         answer, threads = (self.engine.receive, 4) if self.role == "receive" else (doors.answer, 1)
         server = self.enterContext(serve.Server(0, answer, threads, "127.0.0.1"))
         threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
@@ -255,46 +259,12 @@ class Work(Case):
         self.assertEqual(line.getresponse().status, 404)
         self.assertEqual(self.engine.ticks, 0)
 
-    def test_the_check_reads_with_the_account_of_the_pipeline(self):
+    def test_the_check_opens_the_code_that_counts_now_and_reads_with_the_account_of_the_pipeline(self):
         self.cloud.secrets[self.names["secret:store-main"]] = [{"data": "e30=", "state": "ENABLED"}]
         self.place.queue.send([{"racky": "check-1"}])
         self.assertEqual(self.push(), [204])
-        self.assertEqual(self.place.state.get("check", "check-1").data, {"version": "abc123", "missing": ["google-acme"]})
+        self.assertEqual(self.place.state.get("check", "check-1").data, {"version": "def456", "missing": ["google-acme"]})
         self.assertEqual(self.engine.worked, [])
-
-
-class Limit(Case):
-    limits = {"events_per_day": 30}
-
-    def test_the_rest_waits_until_midnight_and_then_goes_on(self):
-        self.cloud.ahead += 43200 - self.cloud.now() % 86400  # meio-dia em Londres
-        self.place.queue.send([{"n": n} for n in range(45)])
-        self.assertEqual(self.push(), [204] * 45)
-        self.assertEqual(len(self.engine.worked), 30)
-        self.assertEqual(self.place.queue.depth().waiting, 15)
-        self.assertLess(sum(name == "commit" for name, _ in self.cloud.seen), 25)  # a conta não é gravada a cada mensagem
-        self.cloud.pass_time(43201)
-        self.cloud.tick(self.url + "/tick")
-        self.push()
-        self.assertEqual(sorted(body["n"] for body, _ in self.engine.worked), list(range(45)))
-
-    def test_delivering_what_is_ready_never_counts(self):
-        self.place.queue.send([{"t": "flush", "to": "sheet"}] * 40 + [{"n": n} for n in range(30)])
-        self.push()
-        self.assertEqual((len(self.engine.worked), self.place.queue.depth().waiting), (70, 0))
-
-    def test_another_process_counts_together(self):
-        for _ in range(3):
-            other = brake.Brake(self.place.state, 30, self.cloud.now)
-            for _ in range(20 + 1):
-                last = other.wait()
-        self.assertGreater(last, 0)
-
-    def test_the_limit_must_be_a_number(self):
-        self.assertEqual(brake.limit(model.load(shop.folder(self.root / "other"))), 20_000)
-        for bad in ("10", 0, True, 1.5):
-            with self.assertRaisesRegex(PlaceError, "whole number above zero"):
-                brake.limit(model.load(shop.folder(self.root / "bad", limits={"events_per_day": bad})))
 
 
 class Job(Case):
@@ -312,9 +282,8 @@ class Boot(Case):
     def setUp(self):
         super().setUp()
         content = {**package.files(self.pipeline, "gcp"), "racky/engine/core.py": MINI.encode()}
-        code = package.pack(content)
-        self.env |= {"RACKY_VERSION": package.version(content), "RACKY_CODE_SHA256": hashlib.sha256(code).hexdigest()}
-        self.place.files.put(f"code/{self.env['RACKY_VERSION']}.zip", code)
+        self.env |= {"RACKY_VERSION": package.version(content), "RACKY_CODE_SHA256": package.digest(content)}
+        self.place.files.put(f"boot/{self.env['RACKY_VERSION']}.zip", package.pack(content))
 
     def start(self, role, **env):
         with serve.socketserver.TCPServer(("127.0.0.1", 0), None) as free:
@@ -352,37 +321,87 @@ class Boot(Case):
         self.assertEqual(self.place.files.get("raw/job"), b'{"node": "maps"}')
 
     def test_code_that_was_not_approved_does_not_run(self):
-        self.place.files.put(f"code/{self.env['RACKY_VERSION']}.zip", b"something else")
+        self.place.files.put(f"boot/{self.env['RACKY_VERSION']}.zip", package.pack({"racky/__init__.py": b"something else"}))
         run, _ = self.start("work")
         self.assertEqual(run.wait(20), 1)
         line = json.loads(run.stdout.read())
         self.assertEqual(line["severity"], "ERROR")
         self.assertIn("not the code that was approved", line["message"])
 
-    def test_packages_come_from_the_bucket_too(self):
-        self.place.files.put("code/packages-1.zip", package.pack({"tiny_library.py": b"NAME = 'tiny'\n"}))
-        with mock.patch.dict(os.environ, {**self.env, "RACKY_PACKAGES": "code/packages-1.zip"}), mock.patch.object(boot, "ADDRESSES", self.cloud.addresses()), \
-                mock.patch.object(sys, "path", list(sys.path)), mock.patch.object(entry, "main") as main, \
-                mock.patch.object(boot.tempfile, "mkdtemp", return_value=str(self.root / "home")):
-            boot.main("work")
-            import tiny_library
-        main.assert_called_once_with("work")
-        self.assertEqual(tiny_library.NAME, "tiny")
-
-    def test_a_package_never_takes_the_place_of_the_standard_library(self):
-        self.place.files.put("code/packages-1.zip", package.pack({"dataclasses.py": b"raise RuntimeError('the old one from PyPI')\n"}))
-        _, port = self.start("work", RACKY_PACKAGES="code/packages-1.zip")
-        self.assertEqual(self.until(port, "GET", "/"), b"")
-
     def test_it_waits_for_a_permission_that_is_on_its_way(self):
         waits = []
         self.cloud.refuse["download"] = [Wrong(403, "403", "does not have storage.objects.get access")] * 3
         with mock.patch.dict(os.environ, self.env), mock.patch.object(boot, "ADDRESSES", self.cloud.addresses()), \
                 mock.patch.object(boot.time, "sleep", waits.append):
-            self.assertTrue(boot.download(f"code/{self.env['RACKY_VERSION']}.zip"))
+            self.assertTrue(boot.download(f"boot/{self.env['RACKY_VERSION']}.zip"))
             self.assertEqual(waits, [0.5, 1, 2])
             with self.assertRaisesRegex(RuntimeError, "did not give this container what it needs to start: HTTP Error 404"):
-                boot.download("code/never.zip")
+                boot.download("boot/never.zip")
+
+
+class Packages(unittest.TestCase):
+    """O que `requirements.txt` pede, preparado aqui para o Linux do Google. O `uv` é de mentira: anota o pedido e escreve o que o de verdade traria."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.asked, self.size = [], 1
+        self.enterContext(mock.patch.object(Command, "run", self.uv))
+
+    def uv(self, *arguments, **_):
+        said = dict(zip(arguments, arguments[1:], strict=False))
+        self.asked.append((said["--python-version"], Path(said["--requirement"]).read_text(), Path(said["--constraint"]).read_text()))
+        self.assertEqual((said["--only-binary"], said["--python-platform"]), (":all:", "x86_64-manylinux_2_28"))
+        for name in ("tiny/__init__.py", f"tiny/fast.cp{said['--python-version'].replace('.', '')}.so", "tiny-1.0.dist-info/METADATA", "bin/tiny", ".lock"):
+            path = Path(said["--target"], name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name * self.size)
+        return ""
+
+    def content(self, **changes):
+        return packages.content(model.load(shop.folder(self.root / "pipeline", **changes)), Command("uv"))
+
+    def inside(self, content):
+        return sorted(name.removeprefix("pipeline/packages/") for name in content if name.startswith("pipeline/packages/"))
+
+    def test_without_a_list_nothing_is_prepared(self):
+        self.assertEqual((self.inside(self.content()), self.asked), ([], []))
+        self.assertEqual((self.inside(self.content(files={"requirements.txt": "# later\n"})), self.asked), ([], []))
+
+    def test_they_go_inside_the_package_without_what_only_works_on_this_mac(self):
+        content = self.content(files={"requirements.txt": "tiny\n"})
+        self.assertEqual(self.inside(content), ["gcp.txt", "tiny-1.0.dist-info/METADATA", "tiny/__init__.py", "tiny/fast.cp314.so"])
+        self.assertTrue(packages.code(content).packages)
+        self.assertEqual(self.asked, [("3.14", "tiny\n", "")])
+
+    def test_a_browser_step_runs_in_another_python_with_the_same_versions(self):
+        maps = {"maps": {"kind": "step", "after": ["store"], "runs": "browser", "code": "steps/tidy.py", "text": "x"}}
+        content = self.content(files={"requirements.txt": "tiny\n"}, nodes=maps)
+        self.assertLessEqual({"tiny/fast.cp314.so", "tiny/fast.cp312.so"}, set(self.inside(content)))
+        self.assertEqual(self.asked, [("3.14", "tiny\n", ""), ("3.12", "tiny\n", "tiny==1.0\n")])
+
+    def test_the_frozen_copy_of_a_plan_is_not_prepared_again(self):
+        first = self.content(files={"requirements.txt": "tiny\n"})
+        for name, data in first.items():
+            if name.startswith("pipeline/"):
+                path = self.root / "frozen" / name.removeprefix("pipeline/")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+        frozen = packages.content(model.load(self.root / "frozen"), Command("uv"))
+        self.assertEqual((frozen, len(self.asked)), (first, 1))
+        (self.root / "frozen/requirements.txt").write_text("tiny>=2\n")
+        packages.content(model.load(self.root / "frozen"), Command("uv"))
+        self.assertEqual(len(self.asked), 2)
+
+    def test_what_uv_says_is_said(self):
+        with mock.patch.object(Command, "run", side_effect=CommandFailed("uv", 1, "  × No solution found:\n  ╰─▶ Because tiny has no usable wheels")), \
+                self.assertRaisesRegex(PlaceError, "could not be prepared for Linux: No solution found: Because tiny has no usable wheels"):
+            self.content(files={"requirements.txt": "tiny\n"})
+
+    def test_too_much_is_refused_here_and_not_there(self):
+        room = sum(map(len, self.content().values())) + 1000
+        self.size = room
+        with mock.patch.object(package, "MAX", room), self.assertRaisesRegex(PlaceError, "larger than 200 MB. Remove the ones no step uses"):
+            self.content(files={"requirements.txt": "tiny\n"})
 
 
 if __name__ == "__main__":

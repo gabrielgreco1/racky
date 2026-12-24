@@ -55,7 +55,6 @@ class Account:
         {"actions": ["*"], "notActions": [], "dataActions": [], "notDataActions": []}])
     breaks_after: int | None = None                                        # quantos recursos o molde cria antes de dar erro
     born: int = 1                                                          # quantas identidades já existiram com o nosso nome
-    starts: int = 0                                                        # quantas vezes o app foi ligado de novo
 
     @property
     def principal(self) -> str:
@@ -71,6 +70,7 @@ class Account:
             ("GET", f"{HOME}/providers/Microsoft.KeyVault/locations/{one}/deletedVaults/{one}", self._deleted),
             ("GET", f"{HOME}/providers/{one}", self._service),
             ("GET", f"{HOME}/resources", self._everything),
+            ("GET", f"{HOME}/resourceGroups", self._groups),
             ("GET", f"({HOME}/resourceGroups/{one})/resources", lambda asked, group, _: _page([_plain(one) for one in self.inside(group)])),
             ("GET", f"{HOME}/resourceGroups/{one}/providers/Microsoft.Consumption/budgets/{one}",
              lambda asked, _, name: self._maybe(self.budgets, name)),
@@ -78,7 +78,6 @@ class Account:
             ("GET", f"(/.+/storageAccounts/{one})/queueServices/default/queues",
              lambda asked, at, _: _page(self._under(f"{at}/queueServices/default/queues/"))),
             ("GET", f"(/.+/sites/{one})/functions", lambda asked, at, site: _page([{"name": f"{site}/{name}"} for name in self.functions])),
-            ("POST", f"(/.+/sites/{one})/(start|stop)", self._switch),
             ("GET", f"({HOME}/resourceGroups/{one}(?:/providers/{one}/{one}/{one})?)", lambda asked, at, *_: Answer(200, self.find(at))),
         ]
 
@@ -166,8 +165,6 @@ class Account:
             if place == self.breaks_after:
                 raise Broken(one["id"])
             made, before = self._resolve(one), self.resources.get(one["id"].lower(), {})
-            if one["type"] == "Microsoft.Web/sites":
-                made["properties"]["state"] = "Running"
             if one["type"] == "Microsoft.Authorization/roleAssignments" and before and before["properties"] != made["properties"]:
                 raise Refused(400, "RoleAssignmentUpdateNotPermitted",
                               "Tenant ID, application ID, principal ID, and scope are not allowed to be updated.")
@@ -219,18 +216,18 @@ class Account:
                                 f"&$filter={urllib.parse.quote(asked.query['$filter'])}&$skiptoken={start + size}")
         return Answer(200, said)
 
+    def _groups(self, asked: Asked) -> Answer:
+        """Sem rótulo nenhum, o grupo vem sem o campo."""
+        name, value = re.fullmatch(r"tagName eq '([^']+)' and tagValue eq '([^']+)'", asked.query["$filter"]).groups()
+        return _page([_plain(one) for one in self.resources.values() if one["type"] == "Microsoft.Resources/resourceGroups"
+                      and one.get("tags", {}).get(name) == value])
+
     def _grants(self, asked: Asked, scope: str) -> Answer:
         assert asked.query["$filter"] == "atScope()"
         above = {"id": f"{HOME}/providers/Microsoft.Authorization/roleAssignments/of-the-subscription", "properties": {"scope": HOME}}
         found = [{**one, "properties": {**one["properties"], "scope": scope}}
                  for one in self._under(f"{scope}/providers/Microsoft.Authorization/")]
         return _page([above, *found])  # o Azure também conta as que vêm de cima
-
-    def _switch(self, asked: Asked, site: str, _: str, what: str) -> Answer:
-        on = what.lower() == "start"
-        self.find(site)["properties"]["state"] = "Running" if on else "Stopped"
-        self.starts += on
-        return Answer(200)
 
     def _under(self, start: str) -> list[dict[str, Any]]:
         return [{**one, "name": one["name"].rpartition("/")[2]} for id, one in self.resources.items() if id.startswith(start.lower())]

@@ -7,20 +7,17 @@ import base64
 import json
 import os
 import tempfile
-import time
 import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from racky import model
-from racky.places.azure import brake, entry, ports
-from racky.ports import PlaceError, Unavailable
+from racky.places.azure import entry, ports
+from racky.ports import Unavailable
 from tests.fakes.azure import arm, functions, shop
 from tests.fakes.azure.cloud import FakeAzure, close, quiet
 from tests.fakes.azure.wire import Answer
-
-SITE = f"/subscriptions/{arm.SUBSCRIPTION}/resourceGroups/racky-shop/providers/Microsoft.Web/sites/racky-shop-orders-1a2b3c4d"
 
 
 class Engine:
@@ -29,7 +26,7 @@ class Engine:
     made = []
 
     def __init__(self, place, pipeline, code, now=None):
-        self.place, self.worked, self.ticks, self.jobs = quiet(place), [], 0, []
+        self.place, self.pipeline, self.worked, self.ticks, self.jobs = quiet(place), pipeline, [], 0, []
         self.trouble = None
         Engine.made.append(self)
 
@@ -52,10 +49,6 @@ class Engine:
 
     def job(self, payload):
         self.jobs.append(payload)
-
-
-def every(step, until=60):
-    return ",".join(map(str, range(0, until, step)))
 
 
 class Case(unittest.TestCase):
@@ -82,7 +75,7 @@ class Case(unittest.TestCase):
 
     def env(self):
         return {**self.cloud.identity, "RACKY_PLACE": "azure", "RACKY_PIPELINE": "shop-orders", "RACKY_VERSION": "abc123",
-                "RACKY_STORAGE": "racky1", "RACKY_VAULT": "racky-1", "RACKY_SITE": SITE, "RACKY_JOB": arm.JOB}
+                "RACKY_STORAGE": "racky1", "RACKY_VAULT": "racky-1", "RACKY_JOB": arm.JOB}
 
     def deliver(self):
         return functions.deliver(self.cloud, self.doors)
@@ -128,32 +121,11 @@ class WhatAzureSees(Case):
             text = path.read_text(encoding="utf-8")
             self.assertEqual("import azure" in text, path.name == "entry.py", path)
 
-    def test_runs_get_both_hours_of_daylight_saving(self):
-        now = 1798027200.0
-        cases = {
-            "0 0 10,11 * * *": {"schedule": {"at": "06:00", "zone": "America/New_York"}},
-            "0 0 9 * * *": {"schedule": {"at": "06:00", "zone": "America/Sao_Paulo"}},
-            "0 30 13 * * *": {"schedule": {"at": "19:00", "zone": "Asia/Kolkata", "days": ["mon"]}},
-            "0 0 0,6,12,18 * * *": {"schedule": {"every": "6h"}},
-            "0 0 9,14 * * *": {"schedule": {"at": "14:00", "zone": "UTC"}, "source": {"start": {"at": "09:00", "zone": "UTC"}}},
-            "0 0 3 * * *": {"source": {"start": {"webhook": True}}},
-            f"0 {every(1)} {every(1, 24)} * * *": {"schedule": {"every": "7m"}},
-            f"0 {every(5)} {every(1, 24)} * * *": {"schedule": {"every": "5m"}},
-            "0 0 0 * * *": {"schedule": {"every": "5d"}},
-        }
-        for expected, changes in cases.items():
-            shop.folder(self.root / "pipeline", mode="runs", **{"source": {"start": None}, **changes})
-            pipeline = model.load(self.root / "pipeline")
-            self.assertEqual({entry.schedule(pipeline, now + month * 30 * 86_400) for month in range(12)}, {expected})
-
-    def test_the_schedule_covers_every_slot_of_the_year(self):
-        shop.folder(self.root / "pipeline", mode="runs", source={"start": None}, schedule={"at": "02:30", "zone": "Europe/Paris"})
-        pipeline = model.load(self.root / "pipeline")
-        _, minutes, hours, *_ = entry.schedule(pipeline, 1798027200.0).split()
-        for slot in pipeline.schedule.slots(1798027200.0, 1798027200.0 + 366 * 86_400):
-            at = time.gmtime(slot)
-            self.assertIn(str(at.tm_hour), hours.split(","))
-            self.assertIn(str(at.tm_min), minutes.split(","))
+    def test_the_clock_rings_every_minute_in_both_modes(self):
+        """Quem sabe a hora, o fuso e o horário de verão é o motor."""
+        shop.folder(self.root / "pipeline", **shop.SCHEDULED)
+        found = self.declared()
+        self.assertEqual((sorted(found), found["clock"].trigger["schedule"]), (["clock", "work"], "0 * * * * *"))
 
 
 class TheCheck(Case):
@@ -202,12 +174,17 @@ class TheCheck(Case):
         self.deliver()
         self.assertEqual((self.answer(), self.left(), self.engine.worked), ({"missing": ["shop-acme"]}, [], [[(1, 1), (2, 1)]]))
 
-    def test_gives_up_in_time(self):
-        self.ask(version="never", until=60)
-        for _ in range(5):
-            self.deliver()
-            self.cloud.pass_time(21)
-        self.assertEqual((self.answer(), self.left(), self.cloud.queue.queues["work-poison"]), (None, [], []))
+    def test_waits_a_little_more_each_time_and_gives_up_in_time(self):
+        """Os dez minutos da conferência cabem nas vinte entregas que uma mensagem tem."""
+        self.ask(version="never")
+        start, at = self.cloud.now(), []
+        while self.left():
+            if self.deliver():
+                at.append(round(self.cloud.now() - start))
+            self.cloud.pass_time(1)
+        self.assertEqual(at[:5], [0, 5, 15, 30, 50])
+        self.assertTrue(600 <= at[-1] < 700)
+        self.assertEqual((self.answer(), self.cloud.queue.queues["work-poison"]), (None, []))
 
 
 class Receive(Case):
@@ -259,12 +236,12 @@ class Work(Case):
     def test_a_message_that_kills_the_process_ends_among_the_dead(self):
         self.put({"n": 1})
         with mock.patch.object(Engine, "work", side_effect=MemoryError) as work:
-            for _ in range(5):
+            for _ in range(ports.StorageQueue.LIVES):
                 with self.assertRaises(MemoryError):
                     self.deliver()
                 self.cloud.pass_time(601)
             self.deliver()
-        self.assertEqual((work.call_count, self.left()), (5, []))
+        self.assertEqual((work.call_count, self.left()), (20, []))
         queue = self.doors._open("work").place.queue
         self.assertEqual([one.body for one in queue.dead(10)], [{"n": 1}])
         self.cloud.pass_time(30 * 86_400)
@@ -272,112 +249,24 @@ class Work(Case):
         self.deliver()
         self.assertEqual(self.engine.worked, [[(1, 1)]])
 
-    def test_when_azure_does_not_answer_the_message_waits_and_does_not_die(self):
+    def test_a_failure_the_engine_did_not_handle_goes_back_to_azure(self):
+        """Terminar bem é o que faz o Azure apagar a mensagem."""
         self.put({"n": 1}, {"n": 2})
-        self.doors._open("work").engine.trouble = Unavailable("Table Storage is not available now (503 ServerBusy).")
-        with self.assertLogs(level="WARNING"):
+        self.doors._open("work").trouble = Unavailable("Table Storage is not available now (503 ServerBusy).")
+        with self.assertRaises(Unavailable):
             self.deliver()
-        self.assertEqual(self.cloud.queue.queues["work-poison"], [])
-        self.assertFalse(self.deliver())
-        self.cloud.pass_time(61)
+        self.assertEqual((len(self.left()), self.deliver()), (2, False))
+        self.cloud.pass_time(entry.LEASE + 1)
         self.engine.trouble = None
-        self.deliver()
-        self.assertEqual(sorted(n for some in self.engine.worked[1:] for n, _ in some), [1, 2])
-        self.assertEqual(self.left(), [])
+        while self.deliver():
+            pass
+        self.assertEqual((sorted(n for some in self.engine.worked[1:] for n, _ in some), self.left()), ([1, 2], []))
 
     def test_a_message_already_done_costs_nothing(self):
         self.put({"body": "x" * 60_000})
         self.cloud.blob.boxes["files"].clear()
         self.deliver()
         self.assertEqual((self.engine.worked, self.left()), ([], []))
-
-
-class TheBrake(Case):
-    pipeline = {"limits": {"events_per_day": 5}}
-
-    def setUp(self):
-        super().setUp()
-        self.site = self.cloud.account.add("Microsoft.Web/sites", SITE.rpartition("/")[2], "racky-shop", properties={"state": "Running"})
-
-    @property
-    def app(self):
-        return self.site["properties"]["state"]
-
-    def spend(self, runs):
-        """Outras máquinas já rodaram isto hoje."""
-        self.doors._open("work").place.state.add("brake", brake.day(self.cloud.now()), {"work": runs})
-
-    def test_counts_and_does_not_get_in_the_way(self):
-        for _ in range(5):
-            self.doors.clock()
-        self.assertEqual((self.engine.ticks, self.app), (5, "Running"))
-
-    def test_past_the_limit_the_app_is_turned_off_and_nothing_is_lost(self):
-        self.put({"n": 1})
-        self.spend(5)
-        with self.assertLogs(level="WARNING") as said:
-            self.deliver()
-        self.assertIn("ran more than 5 times today, so Racky turned it off", said.output[0])
-        self.assertEqual((self.app, self.engine.worked), ("Stopped", []))
-        self.assertEqual(self.left(), [{"body": {"n": 1}, "tries": 1}])
-
-    def test_the_webhook_asks_the_sender_to_try_later(self):
-        self.spend(6)
-        with self.assertLogs(level="WARNING"):
-            status, headers, _ = self.doors.receive(functions.HttpRequest("POST", f"https://x/in/shop/{shop.KEY}"))
-        self.assertEqual((status, headers, self.app, self.left()), (503, {"retry-after": "60"}, "Stopped", []))
-
-    def test_a_stop_that_fails_is_tried_again_and_still_nothing_runs(self):
-        self.spend(6)
-        self.cloud.refuse = lambda asked: Answer(403, {"error": {"code": "AuthorizationFailed"}}) if asked.service == "arm" else None
-        with self.assertLogs(level="ERROR") as said:
-            self.doors.clock()
-        self.assertIn("could not turn this pipeline off: Azure Functions did not give permission (403 AuthorizationFailed)", said.output[0])
-        self.cloud.refuse = lambda asked: None
-        with self.assertLogs(level="WARNING"):
-            self.doors.clock()
-        self.assertEqual(self.app, "Running")
-        self.cloud.pass_time(31)
-        with self.assertLogs(level="WARNING"):
-            self.doors.clock()
-        self.assertEqual((self.app, self.engine.ticks), ("Stopped", 0))
-
-    def test_writes_once_in_a_while_and_not_at_every_webhook(self):
-        self.load(limits={})
-        for _ in range(50):
-            self.doors.receive(functions.HttpRequest("POST", f"https://x/in/shop/{shop.KEY}"))
-        self.assertEqual(len([one for one in self.cloud.asked("table") if one.method != "GET"]), 1)
-        self.cloud.pass_time(31)
-        self.doors.receive(functions.HttpRequest("POST", f"https://x/in/shop/{shop.KEY}"))
-        self.assertEqual(self.doors._open("work").place.state.get("brake", brake.day(self.cloud.now())).data, {"receive": 51})
-
-    def test_each_function_has_its_own_count(self):
-        self.spend(5)
-        self.doors.clock()
-        self.assertEqual((self.engine.ticks, self.app), (1, "Running"))
-
-    def test_a_new_day_starts_from_zero_and_a_person_can_start_over(self):
-        self.spend(6)
-        with self.assertLogs(level="WARNING"):
-            self.doors.clock()
-        brake.release(self.doors._open("work").place.state, self.cloud.now())
-        self.site["properties"]["state"] = "Running"
-        self.doors = entry.Doors(self.doors._pipeline, self.env(), self.cloud.now)  # o app ligado de novo é outro processo
-        self.doors.clock()
-        clock = self.engine
-        self.assertEqual(clock.ticks, 1)
-        self.spend(6)
-        self.cloud.pass_time(86_400)
-        self.doors.clock()
-        self.assertEqual((clock.ticks, self.app), (2, "Running"))
-
-    def test_the_limit_is_a_number_or_the_default(self):
-        self.assertEqual(brake.limit(self.doors._pipeline), 5)
-        for said, expected in (({}, 20_000), ({"events_per_day": 7}, 7)):
-            self.assertEqual(brake.limit(types.SimpleNamespace(limits=said)), expected)
-        for wrong in (0, -1, "many", True, 1.5):
-            with self.assertRaisesRegex(PlaceError, "whole number above zero"):
-                brake.limit(types.SimpleNamespace(limits={"events_per_day": wrong}))
 
 
 class TheJob(Case):

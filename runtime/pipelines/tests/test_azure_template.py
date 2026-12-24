@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -73,7 +74,7 @@ class TheList(Case):
                 self.assertEqual(said["Log store racky-shop-orders-logs"],
                                  f"Errors, for {logs['retentionInDays']} days. At most {logs['workspaceCapping']['dailyQuotaGb']} GB a day")
                 self.assertIn(f"for {self.days(made)['raw']} days", said["Blob container files"])
-                self.assertIn(f"broke {StorageQueue.LIVES} times", said["Queue work-poison"])
+                self.assertIn(f"not done in {StorageQueue.LIVES} tries", said["Queue work-poison"])
 
     def days(self, made):
         rules = self.one(made, "Microsoft.Storage/storageAccounts/managementPolicies")["properties"]["policy"]["rules"]
@@ -109,7 +110,7 @@ class Safety(Case):
 
     def test_no_secret_goes_through_it(self):
         """O que o molde pede não tem lugar para segredo, e a única chave que ele usa vai de um serviço do Azure para outro."""
-        self.assertEqual(set(json.loads(STACK)["parameters"]), {"location", "pipeline", "names", "person", "functions", "job"})
+        self.assertEqual(set(json.loads(STACK)["parameters"]), {"location", "pipeline", "names", "person", "functions", "job", "python"})
         self.assertEqual(re.findall(r"list\w*\(", STACK), ["listKeys("])
         self.assertIn('"sharedKey": "[listKeys(', STACK)
         self.assertNotIn("securestring", STACK.lower())
@@ -197,7 +198,8 @@ class TheContainer(Case):
             env = {"AZURE_CLIENT_ID": "c", "IDENTITY_ENDPOINT": f"{server.url}/identity", "IDENTITY_HEADER": "h", "RACKY_STORAGE": "s",
                    "CONTAINER_APP_JOB_EXECUTION_NAME": "shop-orders-1", **env}
             self.program |= {"STORAGE": f"{server.url}/", "HOME": str(self.folder / "home")}
-            with mock.patch.dict("os.environ", env), mock.patch("time.sleep", self.waited.append), mock.patch("os.execv") as execv, \
+            with mock.patch.dict("os.environ", env), mock.patch("time.sleep", self.waited.append), \
+                 mock.patch("os.execv", side_effect=lambda *_: setattr(self, "given", dict(os.environ))) as execv, \
                  mock.patch("subprocess.run") as pip:
                 yield server, execv, pip
 
@@ -211,18 +213,28 @@ class TheContainer(Case):
         self.assertEqual((self.waited, pip.called), ([2, 2], False))
         self.assertEqual(execv.call_args.args[1][1:], ["-m", "racky.places.azure.entry", "job"])
         self.assertTrue((self.folder / "home/app/racky/__init__.py").exists())
+        self.assertEqual(self.given["PYTHONPATH"], f"{self.folder}/home/app:{self.folder}/home/app/pipeline/packages")
         said = {(seen.headers["authorization"], seen.headers["x-ms-version"], "x-ms-date" in seen.headers) for seen in server.seen[1:]}
         self.assertEqual(said, {("Bearer t", "2023-11-03", True)})
 
-    def test_installs_only_ready_packages(self):
-        """Um pacote que precisa compilar rodaria código de fora na hora de instalar."""
-        files = {"/jobs/shop-orders-1.json": '{"version": "abc"}', "/code/abc.zip": self.package(**{"requirements.txt": b"pypdf==6.1.0"})}
-        with self.cloud(files, PLAYWRIGHT="1.66.0") as (_, _, pip):
+    def test_the_packages_that_come_in_the_code_are_used_as_they_are(self):
+        with self.cloud(self.ordered()) as (_, _, pip):
             self.program["main"]()
-        asked = pip.call_args.args[0]
-        self.assertEqual(asked[1:7], ["-m", "pip", "install", "--quiet", "--no-cache-dir", "--only-binary"])
-        self.assertEqual(asked[7], ":all:")
-        self.assertEqual(asked[-3:], ["playwright==1.66.0", "-r", f"{self.folder}/home/app/pipeline/requirements.txt"])
+        self.assertEqual((pip.called, (self.folder / "home/app/pipeline/packages/pypdf.py").exists()), (False, True))
+
+    def test_the_browser_has_another_python_so_it_gets_its_own(self):
+        """Só os prontos: um pacote que precisa compilar rodaria código de fora na hora de instalar."""
+        with self.cloud(self.ordered(), PLAYWRIGHT="1.66.0") as (_, _, pip):
+            self.program["main"]()
+        inside = f"{self.folder}/home/app/pipeline"
+        self.assertEqual(pip.call_args.args[0][1:], [
+            "-m", "pip", "install", "--quiet", "--no-cache-dir", "--only-binary", ":all:", "--target", f"{inside}/packages",
+            "playwright==1.66.0", "tzdata", "-r", f"{inside}/requirements.txt"])
+        self.assertFalse(Path(inside, "packages/pypdf.py").exists())
+
+    def ordered(self) -> dict[str, Any]:
+        code = self.package(**{"requirements.txt": b"pypdf==6.1.0", "packages/pypdf.py": b""})
+        return {"/jobs/shop-orders-1.json": '{"version": "abc"}', "/code/abc.zip": code}
 
     def test_a_stumble_is_tried_again_and_a_refusal_is_not(self):
         with self.cloud({"/a": [500, 429, "done"], "/b": 403, "/c": 503}) as (server, *_):

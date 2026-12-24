@@ -8,21 +8,18 @@ from pathlib import Path
 
 from racky import model
 from racky.places.aws import template
-from racky.places.aws.clock import crons
 from racky.ports import PlaceError
 from tests.fakes.aws import shop
-from tests.fakes.aws.clock import fires
 from tests.fakes.aws.server import ACCOUNT, REGION
 from tests.fakes.aws.stacks import Rights, Stacks
 
-DAY = 86400
-ZONES = ("UTC", "America/Sao_Paulo", "America/New_York", "America/Havana", "Europe/London", "Australia/Lord_Howe", "Asia/Kolkata")
+ENGINE = "0a1b2c3d4e5f"
 
 
 def large(kinds=("function", "job", "browser"), stores=30, name="a" * 40):
     """O maior que faz sentido: o nome no limite e trinta lojas, cada uma com a sua conta."""
     nodes = [{"id": f"store-number-{i:02}", "kind": "source", "title": f"Store number {i}", "connector": "shopify",
-              "connection": f"shopify-store-number-{i:02}", "config": {"shop": "a"}, "start": {"webhook": True}} for i in range(stores)]
+              "connection": f"shopify-store-number-{i:02}", "tables": ["orders"], "start": {"webhook": True, "every": "1h"}} for i in range(stores)]
     nodes += [{"id": f"step-number-{i:02}", "kind": "step", "title": f"Step {i}", "after": [f"store-number-{i:02}"], "code": "steps/a.py",
                "runs": kinds[i % len(kinds)]} for i in range(stores)]
     nodes += [{"id": "orders", "kind": "destination", "title": "Orders", "after": [f"step-number-{i:02}" for i in range(stores)],
@@ -35,7 +32,7 @@ class OnFolder(unittest.TestCase):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def here(self, room=True, region=REGION, **changes):
-        return template.Here(shop.folder(self.folder, **changes), ACCOUNT, region, room)
+        return template.Here(shop.folder(self.folder, **changes), ACCOUNT, region, ENGINE, room)
 
     def stacks(self, here):
         return Stacks(template.data(here).body(), template.app(here).body(), Version="abc123")
@@ -69,7 +66,7 @@ class WhatExists(OnFolder):
 
     def test_only_a_pipeline_that_takes_events_has_a_public_address(self):
         rows = [part for part in template.app(self.here()).parts if part.public]
-        self.assertEqual([(row.service, row.detail) for row in rows], [("Lambda", "Takes events from Shop")])
+        self.assertEqual([(row.service, row.detail) for row in rows], [("Public address", "Open to the internet, for the events of Shop")])
         closed = self.here(nodes={"shop": {"start": {"every": "1h"}}})
         self.assertEqual([part for part in template.app(closed).parts if part.public], [])
         self.assertNotIn("Lambda::Url", self.kinds(closed))
@@ -86,24 +83,23 @@ class WhatExists(OnFolder):
         self.assertEqual(one.properties("JobsGroup")["SecurityGroupEgress"], [{"IpProtocol": "-1", "CidrIp": "0.0.0.0/0"}])
         self.assertNotIn("SecurityGroupIngress", one.properties("JobsGroup"))
 
-    def test_in_runs_nothing_stays_on_between_two_runs(self):
-        here = self.here(mode="runs", schedule={"at": "06:00", "zone": "America/Sao_Paulo"},
-                         nodes={"shop": {"start": None}, "heavy": shop.LONG["heavy"]})
-        stacks = self.stacks(here)
-        clocks = [made["Properties"] for made in stacks.resources.values() if made["Type"] == "AWS::Scheduler::Schedule"]
-        self.assertEqual({clock["ScheduleExpression"] for clock in clocks}, {"cron(0 6 * * ? *)", "rate(1 day)"})
+    def test_the_clock_wakes_the_engine_every_minute_in_both_modes(self):
+        daily = {"mode": "runs", "schedule": {"at": "06:00", "zone": "America/Sao_Paulo"}, "nodes": {"shop": {"start": None}}}
+        for changes, words in (({}, "Every minute"), (daily, "Every day, 06:00 (America/Sao_Paulo), checked every minute")):
+            here = self.here(**changes)
+            clocks = [made["Properties"] for made in self.stacks(here).resources.values() if made["Type"] == "AWS::Scheduler::Schedule"]
+            self.assertEqual([(clock["ScheduleExpression"], clock["Target"]["Input"]) for clock in clocks],
+                             [("rate(1 minute)", '{"racky":"tick"}'), ("rate(1 day)", '{"racky":"arm"}')])
+            self.assertEqual(next(part.detail for part in template.app(here).parts if part.service == "EventBridge"), words)
 
-    def test_the_brake_says_in_the_list_when_it_rings(self):
-        stacks = self.stacks(self.here(limits={"events_per_day": 100_000}))
-        row = next(part for part in template.app(self.here(limits={"events_per_day": 100_000})).parts if "Money" in part.makes)
+    def test_the_alarm_of_money_is_the_only_one_and_only_calls_the_brake(self):
+        here = self.here(limits={"events_per_day": 100_000})
+        stacks = self.stacks(here)
+        row = next(part for part in template.app(here).parts if "Money" in part.makes)
+        self.assertEqual(row.detail, "The alarm: rings if a day of work costs over US$ 15")
         self.assertEqual(stacks.properties("Money")["Threshold"], 15)
-        self.assertEqual(stacks.properties("Flood")["Threshold"], 1_000_000)
-        self.assertIn("1,000,000 calls come in a day or a day of work costs over US$ 15", row.detail)
         self.assertEqual(stacks.properties("Money")["AlarmActions"], [stacks.attribute("Brake", "Arn")])
-        for wrong in (0, -1, "many", True, 1.5):
-            pipeline = dataclasses.replace(self.here().pipeline, limits={"events_per_day": wrong})
-            with self.assertRaisesRegex(PlaceError, "events_per_day"):
-                template.app(template.Here(pipeline, ACCOUNT, REGION))
+        self.assertEqual([id for id, made in stacks.resources.items() if made["Type"] == "AWS::CloudWatch::Alarm"], ["Money"])
 
     def test_a_new_account_keeps_the_executions_aws_asks_for(self):
         small = self.stacks(self.here(room=False))
@@ -121,11 +117,14 @@ class TheirBucket(OnFolder):
     """Um nó do S3 sem conexão usa o papel do pipeline, que só abre o que o nó diz."""
 
     def archive(self, kind="destination", **config):
-        node = {"id": "archive", "kind": kind, "title": "Archive", "connector": "s3", "config": {"bucket": "acme-archive", **config},
+        """Lido com uma conexão, que é quem diria o bucket; sem ela, quem diz é o nó."""
+        bucket = config.pop("bucket", "acme-archive")
+        node = {"id": "archive", "kind": kind, "title": "Archive", "connector": "s3", "config": config,
                 **({"after": ["tidy"], "how": "append"} if kind == "destination" else {"start": {"every": "1h"}})}
         pipeline = self.here(nodes={"archive": {**node, "connection": "aws"}}).pipeline
-        nodes = tuple(dataclasses.replace(one, connection=None) if one.id == "archive" else one for one in pipeline.nodes)
-        return template.Here(dataclasses.replace(pipeline, nodes=nodes), ACCOUNT, REGION)
+        nodes = tuple(dataclasses.replace(one, connection=None, config={**one.config, "bucket": bucket}) if one.id == "archive" else one
+                      for one in pipeline.nodes)
+        return template.Here(dataclasses.replace(pipeline, nodes=nodes), ACCOUNT, REGION, ENGINE)
 
     def can(self, here):
         """O que os dois papéis que rodam código podem no bucket, com os nomes que a AWS usa."""
@@ -143,7 +142,7 @@ class TheirBucket(OnFolder):
 
     def test_a_node_with_its_own_key_gives_the_role_nothing(self):
         node = {"kind": "destination", "after": ["tidy"], "connector": "s3", "connection": "aws", "how": "append",
-                "config": {"bucket": "acme-archive", "path": "orders/{date}.csv"}}
+                "config": {"path": "orders/{date}.csv"}}
         self.assertEqual(self.can(self.here(nodes={"archive": node})), set())
 
     def test_a_name_that_would_open_more_than_one_bucket(self):
@@ -171,7 +170,7 @@ class SameInput(OnFolder):
 
     def test_two_accounts_and_two_regions_do_not_share_a_name(self):
         pipeline = self.here().pipeline
-        heres = [template.Here(pipeline, *where) for where in ((ACCOUNT, REGION), (ACCOUNT, "eu-west-1"), ("210987654321", REGION))]
+        heres = [template.Here(pipeline, *where, ENGINE) for where in ((ACCOUNT, REGION), (ACCOUNT, "eu-west-1"), ("210987654321", REGION))]
         self.assertEqual(len({here.bucket for here in heres}), 3)
         self.assertEqual(len({here.role("work") for here in heres[:2]}), 2)
 
@@ -182,7 +181,7 @@ class Limits(OnFolder):
             "DynamoDB::Table": ("TableName", 255), "ECS::Cluster": ("ClusterName", 255), "ECS::TaskDefinition": ("Family", 255)}
 
     def test_the_longest_name_in_the_longest_region_fits(self):
-        here = template.Here(large(), ACCOUNT, "ap-southeast-1")
+        here = template.Here(large(), ACCOUNT, "ap-southeast-1", ENGINE)
         names = []
         for made in self.stacks(here).resources.values():
             where, most = self.MOST.get(made["Type"][5:], ("", 0))
@@ -193,9 +192,9 @@ class Limits(OnFolder):
 
     def test_a_large_pipeline_fits_and_a_huge_one_says_so(self):
         for stack in (template.data, template.app):
-            self.assertTrue(stack(template.Here(large(), ACCOUNT, REGION)).fits())
-        self.assertFalse(template.app(template.Here(large(("job",), 90), ACCOUNT, REGION)).fits())  # noventa tarefas não cabem no ambiente
-        self.assertFalse(template.app(template.Here(large(("function",), 200), ACCOUNT, REGION)).fits())
+            self.assertTrue(stack(template.Here(large(), ACCOUNT, REGION, ENGINE)).fits())
+        self.assertFalse(template.app(template.Here(large(("job",), 90), ACCOUNT, REGION, ENGINE)).fits())  # noventa tarefas não cabem no ambiente
+        self.assertFalse(template.app(template.Here(large(("function",), 200), ACCOUNT, REGION, ENGINE)).fits())
 
 
 class Reach(OnFolder):
@@ -222,33 +221,43 @@ class Reach(OnFolder):
         role = "ReceiveRole"
         self.assertTrue(self.may(role, "sqs:SendMessage", self.made.attribute("Queue", "Arn")))
         self.assertTrue(self.may(role, "s3:PutObject", f"{self.files}/queue/big.json"))
-        self.assertTrue(self.may(role, "ssm:GetParameter", f"{self.secrets}/shop-acme"))
-        self.assertTrue(self.may(role, "ssm:GetParameter", f"{self.secrets}/webhook-shop"))
+        self.assertTrue(self.may(role, "ssm:GetParameters", f"{self.secrets}/shop-acme"))
+        self.assertTrue(self.may(role, "ssm:GetParameters", f"{self.secrets}/shop-acme.0a1b2c3d.1"))  # uma grande, em partes
+        self.assertTrue(self.may(role, "ssm:GetParameters", f"{self.secrets}/webhook-shop"))
         self.assertTrue(self.may(role, "dynamodb:PutItem", self.table, dynamodb_LeadingKeys=["batch"]))
         for action, resource, context in (
-                ("ssm:GetParameter", f"{self.secrets}/sheet-acme", {}), ("ssm:PutParameter", f"{self.secrets}/shop-acme", {}),
+                ("ssm:GetParameters", f"{self.secrets}/sheet-acme", {}), ("ssm:PutParameter", f"{self.secrets}/shop-acme", {}),
                 ("s3:GetObject", f"{self.files}/raw/1", {}), ("s3:PutObject", f"{self.files}/raw/1", {}),
                 ("dynamodb:PutItem", self.table, {"dynamodb_LeadingKeys": ["meta"]}),
                 ("dynamodb:GetItem", self.table, {"dynamodb_LeadingKeys": ["batch"]}),
                 ("sqs:ReceiveMessage", self.made.attribute("Queue", "Arn"), {})):
             self.assertFalse(self.may(role, action, resource, **context), (action, resource))
 
-    def test_only_the_work_reads_the_queue_and_the_brake_sees_no_file_and_no_sign_in(self):
-        """Quem pausa devolve à fila o que esperava: é tudo que o freio faz com os dados."""
+    def test_the_record_of_what_was_created_is_only_for_the_person(self):
+        for role in ("WorkRole", "JobRole"):
+            self.assertFalse(self.may(role, "s3:PutObject", f"{self.files}/racky/deployment.json"))
+            self.assertFalse(self.may(role, "s3:DeleteObject", f"{self.files}/racky/abc.zip"))
+
+    def test_of_a_sign_in_only_the_old_parts_can_go(self):
+        self.assertTrue(self.may("WorkRole", "ssm:PutParameter", f"{self.secrets}/shop-acme"))
+        self.assertTrue(self.may("WorkRole", "ssm:DeleteParameters", f"{self.secrets}/shop-acme.0a1b2c3d.1"))
+        self.assertFalse(self.may("WorkRole", "ssm:DeleteParameters", f"{self.secrets}/shop-acme"))
+
+    def test_only_the_work_reads_the_queue_and_the_brake_sees_nothing(self):
         queue = self.made.attribute("Queue", "Arn")
         reads = {role for role in ("ReceiveRole", "WorkRole", "BrakeRole", "JobRole") if self.may(role, "sqs:ReceiveMessage", queue)}
         self.assertEqual(reads, {"WorkRole"})
-        self.assertTrue(self.may("BrakeRole", "sqs:SendMessage", queue))
         for action, resource in (
+                ("sqs:SendMessage", queue), ("dynamodb:GetItem", self.table), ("lambda:UpdateFunctionUrlConfig", self.made.attribute("Receive", "Arn")),
                 ("s3:GetObject", f"{self.files}/raw/1"), ("s3:PutObject", f"{self.files}/raw/1"), ("s3:ListBucket", self.files),
-                ("ssm:GetParameter", f"{self.secrets}/shop-acme"), ("ecs:RunTask", self.made.ref("JobTask"))):
+                ("ssm:GetParameters", f"{self.secrets}/shop-acme"), ("ecs:RunTask", self.made.ref("JobTask"))):
             self.assertFalse(self.may("BrakeRole", action, resource), action)
 
     def test_no_role_reaches_another_pipeline(self):
         """O nome de outro pipeline que começa igual também é outro."""
         for role in ("ReceiveRole", "WorkRole", "BrakeRole", "JobRole", "StartRole", "ClockRole"):
             for action, resource in (
-                    ("ssm:GetParameter", f"arn:aws:ssm:{REGION}:{ACCOUNT}:parameter/racky/shop-orders-two/shop-acme"),
+                    ("ssm:GetParameters", f"arn:aws:ssm:{REGION}:{ACCOUNT}:parameter/racky/shop-orders-two/shop-acme"),
                     ("dynamodb:GetItem", f"{self.table}-two"), ("s3:GetObject", f"{self.files}two/raw/1"),
                     ("sqs:SendMessage", self.made.attribute("Queue", "Arn") + "-two"),
                     ("lambda:InvokeFunction", f"arn:aws:lambda:{REGION}:{ACCOUNT}:function:racky-shop-orders-work-two"),
@@ -267,31 +276,6 @@ class Reach(OnFolder):
         rule, = Rights(self.made, "ClockRole").statements
         self.assertEqual((rule["Action"], rule["Resource"]),
                          ("lambda:InvokeFunction", [self.made.attribute("Work", "Arn"), self.made.attribute("Brake", "Arn")]))
-
-
-class Clock(unittest.TestCase):
-    """O Scheduler tem que acordar o motor em todo horário marcado, também nos dias em que o relógio muda."""
-
-    def misses(self, timing, days):
-        times, first = crons(timing), 1_767_225_600  # 1 de janeiro de 2026
-        slots = timing.slots(first, first + days * DAY, 100_000)
-        self.assertTrue(slots)
-        return [slot for slot in slots if not any(fires(*one, slot) for one in times)]
-
-    def test_every(self):
-        for seconds in (60, 300, 420, 900, 5400, 3600, 7 * 3600, DAY, 2 * DAY, 5 * 60 * 7):
-            self.assertEqual(self.misses(model.Timing(every=seconds), 15), [], seconds)
-
-    def test_a_time_of_the_day(self):
-        for zone in ZONES:
-            for at in ("00:00", "01:30", "02:30", "03:00", "23:59"):
-                for days in (None, (0, 1, 2, 3, 4), (6,)):
-                    self.assertEqual(self.misses(model.Timing(at=at, zone=zone, days=days), 760), [], (zone, at, days))
-
-    def test_the_hour_that_does_not_exist_has_a_second_alarm(self):
-        self.assertEqual(crons(model.Timing(at="02:30", zone="America/New_York", days=(6,))),
-                         [("cron(30 2 ? * SUN *)", "America/New_York"), ("cron(30 3 ? * SUN *)", "America/New_York")])
-        self.assertEqual(crons(model.Timing(at="06:00", zone="America/Sao_Paulo")), [("cron(0 6 * * ? *)", "America/Sao_Paulo")])
 
 
 if __name__ == "__main__":

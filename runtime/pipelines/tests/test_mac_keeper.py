@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import shutil
+import socket
 import sqlite3
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from racky.model import Node, Pipeline
+from racky.model import Connector, Node, Pipeline
 from racky.places import mac
 from racky.places.mac import keeper, sandbox
 from racky.places.mac.keeper import Keeper
@@ -29,6 +32,10 @@ def test(ctx):
 
 def nap(ctx):
     time.sleep(30)
+
+def knock(ctx):
+    with ctx.dial("127.0.0.1", ctx.config["port"]) as server:
+        return server.recv(5).decode()
 '''
 
 
@@ -81,7 +88,7 @@ class FakeEngine:
         """O código de um nó, como o motor pede."""
         job = {"do": "test", "folder": str(self.pipeline.folder), "file": "steps.py", "function": body.get("function", "test"),
                "node": {"id": body["node"], "config": {"name": body["node"], **body.get("config", {})}}, "app": body.get("app"),
-               "deadline": time.time() + 20}
+               "hosts": body.get("hosts", []), "deadline": time.time() + 20}
         self.said += self.code.run(job)
 
 
@@ -145,6 +152,43 @@ class Messages(OnThisMac):
         self.soon(lambda: here.engine.done == [1])
         self.assertEqual([message["error"]["text"] for message in here.engine.said], [
             "A pipeline on this Mac only uses its own tables, so it cannot open /Users/ana/shop.db. Leave the file empty to use them."])
+
+    @unittest.skipUnless(sys.platform == "darwin", "the sandbox is part of macOS")
+    def test_a_database_of_the_person_opens_only_for_the_sign_in_that_names_it(self):
+        """Um agente escreve o conector e o `config`; o endereço de dentro da rede da pessoa só ela escreve, ao entrar."""
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            port = server.getsockname()[1]
+            threading.Thread(target=self.greet, args=(server,), daemon=True).start()
+            vault = FileVault(self.home / "vault")
+            vault.write("shop-db", json.dumps({"dial": f"127.0.0.1:{port}"}))
+            vault.write("other-db", json.dumps({"dial": "127.0.0.1:1", "fields": {"host": "127.0.0.1", "port": str(port)}}))
+            connectors = {kind: Connector(kind, kind.title(), "x", kind=kind, hosts=("127.0.0.1",)) for kind in ("database", "mail", "app")}
+            self.pipeline = replace(self.pipeline, connectors=connectors, nodes=(
+                Node("typed", "source", "Typed", connector="database", connection="shop-db"),
+                Node("inbox", "source", "Inbox", connector="mail", connection="shop-db"),
+                Node("another", "source", "Another", connector="database", connection="other-db"),
+                Node("not-signed-in", "source", "Not signed in", connector="database", connection="new-db"),
+                Node("no-connection", "source", "No connection", connector="database"),
+                Node("an-app", "source", "An app", connector="app", connection="shop-db"),
+                Node("a-step", "step", "A step")))
+            here = self.start()
+            for node in self.pipeline.nodes:
+                with self.subTest(node.id):
+                    here.engine.said.clear()
+                    here.engine.done.clear()
+                    here.place.queue.send([{"n": 1, "node": node.id, "function": "knock", "config": {"port": port}, "hosts": ["127.0.0.1"]}])
+                    self.soon(lambda: here.engine.done == [1])
+                    if node.id in ("typed", "inbox"):
+                        self.assertEqual(here.engine.said[0], {"value": "hello"})
+                    else:
+                        self.assertIn("error", here.engine.said[-1])
+                        self.assertIn("the database or mail server you typed when you signed in", str(here.engine.said))
+
+    def greet(self, server: socket.socket) -> None:
+        with contextlib.suppress(OSError):  # o teste acabou
+            while True:
+                with server.accept()[0] as person:
+                    person.sendall(b"hello")
 
     def test_four_at_a_time_each_with_enough_time_for_the_longest_step(self):
         here = self.start()
@@ -216,14 +260,18 @@ class Messages(OnThisMac):
 
 class TheClock(OnThisMac):
     def test_it_ticks_at_the_start_and_at_each_minute(self):
-        self.moved = 30 - time.time() % 60  # no meio de um minuto: o relógio de verdade não atravessa um no meio do teste
-        here = self.start()
-        self.soon(lambda: len(here.engine.ticks) == 1)
-        looks = len(self.changes)
-        self.soon(lambda: len(self.changes) > looks + 5)
-        self.assertEqual(len(here.engine.ticks), 1)
-        self.moved += 60
-        self.soon(lambda: len(here.engine.ticks) == 2)
+        for mode in ("live", "runs"):
+            with self.subTest(mode):
+                self.pipeline = replace(self.pipeline, mode=mode)
+                self.moved = 30 - time.time() % 60  # no meio de um minuto: o relógio de verdade não atravessa um no meio do teste
+                here = self.start()
+                self.soon(lambda: len(here.engine.ticks) == 1)
+                looks = len(self.changes)
+                self.soon(lambda: len(self.changes) > looks + 5)
+                self.assertEqual(len(here.engine.ticks), 1)
+                self.moved += 60
+                self.soon(lambda: len(here.engine.ticks) == 2)
+                self.keepers[-1].close()
 
     def test_a_tick_that_fails_is_tried_again_in_the_same_minute(self):
         self.moved = 30 - time.time() % 60

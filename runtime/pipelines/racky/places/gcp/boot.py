@@ -1,6 +1,6 @@
 """O começo de todo contêiner no Google Cloud.
 
-A imagem é a pública do Python, ou a do Playwright, e não tem nada nosso: o código aprovado é baixado do bucket, conferido e ligado aqui. Este
+A imagem é a pública do Python, ou a do Playwright, e não tem nada nosso: o pacote aprovado é baixado do bucket, conferido e ligado aqui. Este
 arquivo vai inteiro na definição de cada serviço e job (`python3 -c`), por isso só usa a biblioteca padrão.
 """
 
@@ -41,23 +41,27 @@ def download(key):
     return fetch(f"{ADDRESSES['storage']}/{path}", {"authorization": f"Bearer {token}"})
 
 
-def unpack(data, folder):
-    zipfile.ZipFile(io.BytesIO(data)).extractall(folder)
+def digest(archive):
+    """A mesma conta de `racky.places.package.digest`, que ainda não está aqui para ser usada."""
+    total = hashlib.sha256()
+    for name in sorted(archive.namelist()):
+        data = archive.read(name)
+        total.update(f"{name}\0{len(data)}\0".encode())
+        total.update(data)
+    return total.hexdigest()
 
 
 def main(role):
     home = tempfile.mkdtemp(prefix="racky-")
-    app, packages = os.path.join(home, "app"), os.path.join(home, "packages")
-    code = download(f"code/{os.environ['RACKY_VERSION']}.zip")
-    if hashlib.sha256(code).hexdigest() != os.environ["RACKY_CODE_SHA256"]:
-        raise RuntimeError("The code in the bucket is not the code that was approved. Update the pipeline from Racky.")
-    unpack(code, app)
-    sys.path.insert(0, app)
-    sys.path.append(packages)  # depois da biblioteca do Python, como num `pip install`: há pacote que traz uma cópia velha de `typing`
-    if os.environ.get("RACKY_PACKAGES"):
-        unpack(download(os.environ["RACKY_PACKAGES"]), packages)
+    with zipfile.ZipFile(io.BytesIO(download(f"boot/{os.environ['RACKY_VERSION']}.zip"))) as archive:
+        if digest(archive) != os.environ["RACKY_CODE_SHA256"]:
+            raise RuntimeError("The code in the bucket is not the code that was approved. Update the pipeline from Racky.")
+        archive.extractall(home)
+    sys.path.insert(0, home)
     if os.environ.get("RACKY_PIP"):  # a imagem do Playwright traz os navegadores, mas não o pacote de Python
-        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--no-cache-dir", "--target", packages, *os.environ["RACKY_PIP"].split()],
+        browser = tempfile.mkdtemp(prefix="racky-")
+        sys.path.append(browser)
+        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--no-cache-dir", "--target", browser, *os.environ["RACKY_PIP"].split()],
                        check=True, stdout=sys.stderr)
     from racky.places.gcp import entry
     entry.main(role)

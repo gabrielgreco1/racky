@@ -6,6 +6,7 @@ O mesmo `Place` serve dentro da nuvem (papel da função ou da tarefa) e no Mac 
 from __future__ import annotations
 
 import base64
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -63,7 +64,7 @@ class S3Files:
     def put(self, key: str, data: bytes, *, if_absent: bool = False, type: str = "application/octet-stream") -> bool:
         mine = secrets.token_hex(8)
         headers = {"content-type": type, **({"if-none-match": "*", self._MARK: mine} if if_absent else {})}
-        response = self._send("PUT", key, headers=headers, data=data)
+        response = self._send("PUT", key, headers=headers, data=data, timeout=self._access.timeout + len(data) / 1e5)  # o prazo é do envio inteiro
         if response.status == 412:  # já existe; com a nossa marca, quem gravou fomos nós e só a resposta se perdeu
             return self._send("HEAD", key).headers.get(self._MARK) == mine
         if response.status != 200:
@@ -440,11 +441,14 @@ def _batches(entries: Sequence[dict[str, Any]]) -> Iterator[list[dict[str, Any]]
 class SsmSecrets:
     """Um SecureString por conexão em `/racky/<pipeline>/<conexão>`. `keep`: por quantos segundos reaproveita o que leu.
 
+    Um parâmetro grátis guarda 4 KB. O que passa disso vai em partes, `<conexão>.<marca>.1`, `.2`..., e `<conexão>` guarda quantas são. Ela é
+    gravada por último: quem lê no meio de uma troca acha o documento de antes, inteiro.
+
     Só quem recebe webhooks reaproveita: o Parameter Store responde 40 leituras por segundo por conta. Quem trabalha lê sempre, porque
     outro processo pode ter acabado de trocar o token.
     """
 
-    MAX = 8192
+    MAX, PIECE = 64 * 1024, 4096
 
     def __init__(self, access: Access, pipeline: str, keep: float = 0):
         self._access = access
@@ -456,12 +460,10 @@ class SsmSecrets:
     def get(self, name: str) -> dict[str, Any] | None:
         until, text = self._held.get(name, (0.0, ""))
         if time.monotonic() >= until:
-            try:
-                text = self._access.call("ssm", "GetParameter", Name=self._folder + name, WithDecryption=True)["Parameter"]["Value"]
-            except Refused as error:
-                if error.kind == "ParameterNotFound":
-                    return None
-                raise PlaceError(f"AWS did not give the credential {name}: {error.kind}.") from None
+            found = self._read(name)
+            if found is None:
+                return None
+            text = found
             if self._keep:
                 self._held[name] = (time.monotonic() + self._keep, text)
         return json.loads(text)
@@ -469,8 +471,43 @@ class SsmSecrets:
     def put(self, name: str, value: Mapping[str, Any]) -> None:
         text = text_of(value)
         if len(text.encode()) > self.MAX:
-            raise PlaceError(f"The credential {name} is over 8 KB, more than AWS Parameter Store takes.")
-        given = {"Name": self._folder + name, "Value": text, "Type": "SecureString", "Tier": "Intelligent-Tiering"}
+            raise PlaceError(f"The credential {name} is over 64 KB, more than Racky keeps.")
+        before = _parts(name, self._values([name]).get(name, "{}"))
+        if len(text.encode()) > self.PIECE:
+            text, mark = json.dumps(json.loads(text), separators=(",", ":")), secrets.token_hex(4)  # só ASCII: um corte nunca divide uma letra
+            pieces = [text[start:start + self.PIECE] for start in range(0, len(text), self.PIECE)]
+            text = text_of({"racky": {"mark": mark, "parts": len(pieces)}})
+            for part, piece in zip(_parts(name, text), pieces, strict=True):
+                self._write(part, piece)
+        self._write(name, text)
+        self._held.pop(name, None)
+        for some in _some(before, 10):  # a credencial nova já vale; o que não sair agora sai com o pipeline, pelo nome
+            with contextlib.suppress(PlaceError):
+                self._access.call("ssm", "DeleteParameters", Names=[self._folder + part for part in some])
+
+    def _read(self, name: str) -> str | None:
+        for _ in range(3):
+            text = self._values([name]).get(name)
+            parts = _parts(name, text or "{}")
+            if not parts:
+                return text
+            found = self._values(parts)
+            if len(found) == len(parts):
+                return "".join(found[part] for part in parts)
+        raise Unavailable(f"The credential {name} is being changed right now.", 5)  # as partes que ele dizia já deram lugar a outras
+
+    def _values(self, names: Sequence[str]) -> dict[str, str]:
+        """O que existe destes nomes."""
+        found = []
+        for some in _some(names, 10):
+            try:
+                found += self._access.call("ssm", "GetParameters", Names=[self._folder + name for name in some], WithDecryption=True)["Parameters"]
+            except Refused as error:
+                raise PlaceError(f"AWS did not give the credential {names[0]}: {error.kind}.") from None
+        return {one["Name"].removeprefix(self._folder): one["Value"] for one in found}
+
+    def _write(self, name: str, text: str) -> None:
+        given = {"Name": self._folder + name, "Value": text, "Type": "SecureString", "Tier": "Standard"}
         try:
             try:  # nasce já com o rótulo: sem ele, o Racky não o apagaria depois
                 self._access.call("ssm", "PutParameter", **given, Tags=self._labels)
@@ -480,7 +517,17 @@ class SsmSecrets:
                 self._access.call("ssm", "PutParameter", **given, Overwrite=True)  # com rótulo, a AWS não grava por cima
         except Refused as error:  # o texto da AWS pode repetir o valor
             raise PlaceError(f"AWS did not store the credential {name}: {error.kind}.") from None
-        self._held.pop(name, None)
+
+
+def _parts(name: str, text: str) -> list[str]:
+    """As partes de uma credencial grande, na ordem. Vazio quando ela cabe num parâmetro só."""
+    said = json.loads(text).get("racky") or {}
+    return [f"{name}.{said['mark']}.{number + 1}" for number in range(said.get("parts", 0))]
+
+
+def whose(parameter: str) -> str:
+    """De que credencial é este parâmetro: dela mesma ou de uma parte."""
+    return re.sub(r"\.[0-9a-f]{8}\.\d+$", "", parameter)
 
 
 class FargateJobs:

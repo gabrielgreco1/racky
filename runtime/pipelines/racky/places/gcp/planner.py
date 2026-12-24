@@ -6,22 +6,19 @@ couber no que a pessoa aprovou.
 
 from __future__ import annotations
 
-import hashlib
-from collections.abc import Collection, Iterator, Mapping
-from dataclasses import astuple, dataclass, replace
+from collections.abc import Collection, Iterable, Iterator, Mapping
+from dataclasses import dataclass
 
 from racky.model import Pipeline
-from racky.places import package
-from racky.places.base import Account, Deployment, Item, Plan
-from racky.places.gcp import budget, listing, look, packages, ports
+from racky.places.base import Account, Deployment, Item, NotApproved, Plan
+from racky.places.gcp import listing, look, packages, ports
 from racky.places.gcp import names as naming
 from racky.places.gcp.api import Google
 from racky.places.gcp.clear import leaving
-from racky.places.gcp.containers import Code
-from racky.places.gcp.look import World
+from racky.places.gcp.look import Thing, World
 from racky.places.gcp.price import price
 from racky.places.gcp.recipe import APIS, IMAGES, Act, Recipe
-from racky.places.gcp.session import COMMANDS, Order, Session
+from racky.places.gcp.session import CHANGED, COMMANDS, Order, Session
 from racky.ports import PlaceError
 
 
@@ -29,7 +26,7 @@ from racky.ports import PlaceError
 class Live:
     """O que o pipeline diz de si mesmo agora, no State dele."""
 
-    version: str = ""    # a do código que trabalha; vazia quando nunca subiu
+    code: str = ""       # o SHA-256 do código que trabalha; vazio quando nunca subiu
     paused: bool = False
     tick: str = ""       # muda a cada batida do relógio
 
@@ -38,10 +35,10 @@ class Live:
 class Draft:
     recipe: Recipe
     world: World
-    off: list[str]                 # serviços que o projeto ainda não ligou
-    agent: bool                    # a conta do próprio Pub/Sub ainda não tem o que precisa, e talvez nem exista
-    acts: list[tuple[Act, Order]]  # o que falta ou está diferente
-    stale: dict[str, list[Order]]  # o que nenhuma parte usa mais, com a chave que tinha
+    off: list[str]                   # serviços que o projeto ainda não ligou
+    agent: bool                      # a conta do próprio Pub/Sub ainda não tem o que precisa, e talvez nem exista
+    acts: list[tuple[Act, Order]]    # o que falta ou está diferente
+    stale: dict[Thing, list[Order]]  # o que nenhuma parte usa mais
     live: Live
 
     def commands(self) -> list[Order]:
@@ -51,48 +48,52 @@ class Draft:
         return [*first, *(order for _, order in self.acts), *(order for orders in self.stale.values() for order in orders)]
 
 
-def plan(session: Session, pipeline: Pipeline, account: Account, current: Deployment | None) -> Plan:
-    region, old = pipeline.region or "", current.names if current else {}
+def plan(session: Session, pipeline: Pipeline, content: dict[str, bytes], account: Account, current: Deployment | None) -> Plan:
+    region = pipeline.region or ""
     if account.problem:
         raise PlaceError(account.problem)
     if current and (current.account.id, current.region) != (account.id, region):
         raise PlaceError(f"This pipeline is already in {current.region}, in {current.account.name}. Remove it there first.")
     google = session.google(account)
-    paid = google.call("billing", "GET", f"projects/{account.id}/billingInfo").json()
-    if not paid.get("billingEnabled"):
+    if not google.call("billing", "GET", f"projects/{account.id}/billingInfo").json().get("billingEnabled"):
         raise PlaceError("This project has no billing account, so Google does not let anything be created in it.")
-    draft = make(google, pipeline, account, region, old)
-    recipe, billing = draft.recipe, paid["billingAccountName"]
+    things = current.things if current else ()
+    draft = make(google, pipeline, content, account, region, ((one["kind"], one["name"]) for one in things))
+    recipe, live = draft.recipe, draft.live
+    commands = [str(one) for one in draft.commands()]
+    files = {name: text for name, text in recipe.files.items() if any(line.endswith(f" < {name}") for line in commands)}
     guess = price(pipeline, region, sum(key.startswith("secret:") for key in recipe.names))
-    limit = budget.limit(google, recipe.names, billing, recipe.apis.keys() - set(draft.off), pipeline.name, guess.most)
-    commands = [str(one) for one in (*draft.commands(), *([limit.ask] if limit.ask else ()))]
-    texts = {**recipe.files, budget.FILE: limit.body}
-    files = {name: text for name, text in texts.items() if any(line.endswith(f" < {name}") for line in commands)}
-    warnings = [guess.counts, limit.warning, "This pipeline is paused, and stays paused after this." if draft.live.paused else ""]
-    facts = {"names": dict(recipe.names), "old": dict(old), "running": draft.live.version, "billing": billing,
-             "limit": list(astuple(limit.ask)) if limit.ask else None}
-    return Plan("gcp", pipeline.name, account, region, recipe.code.version, tuple(_items(draft, limit.item, old)), guess.words,
-                tuple(filter(None, warnings)), files={COMMANDS: "".join(f"{line}\n" for line in commands), **files}, facts=facts)
+    warnings = [*_warnings(draft), guess.counts, "This pipeline is paused, and stays paused after this." if live.paused else ""]
+    does = "code" if live.code not in ("", recipe.code.sha256) and not commands else "create"
+    items = [listing.code(pipeline, recipe.code.version, "update")] if does == "code" else _items(draft)
+    return Plan("gcp", pipeline.name, account, region, recipe.code.version, tuple(items), guess.words, tuple(filter(None, warnings)), does,
+                files={COMMANDS: "".join(f"{line}\n" for line in commands), **files},
+                facts={"names": dict(recipe.names), "things": [dict(one) for one in things], "running": live.code}, code=recipe.code.sha256)
 
 
-def make(google: Google, pipeline: Pipeline, account: Account, region: str, old: Mapping[str, str]) -> Draft:
-    """`old` são os nomes do que já foi criado para este pipeline."""
+def make(google: Google, pipeline: Pipeline, content: dict[str, bytes], account: Account, region: str, made: Iterable[Thing]) -> Draft:
+    """`made` é o que já foi criado para este pipeline."""
     number = _number(google, account.id)
     names = naming.names(pipeline, account.id, number, region)
-    content = package.files(pipeline, "gcp")
-    code = Code(package.version(content), hashlib.sha256(package.pack(content)).hexdigest(), packages.place(content))
-    recipe = Recipe(pipeline, names, account.person, code)
+    recipe = Recipe(pipeline, names, account.person, packages.code(content))
     on = look.turned_on(google, number, APIS | IMAGES)
     runs_here(google, account.id, region, on)
     world = World(google, names, on)
-    things = list(dict.fromkeys((act.kind, act.name) for act in recipe.acts))
-    world.look(things, [(act.kind, act.name) for act in recipe.acts if act.grant])
+    things = list(dict.fromkeys(act.thing for act in recipe.acts))
+    world.look(things, [act.thing for act in recipe.acts if act.grant])
     look.refuse_others(world, things, pipeline.name, region)
     acts = [(act, order) for act in recipe.acts if (order := act.todo(world))]
     agent = any(act.grant and act.grant.member == recipe.agent for act, _ in acts)
-    unused = [key for key in old if listing.part(key) and key not in names]
-    stale = dict(leaving(world, recipe.order, pipeline.name, old, unused))
-    return Draft(recipe, world, [name for name in recipe.apis if name not in on], agent, acts, stale, _live(google, names, world))
+    stale = dict(leaving(world, recipe.order, pipeline.name, names, [thing for thing in made if thing not in things], things))
+    return Draft(recipe, world, [name for name in recipe.apis if name not in on], agent, acts, stale, _live(google, pipeline.name, names, world))
+
+
+def again(google: Google, pipeline: Pipeline, content: dict[str, bytes], plan: Plan) -> Draft:
+    """O rascunho de agora, para um plano que já tem o sim da pessoa. O código deste plano já pode estar lá, se uma tentativa parou no fim."""
+    draft = make(google, pipeline, content, plan.account, plan.region, ((one["kind"], one["name"]) for one in plan.facts["things"]))
+    if draft.live.code not in (plan.facts["running"], plan.code) or dict(draft.recipe.names) != dict(plan.facts["names"]):
+        raise NotApproved(CHANGED)
+    return draft
 
 
 def runs_here(google: Google, project: str, region: str, on: Collection[str]) -> None:
@@ -111,41 +112,40 @@ def _number(google: Google, project: str) -> str:
     return str(said["projectNumber"])
 
 
-def _live(google: Google, names: Mapping[str, str], world: World) -> Live:
+def _live(google: Google, pipeline: str, names: Mapping[str, str], world: World) -> Live:
     """Quem diz a versão é o State: um conserto troca o código sem publicar nada, e uma publicação que não subiu deixa a anterior atendendo."""
     worker = world.get("service", names["worker"])
     if worker is None or world.get("database", names["database"]) is None:
         return Live()
-    state = ports.FirestoreState(google, f"projects/{names['project']}/databases/{names['database']}/documents")
+    state = ports.FirestoreState(google, f"projects/{names['project']}/databases/{names['database']}/documents", pipeline)
     code, paused, health = (state.get("meta", key) for key in ("code", "paused", "health"))
-    version = look.marks(worker).get("racky-version", "") if look.ready(worker) else ""
-    if code and worker.get("latestReadyRevision"):
-        version = code.data["version"]
-    return Live(version, paused is not None, health.version if health else "")
+    return Live(code.data["sha256"] if code and worker.get("latestReadyRevision") else "", paused is not None, health.version if health else "")
 
 
-def _items(draft: Draft, limit: Item | None, old: Mapping[str, str]) -> Iterator[Item]:
-    recipe, running = draft.recipe, draft.live.version
+def _warnings(draft: Draft) -> Iterator[str]:
+    """O que não dá para desfazer."""
+    recipe = draft.recipe
+    if any(act.kind == "database" for act, _ in draft.acts):
+        yield (f"The free database of this project will be created in {recipe.names['region']}. Google never moves it, and every pipeline of this "
+               "project uses it.")
+    lost = [name for kind, name in draft.stale if kind == "secret"]
+    if lost:
+        yield f"{listing.words(lost, most=len(lost))} {'leaves' if len(lost) == 1 else 'leave'} your account for good, because nothing uses it any more."
+
+
+def _items(draft: Draft) -> Iterator[Item]:
+    recipe, world, pipeline, names = draft.recipe, draft.world, draft.recipe.pipeline, draft.recipe.names
     if draft.off:
         titles = listing.words([recipe.apis[name] for name in draft.off], most=len(draft.off))
         yield Item("gcp", "Google services", titles, "Turned on for this project. Free, and they stay on if you remove the pipeline")
-    waiting = {id(act) for act, _ in draft.acts}
-    code = {id(act) for act, _ in draft.acts if _only_code(draft.world, act)}
-    for key, item in listing.lines(recipe).items():
-        acts = {id(act) for act in recipe.acts if act.line == key}
-        new = draft.world.get(*listing.thing(recipe.names, key)) is None
-        yield replace(item, change="create" if new else "update" if acts & waiting - code else "keep")
-    if limit:
-        yield limit
-    changed = code or running != recipe.code.version
-    yield listing.code(recipe.pipeline, recipe.code.version, "create" if not running else "update" if changed else "keep")
-    for key in draft.stale:
-        yield listing.item(old, key, "Nothing in the pipeline uses it any more", change="delete")
-
-
-def _only_code(world: World, act: Act) -> bool:
-    """Um contêiner igual, só com outra versão dentro: quem conta isso é a linha "Code", uma vez só."""
-    there = world.get(act.kind, act.name)
-    if act.grant or there is None or "racky-version" not in act.marks:
-        return False
-    return look.ready(there) and look.marks(there).get("racky-shape") == act.marks["racky-shape"]
+    waiting = {act.line for act, _ in draft.acts}
+    for thing, text in listing.lines(recipe).items():
+        yield listing.item(thing, text, change="create" if world.get(*thing) is None else "update" if thing in waiting else "keep")
+    there = {key.partition(":")[2]: name for key, name in names.items() if key.startswith("secret:") and world.get("secret", name)}
+    yield from listing.connections(pipeline, [connection for connection, name in there.items() if world.filled(name)])
+    open = "receiver" in names and world.get("service", names["receiver"]) is not None
+    yield from listing.doors(pipeline, [node.id for node in pipeline.nodes if open and naming.webhook(node.id) in there])
+    running = draft.live.code
+    yield listing.code(pipeline, recipe.code.version, "create" if not running else "keep" if running == recipe.code.sha256 else "update")
+    for thing in draft.stale:
+        yield listing.item(thing, "Nothing in the pipeline uses it any more", change="delete")

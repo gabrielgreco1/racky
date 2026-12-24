@@ -13,6 +13,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -38,6 +39,24 @@ with socket.create_connection(("127.0.0.1", int(os.environ["FAKE_AZ_PORT"])), 30
 sys.stdout.write(said["out"])
 sys.stderr.write(said["err"])
 sys.exit(said["code"])
+'''
+# O `uv` só prepara pacotes. Cada linha `nome==versão` vira um módulo, com o que o de verdade deixa em volta.
+UV = '''#!{python} -IS
+import pathlib, sys
+said = dict(zip(sys.argv[3::2], sys.argv[4::2]))
+wanted = {{"--only-binary": ":all:", "--python-platform": "x86_64-manylinux_2_28", "--python-version": "3.14"}}
+assert sys.argv[1:3] == ["pip", "install"] and wanted.items() <= said.items() and sys.argv[-1] == "--no-progress", sys.argv
+target = pathlib.Path(said["--target"])
+for line in pathlib.Path(said["--requirement"]).read_text().splitlines():
+    name, _, version = line.partition("#")[0].strip().partition("==")
+    if not name:
+        continue
+    if name == "pandaz":
+        sys.exit("  × No solution found when resolving dependencies:\\n  ╰─▶ Because pandaz was not found in the package registry and you "
+                 "require\\n      pandaz=={{}}, we can conclude that your requirements are unsatisfiable.".format(version))
+    for file, text in ((name + "/__init__.py", "VERSION = " + repr(version)), ("bin/" + name, sys.executable), (".lock", "")):
+        (target / file).parent.mkdir(parents=True, exist_ok=True)
+        (target / file).write_text(text)
 '''
 COMMANDS: dict[str, set[str]] = {
     "account list": {"--all"},
@@ -77,6 +96,16 @@ class Cli:
     def changed(self) -> list[str]:
         """Os comandos que mudaram a conta, na ordem."""
         return [name for name in (command(arguments)[0] for arguments in self.ran) if name not in READS]
+
+    def instead(self, words: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        """No lugar de `subprocess.run`: a mesma resposta, sem abrir um programa a cada comando. O `uv` abre."""
+        if words[0] != "az":
+            return self._really(words, **options)
+        asked = Asked.of("POST", "/az", {}, json.dumps({"args": words[1:], "env": options["env"]}).encode())
+        said: Any = self.answer(asked).body
+        return subprocess.CompletedProcess(words, said["code"], said["out"], said["err"])
+
+    _really = staticmethod(subprocess.run)
 
     def answer(self, asked: Asked) -> Answer:
         said = json.loads(asked.body)
@@ -208,11 +237,11 @@ def command(arguments: list[str]) -> tuple[str, dict[str, Any]]:
 
 @functools.cache
 def _program() -> tempfile.TemporaryDirectory[str]:
-    """Um só para todos os testes: o macOS examina todo programa novo na primeira vez que ele abre, e isso leva um décimo de segundo."""
+    """Uma vez só para todos os testes: o macOS examina todo programa novo na primeira vez que ele abre, e isso leva um décimo de segundo."""
     folder = tempfile.TemporaryDirectory(prefix="fake-az-", ignore_cleanup_errors=True)
-    program = Path(folder.name, "az")
-    program.write_text(PROGRAM.format(python=sys.executable), encoding="utf-8")
-    program.chmod(0o755)
+    for name, text in (("az", PROGRAM), ("uv", UV)):
+        Path(folder.name, name).write_text(text.format(python=sys.executable), encoding="utf-8")
+        Path(folder.name, name).chmod(0o755)
     atexit.register(folder.cleanup)
     return folder
 

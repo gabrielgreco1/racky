@@ -104,7 +104,7 @@ class Host(functions.Host):
             return opened[-1]
         with mock.patch.object(entry, "ROOT", at), mock.patch.object(entry, "Doors", doors), mock.patch.dict(os.environ, env):
             worker = Worker(at, self.runner)
-        worker._inside = opened[0]._inside
+        worker._engines = opened[0]._engines
         return worker
 
 
@@ -128,7 +128,7 @@ class Live(Real, engine.Live):
 
     def test_it_is_the_version_we_publish(self):
         import azure.functions
-        self.assertEqual(f"azure-functions=={azure.functions.__version__}", planner.LANGUAGE)
+        self.assertIn(f"azure-functions=={azure.functions.__version__}".encode(), planner.LANGUAGE.splitlines())
 
 
 @unittest.skipUnless(HERE, "needs the two official packages: see the top of this file")

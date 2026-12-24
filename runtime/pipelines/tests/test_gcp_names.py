@@ -6,7 +6,6 @@ import unittest
 from pathlib import Path
 
 from racky import model
-from racky.places.gcp import listing
 from racky.places.gcp.names import names, secret
 from tests.fakes.gcp import shop
 from tests.fakes.gcp.server import NUMBER, PROJECT, REGION
@@ -14,7 +13,7 @@ from tests.fakes.gcp.server import NUMBER, PROJECT, REGION
 LONG = "a" + "-long-name" * 3 + "-12345678"  # 40 letras, o máximo de um pipeline e de um nó
 STEP = {"kind": "step", "after": ["store"], "code": "steps/tidy.py", "text": "x", "timeout": 900}
 RULES = {  # o que as páginas do Google aceitam
-    "bucket": r"(?!goog)(?!.*g[o0]{2}g)[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", "database": r"[a-z][a-z0-9-]{2,61}[a-z0-9]",
+    "bucket": r"(?!goog)(?!.*g[o0]{2}g)[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", "base": r"[A-Za-z_][\w-]{0,1499}",
     "topic": r"(?!goog)[A-Za-z][\w.~+%-]{2,254}", "dead": r"(?!goog)[A-Za-z][\w.~+%-]{2,254}",
     "worker": r"[a-z][a-z0-9-]{0,47}[a-z0-9]", "receiver": r"[a-z][a-z0-9-]{0,47}[a-z0-9]", "job": r"[a-z][a-z0-9-]{0,47}[a-z0-9]",
     "clock": r"[\w-]{1,500}", "repository": r"[a-z][a-z0-9-]{0,61}[a-z0-9]", "secret": r"[\w-]{1,255}",
@@ -44,8 +43,8 @@ class Names(unittest.TestCase):
         browser = {"runs": "browser", **STEP}
         for one, other in ((self.of("ads", nodes={"eu-maps": browser}), self.of("ads-eu", nodes={"maps": browser})),
                            (self.of(LONG), self.of(f"{LONG[:-1]}0")), (self.of("ads"), self.of("ads-work")), (self.of("ads"), self.of("ads-in"))):
-            first, second = ({listing.thing(found, key) for key in found if listing.part(key)} for found in (one, other))
-            self.assertEqual(first & second, set())
+            first, second = (set(found.items()) for found in (one, other))
+            self.assertEqual({key for key, _ in first & second}, {"project", "number", "region", "database"})  # o banco é um só por projeto
         self.assertNotEqual(secret("racky-ads", "google-main"), secret("racky-ads-google", "main"))
         self.assertNotEqual(secret("racky-ads", "a.b"), secret("racky-ads", "a_b"))
 

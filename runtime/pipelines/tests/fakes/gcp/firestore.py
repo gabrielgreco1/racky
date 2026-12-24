@@ -10,7 +10,7 @@ from typing import Any
 
 from tests.fakes.gcp.wire import Wrong
 
-_PATH = re.compile(r"(projects/[^/]+/databases/([^/]+)/documents)(?:/racky/([^/]+))?")
+_PATH = re.compile(r"(projects/[^/]+/databases/([^/]+)/documents)(?:/racky/[^/]+/parts/[^/]+)?")
 _FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|`(?:[^`\\]|\\.)+`")
 
 
@@ -24,7 +24,7 @@ class Firestore:
         found = _PATH.fullmatch(path)
         if not found:
             raise Wrong(404, "NOT_FOUND", f"no such path {path}")
-        root, database, part = found[1], found[2], found[3]
+        root, database = found[1], found[2]
         if database not in self.databases:
             raise Wrong(404, "NOT_FOUND", f"The database {database} does not exist for project.")
         docs = self.databases[database]
@@ -40,7 +40,7 @@ class Firestore:
             return self._commit(root, docs, body["writes"])
         if verb == "runQuery":
             only(body, "structuredQuery")
-            rows = self._query(f"{root}/racky/{part}", docs, body["structuredQuery"])
+            rows = self._query(path, docs, body["structuredQuery"])
             said = [{"document": docs[name], "readTime": self._stamp()} for name in rows] or [{"readTime": self._stamp()}]
             return [*said[:-1], {**said[-1], "done": True}]
         if verb == "runAggregationQuery":
@@ -48,7 +48,7 @@ class Firestore:
             only(ask, "structuredQuery", "aggregations")
             if ask["aggregations"] != [{"alias": "n", "count": {}}]:
                 raise Wrong(400, "INVALID_ARGUMENT", "unexpected aggregation")
-            rows = self._query(f"{root}/racky/{part}", docs, ask["structuredQuery"])
+            rows = self._query(path, docs, ask["structuredQuery"])
             return [{"result": {"aggregateFields": {"n": {"integerValue": str(len(rows))}}}, "readTime": self._stamp(), "done": True}]
         raise Wrong(404, "NOT_FOUND", f"no such verb {verb}")
 
@@ -59,6 +59,12 @@ class Firestore:
         for name in [name for name, doc in docs.items() if "expires" in doc["fields"]]:
             if dt.datetime.fromisoformat(docs[name]["fields"]["expires"]["timestampValue"]).timestamp() <= now:
                 del docs[name]
+
+    def forget(self, database: str, groups: list[str]) -> None:
+        """O `bulk-delete`: tudo o que está em coleções com estes nomes, em qualquer lugar do banco."""
+        docs = self.databases[database]
+        for name in [name for name in docs if name.split("/")[-2] in groups]:
+            del docs[name]
 
     def _commit(self, root: str, docs: dict[str, Any], writes: list[dict[str, Any]]) -> dict[str, Any]:
         after, results, at = dict(docs), [], self._stamp()
@@ -117,13 +123,15 @@ class Firestore:
 
     def _query(self, parent: str, docs: dict[str, Any], ask: dict[str, Any]) -> list[str]:
         only(ask, "from", "where", "orderBy", "limit")
-        if ask["from"] != [{"collectionId": "docs"}]:
-            raise Wrong(400, "INVALID_ARGUMENT", "unexpected collection")
-        rows = sorted((name for name in docs if name.rpartition("/docs/")[0] == parent), key=str.encode)
+        (source,) = ask["from"]
+        only(source, "collectionId", "allDescendants")
+        here = f"{parent}/{source['collectionId']}"
+        rows = sorted((name for name in docs if name.rpartition("/")[0] == here or source.get("allDescendants") and name.startswith(f"{parent}/")
+                       and name.split("/")[-2] == source["collectionId"]), key=str.encode)
         for one in ask.get("where", {}).get("compositeFilter", {}).get("filters", ()):
             rule = one["fieldFilter"]
             edge = rule["value"]["referenceValue"]
-            if rule["field"] != {"fieldPath": "__name__"} or edge.rpartition("/docs/")[0] != parent:
+            if rule["field"] != {"fieldPath": "__name__"} or edge.rpartition("/")[0] != here:
                 raise Wrong(400, "INVALID_ARGUMENT", "The __name__ filter value must be a document of the same collection.")
             keep = {"GREATER_THAN": lambda name, edge: name > edge, "LESS_THAN_OR_EQUAL": lambda name, edge: name <= edge}[rule["op"]]
             rows = [name for name in rows if keep(name.encode(), edge.encode())]
@@ -131,7 +139,8 @@ class Firestore:
 
     def _good(self, root: str, name: str) -> bool:
         pieces = name.removeprefix(root + "/").split("/")
-        bad = len(pieces) != 4 or pieces[0] != "racky" or pieces[2] != "docs"
+        # A regra do Google é só ter um número par de pedaços. O caminho é o nosso: cada pipeline mora no canto dele.
+        bad = len(pieces) != 6 or pieces[::2] != ["racky", "parts", f"racky-{pieces[1]}"]
         bad = bad or any(not one or one in (".", "..") or re.fullmatch("__.*__", one) or len(one.encode()) > 1500 for one in pieces)
         if bad:
             raise Wrong(400, "INVALID_ARGUMENT", f'Document name "{name}" is not valid.')

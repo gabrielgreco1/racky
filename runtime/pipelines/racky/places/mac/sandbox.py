@@ -22,7 +22,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Container, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -50,33 +50,32 @@ class _Key(NamedTuple):
     folder: str
     node: str
     tables: str | None
+    packages: str | None
+    keep: str | None
 
 
 class Sandboxed:
-    """`scratch`: uma pasta só deste objeto; o que um serviço morto deixou nela é apagado. `packages`: os pacotes de `requirements.txt`, já
-    instalados. `tables`: o caminho real do arquivo SQLite das tabelas do pipeline, em que só mexe o nó que o tem em `config.file`. `memory`
-    em MB. `private_ok` existe só para teste (veja `Proxy`)."""
+    """`scratch`: uma pasta só deste objeto; o que um serviço morto deixou nela é apagado. `tables`: o caminho real do arquivo SQLite das
+    tabelas do pipeline, em que só mexe o nó que o tem em `config.file`. `memory` em MB."""
 
-    def __init__(self, scratch: Path, *, packages: Path | None = None, tables: str | None = None, most: int = 4, idle: float = 60.0,
-                 memory: int = 1024, private_ok: Container[str] = ()):
+    def __init__(self, scratch: Path, *, tables: str | None = None, most: int = 4, idle: float = 60.0, memory: int = 1024):
         scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._scratch = scratch.resolve()
-        for left in self._scratch.glob("step-*"):
+        for left in self._scratch.iterdir():
             _erase(left)
-        self._packages = packages.resolve() if packages else None
         self._tables = tables
         self._most, self._idle, self._memory = most, idle, memory
-        self._private_ok = private_ok
         self._alive: list[_Process] = []
         self._changed = threading.Condition()
         self._watched = self._closed = self._safe = False
         self._testing = threading.Lock()
 
-    def run(self, job: Mapping[str, Any], wanted: Callable[[], bool] = lambda: True) -> Iterator[dict[str, Any]]:
-        """As mensagens de um pedido, como `worker.InProcess`. O que é culpa do passo vem numa delas. O que é culpa deste Mac lança
+    def run(self, job: Mapping[str, Any], wanted: Callable[[], bool] = lambda: True, *, near: str = "") -> Iterator[dict[str, Any]]:
+        """As mensagens de um pedido, como `Code.run`. O que é culpa do passo vem numa delas. O que é culpa deste Mac lança
         `PlaceError` (a proteção falhou, não coube, o Racky fechou): o motor tenta de novo sem contar contra o passo.
 
-        `wanted` é perguntado enquanto o passo roda: False interrompe, com um erro `stop`.
+        `wanted` é perguntado enquanto o passo roda: False interrompe, com um erro `stop`. `near`: o `dial` da conexão deste nó, lido do cofre
+        (veja `Proxy`).
         """
         self.check()
         job = {**job, "folder": os.path.realpath(job["folder"]), "deadline": float(job.get("deadline") or time.time() + 300)}
@@ -87,7 +86,7 @@ class Sandboxed:
             return
         process = self._take(job, wanted)
         try:
-            yield from process.answers(job, open_to)
+            yield from process.answers(job, open_to, near)
         except SandboxFailed:
             self._safe = False  # passava no teste e deixou de funcionar: o próximo pedido testa de novo
             raise
@@ -118,19 +117,20 @@ class Sandboxed:
     # Por dentro ------------------------------------------------------------------------------------------------------------------
     def _take(self, job: Mapping[str, Any], wanted: Callable[[], bool]) -> _Process:
         """O processo deste nó, na vez dele."""
-        node, stamp = job.get("node") or {}, _stamp(job["folder"])
+        node, packages, kept = job.get("node") or {}, job.get("packages"), [*(job.get("keep") or {}).values()]
         file = (node.get("config") or {}).get("file")
-        key = _Key(job["folder"], str(node.get("id") or ""), file if file == self._tables else None)
+        key = _Key(job["folder"], str(node.get("id") or ""), file if file == self._tables else None, packages and os.path.realpath(packages),
+                   os.path.dirname(kept[0]) if kept else None)
         with self._changed:
             while True:
                 if self._closed:
                     raise PlaceError("Racky closed before this step could run.")
                 mine = next((process for process in self._alive if process.key == key), None)
-                if mine and not mine.busy and (mine.stamp != stamp or not mine.alive()):
+                if mine and not mine.busy and not mine.alive():
                     self._drop(mine)
                     mine = None
                 if mine is None and self._room():
-                    mine = self._start(key, stamp)
+                    mine = self._start(key)
                 if mine and not mine.busy:
                     mine.begin(job["deadline"], wanted)
                     self._changed.notify_all()  # o vigia passa a olhar de perto
@@ -155,9 +155,9 @@ class Sandboxed:
             self._drop(min(idle, key=lambda process: process.since))
         return len(self._alive) < self._most
 
-    def _start(self, key: _Key, stamp: int) -> _Process:
+    def _start(self, key: _Key) -> _Process:
         try:
-            process = _Process(key, stamp, self._scratch, self._packages, self._private_ok)
+            process = _Process(key, self._scratch)
         except OSError as error:  # o limite de processos ou de arquivos abertos deste Mac: passa sozinho
             raise PlaceError(f"This Mac could not start this step now: {error.strerror}.") from error
         self._alive.append(process)
@@ -208,8 +208,8 @@ class Sandboxed:
 class _Process:
     """Um processo preso, a porta de rede dele e o rascunho dele. Um pedido por vez; quem cuida da vez é `Sandboxed`."""
 
-    def __init__(self, key: _Key, stamp: int, scratch: Path, packages: Path | None, private_ok: Container[str]):
-        self.key, self.stamp = key, stamp
+    def __init__(self, key: _Key, scratch: Path):
+        self.key = key
         self.busy, self.whole = False, True
         self.since = time.monotonic()
         self.killed: dict[str, Any] | PlaceError | None = None
@@ -218,10 +218,10 @@ class _Process:
             undo.callback(_erase, self._folder)
             for file in (key.tables, f"{key.tables}.turn") if key.tables else ():
                 os.close(os.open(file, os.O_CREAT, 0o600))  # o passo não pode criar estes dois (veja `step.sb`)
-            self._proxy = Proxy(private_ok=private_ok)
+            self._proxy = Proxy()
             undo.callback(self._proxy.close)
             self._process = subprocess.Popen(
-                self._command(packages), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=self._folder,
+                self._command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=self._folder,
                 env={"PATH": "/usr/bin:/bin", "HOME": str(self._folder), "TMPDIR": str(self._folder), "LANG": "en_US.UTF-8", "TZ": "UTC",
                      "https_proxy": f"http://127.0.0.1:{self._proxy.port}",
                      "SSL_CERT_FILE": "/etc/ssl/cert.pem"},  # as do Homebrew ficam numa pasta que o passo não lê
@@ -232,12 +232,13 @@ class _Process:
         self._listener = threading.Thread(target=self._last_words.extend, args=(said,), daemon=True)
         self._listener.start()
 
-    def _command(self, packages: Path | None) -> list[str]:
-        places = {**_python(), "PACKAGES": packages or RACKY, "RACKY": RACKY, "ABOVE_RACKY": RACKY.parent, "CODE": self.key.folder,
-                  "SCRATCH": self._folder, "TABLES": self.key.tables or self._folder / "tables", "PORT": self._proxy.port}
+    def _command(self) -> list[str]:
+        places = {**_python(), "PACKAGES": self.key.packages or RACKY, "KEEP": self.key.keep or RACKY, "RACKY": RACKY,
+                  "ABOVE_RACKY": RACKY.parent, "CODE": self.key.folder, "SCRATCH": self._folder,
+                  "TABLES": self.key.tables or self._folder / "tables", "PORT": self._proxy.port}
         return [SANDBOX, "-f", str(PROFILE), *(part for name, value in places.items() for part in ("-D", f"{name}={value}")),
                 os.path.realpath(sys.executable), "-I", "-S", "-B", "-X", "utf8", "-X", "faulthandler",
-                str(HERE / "inside.py"), str(os.getpid()), *([str(packages)] if packages else [])]
+                str(HERE / "inside.py"), str(os.getpid())]
 
     def alive(self) -> bool:
         return self._process.poll() is None
@@ -246,10 +247,10 @@ class _Process:
         self.busy, self._given, self._wanted = True, max(0.0, deadline - time.time()), wanted
         self._limit = time.monotonic() + self._given + GRACE  # não corre enquanto o Mac dorme: o passo também não andou
 
-    def answers(self, job: Mapping[str, Any], hosts: tuple[str, ...]) -> Iterator[dict[str, Any]]:
+    def answers(self, job: Mapping[str, Any], hosts: tuple[str, ...], near: str = "") -> Iterator[dict[str, Any]]:
         """As mensagens de um pedido. A última é sempre `done` ou `error`, mesmo que o processo morra no meio."""
         self.whole, last = False, None
-        self._proxy.hosts = hosts
+        self._proxy.hosts, self._proxy.near = hosts, near
         with contextlib.closing(self._messages(job)) as messages:
             for message in messages:
                 if "done" in message or "error" in message:
@@ -363,19 +364,6 @@ def _table(given: Any) -> bool:
         case {"types": dict(), "rows": list(rows)}:
             return all(isinstance(row, dict) for row in rows)
     return False
-
-
-def _stamp(folder: str) -> int:
-    """Muda quando um arquivo Python da pasta muda: o processo já importou o módulo velho, e um passo consertado não pode rodar com ele."""
-    found = []
-    for base, folders, names in os.walk(folder):
-        folders[:] = [name for name in folders if not name.startswith((".", "__pycache__", "node_modules"))]
-        for name in names:
-            if name.endswith(".py"):
-                with contextlib.suppress(FileNotFoundError):  # apagado agora mesmo
-                    stat = os.stat(os.path.join(base, name))
-                    found.append((base, name, stat.st_mtime_ns, stat.st_size))
-    return hash(tuple(sorted(found)))
 
 
 def _erase(folder: Path) -> None:

@@ -3,21 +3,21 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import dataclasses
 import json
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
 from racky.places.azure import ports
 from racky.places.azure.arm import Arm
-from racky.places.azure.brake import Site
 from racky.places.azure.listing import Person
 from racky.places.azure.names import address
 from racky.places.azure.sign import MANAGEMENT, Signer, ask_az, signed_in
-from racky.places.base import Account, Approval, Command, CommandFailed, Deployment, Plan
+from racky.places.base import Account, Approval, Command, CommandFailed, Deployment, NotApproved, Plan
 from racky.ports import Place, PlaceError
 
 
@@ -30,11 +30,21 @@ class Session:
     signers: dict[str, Signer] = field(default_factory=dict)  # um por assinatura
     arms: dict[str, Arm] = field(default_factory=dict)
 
-    def allowed(self, plan: Plan, approval: Approval) -> Session:
-        """Uma sessão que pode mudar a conta, e só para este plano. A de sempre continua sem poder."""
+    @contextlib.contextmanager
+    def allowed(self, plan: Plan, approval: Approval) -> Iterator[Session]:
+        """Uma sessão que pode mudar a conta, só para este plano e só dentro do bloco. A de sempre continua sem poder.
+
+        Ela não herda nenhum token: a pessoa pode ter entrado com outra conta depois do plano, e quem o `az` usaria agora é essa."""
         az = dataclasses.replace(self.az)
-        az.allow(plan, approval)
-        return dataclasses.replace(self, az=az)
+        with az.allowed(plan, approval):
+            new = dataclasses.replace(self, az=az, signers={}, arms={})
+            try:
+                same = new.person(plan.account).id == plan.facts["person"]["id"]
+            except CommandFailed:  # a conta de agora não alcança esta assinatura
+                same = False
+            if not same:
+                raise NotApproved(f"Azure is signed in with another account now. Sign in as {plan.facts['person']['name']}, or make a new plan.")
+            yield new
 
     def run(self, *arguments: str, account: str, **options: Any) -> Any:
         """Todo comando diz a assinatura: a padrão da pessoa pode ser outra."""
@@ -64,10 +74,6 @@ class Session:
         return ports.place(deployment.pipeline, self.addresses(names["storage"], names["vault"]), self.signer(account),
                            job=address(account, names, "job") if "job" in names else "", version=deployment.version, now=self.now,
                            info={"address": deployment.address, "region": deployment.region})
-
-    def site(self, deployment: Deployment) -> Site:
-        account = deployment.account.id
-        return Site(self.addresses("", "").management + address(account, deployment.names, "app"), self.signer(account).bearer(MANAGEMENT))
 
 
 # Os dois jeitos do `az` de escrever um erro que tem outro dentro: JSON, às vezes dentro de outro JSON, e uma linha "Message:" por erro.

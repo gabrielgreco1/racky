@@ -41,6 +41,8 @@ class FirstRun(Case):
         words = [str(self.folder / "first") if word == "FOLDER" else word for word in line.split()]
         with mock.patch("builtins.input", return_value=answer), contextlib.redirect_stdout(said):
             self.code = first_run.main(words, self.deployer)
+        if words[0] == "create" and self.code == 0 and self.standing():
+            self.host.settle()  # o que a criação deixou na fila a conta faz sozinha
         return said.getvalue()
 
     def lines(self, folder: str) -> list[str]:
@@ -50,7 +52,7 @@ class FirstRun(Case):
     def test_the_whole_way(self) -> None:
         self.assertIn("acme: account 123456789012, as ana@acme.com", self.do("accounts"))
         self.do(f"new FOLDER --bucket acme-first-run --region {REGION}")
-        self.assertIn("Lambda           racky-first-run-receive: Takes events from Webhook (public)", self.do("plan FOLDER --profile acme"))
+        self.assertIn("Public address   racky-first-run-receive: Open to the internet, for the events of Webhook (public)", self.do("plan FOLDER --profile acme"))
         self.assertIn("Nothing changed.", self.do("create FOLDER --profile acme", answer="no"))
         self.assertEqual(self.standing(), [])
         self.assertRegex(self.do("create FOLDER --profile acme"), r"Checking that it answers\nDone in \d+ seconds\.\n$")
@@ -99,22 +101,15 @@ class FirstRun(Case):
         self.host.minutes(6)
         self.assertIn("5,5.50,BREAK", self.lines("orders-file")[-1])
 
-    def test_what_closes_when_an_alarm_rings(self) -> None:
+    def test_an_alarm_of_money_loses_nothing(self) -> None:
         self.do(f"new FOLDER --bucket acme-first-run --region {REGION}")
         self.do("create FOLDER --profile acme")
         with self.assertLogs():
             self.host.alarm("Money")
-        self.do("send FOLDER 1")
-        self.host.minutes(3)
-        self.assertRegex(self.do("look FOLDER"), r"^Queue: \d+ waiting, 0 working, 0 given up\nPaused: cost\n")
-        self.assertEqual(self.lines("orders-file"), [])
-        with self.assertLogs():
-            self.host.alarm("Flood")
-        self.assertEqual(self.do("send FOLDER 2"), "403\n")
-        self.do("resume FOLDER")
-        self.assertEqual(self.do("send FOLDER 2"), "200\n")
+        self.assertEqual((self.host.workers, self.do("send FOLDER 1")), (2, "200\n"))
         self.host.minutes(6)
-        self.assertEqual([line[:6] for line in self.lines("orders-file")], ["order_", "1,1.50", "2,2.50"])
+        self.assertNotIn("Paused", self.do("look FOLDER"))
+        self.assertEqual([line[:6] for line in self.lines("orders-file")], ["order_", "1,1.50"])
 
     def test_the_steps_it_writes(self) -> None:
         """O que para o programa para mesmo, sem erro nenhum para o motor anotar; e os pacotes vão só com o passo que os usa."""

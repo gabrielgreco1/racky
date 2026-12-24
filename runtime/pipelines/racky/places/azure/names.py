@@ -9,6 +9,7 @@ from collections.abc import Mapping
 
 HEAVY = ("job", "environment")  # só existem quando algum nó é longo ou precisa de navegador
 CHECK = "check"                 # a pergunta que `build.py` põe na fila, e onde em State `entry.py` responde
+RECORD = "racky/deployment.json"  # em Files: a cópia do registro, por onde outro Mac assume o pipeline
 _GUID = uuid.UUID("11fb06fb-712d-4ddd-98c7-e71bbd588830")  # a semente da função `guid()` dos moldes do Azure
 
 
@@ -51,6 +52,12 @@ def address(subscription: str, names: Mapping[str, str], what: str) -> str:
     """O endereço de uma coisa do pipeline na conta. `what` é uma chave de `names`."""
     group = f"/subscriptions/{subscription}/resourceGroups/{names['group']}"
     return group if what == "group" else f"{group}/providers/{_KINDS[what]}/{names[what]}"
+
+
+def things(subscription: str, pipeline: str, have: Mapping[str, str]) -> list[dict[str, str]]:
+    """O que `Deployment.things` diz de cada coisa inteira do pipeline. `have`: os nomes que ele tem, porque nem todo tem contêiner."""
+    return [{"kind": what, "name": have[what], "id": address(subscription, have, what), "state": "made"}
+            for what in names(subscription, pipeline) if what in have]
 
 
 def grant(scope: str, who: str, role: str) -> str:

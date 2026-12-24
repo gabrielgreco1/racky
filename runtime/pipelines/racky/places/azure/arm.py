@@ -41,6 +41,10 @@ class Arm:
         wanted = " or ".join(f"resourceType eq '{one}'" for one in types)
         yield from self._all(f"{self._home}/resources", _RESOURCES, **{"$filter": wanted})
 
+    def groups(self, tag: str, value: str) -> list[dict[str, Any]]:
+        """Os grupos de recursos com este rótulo."""
+        return list(self._all(f"{self._home}/resourceGroups", _RESOURCES, **{"$filter": f"tagName eq '{tag}' and tagValue eq '{value}'"}))
+
     def queues(self, storage: str) -> list[str]:
         return [one["name"] for one in self._all(f"{storage}/queueServices/default/queues", "2023-05-01")]
 
@@ -57,18 +61,10 @@ class Arm:
         return self._get(f"{self._home}/providers/Microsoft.KeyVault/locations/{region}/deletedVaults/{name}", "2023-07-01") is not None
 
     def budget(self, group: str) -> bool:
-        return self._get(_budget(f"{self._home}/resourceGroups/{group}"), _BUDGET) is not None
+        return self._get(budget_id(f"{self._home}/resourceGroups/{group}"), _BUDGET) is not None
 
     def recorded(self, deployment: str) -> bool:
         return self._get(f"{self._home}/providers/Microsoft.Resources/deployments/{deployment}", _RESOURCES) is not None
-
-    def exists(self, id: str) -> bool:
-        """Pela lista do grupo: ela não pede a versão da API de cada serviço."""
-        return any(one["id"].lower() == id.lower() for one in self.inside(id.split("/")[4]))
-
-    def running(self, site: str) -> bool:
-        found = self._get(site, _WEB)
-        return found is not None and found["properties"]["state"] == "Running"
 
     def functions(self, site: str) -> set[str]:
         return {one["name"].rpartition("/")[2] for one in self._all(f"{site}/functions", _WEB)}
@@ -96,10 +92,10 @@ class Arm:
 
 def budget(group: str) -> str:
     """O endereço completo do orçamento de um grupo, para o `az rest`: o comando próprio do `az` não faz um com aviso por e-mail."""
-    return f"{MANAGEMENT.rstrip('/')}{_budget(group)}?api-version={_BUDGET}"
+    return f"{MANAGEMENT.rstrip('/')}{budget_id(group)}?api-version={_BUDGET}"
 
 
-def _budget(group: str) -> str:
+def budget_id(group: str) -> str:
     return f"{group}/providers/Microsoft.Consumption/budgets/{group.rpartition('/')[2]}"
 
 

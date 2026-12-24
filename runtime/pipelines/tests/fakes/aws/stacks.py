@@ -129,14 +129,13 @@ class Rights:
             return [(f"sqs:{operation.removesuffix('Batch')}", f"arn:aws:sqs:{_HERE}:{name}", {})]
         if service == "ssm":
             actions = [operation, *(["AddTagsToResource"] if "Tags" in fields else [])]  # criar já com rótulo pede as duas
-            return [(f"ssm:{action}", f"arn:aws:ssm:{_HERE}:parameter{fields['Name']}", {}) for action in actions]
+            names = fields.get("Names") or [fields["Name"]]
+            return [(f"ssm:{action}", f"arn:aws:ssm:{_HERE}:parameter{name}", {}) for name in names for action in actions]
         if service == "ecs":
             return self._ecs(operation, fields)
         if service == "monitoring":
             return [(f"cloudwatch:{operation}", f"arn:aws:cloudwatch:{_HERE}:alarm:{fields['AlarmName']}", {})]
-        what, name = re.fullmatch(r"PUT /[\d-]+/(functions|event-source-mappings)/([\w-]+)(?:/url)?", operation).groups()
-        if what == "functions":
-            return [("lambda:UpdateFunctionUrlConfig", f"arn:aws:lambda:{_HERE}:function:{name}", {})]
+        name = re.fullmatch(r"PUT /[\d-]+/event-source-mappings/([\w-]+)", operation)[1]
         return [("lambda:UpdateEventSourceMapping", f"arn:aws:lambda:{_HERE}:event-source-mapping:{name}", {})]
 
     def _ecs(self, operation: str, fields: Mapping[str, Any]) -> list[tuple[str, str, Mapping[str, Any]]]:

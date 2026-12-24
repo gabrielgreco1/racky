@@ -11,16 +11,32 @@ import time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from racky.engine import swap
 from racky.engine.core import Engine
 from racky.engine.worker import InProcess
 from racky.places import package
 from racky.places.gcp.serve import Answer
+from racky.places.gcp.names import webhook
 from racky.ports import PlaceError
 from tests.fakes.gcp.case import Case
 from tests.fakes.gcp.containers import Processes, close
 
 BASE = "racky-hotel-prices"
 FETCH = 'def fetch(ctx):\n    yield {"orders": [{"id": 1, "total": "9.90"}, {"id": 2, "total": "5.00"}]}\n'
+APP = """def fetch(ctx):
+    yield {{"orders": []}}
+
+def rows(ctx, event):
+    return {{"orders": [event.body]}}
+
+def register(ctx, address):
+    print(open({0!r}, "a").write("on " + address + "\\n"))
+    return {{"id": "7"}}
+
+def unregister(ctx, registered):
+    print(open({0!r}, "a").write("off " + registered["id"] + "\\n"))
+"""
+ONLY_EVENTS = {"store": {"start": {"webhook": True, "every": "7d"}}}  # as perguntas também contam para o teto
 _REFUSED = "does not have|answered 403"
 
 
@@ -37,13 +53,17 @@ class Running(Case):
         self.place = self.deployer.connect(self.now_at)
 
     def engine(self):
-        """O do Mac, com o login da pessoa: é ele que registra o endereço e solta o que ficou esperando."""
+        """O do Mac, com o login da pessoa: é ele que solta o que ficou esperando."""
         engine = Engine(self.place, self.pipe, InProcess(), self.cloud.now)
         self.addCleanup(close, engine)
         return engine
 
     def register(self):
-        self.address = self.engine().register("store", self.now_at.address)
+        """Quem cadastra o endereço no app é o pipeline, com a mensagem que `create` deixou na fila."""
+        self.minutes()
+        paper = self.place.secrets.get(webhook("store"))
+        self.assertIn("registered", paper)
+        self.address = paper["address"]
         return self.address
 
     def send(self, order, *, token="very-secret-1", address=""):
@@ -106,7 +126,7 @@ class Live(Running):
 
     def test_what_kills_the_container_every_time_can_still_be_sent_again(self):
         """Quem desiste é o Pub/Sub, depois de um dia. O motor nem chega a saber: quem avisa é o relógio."""
-        self.start()
+        self.start(nodes=ONLY_EVENTS)
         self.register()
         self.send({"id": 1, "total": "9.90"})
         ask, dying = self.cloud.containers.ask, [True]
@@ -122,7 +142,7 @@ class Live(Running):
         self.assertEqual(self.place.state.get("incident", "dead-letters").data["waiting"], 0)
 
     def test_the_limit_of_a_day_holds_the_rest_until_the_next(self):
-        self.start(limits={"events_per_day": 2})
+        self.start(limits={"events_per_day": 2}, nodes=ONLY_EVENTS)
         self.register()
         self.cloud.pass_time(86400 - self.cloud.now() % 86400 + 3600)  # uma da manhã
         for number in range(1, 5):
@@ -139,15 +159,44 @@ class Live(Running):
         self.start()
         self.register()
         newer = self.pipeline(files={"steps/tidy.py": "def tidy(row):\n    return {**row, 'total': row['total'] * 2}\n"})
-        content = package.files(newer, "gcp")
-        self.place.files.put(f"code/{package.version(content)}.zip", package.pack(content))
-        self.place.state.put("meta", "code", {"version": package.version(content), "at": self.cloud.now(), "by": "app", "why": "fix"})
+        swap.publish(self.place, package.files(newer, "gcp"), by="app", why="fix", now=self.cloud.now(), instead_of=self.now_at.code)
         self.minutes(2)
         self.send({"id": 1, "total": "9.90"})
         self.minutes(2)
         self.assertEqual(self.totals(), {"1": "19.80"})
-        plan = self.plan(newer, self.now_at)
-        self.assertEqual({item.service: item.change for item in plan.items if item.change != "keep"}, {"Code": "update"})  # falta só publicar
+        self.assertEqual({item.service: item.change for item in self.plan(newer, self.now_at).items if item.change != "keep"}, {})  # já vale
+
+    def test_the_packages_of_the_pipeline_are_there(self):
+        """Os do primeiro código e os de uma troca com o pipeline no ar."""
+        step = "import tiny\n\n\ndef tidy(row):\n    return {**row, 'total': row['total'] * tiny.x}\n"
+        self.start(files={"requirements.txt": "tiny\n", "steps/tidy.py": step})
+        self.register()
+        self.send({"id": 1, "total": "9.90"})
+        self.minutes(2)
+        self.now_at = self.made(self.pipeline(files={"requirements.txt": "tiny\n", "steps/tidy.py": step.replace("tiny.x", "tiny.x * 3")}), self.now_at)
+        self.send({"id": 2, "total": "5.00"})
+        self.minutes(2)
+        self.assertEqual(self.totals(), {"1": "9.90", "2": "15.00"})
+
+    def test_the_address_goes_to_the_app_and_leaves_it_with_the_pipeline(self):
+        app = self.root / "app.txt"
+        self.start(files={"connectors/store/connector.py": APP.format(str(app))})
+        address = self.register()
+        self.assertEqual(app.read_text(), f"on {address}\n")
+        self.deployer.pause(self.now_at, True)  # pausado também sai
+        _, left = self.removed(self.now_at)
+        self.assertEqual(app.read_text(), f"on {address}\noff 7\n")
+        self.assertEqual([item.name for item in left], ["(default)"])
+
+    def test_a_source_that_leaves_the_pipeline_takes_its_address_with_it(self):
+        app = self.root / "app.txt"
+        connector = {"connectors/store/connector.py": APP.format(str(app))}
+        self.start(files=connector)
+        self.register()
+        self.now_at = self.made(self.pipeline(files=connector, nodes={"store": {"start": {"every": "1h"}}}), self.now_at)
+        self.assertEqual(app.read_text().splitlines()[1:], ["off 7"])
+        self.assertNotIn(f"secrets/{BASE}_webhook-store", self.cloud.things)
+        self.assertFalse([one for one in self.said if "may still have" in one])
 
     def test_a_source_that_needs_a_browser_asks_from_a_container_of_its_own(self):
         self.start(nodes={"store": {"runs": "browser", "timeout": 1800, "start": {"every": "1h"}}},
@@ -221,7 +270,7 @@ class Containers(Running):
             self.minutes()
 
     def test_an_event_through_every_container(self):
-        fetch = FETCH + "\n\ndef rows(ctx, event):\n    return {'orders': [event.body]}\n"
+        fetch = FETCH + "\n\ndef rows(ctx, event):\n    return {'orders': [event.body]}\n\n\ndef register(ctx, address):\n    return {'id': '1'}\n"
         self.start(files={"connectors/store/connector.py": fetch}, nodes={"store": {"runs": "job", "start": {"webhook": True, "every": "1h"}}})
         self.register()
         self.assertEqual([self.send({"id": 9, "total": "1.00"}), self.send({"id": 9, "total": "1.00"}, token="wrong")], [200, 401])

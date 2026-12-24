@@ -18,10 +18,10 @@ from pathlib import Path
 from typing import Any
 
 from racky import model
+from racky.connect import auth
 from racky.engine.core import Engine
 from racky.engine.worker import InProcess
 from racky.http import Client
-from racky.places.aws.build import Unfinished
 from racky.places.aws.deploy import AwsDeployer
 from racky.places.base import Account, Approval, Deployment, Plan
 from racky.ports import PlaceError
@@ -121,7 +121,7 @@ def found(given: argparse.Namespace, deployer: AwsDeployer) -> None:
 
 def plan(given: argparse.Namespace, deployer: AwsDeployer) -> Plan:
     made = _made(given.folder)
-    asked = deployer.plan(model.load(given.folder / "pipeline"), _account(deployer, given.profile), made and made[0])
+    asked = deployer.plan(model.load(given.folder / "pipeline"), _account(deployer, given.profile), made)
     _show(asked)
     return asked
 
@@ -131,29 +131,30 @@ def create(given: argparse.Namespace, deployer: AwsDeployer) -> None:
     loaded = model.load(given.folder / "pipeline")
     if not (yes := _yes(asked)):
         return
-    secret = (given.folder / "secret").read_text()
+    secret, orders = (given.folder / "secret").read_text(), loaded.connectors.get("webhook")
     sign_in = {"kind": "key", "provider": "webhook", "webhook_secret": secret, "fields": {}, "signed_in_at": 0}
+    connections = {"first-run-webhook": auth.allow(sign_in, loaded.name, orders)} if orders else {}
     began = time.monotonic()
-    try:
-        done = deployer.create(loaded, asked, yes, {"first-run-webhook": sign_in}, lambda text: print(f"  {text}", flush=True))
-    except Unfinished as error:
-        _write(given.folder, error.deployment, "")
-        raise
-    _write(given.folder, done, "")  # se o endereço falhar, o que foi criado já está anotado
-    if done.address:
-        with contextlib.closing(Engine(deployer.connect(done), loaded, InProcess())) as engine:
-            _write(given.folder, done, engine.register("orders", done.address))
+    deployer.create(loaded, asked, yes, connections, _say, lambda done: _write(given.folder, done))
     print(f"Done in {time.monotonic() - began:.0f} seconds.")
 
 
 def remove(given: argparse.Namespace, deployer: AwsDeployer) -> None:
-    done, _ = _needed(given.folder)
+    done = _needed(given.folder)
     asked = deployer.removal(done.pipeline, done, given.data)
     _show(asked)
-    if yes := _yes(asked):
-        deployer.remove(asked, done, yes, lambda text: print(f"  {text}", flush=True))
+    if not (yes := _yes(asked)):
+        return
+    left = [item for item in deployer.remove(asked, done, yes, _say, lambda done: _write(given.folder, done)) if item.change == "delete"]
+    for item in left:
+        print(f"Still there: {item.service} {item.name}. {item.detail}")
+    if not left:
         (given.folder / "made.json").unlink()
         print("Removed.")
+
+
+def _say(text: str) -> None:
+    print(f"  {text}", flush=True)
 
 
 def _account(deployer: AwsDeployer, profile: str) -> Account:
@@ -179,17 +180,19 @@ def _yes(asked: Plan) -> Approval | None:
 
 
 # O que está rodando --------------------------------------------------------------------------------------------------------------------
-def send(given: argparse.Namespace, _: AwsDeployer) -> None:
+def send(given: argparse.Namespace, deployer: AwsDeployer) -> None:
     """Um pedido como o de uma loja. A resposta 200 só vem depois que ele está na fila. `--large` põe 1 MB num campo que não é coluna."""
-    _, address = _needed(given.folder)
+    hook = deployer.connect(_needed(given.folder)).secrets.get("webhook-orders")
+    if hook is None:
+        raise PlaceError("The address is not ready yet. Try again in a minute.")
     headers = {"x-webhook-secret": "wrong" if given.wrong else (given.folder / "secret").read_text(), "webhook-id": f"order-{given.number}"}
     order = {"id": given.number, "total": f"{given.number}.50", "note": given.note, "photo": "x" * 1_000_000 if given.large else ""}
     with contextlib.closing(Client(tries=1, timeout=30.0)) as client:
-        print(client.post(address, json=order, headers=headers, ok=range(600)).status)
+        print(client.post(hook["address"], json=order, headers=headers, ok=range(600)).status)
 
 
 def look(given: argparse.Namespace, deployer: AwsDeployer) -> None:
-    done, _ = _needed(given.folder)
+    done = _needed(given.folder)
     place = deployer.connect(done)
     depth = place.queue.depth()
     print(f"Queue: {depth.waiting} waiting, {depth.working} working, {depth.dead} given up")
@@ -209,19 +212,19 @@ def look(given: argparse.Namespace, deployer: AwsDeployer) -> None:
 
 def release(given: argparse.Namespace, deployer: AwsDeployer) -> None:
     """Depois do conserto: o que o motor separou volta para a fila."""
-    place = deployer.connect(_needed(given.folder)[0])
+    place = deployer.connect(_needed(given.folder))
     with contextlib.closing(Engine(place, model.load(given.folder / "pipeline"), InProcess())) as engine:
         for doc in place.state.list("incident"):
             print(f"{doc.data['title']}: {engine.release(doc.key)} sent back")
 
 
 def pause(given: argparse.Namespace, deployer: AwsDeployer) -> None:
-    deployer.pause(_needed(given.folder)[0], True)
+    deployer.pause(_needed(given.folder), True)
     print("Paused.")
 
 
 def resume(given: argparse.Namespace, deployer: AwsDeployer) -> None:
-    deployer.pause(_needed(given.folder)[0], False)
+    deployer.pause(_needed(given.folder), False)
     print("Running.")
 
 
@@ -231,19 +234,19 @@ def _keep(path: Path, text: str) -> None:
         file.write(text)
 
 
-def _write(folder: Path, done: Deployment, address: str) -> None:
-    _keep(folder / "made.json", json.dumps({"deployment": dataclasses.asdict(done), "address": address}, indent=1))
+def _write(folder: Path, done: Deployment) -> None:
+    _keep(folder / "made.json", json.dumps(dataclasses.asdict(done), indent=1))
 
 
-def _made(folder: Path) -> tuple[Deployment, str] | None:
+def _made(folder: Path) -> Deployment | None:
     path = folder / "made.json"
     if not path.exists():
         return None
     kept = json.loads(path.read_text("utf-8"))
-    return Deployment(**{**kept["deployment"], "account": Account(**kept["deployment"]["account"])}), kept["address"]
+    return Deployment(**{**kept, "account": Account(**kept["account"]), "things": tuple(kept["things"])})
 
 
-def _needed(folder: Path) -> tuple[Deployment, str]:
+def _needed(folder: Path) -> Deployment:
     made = _made(folder)
     if made is None:
         raise PlaceError(f"There is no made.json in {folder}: nothing was created from this folder.")

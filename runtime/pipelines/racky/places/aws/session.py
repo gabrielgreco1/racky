@@ -6,7 +6,6 @@ O que cria, muda ou apaga recurso passa pela `aws`, para aparecer na aba Termina
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import re
 import time
@@ -18,7 +17,7 @@ from typing import Any, TypeVar
 from racky.places.aws import ports
 from racky.places.aws.api import Access
 from racky.places.aws.sign import on_this_mac, sign_in
-from racky.places.base import Account, Approval, Command, CommandFailed, Deployment, Plan
+from racky.places.base import Account, Command, CommandFailed, Deployment, NotApproved
 from racky.ports import Place, PlaceError, Unavailable
 
 HOME = "us-east-1"  # a região que toda conta tem ligada; a tabela de preços que usamos também é a dela
@@ -53,17 +52,20 @@ class Cli:
         except CommandFailed as error:
             raise self._plain(error) from error
 
-    def sign_ins(self, pipeline: str) -> list[str]:
-        """Os logins deste pipeline guardados no Parameter Store com o nosso rótulo. Só os nomes: o valor não é lido."""
+    def sign_ins(self, pipeline: str) -> dict[str, list[str]]:
+        """Os logins deste pipeline guardados no Parameter Store com o nosso rótulo, cada um com os parâmetros dele: um grande fica em partes.
+        Só os nomes: o valor não é lido."""
         folder = f"/racky/{pipeline}/"
         found = self.ask("ssm", "describe-parameters", "--parameter-filters", f"Key=Name,Option=BeginsWith,Values={folder}",
                          f"Key=tag:racky-pipeline,Values={pipeline}")["Parameters"]
-        return sorted(one["Name"].removeprefix(folder) for one in found)
+        held: dict[str, list[str]] = {}
+        for name in sorted(one["Name"] for one in found):
+            held.setdefault(ports.whose(name.removeprefix(folder)), []).append(name)
+        return held
 
-    def erase_sign_ins(self, pipeline: str, names: Sequence[str]) -> None:
-        for start in range(0, len(names), 10):  # a AWS só aceita dez por vez
-            some = [f"/racky/{pipeline}/{name}" for name in names[start:start + 10]]
-            self.ask("ssm", "delete-parameters", "--names", *some, changes=True)
+    def erase(self, parameters: Sequence[str]) -> None:
+        for start in range(0, len(parameters), 10):  # a AWS só aceita dez por vez
+            self.ask("ssm", "delete-parameters", "--names", *parameters[start:start + 10], changes=True)
 
     def _plain(self, error: CommandFailed) -> PlaceError:
         if _SIGNED_OUT.search(error.said):
@@ -84,12 +86,6 @@ class Session:
     sleep: Callable[[float], None] = time.sleep
     _doors: dict[tuple[str, str], Access] = field(default_factory=dict)
 
-    def allowed(self, plan: Plan, approval: Approval) -> Session:
-        """Uma sessão que pode mudar a conta, e só para este plano. A de sempre continua sem poder."""
-        aws = dataclasses.replace(self.aws)
-        aws.allow(plan, approval)
-        return dataclasses.replace(self, aws=aws)
-
     def cli(self, account: Account, region: str) -> Cli:
         return Cli(self.aws, account.choice, region)
 
@@ -97,7 +93,7 @@ class Session:
         """O perfil ainda é da conta que a pessoa viu? Um perfil pode passar a apontar para outra."""
         found = self.cli(account, HOME).ask("sts", "get-caller-identity")["Account"]
         if found != account.id:
-            raise PlaceError(f"The AWS profile {account.choice} is now in the account {found}, not {account.id}. Choose the account again.")
+            raise NotApproved(f"The AWS profile {account.choice} is now in the account {found}, not {account.id}. Choose the account again.")
 
     def access(self, account: Account, region: str) -> Access:
         """Uma por conta e região, para não pedir a credencial a cada olhada."""

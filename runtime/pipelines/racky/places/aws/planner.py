@@ -1,19 +1,21 @@
 """O plano: o que o pipeline pede, o que já existe na conta e quanto custa. Só lê.
 
 A lista sai do próprio molde (`template.Part`), e o molde vai inteiro no plano: quem cria usa o que a pessoa aprovou, sem montar de novo.
+Uma troca que perderia o que está dentro (`replace`) nunca está num plano: os nomes do que guarda dado não mudam, e se a AWS pedir uma, para tudo.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import json
-from collections.abc import Iterator, Mapping
+import re
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from racky.model import Pipeline
+from racky.model import Connector, Pipeline
 from racky.places import package
-from racky.places.aws import cost, ports, template
+from racky.places.aws import cost, packages, ports, template
 from racky.places.aws.cloudformation import Live, Stacks
 from racky.places.aws.session import HOME, Cli, Refusal, Session, together
 from racky.places.aws.template import many
@@ -30,14 +32,15 @@ class Seen:
 
     data: Live | None
     app: Live | None
-    secrets: frozenset[str]  # os nomes guardados no Parameter Store
+    secrets: Mapping[str, list[str]]  # os logins guardados no Parameter Store, com os parâmetros de cada um
     free: int                # execuções de função que ainda dá para reservar
     networks: int
-    code: str                # a versão que está rodando
+    runs: str | None         # o SHA-256 do código que vale agora, da ficha `meta/code`
     closes: str              # o dia em que a AWS fecha uma conta do plano grátis; vazio nas outras
 
 
-def plan(session: Session, pipeline: Pipeline, account: Account, current: Deployment | None) -> Plan:
+def plan(session: Session, pipeline: Pipeline, account: Account, current: Deployment | None, content: dict[str, bytes]) -> tuple[Plan, Seen]:
+    """O plano, e o que ele viu na conta: quem cria olha de novo e confere que ainda é a mesma."""
     region = pipeline.region or ""
     _allowed(account, region, current)
     cli = session.cli(account, region)
@@ -47,17 +50,19 @@ def plan(session: Session, pipeline: Pipeline, account: Account, current: Deploy
     except SignInNeeded:  # o login vale: acabou de responder em HOME
         raise PlaceError(f"AWS did not take this sign-in in {region}. Turn that region on in the account, or use another one.") from None
     room = seen.free >= _ROOM or bool(seen.app and "ReservedConcurrentExecutions" in _properties(seen.app, "Receive"))
-    here = template.Here(pipeline, account.id, region, room)
+    here = template.Here(pipeline, account.id, region, packages.engine(content), room)
     stacks = (template.data(here), template.app(here))
     if not all(stack.fits() for stack in stacks):
         raise PlaceError("This pipeline has more nodes than AWS takes in one list. Split it in two pipelines.")
-    content = package.files(pipeline, "aws")
-    version, price = package.version(content), cost.price(pipeline, here.memory / 1024, here.events)
-    lives = zip(stacks, (seen.data, seen.app), strict=True)
-    items = [*_rows(stacks[0], seen.data), *_rows(stacks[1], seen.app), *_secrets(pipeline, seen), _code(pipeline, version, content, seen),
-             *(_stack(stack, live) for stack, live in lives)]
-    return Plan("aws", pipeline.name, account, region, version, tuple(items), price.words, tuple(_warnings(here, seen, current, price)),
-                files={f"{stack.name}.json": stack.body() for stack in stacks})
+    price, sha256 = cost.price(pipeline, here.memory / 1024, here.events), package.digest(content)
+    code = _code(pipeline, content, seen, sha256)
+    items = [*_rows(stacks[0], seen.data), *_rows(stacks[1], seen.app), *_secrets(pipeline, seen),
+             *(_stack(stack, live) for stack, live in zip(stacks, (seen.data, seen.app), strict=True))]
+    only_code = code.change == "update" and all(item.change == "keep" for item in items)
+    warnings = tuple(_warnings(here, seen, current, price, items))
+    files = {} if only_code else {f"{stack.name}.json": stack.body() for stack in stacks}
+    return Plan("aws", pipeline.name, account, region, sha256[:12], (code,) if only_code else (*items, code), price.words, warnings,
+                does="code" if only_code else "create", files=files, facts={"runs": seen.runs}, code=sha256), seen
 
 
 def look(session: Session, cli: Cli, account: Account, pipeline: Pipeline) -> Seen:
@@ -73,8 +78,8 @@ def look(session: Session, cli: Cli, account: Account, pipeline: Pipeline) -> Se
             live.check(ports.labels(pipeline.name))
             if live.broken:
                 raise PlaceError("AWS stopped in the middle of this pipeline before. Remove the pipeline, then create it again.")
-    running = _running(session, account, cli.region, data, app)
-    return Seen(data, app, frozenset(stored), limits["UnreservedConcurrentExecutions"], networks, running, closes)
+    code = ports.DynamoState(session.access(account, cli.region), data.names["table"], session.now).get("meta", "code") if data else None
+    return Seen(data, app, stored, limits["UnreservedConcurrentExecutions"], networks, code.data["sha256"] if code else None, closes)
 
 
 def _allowed(account: Account, region: str, current: Deployment | None) -> None:
@@ -82,15 +87,6 @@ def _allowed(account: Account, region: str, current: Deployment | None) -> None:
         raise PlaceError("Racky works with the public regions of AWS only.")
     if current and (current.account.id, current.region) != (account.id, region):
         raise PlaceError(f"This pipeline is already in {current.region}, in the account {current.account.id}. Remove it there first.")
-
-
-def _running(session: Session, account: Account, region: str, data: Live | None, app: Live | None) -> str:
-    """A versão no ar. Um conserto pode ter trocado o código depois da criação: aí quem sabe é a ficha `meta/code`."""
-    if not app or not data:
-        return ""
-    table = _properties(data, "State")["TableName"]
-    swapped = ports.DynamoState(session.access(account, region), table, session.now).get("meta", "code")
-    return swapped.data["version"] if swapped else app.version
 
 
 def _closes(cli: Cli) -> str:
@@ -126,36 +122,55 @@ def _rows(stack: template.Stack, live: Live | None) -> Iterator[Item]:
 
 def _secrets(pipeline: Pipeline, seen: Seen) -> Iterator[Item]:
     """Uma por conexão, e uma por endereço de aviso, que o motor cria sozinho quando registra o endereço no app."""
-    wanted = {node.connection: f"The sign-in of {pipeline.connectors[node.connector or ''].title}, encrypted"
-              for node in pipeline.nodes if node.connection}
-    wanted |= {f"webhook-{node.id}": f"The key of the public address of {node.title}, encrypted"
-               for node in pipeline.of("source") if node.webhook}
+    users: dict[str, dict[str, Connector]] = {}
+    for node in pipeline.nodes:
+        if node.connection:
+            users.setdefault(node.connection, {})[node.connector or ""] = pipeline.connectors[node.connector or ""]
+    wanted = {name: _goes(apps.values()) for name, apps in users.items()}
+    wanted |= {f"webhook-{node.id}": f"The key of the public address of {node.title}, encrypted" for node in pipeline.of("source") if node.webhook}
     for name, detail in wanted.items():
         yield Item("aws_secrets", "Parameter Store", f"/racky/{pipeline.name}/{name}", detail, "keep" if name in seen.secrets else "create")
-    for name in sorted(seen.secrets - set(wanted)):
+    for name in sorted(seen.secrets.keys() - wanted):
         yield Item("aws_secrets", "Parameter Store", f"/racky/{pipeline.name}/{name}", "Not used any more", "delete")
 
 
-def _code(pipeline: Pipeline, version: str, content: Mapping[str, bytes], seen: Seen) -> Item:
+def _goes(apps: Iterable[Connector]) -> str:
+    """De quem é a credencial e para onde ela vai: todos os endereços, porque é isto que a pessoa aprova."""
+    hosts = sorted({_host(host) for app in apps for host in app.hosts})
+    where = f"goes only to {template.listed(hosts)}" if hosts else "only checks what arrives and goes nowhere"
+    return f"Your {template.listed(app.title for app in apps)} sign-in, {where}"
+
+
+def _host(host: str) -> str:
+    """O nome da loja ou do servidor está na conexão, que não chega ao plano: de `{shop}.myshopify.com` ele só sabe o pedaço fixo."""
+    fixed = re.sub(r"\{\w+\}\.?", "", host)
+    return host if fixed == host else f"your {fixed} address" if fixed else "the address you typed when you signed in"
+
+
+def _code(pipeline: Pipeline, content: Mapping[str, bytes], seen: Seen, sha256: str) -> Item:
     steps, apps = sum(node.kind == "step" for node in pipeline.nodes), len({node.connector for node in pipeline.nodes if node.connector})
     detail = f"{many(steps, 'step')} and {many(apps, 'connector')}"
-    if content.get("pipeline/requirements.txt", b"").strip():
+    if content.get(packages.LIST, b"").strip():
         detail += ", with the packages of requirements.txt"
-    same = seen.app is not None and version == seen.code == seen.app.version
-    return Item("aws_lambda", "Code", version, detail, "keep" if same else "update" if seen.app else "create")
+    return Item("aws_lambda", "Code", sha256[:12], detail, "create" if not seen.app else "keep" if sha256 == seen.runs else "update")
 
 
 def _stack(stack: template.Stack, live: Live | None) -> Item:
     what = "Keeps the data together" if stack.name.endswith("-data") else "Keeps everything that runs together, so it all leaves at once"
-    changed = live is not None and not live.runs(stack.body(), live.version)
+    changed = live is not None and not live.runs(stack.body())
     return Item("aws_cloudformation", "CloudFormation", stack.name, what, "update" if changed else "keep" if live else "create")
 
 
-def _warnings(here: template.Here, seen: Seen, current: Deployment | None, price: cost.Price) -> Iterator[str]:
+def _warnings(here: template.Here, seen: Seen, current: Deployment | None, price: cost.Price, items: Iterable[Item]) -> Iterator[str]:
     yield price.counts
     if here.region != HOME:
         yield f"The price uses the AWS list for {HOME}. In {here.region} it can be up to twice as much."
-    yield f"Past {here.events:,} events in a day, the rest waits until midnight, UTC time."
+    yield f"After {here.events:,} events in a day this pipeline pauses and asks you. What arrives waits, none lost."
+    for item in items:
+        if item.change == "delete" and item.public:
+            yield f"The public address of {item.name} closes for good. Apps that still send events to it will get errors."
+        elif item.change == "delete" and (item.keeps or item.service == "Parameter Store"):
+            yield f"{item.service} {item.name} is erased for good."
     for one in here.folders:
         does, which = "read and write" if one.writes else "read", f"files that begin with {one.start}" if one.start else "every file"
         yield f"{one.who} has no key of its own, so this pipeline gets to {does} {which} in your bucket {one.bucket}."

@@ -41,6 +41,8 @@ param pipeline string
 param tags object
 param names Names
 param person Person
+@description('A versão nas funções e no contêiner sem navegador: os pacotes do pipeline já vêm prontos para ela.')
+param python string
 param functions Functions
 param job Job?
 
@@ -52,7 +54,6 @@ var roles = {
   tableContributor: '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3'
   secretsOfficer: 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7'
   metricsPublisher: '3913510d-42f4-4e42-8a64-420c390055eb'
-  websiteContributor: 'de139f84-1756-47ae-9be6-808fbbe84772'
   jobsOperator: 'b9a307c4-5aa3-4b52-ba60-2b17c136cd7b'
 }
 
@@ -205,7 +206,6 @@ resource app 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'RACKY_PIPELINE', value: pipeline }
         { name: 'RACKY_STORAGE', value: storage.name }
         { name: 'RACKY_VAULT', value: vault.name }
-        { name: 'RACKY_SITE', value: resourceId('Microsoft.Web/sites', names.app) }
         { name: 'RACKY_JOB', value: job == null ? '' : resourceId('Microsoft.App/jobs', names.job) }
       ]
     }
@@ -222,7 +222,7 @@ resource app 'Microsoft.Web/sites@2024-04-01' = {
         maximumInstanceCount: functions.instances
         triggers: { http: { perInstanceConcurrency: 16 } }
       }
-      runtime: { name: 'python', version: '3.13' }
+      runtime: { name: 'python', version: python }
     }
   }
   dependsOn: [appOnStorage]
@@ -295,17 +295,6 @@ resource appOnInsights 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   }
 }
 
-// O freio: o app se desliga quando passa do teto do dia. O Azure não tem papel pronto menor que este para parar um app. Só vale nele.
-resource appOnItself 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(app.id, identity.id, roles.websiteContributor)
-  scope: app
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.websiteContributor)
-    principalId: identity.properties.principalId
-    principalType: 'ServicePrincipal'
-  }
-}
-
 // Só quando algum nó é longo ou precisa de navegador ---------------------------------------------------------------------------------
 resource environment 'Microsoft.App/managedEnvironments@2025-01-01' = if (job != null) {
   name: names.environment
@@ -341,7 +330,9 @@ resource container 'Microsoft.App/jobs@2025-01-01' = if (job != null) {
       containers: [
         {
           name: 'step'
-          image: 'mcr.microsoft.com/playwright/python:v${job.?playwright}-noble'
+          image: job.?browser ?? false
+            ? 'mcr.microsoft.com/playwright/python:v${job.?playwright}-noble'
+            : 'docker.io/library/python:${python}-slim'
           command: ['python3', '-c']
           args: [loadTextContent('job.py')]
           resources: { cpu: json('1.0'), memory: '2Gi' }

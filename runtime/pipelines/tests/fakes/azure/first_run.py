@@ -20,12 +20,12 @@ from pathlib import Path
 from typing import Any
 
 from racky import model
+from racky.connect import auth
 from racky.engine.core import Engine
 from racky.engine.worker import InProcess
 from racky.http import Client
-from racky.places.azure.build import Unfinished
 from racky.places.azure.deploy import AzureDeployer
-from racky.places.base import Account, Approval, CommandFailed, Deployment, Plan
+from racky.places.base import Account, Approval, CommandFailed, Deployment, Item, Plan
 from racky.ports import PlaceError
 
 NAMES = {"live": "first-run", "browser": "first-run", "daily": "first-run-daily"}  # o nome do pipeline de cada forma
@@ -47,7 +47,7 @@ def clean(row):
 def clean(row):
     return {**row, "note": TypeAdapter(str).validate_python(row.get("note") or "").title()}
 '''}
-PACKAGES = "pydantic==2.12.0\n"  # tem código nativo: só o Azure de verdade prova que ele instala e abre lá
+PACKAGES = "pydantic==2.12.0\n"  # tem código nativo: só o Azure de verdade prova que ele abre lá
 TABLE = {"racky": 1, "app": "kept", "title": "Kept rows", "logo": "app", "kind": "database", "writes": {"how": ["merge"]}}
 KEEPS = '''def write(ctx, rows):
     ctx.log(f"{len(rows)} rows")  # the pipeline keeps every row in its own table, and "look" reads them there
@@ -120,6 +120,11 @@ def found(given: argparse.Namespace, deployer: AzureDeployer) -> None:
         print(f"{thing.title}: {thing.text}")
 
 
+def running(given: argparse.Namespace, deployer: AzureDeployer) -> None:
+    for one in deployer.running(_account(deployer, given.subscription)):
+        print(f"{one.pipeline}: {one.state}, {one.version or 'no code yet'}")
+
+
 def plan(given: argparse.Namespace, deployer: AzureDeployer) -> Plan:
     asked = deployer.plan(model.load(given.folder / "pipeline"), _account(deployer, given.subscription), _made(given.folder)[0])
     _show(asked)
@@ -132,16 +137,14 @@ def create(given: argparse.Namespace, deployer: AzureDeployer) -> None:
         return
     sign_in = {"kind": "key", "provider": "webhook", "fields": {"webhook_secret": (given.folder / "secret").read_text()}, "signed_in_at": 0}
     receives = [node for node in loaded.of("source") if node.webhook]
+    signed = {node.connection or "": auth.allow(sign_in, loaded.name, loaded.connectors[node.connector or ""]) for node in receives}
     began = time.monotonic()
-    try:
-        done = deployer.create(loaded, asked, yes, {node.connection or "": sign_in for node in receives}, _say)
-    except Unfinished as error:
-        _write(given.folder, error.deployment, _made(given.folder)[1])
-        raise
-    _write(given.folder, done, "")  # se o endereço falhar, o que foi criado já está anotado
-    with contextlib.closing(Engine(deployer.connect(done), loaded, InProcess())) as engine:
-        for node in receives:
-            _write(given.folder, done, engine.register(node.id, done.address))
+    done = deployer.create(loaded, asked, yes, signed, _say, lambda one: _write(given.folder, one, ""))
+    vault = deployer.connect(done).secrets
+    for node in receives:
+        while not (paper := vault.get(f"webhook-{node.id}")):  # o endereço nasce lá dentro, na primeira mensagem da fila
+            time.sleep(5)
+        _write(given.folder, done, paper["address"])
     print(f"Done in {time.monotonic() - began:.0f} seconds.")
 
 
@@ -150,9 +153,10 @@ def remove(given: argparse.Namespace, deployer: AzureDeployer) -> None:
     asked = deployer.removal(done.pipeline, done, given.data)
     _show(asked)
     if yes := _yes(asked):
-        deployer.remove(asked, done, yes, _say)
+        left = deployer.remove(asked, done, yes, _say, lambda one: _write(given.folder, one, ""))
         (given.folder / "made.json").unlink()
-        print("Removed.")
+        _lines(left)
+        print("Removed. Some things are still there." if left else "Removed. Nothing left.")
 
 
 def _account(deployer: AzureDeployer, subscription: str) -> Account:
@@ -162,9 +166,13 @@ def _account(deployer: AzureDeployer, subscription: str) -> Account:
     return account
 
 
-def _show(asked: Plan) -> None:
-    for item in asked.items:
+def _lines(items: Sequence[Item]) -> None:
+    for item in items:
         print(f"{item.change:8}{item.service:23}{item.name}: {item.detail}{' (public)' if item.public else ''}")
+
+
+def _show(asked: Plan) -> None:
+    _lines(asked.items)
     for text in (f"{asked.account.name}, {asked.region}. {asked.cost}", *asked.warnings):
         print(text)
 
@@ -281,12 +289,12 @@ def main(arguments: Sequence[str] | None = None, deployer: AzureDeployer | None 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="first-run", description="The first run of a pipeline in a real Azure account.")
     every = parser.add_subparsers(required=True, metavar="command")
-    for do in (accounts, found, new, plan, create, send, look, release, pause, resume, remove):
+    for do in (accounts, found, running, new, plan, create, send, look, release, pause, resume, remove):
         one = every.add_parser(do.__name__)
         one.set_defaults(do=do)
-        if do not in (accounts, found):
+        if do not in (accounts, found, running):
             one.add_argument("folder", type=Path)
-        if do in (found, plan, create):
+        if do in (found, running, plan, create):
             one.add_argument("--subscription", required=True)
         if do is new:
             one.add_argument("--region", required=True)

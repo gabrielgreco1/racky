@@ -376,14 +376,13 @@ class _Held:
 
 
 class StorageQueue:
-    """A fila `work`, com `work-poison` para as mensagens que mataram o processo vezes demais. A mensagem é `{"body": ...}` ou
+    """A fila `work`, com `work-poison` para as mensagens que ninguém conseguiu acabar. A mensagem é `{"body": ...}` ou
     `{"file": ...}` em base64, com `tries`: quantas entregas já houve antes desta cópia."""
 
     VERSION = "2020-12-06"
     LARGEST = 48_000     # bytes de JSON; em base64 dá os 64 KiB que o Azure aceita
     LONGEST = 604_800    # sete dias: o máximo que uma mensagem fica escondida
-    LIVES = 5            # entregas sem fim antes de desistir da mensagem
-    ROUNDS = 1000        # voltas ao todo: a de um nó que não existe mais andaria em círculos para sempre, uma execução por minuto
+    LIVES = 20           # entregas ao todo, com as cópias: quem decide segurar é o motor, bem antes
     _BATCH = 32
 
     def __init__(self, address: str, sign: Sign, files: Blobs, name: str = "work"):
@@ -414,9 +413,9 @@ class StorageQueue:
 
     def open(self, id: str, data: bytes, count: int, receipt: str = "") -> Message | None:
         """A mensagem que o Azure entregou pela `count`ª vez. None quando não há mais o que fazer com ela: já foi trabalhada (o arquivo do
-        corpo não existe mais), ou o processo morreu `LIVES` vezes no meio dela, e agora ela está entre as mortas."""
+        corpo não existe mais), ou passou de `LIVES` entregas sem ninguém acabar com ela, e agora está entre as mortas."""
         message = self._message(id, data, count, receipt)
-        if message and (count > self.LIVES or message.deliveries > self.ROUNDS):
+        if message and message.deliveries > self.LIVES:
             self._post(self._poison, self._copy(message))
             return None
         return message
@@ -529,7 +528,11 @@ def _unwrap(data: bytes) -> dict[str, Any]:
 
 # Secrets -----------------------------------------------------------------------------------------------------------------------------
 class KeyVault:
-    """Um segredo por conexão, com o documento em JSON. Lê sempre do cofre: outro processo pode ter acabado de trocar o token."""
+    """Um segredo por conexão, com o documento em JSON. Lê sempre do cofre: outro processo pode ter acabado de trocar o token.
+
+    O documento que não cabe num segredo vai em partes, e no lugar dele fica a lista dos nomes delas, gravada por último: quem lê vê o de
+    antes ou o novo, nunca metade de cada um. O nome de uma parte é sorteado porque o Azure prende por uma semana o que foi apagado.
+    """
 
     LARGEST = 25_000  # bytes por segredo, o limite do Azure
     _API = {"api-version": "7.4"}
@@ -538,15 +541,31 @@ class KeyVault:
         self._service = Service("Key Vault", address, sign)
 
     def get(self, name: str) -> dict[str, Any] | None:
-        found = self._service.ask("GET", f"/secrets/{secret_name(name)}", params=self._API, unless={"SecretNotFound"})
-        return json.loads(found.json()["value"]) if found else None
+        for _ in range(3):
+            said = json.loads(self._read(secret_name(name)) or "null")
+            if not isinstance(said, list):
+                return said
+            parts = [self._read(one) for one in said]
+            if None not in parts:
+                return json.loads("".join(parts))
+        raise Unavailable(f"The sign-in {name} is being changed right now.")  # alguém troca as partes mais depressa do que dá para ler
 
     def put(self, name: str, value: Mapping[str, Any]) -> None:
-        text = _text(value)
-        if len(text.encode()) > self.LARGEST:
-            raise PlaceError(f"The sign-in {name} is larger than Key Vault accepts (25 KB).")
-        body = {"value": text, "contentType": "application/json"}
-        self._service.ask("PUT", f"/secrets/{secret_name(name)}", params=self._API, json=body)
+        main, text, mark = secret_name(name), json.dumps(value), secrets.token_hex(4)  # só ASCII: cortar não parte nenhuma letra
+        before = json.loads(self._read(main) or "null")
+        parts = {}
+        if len(text) > self.LARGEST:
+            parts = {f"{main}-{mark}-{at // self.LARGEST}": text[at:at + self.LARGEST] for at in range(0, len(text), self.LARGEST)}
+            text = json.dumps(list(parts))
+        for secret, piece in [*parts.items(), (main, text)]:
+            body = {"value": piece, "contentType": "application/json"}
+            self._service.ask("PUT", f"/secrets/{secret}", params=self._API, json=body)
+        for secret in before if isinstance(before, list) else ():
+            self._service.ask("DELETE", f"/secrets/{secret}", params=self._API, unless={"SecretNotFound"})
+
+    def _read(self, secret: str) -> str | None:
+        found = self._service.ask("GET", f"/secrets/{secret}", params=self._API, unless={"SecretNotFound"})
+        return found.json()["value"] if found else None
 
 
 def secret_name(name: str) -> str:
@@ -575,8 +594,9 @@ class ContainerJobs:
         self._sleep = sleep
 
     def start(self, node: str, payload: Mapping[str, Any]) -> str:
+        """O código é o de quem pediu: `code/` só guarda os últimos, e o que foi publicado com o app pode já ter saído."""
         name = self._begin()
-        order = {"node": node, "version": self._version, "payload": payload}
+        order = {"node": node, "version": payload.get("code") or self._version, "payload": payload}
         self._files.put(job_file(name), _text(order).encode(), type="application/json")
         return name
 

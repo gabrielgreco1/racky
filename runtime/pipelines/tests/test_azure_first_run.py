@@ -42,7 +42,7 @@ class FirstRun(Case):
         bank, door = self.enterContext(FakeServer(lambda _: (200, RATES))), self.enterContext(FakeServer(self.door))
         self.enterContext(elsewhere({"api.frankfurter.dev": bank.url, HOST: door.url, "127.0.0.1": ""}))
         self.enterContext(mock.patch.object(first_run, "time", types.SimpleNamespace(
-            time=self.cloud.now, monotonic=time.monotonic, strftime=time.strftime, localtime=time.localtime)))
+            time=self.cloud.now, sleep=self.sleep, monotonic=time.monotonic, strftime=time.strftime, localtime=time.localtime)))
         self.enterContext(mock.patch.object(first_run, "Engine", functools.partial(Engine, now=self.cloud.now)))
         self.enterContext(mock.patch.dict(first_run.NAMES, dict.fromkeys(first_run.NAMES, NAME)))
 
@@ -70,15 +70,20 @@ class FirstRun(Case):
         return found[1].splitlines() if found else []
 
 
+    def place_rows(self):
+        return self.deployer.connect(first_run._needed(self.first)[0]).state.list("row:orders-table", limit=1000)
+
+
 class Whole(FirstRun):
     def test_the_whole_way(self):
         self.assertEqual(self.do("accounts"), f"{SUBSCRIPTION}: Acme, as {self.cloud.email}. Ready\n")
         self.do("new $F --region eastus2")
         listed = self.do("plan $F --subscription $S")
-        self.assertRegex(listed, rf"(?m)^create  Function App +{HOST.partition('.')[0]}: Receives the events.*\(public\)$")
+        self.assertEqual(re.findall(r"(?m)^(.*\S): .*\(public\)$", listed), ["create  Web address            /in/orders"])
         self.assertIn("Nothing changed.", self.do("create $F --subscription $S", answer="no"))
         self.assertEqual(self.cloud.account.resources, {})
-        self.assertRegex(self.do("create $F --subscription $S"), r"Waiting for the pipeline to answer\nDone in \d+ seconds\.\n$")
+        self.assertRegex(self.do("create $F --subscription $S"), r"Waiting for the pipeline to answer\n.* Starting it\nDone in \d+ seconds\.\n$")
+        self.assertRegex(self.do("running --subscription $S"), rf"^{NAME}: ready, [0-9a-f]{{12}}\n$")
         self.assertEqual({name: (self.first / name).stat().st_mode & 0o777 for name in ("made.json", "secret")},
                          {"made.json": 0o600, "secret": 0o600})
 
@@ -104,7 +109,8 @@ class Whole(FirstRun):
         self.assertEqual(self.code, 1)
         self.do("create $F --subscription $S")
         self.assertEqual(len(self.rows()), 3)
-        self.assertRegex(self.do("remove $F --data"), r"Removed\.\n$")
+        said = self.do("remove $F --data")
+        self.assertRegex(said, r"\ndelete  Webhook +/in/orders: You pasted this address there\. Take it out\. \(public\)\nRemoved\. Some things")
         self.assertEqual((self.cloud.account.resources, self.cloud.account.buried, self.cloud.account.records), ({}, {}, {}))
 
     def test_what_kills_the_program_is_given_up_and_comes_back_after_the_fix(self):
@@ -112,7 +118,7 @@ class Whole(FirstRun):
         self.do("create $F --subscription $S")
         self.do("send $F 5 --note break")
         with mock.patch.object(Engine, "work", side_effect=Died):
-            for _ in range(5):
+            for _ in range(20):
                 with self.assertRaises(Died):
                     self.host.minute()
                 self.cloud.pass_time(600)
@@ -129,16 +135,17 @@ class Whole(FirstRun):
         self.minutes(1)
         self.assertEqual(self.rows(), ['  {"order_id": "5", "total": "5.50", "note": "BREAK"}'])
 
-    def test_the_brake_turns_it_off_and_resume_turns_it_on(self):
+    def test_past_the_limit_of_the_day_it_pauses_and_still_takes_everything(self):
         self.do("new $F --region eastus2 --step works --limit 90")
         self.do("create $F --subscription $S")
-        with self.assertLogs():
-            self.assertRegex(self.do("send $F 100 --many 120"), r"^200 x 100, 503 x 1, 403 x 19 in ")
-        self.assertIn("This pipeline is turned off now. This turns it on again.", self.do("plan $F --subscription $S"))
-        self.do("resume $F")
-        self.assertTrue(self.do("send $F 600").startswith("200 x 1 "))
+        self.assertRegex(self.do("send $F 100 --many 120"), r"^200 x 120 in ")
         self.minutes(4)
-        self.assertRegex(self.do("look $F"), r"(?m)^orders-table: 101 rows$")
+        self.assertRegex(self.do("look $F"), r"(?m)^Paused: ")
+        before = len(self.place_rows())
+        self.assertTrue(0 < before < 120)
+        self.do("resume $F")
+        self.minutes(4)
+        self.assertEqual(len(self.place_rows()), 120)
 
     def test_the_step_that_breaks_really_kills_the_program(self):
         program = f"{first_run.STEPS['breaks']}\nclean({{'note': 'break'}})\nprint('still here')"
@@ -153,7 +160,7 @@ class Whole(FirstRun):
         self.enterContext(mock.patch.dict(sys.modules, {"playwright": types.ModuleType("playwright"),
                                                         "playwright.sync_api": types.SimpleNamespace(sync_playwright=play)}))
         self.do("new $F --region eastus2 --shape browser --step works")
-        self.assertRegex(self.do("create $F --subscription $S"), r"(?m)^create  Container job +racky-shop-orders: Runs A page, then stops$")
+        self.assertRegex(self.do("create $F --subscription $S"), r"(?m)^create  Container job +racky-shop-orders: Runs A page, then stops\. Starts from the public Playwright image$")
         for _ in range(4):
             self.host.minute()
             container.run(self.cloud, self.root / "containers")

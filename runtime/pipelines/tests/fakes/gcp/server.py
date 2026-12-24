@@ -40,7 +40,7 @@ class FakeGoogle(Wire):
         self.topics: dict[str, list[dict[str, Any]]] = {}  # o que cada tópico já recebeu
         self.subscriptions: dict[str, dict[str, Any]] = {}
         if base:
-            self.firestore.databases[base] = {}
+            self.firestore.databases["(default)"] = {}
             self.objects[f"{NUMBER}-{base}"] = {}
             self.topics |= {base: [], f"{base}_dead": []}
             self.subscriptions |= {name: {"topic": name, "messages": []} for name in self.topics}
@@ -274,9 +274,11 @@ class FakeGoogle(Wire):
         if rest == "/versions":
             alive = [{"name": f"{base}/{i}", "state": one["state"]} for i, one in enumerate(versions, 1) if one["state"] == "ENABLED"]
             return {"versions": alive[::-1]} if asked.query == {"filter": "state:ENABLED"} else {}
-        if rest == "/versions/latest:access":
+        if rest in ("/versions/latest", "/versions/latest:access"):
             if not versions:
                 raise Wrong(404, "NOT_FOUND", f"Secret [{base}] not found or has no versions.")
+            if rest == "/versions/latest":
+                return {"name": f"{base}/{len(versions)}", "state": versions[-1]["state"]}
             return {"name": f"{base}/{len(versions)}", "payload": {"data": versions[-1]["data"]}}
         number = int(re.fullmatch(r"/versions/(\d+):destroy", rest)[1])
         versions[number - 1] = {"data": None, "state": "DESTROYED"}

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
+import json
 import time
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -10,13 +13,12 @@ from racky.engine import hold
 from racky.engine.kit import Kit
 from racky.model import Pipeline
 from racky.places import package
-from racky.places.azure import brake, clear, planner, ports, sign
+from racky.places.azure import clear, names, planner, ports, sign
 from racky.places.azure.build import Build
 from racky.places.azure.crashes import crashes
-from racky.places.azure.names import address
 from racky.places.azure.session import Session
-from racky.places.base import Account, Approval, Command, Deployment, NotApproved, Plan, Say, SignInNeeded, Thing
-from racky.ports import Place
+from racky.places.base import Account, Approval, Command, Deployment, Item, NotApproved, Plan, Save, Say, SignInNeeded, Thing
+from racky.ports import Place, Unavailable
 
 _SQL, _POSTGRES = "Microsoft.Sql/servers/databases", "Microsoft.DBforPostgreSQL/flexibleServers"
 _STORAGE = "Microsoft.Storage/storageAccounts"
@@ -66,45 +68,59 @@ class AzureDeployer:
                           for name in arm.queues(one["id"])]
         return found
 
+    def running(self, account: Account) -> list[Deployment]:
+        found = self._session.arm(account.id).groups(clear.MANAGED, "true")
+        return [self._known(account, one) for one in found if one["name"] == f"racky-{one['tags'].get(clear.PIPELINE)}"]
+
+    def _known(self, account: Account, group: Mapping[str, Any]) -> Deployment:
+        """Pela cópia do registro que fica com os dados. Quem não pode abrir os dados, ou achou uma criação que parou no começo, vê só o que a
+        lista do grupo diz: dá para apagar, e para planejar de novo."""
+        pipeline = group["tags"][clear.PIPELINE]
+        there = {one["id"].lower() for one in self._session.arm(account.id).inside(group["name"])} | {group["id"].lower()}
+        every = names.names(account.id, pipeline)
+        have = {what: name for what, name in every.items() if names.address(account.id, every, what).lower() in there}
+        known = Deployment("azure", pipeline, account, group["location"], "", 0.0, state="creating",
+                           names={what: name for what, name in every.items() if what in have or what not in names.HEAVY},
+                           things=tuple(names.things(account.id, pipeline, have)))
+        copy = None
+        if "storage" in have:
+            with contextlib.suppress(ports.NoPermission, Unavailable):
+                copy = self.connect(known).files.get(names.RECORD)
+        if copy:
+            said = json.loads(copy)
+            known = Deployment(**{**said, "account": account, "things": tuple(said["things"])})
+        return known if "app" in have else dataclasses.replace(known, state="removing" if copy else "creating")
+
     def plan(self, pipeline: Pipeline, account: Account, current: Deployment | None) -> Plan:
         return planner.plan(self._session, pipeline, account, current)
 
-    def create(self, pipeline: Pipeline, plan: Plan, approval: Approval, secrets: Mapping[str, Mapping[str, Any]], say: Say) -> Deployment:
-        """Lança `build.Unfinished` se parar no meio."""
-        session = self._session.allowed(plan, approval)
-        if plan.does != "create" or package.version(planner.content(pipeline)) != plan.version:
+    def create(self, pipeline: Pipeline, plan: Plan, approval: Approval, secrets: Mapping[str, Mapping[str, Any]], say: Say, save: Save
+               ) -> Deployment:
+        content = planner.content(pipeline)
+        if plan.does == "remove" or package.digest(content) != plan.code:
             raise NotApproved("The code changed after this plan was made. Review it again.")
-        return Build(session, pipeline, plan, approval.by, secrets, say).run()
+        with self._session.allowed(plan, approval) as session:
+            return Build(session, pipeline, plan, content, approval.by, secrets, say, save).run()
 
     def connect(self, deployment: Deployment) -> Place:
         return self._session.connect(deployment)
 
     def pause(self, deployment: Deployment, on: bool) -> None:
-        """Pausado, o motor guarda o que chega e não trabalha. Soltar também religa o app, se foi o freio de gasto que o desligou."""
+        """Pausado, o motor guarda o que chega e não trabalha. O endereço continua dizendo que recebeu."""
         kit = Kit(self.connect(deployment), self._session.now)
         try:
-            if on:
-                hold.pause(kit, "person")
-            else:
-                brake.release(kit.state, self._session.now())
-                self._start(deployment)
-                hold.unpause(kit)
+            hold.pause(kit, "person") if on else hold.unpause(kit)
         finally:
             kit.close()
 
-    def _start(self, deployment: Deployment) -> None:
-        account = deployment.account.id
-        if not self._session.arm(account).running(address(account, deployment.names, "app")):
-            self._session.site(deployment).start()
-
     def removal(self, pipeline: str, deployment: Deployment, data: bool) -> Plan:
-        return clear.plan(self._session.arm(deployment.account.id), pipeline, deployment, data)
+        return clear.plan(self._session, pipeline, deployment, data)
 
-    def remove(self, plan: Plan, deployment: Deployment, approval: Approval, say: Say) -> None:
-        session = self._session.allowed(plan, approval)
+    def remove(self, plan: Plan, deployment: Deployment, approval: Approval, say: Say, save: Save) -> list[Item]:
         if plan.does != "remove":
             raise NotApproved("This is not a plan to remove anything.")
-        clear.remove(session, plan, deployment, say)
+        with self._session.allowed(plan, approval) as session:
+            return clear.remove(session, plan, deployment, say, save)
 
     def crashes(self, deployment: Deployment, since: float) -> list[dict[str, Any]]:
         return crashes(self._session, deployment, since)

@@ -7,14 +7,14 @@ import dataclasses
 import hashlib
 import json
 import tempfile
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from racky.model import Pipeline
+from racky.model import EVENTS_PER_DAY, Pipeline
 from racky.places import package
-from racky.places.azure import brake, clear, listing
+from racky.places.azure import clear, listing, wheels
 from racky.places.azure import names as named
 from racky.places.azure.arm import Arm
 from racky.places.azure.listing import Part, Person, long_nodes
@@ -24,9 +24,9 @@ from racky.places.base import Account, CommandFailed, Deployment, Item, Plan
 from racky.ports import PlaceError
 
 INFRA = Path(__file__).parent / "infra"
-SIZES = {"live": (512, 2), "runs": (2048, 4)}  # MB por máquina, e quantas máquinas no máximo para cada função
-PLAYWRIGHT = "1.66.0"                          # a mesma versão na imagem e no pacote
-LANGUAGE = "azure-functions==2.4.0"
+SIZES = {"live": (512, 2), "runs": (512, 4)}  # MB por máquina, e quantas máquinas no máximo para cada função. Passo pesado é `runs: job`
+PLAYWRIGHT = "1.66.0"                         # a mesma versão na imagem e no pacote
+LANGUAGE = b"--only-binary :all:\nazure-functions==2.4.0\ntzdata==2026.6\n"  # o que o Azure instala. A máquina dele pode não ter os fusos
 _SERVICES = ("Microsoft.Web", "Microsoft.Storage", "Microsoft.KeyVault", "Microsoft.ManagedIdentity", "Microsoft.OperationalInsights",
              "Microsoft.Insights")
 
@@ -40,7 +40,6 @@ class _Seen:
     orphans: tuple[str, ...]  # permissões de uma identidade que já foi apagada
     held: bool              # um cofre apagado há menos de uma semana ainda segura o nome
     budget: bool
-    stopped: bool           # o app existe e está desligado
 
 
 def plan(session: Session, pipeline: Pipeline, account: Account, current: Deployment | None) -> Plan:
@@ -57,24 +56,46 @@ def plan(session: Session, pipeline: Pipeline, account: Account, current: Deploy
     template = hashlib.sha256("\0".join(files.values()).encode()).hexdigest()[:16]
     infra = current is None or current.names.get("template") != template or not all(part.there(seen.there) for part in parts)
     said, unsure = _ask(session, pipeline.name, account.id, region, files, seen) if infra else ({}, "")
-    guess, version = price(pipeline, region, SIZES[pipeline.mode][0]), package.version(content(pipeline))
+    code = content(pipeline)
+    guess, version = price(pipeline, region, SIZES[pipeline.mode][0]), package.version(code)
     budget = guess.alarm if "@" in person.name else 0
     heavy = bool(long_nodes(pipeline))
     stale = [named.address(account.id, names, what) for what in named.HEAVY if at[what] in seen.there and not heavy]
-    kept = dict(current.names) if current else {}
+    kept, things = (dict(current.names), current.things) if current else ({}, ())
     running = current.version if current and {at["app"], at["storage"]} <= seen.there else ""
+    engine = _engine(pipeline, code)
     every = [*_before(seen, names), *listing.compare(said, parts, person, seen.there),
-             *_after(pipeline, names, person, seen, budget, version, running),
+             *listing.sign_ins(pipeline, _done("sign-in", things, at["vault"] in seen.there)),
+             *listing.doors(pipeline, _done("address", things, bool(running))),
+             *_budget(names, person, seen, budget),
              *(Item("azure_container_apps", "Not used any more", id.rpartition("/")[2], "No step needs it now", change="delete")
                for id in stale)]
+    steps, apps = sum(node.kind == "step" for node in pipeline.nodes), len(pipeline.connectors)
+    published = Item("azure_functions", "Code", version, f"{steps} step{'s' * (steps != 1)} and {apps} connector{'s' * (apps != 1)}",
+                     change="keep" if version == running else "update" if running else "create")
+    ready = current is not None and current.state == "ready"
+    only_code = ready and not infra and all(item.change == "keep" for item in every)
     facts = {
         "names": {**kept, **{name: value for name, value in names.items() if heavy or name not in named.HEAVY}},
-        "running": running, "address": current.address if current else "", "person": dataclasses.asdict(person), "template": template,
-        "infra": infra, "checked": not unsure, "off": list(seen.off), "purge": seen.held, "orphans": list(seen.orphans), "stale": stale,
-        "budget": 0 if seen.budget else budget, "stopped": seen.stopped,
+        "running": running, "code": current.code if current and running else "", "address": current.address if current else "",
+        "things": [dict(thing) for thing in things], "person": dataclasses.asdict(person), "template": template, "infra": infra,
+        "checked": not unsure, "off": list(seen.off), "purge": seen.held, "orphans": list(seen.orphans), "stale": stale,
+        "budget": 0 if seen.budget else budget, "ready": ready, "engine": engine, "publish": not running or kept.get("engine") != engine,
     }
-    return Plan("azure", pipeline.name, account, region, version, tuple(every), guess.words,
-                tuple(_warnings(pipeline, said, unsure, guess, seen)), files=files, facts=facts)
+    return Plan("azure", pipeline.name, account, region, version, (published,) if only_code else (*every, published), guess.words,
+                tuple(_warnings(pipeline, said, unsure, guess, seen, names["vault"])), does="code" if only_code else "create", files=files, facts=facts,
+                code=package.digest(code))
+
+
+def _done(kind: str, things: Iterable[Mapping[str, str]], there: bool) -> set[str]:
+    """O que já foi feito deste tipo, enquanto ainda existe quem guarde."""
+    return {thing["name"] for thing in things if there and thing["kind"] == kind and thing["state"] == "made"}
+
+
+def _engine(pipeline: Pipeline, code: Mapping[str, bytes]) -> str:
+    """O que só muda publicando no Azure: o motor, e se existe a função que recebe. O resto do código o próprio motor troca no ar."""
+    fixed = {name: data for name, data in code.items() if not name.startswith(("pipeline/", "racky/library/"))}
+    return package.version(fixed | {"receive": b"yes" if listing.receives(pipeline) else b"no"})
 
 
 def preview(session: Session, pipeline: str, account: str, region: str, files: Mapping[str, str]) -> Mapping[str, Any]:
@@ -96,10 +117,9 @@ def on_disk(files: Mapping[str, str]) -> Iterator[list[str]]:
 
 
 def content(pipeline: Pipeline) -> dict[str, bytes]:
-    """O código e, na raiz, os três arquivos que o Azure procura. A versão do pipeline sai daqui."""
-    found = package.files(pipeline, "azure")
-    wanted = b"--only-binary :all:\n" + LANGUAGE.encode() + b"\n" + found.get("pipeline/requirements.txt", b"")
-    return found | {name: (INFRA / name).read_bytes() for name in ("host.json", "function_app.py")} | {"requirements.txt": wanted}
+    """O código com os pacotes dele e, na raiz, os três arquivos que o Azure procura. A versão do pipeline sai daqui."""
+    return {**wheels.ready(package.files(pipeline, "azure")), "requirements.txt": LANGUAGE,
+            **{name: (INFRA / name).read_bytes() for name in ("host.json", "function_app.py")}}
 
 
 def _look(session: Session, pipeline: Pipeline, account: str, region: str, names: Mapping[str, str], at: Mapping[str, str]) -> _Seen:
@@ -115,8 +135,7 @@ def _look(session: Session, pipeline: Pipeline, account: str, region: str, names
     there = frozenset({at["group"], *(one["id"].lower() for one in arm.inside(names["group"]))} if group else ())
     off = arm.off([*_SERVICES, *(["Microsoft.App"] if long_nodes(pipeline) else [])])
     return _Seen(there, tuple(off), tuple(_orphans(arm, account, names, there)),
-                 at["vault"] not in there and arm.deleted_vault(names["vault"], region), bool(group) and arm.budget(names["group"]),
-                 at["app"] in there and not arm.running(named.address(account, names, "app")))
+                 at["vault"] not in there and arm.deleted_vault(names["vault"], region), bool(group) and arm.budget(names["group"]))
 
 
 def _orphans(arm: Arm, account: str, names: Mapping[str, str], there: Collection[str]) -> Iterator[str]:
@@ -136,7 +155,7 @@ def _files(pipeline: Pipeline, region: str, names: Mapping[str, str], person: Pe
     memory, instances = SIZES[pipeline.mode]
     given: dict[str, Any] = {
         "location": region, "pipeline": pipeline.name, "names": dict(names), "person": {"id": person.id, "type": person.kind},
-        "functions": {"memory": memory, "instances": instances}}
+        "python": wheels.PYTHON, "functions": {"memory": memory, "instances": instances}}
     heavy = long_nodes(pipeline)
     if heavy:  # cinco minutos a mais para o contêiner abrir e instalar os pacotes
         given["job"] = {"timeout": max(node.timeout for node in heavy) + 300, "playwright": PLAYWRIGHT,
@@ -171,24 +190,19 @@ def _before(seen: _Seen, names: Mapping[str, str]) -> list[Item]:
     return found
 
 
-def _after(pipeline: Pipeline, names: Mapping[str, str], person: Person, seen: _Seen, budget: int, version: str, running: str
-           ) -> list[Item]:
-    found = []
-    if budget:
-        text = f"E-mails {person.name} when a month passes {budget // 2} and {budget}, in the money of your bill. It stops nothing"
-        found.append(Item("azure_monitor", "Budget", names["group"], text, change="keep" if seen.budget else "create"))
-    steps, apps = sum(node.kind == "step" for node in pipeline.nodes), len(pipeline.connectors)
-    text = f"{steps} step{'s' * (steps != 1)} and {apps} connector{'s' * (apps != 1)}"
-    return [*found, Item("azure_functions", "Code", version, text,
-                            change="keep" if version == running else "update" if running else "create")]
+def _budget(names: Mapping[str, str], person: Person, seen: _Seen, budget: int) -> list[Item]:
+    if not budget:
+        return []
+    text = f"E-mails {person.name} when a month passes {budget // 2} and {budget}, in the money of your bill. It stops nothing"
+    return [Item("azure_monitor", "Budget", names["group"], text, change="keep" if seen.budget else "create")]
 
 
-def _warnings(pipeline: Pipeline, said: Mapping[str, Any], unsure: str, guess: Price, seen: _Seen) -> Iterator[str]:
+def _warnings(pipeline: Pipeline, said: Mapping[str, Any], unsure: str, guess: Price, seen: _Seen, vault: str) -> Iterator[str]:
     yield guess.counts
-    yield (f"Each function may run {brake.limit(pipeline):,} times a day. Past that the pipeline turns itself off, "
-           "and only you can turn it on again.")
-    if seen.stopped:
-        yield "This pipeline is turned off now. This turns it on again."
+    limit = pipeline.limits.get("events_per_day", EVENTS_PER_DAY)
+    yield f"After {limit:,} events in a day this pipeline pauses and asks you. What arrives waits, none lost."
+    if seen.held:
+        yield f"The deleted Key Vault {vault} is erased for good, with every sign-in that was in it. This cannot be undone."
     if unsure:
         yield f"Azure could not check this list yet: {unsure} Racky asks again before it creates anything else."
     for one in said.get("diagnostics") or ():

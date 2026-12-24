@@ -2,7 +2,7 @@
 
 receive  o endereço público: guarda na fila e responde. Nenhum passo do pipeline roda aqui.
 work     a fila, o relógio (`{"racky": "tick"}`) e a conferência depois de criar (`{"racky": "check"}`).
-brake    os alarmes de gasto, o recomeço deles (`{"racky": "arm"}`) e a pausa pedida no Racky (`{"racky": "pause", "on": true}`).
+brake    o alarme de gasto e o recomeço dele (`{"racky": "arm"}`).
 job      o que não cabe na função: passo longo ou navegador.
 """
 
@@ -19,29 +19,23 @@ import subprocess
 import sys
 import time
 import urllib.parse
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from racky import model
+from racky.engine import start
 from racky.engine.core import Engine, WebRequest
-from racky.engine.worker import InProcess
 from racky.places.aws import ports
+from racky.places.aws import brake as switches
 from racky.places.aws.api import Access
-from racky.places.aws.brake import PART, Day, Switches, limit
 from racky.places.aws.sign import inside
-from racky.ports import Message, Place, PlaceError, Unavailable
+from racky.ports import Message, Place, Unavailable
 
-ROOT = Path(__file__).resolve().parents[3]  # onde o zip foi aberto: `racky/`, `pipeline/` e, com requirements.txt, `site/`
+ROOT = Path(__file__).resolve().parents[3]  # onde o zip foi aberto: `racky/` e `pipeline/`
 SPARE = 10    # segundos que sobram para gravar e responder antes de a AWS matar a função
 AFTER = 30    # segundos depois do fim da função até o que ela segurava voltar para a fila; o motor já soltou as fichas 10 antes
 PARALLEL = 8  # chamadas ao mesmo tempo ao DynamoDB e ao S3
-DAY = 86400
 FIRST_WAIT, LONGEST_WAIT = 30, 900
 HURRY = os.environ.get("_HANDLER", "").endswith(".receive")  # quem responde a um app tem poucos segundos
-
-if (ROOT / "site").is_dir():
-    sys.path.append(str(ROOT / "site"))
 
 
 def receive(event: dict[str, Any], context: Any) -> dict[str, Any]:
@@ -58,18 +52,13 @@ def work(event: dict[str, Any], context: Any) -> dict[str, Any] | None:
     if event.get("racky") == "check":
         return _check()
     if event.get("racky") == "tick":
-        if not _day().wait():
-            _engine().tick()
+        _engine().tick()
         return None
     queue = _place().queue
     messages = queue.given(event["Records"])
     ready = [message for message in messages if message.handle.ready]
-    wait = _day().wait(len(ready)) if ready else 0
     try:
-        if wait:
-            for message in ready:
-                queue.retry(message, wait)
-        elif ready:
+        if ready:
             left = context.get_remaining_time_in_millis() / 1000
             queue.hold(ready, math.ceil(left) + AFTER)
             _engine().work(ready, time.time() + left - SPARE)
@@ -79,27 +68,12 @@ def work(event: dict[str, Any], context: Any) -> dict[str, Any] | None:
 
 
 def brake(event: dict[str, Any], context: Any) -> None:
-    """Um alarme não depende do motor, que pode ser justamente o que está com defeito. A pausa da pessoa é só a do motor, que segue
-    guardando o que chega; soltar a pausa solta também o que um alarme fechou."""
-    state, switches, alarm = _place().state, Switches(_access(), _names(), _place().jobs), event.get("alarmData")
-    steps: list[Callable[[], Any]]
-    if alarm and alarm["alarmName"].endswith("-flood"):
-        logging.error("Racky closed the public address of this pipeline: too many calls came in. %s", alarm["state"]["reason"])
-        steps = [lambda: switches.door(False)]
-    elif alarm:
-        logging.error("Racky stopped the work of this pipeline: it was costing too much. %s", alarm["state"]["reason"])
-        steps = [lambda: switches.belt(False), switches.stop_jobs,
-                 lambda: state.put("meta", "paused", {"why": "cost", "at": time.time(), "until": None})]
-    elif event["racky"] == "arm":  # quem acabou de religar tem um dia: até lá os alarmes ainda somam o que foi gasto antes
-        steps = [] if state.get(PART, "released") else [switches.arm]
-    elif event["on"]:
-        steps = [lambda: _engine().pause(True)]
+    """Não abre o motor, que pode ser justamente o que está com defeito."""
+    if "alarmData" in event:
+        logging.error("Racky slowed this pipeline down: it was costing too much. %s", event["alarmData"]["state"]["reason"])
+        switches.slow(_access(), _names())
     else:
-        steps = [lambda: state.put(PART, "released", {}, ttl=DAY), lambda: _engine().pause(False),
-                 lambda: switches.belt(True), lambda: switches.door(True)]
-    problems = [problem for step in steps if (problem := _problem(step))]
-    if problems:
-        raise PlaceError(" ".join(problems))
+        switches.arm(_access(), _names())
 
 
 def main(do: str) -> int:
@@ -114,7 +88,9 @@ def main(do: str) -> int:
             logging.exception("%s stopped on an error", node)
             return 1
         return 0
-    seconds = _pipeline().node(node).timeout + SPARE
+    engine = _engine()
+    engine.swap.look(now=True)  # um conserto pode ter mudado o tempo deste nó
+    seconds = engine.pipeline.node(node).timeout + SPARE
     try:
         code = subprocess.run([sys.executable, "-m", "racky.places.aws.entry", "node"], cwd=ROOT, timeout=seconds).returncode
     except subprocess.TimeoutExpired:
@@ -140,11 +116,6 @@ def _access() -> Access:
 
 
 @functools.cache
-def _pipeline() -> model.Pipeline:
-    return model.load(ROOT / "pipeline")
-
-
-@functools.cache
 def _place() -> Place:
     names = _names()
     info = {"version": names["version"], "parallel": PARALLEL, "worker": "AWS Fargate" if "node" in names else "AWS Lambda"}
@@ -153,22 +124,7 @@ def _place() -> Place:
 
 @functools.cache
 def _engine() -> Engine:
-    return Engine(_place(), _pipeline(), InProcess())
-
-
-@functools.cache
-def _day() -> Day:
-    return Day(_place().state, limit(_pipeline()))
-
-
-def _problem(step: Callable[[], Any]) -> str:
-    """Uma parte que falha não deixa as outras ligadas."""
-    try:
-        step()
-    except Exception as error:
-        logging.exception("A part of the brake failed")
-        return str(error) or type(error).__name__
-    return ""
+    return start.load(_place(), ROOT / "pipeline")
 
 
 def _left(queue: ports.SqsQueue, message: Message) -> bool:
@@ -179,13 +135,13 @@ def _left(queue: ports.SqsQueue, message: Message) -> bool:
 
 
 def _check() -> dict[str, Any]:
-    """Lê cada coisa que o motor usa, com o papel da função e não com o login da pessoa."""
-    place = _place()
-    place.state.get("meta", "pipeline")
+    """Lê cada coisa que o motor usa, com o papel da função e não com o login da pessoa, e abre o código que vale agora."""
+    engine, place = _engine(), _place()
+    engine.swap.look(now=True)
     place.files.list("code/", limit=1)
     place.queue.depth()
-    connections = sorted({node.connection for node in _pipeline().nodes if node.connection})
-    return {"version": _names()["version"], "missing": [name for name in connections if place.secrets.get(name) is None]}
+    connections = sorted({node.connection for node in engine.pipeline.nodes if node.connection})
+    return {"version": engine.swap.version, "missing": [name for name in connections if place.secrets.get(name) is None]}
 
 
 def _payload() -> dict[str, Any]:

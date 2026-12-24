@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import contextlib
 import ipaddress
+import os
 import re
 import socket
 import threading
 import time
-from collections.abc import Container, Iterable
+from collections.abc import Iterable
 
 _REQUEST = re.compile(r"CONNECT \[?([^\s\[\]/@]+?)\]?:(\d{1,5}) HTTP/1\.[01]")
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
@@ -54,14 +55,14 @@ def next_door(mine: str, other: str) -> bool:
 
 
 class Proxy:
-    """Uma porta em 127.0.0.1 com uma lista. `hosts` pode mudar entre um pedido e outro do mesmo processo.
+    """Uma porta em 127.0.0.1 com uma lista. `hosts` e `near` podem mudar entre um pedido e outro do mesmo processo.
 
-    `private_ok` existe só para os testes: endereços deste Mac que o intermediário aceita mesmo assim.
+    `near`: o "10.0.0.5:5432" que a PESSOA digitou numa conexão de banco ou de e-mail, o único que pode ficar neste Mac ou na rede dele. Também
+    tem que estar em `hosts`. Em desenvolvimento (`RACKY_CONTROL_DEV=1`), `*.localhost` também pode.
     """
 
-    def __init__(self, hosts: Iterable[str] = (), *, private_ok: Container[str] = ()):
-        self.hosts = tuple(hosts)
-        self._private_ok = private_ok
+    def __init__(self, hosts: Iterable[str] = (), *, near: str = ""):
+        self.hosts, self.near = tuple(hosts), near
         self._refusals: dict[str, None] = {}  # em ordem e sem repetir: um passo que insiste não enche o log
         self._open: set[socket.socket] = set()
         self._lock = threading.Lock()
@@ -121,8 +122,9 @@ class Proxy:
             found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
         except (OSError, UnicodeError):
             raise Refused(502, f"The address {host} was not found.") from None
+        inside = f"{host}:{port}" == self.near or (host.endswith(".localhost") and os.environ.get("RACKY_CONTROL_DEV") == "1")
         for *_, address in found:
-            if not public(address[0]) and address[0] not in self._private_ok:
+            if not inside and not public(address[0]):
                 raise Refused(403, _too_close(host, address[0]))
         for family, kind, protocol, _, address in found:
             server = socket.socket(family, kind, protocol)
@@ -132,7 +134,7 @@ class Proxy:
             except OSError:
                 server.close()
                 continue
-            if next_door(server.getsockname()[0], address[0]) and address[0] not in self._private_ok:
+            if not inside and next_door(server.getsockname()[0], address[0]):
                 server.close()
                 raise Refused(403, _too_close(host, address[0]))
             return server
@@ -159,7 +161,8 @@ class Proxy:
 
 
 def _too_close(host: str, address: str) -> str:
-    return f"{host} leads to {address}, which is inside this Mac or its network. A pipeline only reaches the internet."
+    return (f"{host} leads to {address}, which is inside this Mac or its network. A pipeline only reaches the internet, "
+            "and the database or mail server you typed when you signed in.")
 
 
 def _read(client: socket.socket) -> tuple[str, int, bytes]:

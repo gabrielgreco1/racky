@@ -1,6 +1,6 @@
 """As pilhas do CloudFormation: ler o que está de pé, trocar pelo molde que a pessoa aprovou, acompanhar e apagar.
 
-Toda troca é um change set: antes de rodar, a AWS diz o que faria, e o que não está na lista aprovada para tudo.
+Toda troca é um change set, que só nasce depois do sim: antes de rodar, a AWS diz o que faria, e o que não está na lista aprovada para tudo.
 """
 
 from __future__ import annotations
@@ -10,20 +10,21 @@ import json
 import re
 import secrets
 import tempfile
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from racky.places.aws.session import Cli, Refusal, body_of
 from racky.places.aws.template import compact
-from racky.places.base import Say
+from racky.places.base import NotApproved
 from racky.ports import PlaceError, Unavailable
 
 EVERY = 3       # segundos entre uma olhada e outra
 LONGEST = 3600  # segundos acompanhando uma troca, que costuma levar de um a cinco minutos
 _ALONE = 300    # segundos sem alcançar a AWS antes de desistir de acompanhar
 _STACK = "AWS::CloudFormation::Stack"
+Done = Callable[[Mapping[str, Any]], None]
 _HOLDS = frozenset({"AWS::S3::Bucket", "AWS::DynamoDB::Table", "AWS::SQS::Queue"})  # trocar por outro perderia o que tem dentro
 _WRAPPED = re.compile(r'^Resource handler returned message: "(.*?)"?(?: \(RequestToken: .*)?$', re.DOTALL)
 _DETAIL = re.compile(r" \(Service: .*$", re.DOTALL)
@@ -49,11 +50,15 @@ class Live:
     def resources(self) -> Mapping[str, Any]:
         return self.body["Resources"]
 
-    def runs(self, body: str, version: str) -> bool:
-        """Já é este molde, com este código?"""
+    @property
+    def names(self) -> dict[str, str]:
+        """Como os contratos os chamam: é isto que vai em `Deployment.names`."""
+        return {name.lower(): value for name, value in self.outputs.items()}
+
+    def runs(self, body: str) -> bool:
+        """Já é este molde? O código novo não conta: ele se troca com tudo no ar (`swap.publish`)."""
         new = json.loads(body)
-        same = new["Resources"] == self.resources and new.get("Outputs") == self.body.get("Outputs")
-        return same and ("Parameters" not in new or version == self.version)
+        return new["Resources"] == self.resources and new.get("Outputs") == self.body.get("Outputs")
 
     def check(self, labels: Mapping[str, str]) -> None:
         """Lança quando não é nossa ou quando a AWS não deixa mexer nela agora."""
@@ -70,56 +75,81 @@ class Live:
         return self.status == "ROLLBACK_COMPLETE" or self.status.endswith("_FAILED")
 
 
+@dataclass(frozen=True, slots=True)
+class Change:
+    """Um change set que a AWS já preparou, com o que ela diz que faria."""
+
+    said: Mapping[str, Any]
+    rows: Sequence[Mapping[str, Any]]
+    live: Live | None
+
+
 class Stacks:
     def __init__(self, cli: Cli, now: Callable[[], float], sleep: Callable[[float], None]):
         self._cli, self._now, self._sleep = cli, now, sleep
 
-    def look(self, name: str) -> Live | None:
+    def look(self, name: str, *, empty: bool = False) -> Live | None:
+        """`empty`: também uma que só guarda o nome, de uma mudança pedida que nunca rodou."""
         try:
             said = self._ask("describe-stacks", "--stack-name", name)["Stacks"][0]
         except Refusal as error:
             if error.kind == "ValidationError" and "does not exist" in str(error):
                 return None
             raise
-        if said["StackStatus"] in ("REVIEW_IN_PROGRESS", "DELETE_COMPLETE"):  # só um pedido de mudança que nunca rodou
+        waiting = said["StackStatus"] == "REVIEW_IN_PROGRESS"
+        if said["StackStatus"] == "DELETE_COMPLETE" or waiting and not empty:
             return None
-        body = body_of(self._ask("get-template", "--stack-name", name, "--template-stage", "Original")["TemplateBody"])
+        body = {"Metadata": {"Racky": []}, "Resources": {}} if waiting else body_of(
+            self._ask("get-template", "--stack-name", name, "--template-stage", "Original")["TemplateBody"])
         given = {one["ParameterKey"]: one["ParameterValue"] for one in said.get("Parameters") or ()}
         return Live(said["StackId"], name, said["StackStatus"], given.get("Version", ""), body,
                     {one["OutputKey"]: one["OutputValue"] for one in said.get("Outputs") or ()},
                     {one["Key"]: one["Value"] for one in said.get("Tags") or ()})
 
-    def apply(self, name: str, body: str, version: str, labels: Mapping[str, str], say: Say) -> Live:
-        """Deixa a pilha igual ao molde. Se já está, não pede nada."""
-        live = self.look(name)
+    def propose(self, name: str, body: str, version: str, labels: Mapping[str, str]) -> Change | None:
+        """Pede a mudança, sem rodar. None: a pilha já é igual ao molde. Lança `NotApproved` se a AWS faria mais do que a pessoa leu."""
+        live, new = self.look(name), json.loads(body)
         if live:
             live.check(labels)
-            if live.runs(body, version):
-                return live
-        change = self._propose(name, body, version, labels, live)
-        if change:
-            new = json.loads(body)
-            surprise = _surprise(change, live, new["Resources"], version) if live else ""
-            if surprise:
-                self._forget(change, live)
-                raise PlaceError(f"{surprise} Nothing was changed.")
-            before = self._known(change["StackId"])
-            try:
-                self._ask("execute-change-set", "--change-set-name", change["ChangeSetId"], changes=True)
-            except Refusal:
-                with contextlib.suppress(PlaceError):  # o motivo que interessa é o primeiro
-                    self._forget(change, live)
-                raise
-            self._follow(change["StackId"], before, new["Metadata"]["Racky"], ("CREATE_COMPLETE", "UPDATE_COMPLETE"), "ready", say)
-        found = self.look(name)
-        if not found:
-            raise PlaceError(f"AWS said {name} was ready, and it is not there.")
-        return found
+            if live.runs(body):
+                return None
+        said = self._propose(name, body, version, labels, live)
+        if not said:
+            return None
+        surprise = _surprise(said, live, new["Resources"], version) if live else ""
+        change = Change(said, new["Metadata"]["Racky"], live)
+        if surprise:
+            self.forget(change)
+            raise NotApproved(f"The account changed. Review it again. {surprise}")
+        return change
 
-    def delete(self, live: Live, say: Say) -> None:
-        before = self._known(live.id)
+    def forget(self, change: Change) -> None:
+        self._ask("delete-change-set", "--change-set-name", change.said["ChangeSetId"], changes=True)
+        if not change.live:  # o pedido já tinha feito a AWS guardar o nome da pilha
+            self._ask("delete-stack", "--stack-name", change.said["StackId"], changes=True)
+
+    def execute(self, change: Change, done: Done) -> None:
+        id = change.said["StackId"]
+        before = self._known(id)
+        try:
+            self._ask("execute-change-set", "--change-set-name", change.said["ChangeSetId"], changes=True)
+        except Refusal:
+            with contextlib.suppress(PlaceError):  # o motivo que interessa é o primeiro
+                self.forget(change)
+            raise
+        self._follow(id, before, change.rows, "UPDATE" if change.live else "CREATE", done)
+
+    def delete(self, live: Live, done: Done) -> None:
+        before = self._known(live.id) if live.rows else frozenset()
         self._ask("delete-stack", "--stack-name", live.id, changes=True)
-        self._follow(live.id, before, live.rows, ("DELETE_COMPLETE",), "gone", say)
+        if live.rows:
+            self._follow(live.id, before, live.rows, "DELETE", done)
+
+    def standing(self, live: Live) -> list[Mapping[str, Any]]:
+        """As linhas de que ainda sobra algum recurso. Uma pilha que parou no meio de apagar já não tem todas."""
+        said = self._ask("describe-stack-resources", "--stack-name", live.id)["StackResources"]
+        there = {one["LogicalResourceId"] for one in said if one["ResourceStatus"] != "DELETE_COMPLETE"}
+        return [row for row in live.rows if there.intersection(row["makes"])]
 
     def _propose(self, name: str, body: str, version: str, labels: Mapping[str, str], live: Live | None) -> dict[str, Any] | None:
         """O change set pronto, ou None quando a AWS não vê nada a mudar."""
@@ -133,7 +163,7 @@ class Stacks:
                              "--tags", *(f"Key={key},Value={value}" for key, value in labels.items()), changes=True)
         while (change := self._ask("describe-change-set", "--change-set-name", made["Id"]))["Status"] != "CREATE_COMPLETE":
             if change["Status"] == "FAILED":
-                self._forget(change, live)
+                self.forget(Change(change, (), live))
                 why = change.get("StatusReason") or ""
                 if live and ("didn't contain changes" in why or "No updates are to be performed" in why):
                     return None
@@ -141,28 +171,26 @@ class Stacks:
             self._sleep(EVERY)
         return change
 
-    def _forget(self, change: Mapping[str, Any], live: Live | None) -> None:
-        self._ask("delete-change-set", "--change-set-name", change["ChangeSetId"], changes=True)
-        if not live:  # o pedido já tinha feito a AWS guardar o nome da pilha
-            self._ask("delete-stack", "--stack-name", change["StackId"], changes=True)
-
-    def _follow(self, id: str, before: frozenset[str], rows: list[dict[str, Any]], good: tuple[str, ...], word: str, say: Say) -> None:
-        """Diz cada linha da lista que termina, e volta quando a pilha termina. Lança com o motivo quando ela termina mal."""
+    def _follow(self, id: str, before: frozenset[str], rows: Sequence[Mapping[str, Any]], doing: str, done: Done) -> None:
+        """Chama `done` a cada linha da lista que termina, e volta quando a pilha termina. Lança com o motivo quando ela termina mal."""
+        good = {"DELETE_COMPLETE"} if doing == "DELETE" else {"CREATE_COMPLETE", "UPDATE_COMPLETE"}
         until, waiting, happened = self._now() + LONGEST, list(rows), []
         for event in self._news(id, before):
             if event:
-                happened.append(event)
-                done = {one["LogicalResourceId"] for one in happened if one["ResourceStatus"].endswith("_COMPLETE")}
-                for row in [row for row in waiting if set(row["makes"]) <= done]:
-                    waiting.remove(row)
-                    say(f"{row['service']} {row['name']} is {word}")
                 whole = event["ResourceType"] == _STACK and event["PhysicalResourceId"] == id
-                if whole and event["ResourceStatus"] in good:
+                if not happened and not (whole and event["ResourceStatus"] == f"{doing}_IN_PROGRESS"):
+                    continue  # ainda é o fim da vez anterior, que a AWS mostrou atrasado
+                happened.append(event)
+                ready = {one["LogicalResourceId"] for one in happened if one["ResourceStatus"] in good}  # desfazer também termina coisas, e não é isto
+                for row in [row for row in waiting if set(row["makes"]) <= ready]:
+                    waiting.remove(row)
+                    done(row)
+                if whole and event["ResourceStatus"] == f"{doing}_COMPLETE":
                     return
                 if whole and not event["ResourceStatus"].endswith("_IN_PROGRESS"):
                     raise PlaceError(_reason(happened, rows))
             elif self._now() > until:
-                raise PlaceError("AWS is taking more than an hour. It goes on by itself. Plan again later to see what is there.")
+                raise PlaceError("AWS is taking more than an hour, and goes on by itself.")
 
     def _news(self, id: str, before: frozenset[str]) -> Iterator[dict[str, Any] | None]:
         """Cada acontecimento novo da pilha, na ordem, e um None a cada olhada."""
@@ -214,7 +242,7 @@ def _surprise(change: Mapping[str, Any], live: Live, new: Mapping[str, Any], ver
     return ""
 
 
-def _reason(events: list[dict[str, Any]], rows: list[dict[str, Any]]) -> str:
+def _reason(events: list[dict[str, Any]], rows: Sequence[Mapping[str, Any]]) -> str:
     """O primeiro erro é a causa. Os seguintes só dizem que o resto foi cancelado."""
     for event in events:
         why = event.get("ResourceStatusReason") or ""

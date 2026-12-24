@@ -860,6 +860,45 @@ class Writing(PostgresCase):
         self.assertEqual(self.save(table, {"id": None, "_v": 1}),
                          ("stop", '"id" is empty in a row, and it is what tells one row from another.'))
 
+    def test_of_the_same_version_the_last_one_wins(self):
+        table = self.table({"id": "integer", "name": "text"})
+        self.assertIsNone(self.save(table, *({"id": number % 50, "name": str(number), "_v": 1} for number in range(2000))))
+        self.assertEqual({int(name) for name, in self.there(columns="name")}, {*range(1950, 2000)})
+
+    def test_the_key_of_the_pipeline_changed(self):
+        columns = {"id": "integer", "name": "text"}
+        self.assertIsNone(self.save(self.table(columns), {"id": 1, "name": "a", "_v": 1}))
+        for other in (self.table(columns, key=("id", "name")), self.table(columns, key=(), how="append", ids=["x"])):
+            kind, text = self.save(other, {"id": 1, "name": "b", "_v": 2})
+            self.assertEqual(kind, "stop")
+            self.assertIn('was made with another "key" or "how". Choose another table name', text)
+        self.assertEqual(self.there(), [(1, "a", 1)])
+
+    def test_a_copy_of_our_table_with_rows_of_the_person(self):
+        self.db.run("CREATE TABLE own (id int PRIMARY KEY, name text, _v bigint); INSERT INTO own VALUES (1, 'old', NULL), (2, 'gone', NULL)")
+        table = self.table({"id": "integer", "name": "text"}, "own")
+        self.assertIsNone(self.save(table, {"id": 1, "name": "new", "_v": 5}, {"id": 2, "_v": 5, "_deleted": True}))
+        self.assertEqual(self.there("own"), [(1, "new", 5)])
+
+    def test_the_connection_falls_in_the_middle_of_a_write(self):
+        """Antes do fim nada ficou; depois do fim, quando só a resposta se perdeu, mandar de novo não repete."""
+        table = self.table({"text": "text"}, "log", (), "append", ["a", "b"])
+        self.good(self.ask("prepare", table=table))
+        rows, real = values.encode([{"text": "x", "_v": 1}, {"text": "y", "_v": 1}]), pg.Connection.run
+        for when, there in (("INSERT", 0), ("COMMIT", 2)):
+            def cut(db, sql):
+                if sql.startswith(when) and when == "COMMIT":
+                    real(db, sql)
+                if sql.startswith(when):
+                    db.query("SELECT pg_terminate_backend(pg_backend_pid())")
+                return real(db, sql)
+            with self.subTest(when):
+                with mock.patch.object(pg.Connection, "run", cut):
+                    self.assertEqual(self.ask("write", table=table, batch=rows).error["kind"], "retry")
+                self.assertEqual(len(self.there("log")), there)
+        self.good(self.ask("write", table=table, batch=rows))
+        self.assertEqual(self.there("log", "text"), [("x",), ("y",)])
+
     def test_columns_that_come_later_or_get_wider(self):
         narrow = self.table({"id": "integer", "total": "integer", "at": "time", "raw": "bytes", "note": "text"})
         wide = self.table({"id": "text", "total": "decimal", "at": "text", "raw": "text", "note": "json", "new": "date"})
@@ -895,7 +934,8 @@ class Writing(PostgresCase):
         self.assertEqual(len(self.there("sales.mixed")), 2)
         for name in ("t" * 64, "a.b.c", ""):
             self.assertIn("is not the name of a table", self.save(self.table({"id": "integer"}, name), {"id": 1, "_v": 1})[1])
-        self.assertIn("takes 1 to 63 bytes", self.save(self.table({"id": "integer", "c" * 64: "text"}), {"id": 1, "_v": 1})[1])
+        self.assertIn("takes 1 to 63 bytes. Give this column a shorter name in the pipeline.",
+                      self.save(self.table({"id": "integer", "c" * 200: "text"}), {"id": 1, "_v": 1})[1])
 
     def test_somebody_dropped_it_in_the_middle(self):
         table = self.table({"id": "integer", "name": "text"})
@@ -1027,7 +1067,8 @@ class ThroughTheProxy(PostgresCase):
             slow = server.open(until=time.time() + 0.3)
             with self.assertRaises(pg.TimedOut):
                 slow.query("SELECT pg_sleep(9)")
-        self.assertEqual(tunnel.asked, [f"CONNECT 127.0.0.1:{server.port} HTTP/1.1"] * 3)  # o cancelamento também
+        asked = [line.rpartition(" ")[0] for line in tunnel.asked]  # a versão do HTTP muda com a do Python
+        self.assertEqual(asked, [f"CONNECT 127.0.0.1:{server.port}"] * 3)  # o cancelamento também
 
     def test_the_proxy_says_no(self):
         with (contextlib.closing(Tunnel(b"HTTP/1.1 403 Not in the list\r\n\r\n")) as tunnel,

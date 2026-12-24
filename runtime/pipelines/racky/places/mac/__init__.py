@@ -26,12 +26,15 @@ def place(name: str, home: Path, vault: Vault, now: Clock = time.time, *, versio
     """O `Place` de um pipeline neste Mac: `state.sqlite3` e `files/` em `<home>/pipelines/<name>/`. Termine com `close`.
 
     `version`: a do código que começa rodando; o motor a compara com a que foi aprovada depois (`meta/code`). `info["tables"]` é o arquivo
-    das tabelas deste lugar, onde grava um destino `sqlite` que não diz o arquivo.
+    das tabelas deste lugar, onde grava um destino `sqlite` que não diz o arquivo; `info["keep"]`, onde o código preso lê as linhas guardadas;
+    `info["scratch"]`, o que é apagado a cada partida. Fica aqui porque o macOS apaga da pasta temporária dele o que passa três dias sem uso.
     """
     folder = folder_of(name, home)
     database = Database(folder / "state.sqlite3")
-    return Place("mac", name, Files(folder / "files"), State(database, now), Queue(database, now), Secrets(vault), info={
-        "folder": str(folder), "tables": str(folder / "tables.sqlite3"), "worker": "This Mac", "version": version,
+    secrets = Secrets(vault, folder.parent / "locks")
+    return Place("mac", name, Files(folder / "files"), State(database, now), Queue(database, now), secrets, info={
+        "folder": str(folder), "tables": str(folder / "tables.sqlite3"), "scratch": str(folder / "scratch"),
+        "keep": str(folder / "scratch" / "keep"), "worker": "This Mac", "version": version,
         "parallel": 32})  # gravações ao mesmo tempo dividem um só esvaziamento do disco (veja `Database.write`)
 
 

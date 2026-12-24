@@ -6,16 +6,17 @@ escrito, letra por letra, no plano que a pessoa aprovou.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import re
 import shlex
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TypeVar
 
-from racky.places.base import Account, Approval, Command, CommandFailed, Deployment, NotApproved, Plan, Say
+from racky.places.base import Account, Approval, Command, CommandFailed, Deployment, NotApproved, Plan, Say, SignInNeeded
 from racky.places.gcp import ports
 from racky.places.gcp.api import Google, Refused
 from racky.places.gcp.token import of_person, signed_in
@@ -49,18 +50,6 @@ class Order:
         return shlex.join(["gcloud", *self.arguments]) + (f" < {self.stdin}" if self.stdin else "")
 
 
-@dataclass(frozen=True, slots=True)
-class Ask:
-    """Um pedido que muda a conta por HTTP: só o limite de gasto, que o `gcloud` estável não sabe pôr."""
-
-    method: str
-    path: str
-    stdin: str
-
-    def __str__(self) -> str:
-        return f"{self.method} https://billingbudgets.googleapis.com/v1/{self.path} < {self.stdin}"
-
-
 def ordering(project: str, person: str) -> Callable[..., Order]:
     """Todo comando diz o projeto e a pessoa: os que o `gcloud` usa por padrão podem ser outros."""
     def order(*arguments: str, stdin: str = "", timeout: float = 300) -> Order:
@@ -77,11 +66,23 @@ class Session:
     approved: frozenset[str] = frozenset()
     googles: dict[tuple[str, str], Google] = field(default_factory=dict)
 
-    def allowed(self, plan: Plan, approval: Approval) -> Session:
-        """Uma sessão que pode mudar a conta, e só com o que está neste plano. A de sempre continua sem poder."""
+    @contextlib.contextmanager
+    def allowed(self, plan: Plan, approval: Approval) -> Iterator[Session]:
+        """Uma sessão que pode mudar a conta, só dentro deste bloco, só com o que está neste plano e só com o login de quem o viu. A de sempre
+        continua sem poder."""
         gcloud = dataclasses.replace(self.gcloud)
-        gcloud.allow(plan, approval)
-        return dataclasses.replace(self, gcloud=gcloud, approved=frozenset(plan.files[COMMANDS].splitlines()))
+        with gcloud.allowed(plan, approval):
+            person = self.person()
+            if person != plan.account.person:
+                raise NotApproved(f"This plan is for {plan.account.person}, and the sign-in of Google Cloud is now {person}. Review it again.")
+            yield dataclasses.replace(self, gcloud=gcloud, approved=frozenset(plan.files[COMMANDS].splitlines()))
+
+    def person(self) -> str:
+        """Quem está com o login ativo no `gcloud`."""
+        person = signed_in(self.gcloud.run, "auth", "list", "--filter=status:ACTIVE", "--format=value(account)", "--quiet").strip()
+        if not person:
+            raise SignInNeeded("Sign in to Google Cloud.", [self.gcloud.program, "auth", "login"])
+        return person
 
     def google(self, account: Account) -> Google:
         """Todo pedido diz a pessoa e o projeto: os que o `gcloud` usa por padrão podem ser outros."""
@@ -91,7 +92,7 @@ class Session:
             self.googles[who] = Google(token, self.addresses, account.id, sleep=self.sleep)
         return self.googles[who]
 
-    def check(self, orders: Iterable[Order | Ask]) -> None:
+    def check(self, orders: Iterable[Order]) -> None:
         """Antes do primeiro comando: descobrir no meio que falta um sim deixaria metade criada."""
         if any(str(order) not in self.approved for order in orders):
             raise NotApproved(CHANGED)
@@ -100,16 +101,9 @@ class Session:
         self.check([order])
         signed_in(self.gcloud.run, *order.arguments, stdin=stdin, changes=True, timeout=order.timeout)
 
-    def send(self, google: Google, ask: Ask, body: str) -> None:
-        self.check([ask])
-        began = self.now()
-        google.call("budgets", ask.method, ask.path, data=body.encode(), headers={"content-type": "application/json"}, repeat=False)
-        took = round(self.now() - began, 2)
-        self.gcloud.ran.append({"command": str(ask).split(), "code": 0, "at": began, "seconds": took, "changes": True})
-
-    def patiently(self, step: Callable[[], One], say: Say) -> One:
-        """Repete por alguns minutos o que passa sozinho."""
-        until, wait = self.now() + PATIENCE, 5
+    def patiently(self, step: Callable[[], One], say: Say, until: float = 0) -> One:
+        """Repete por alguns minutos o que passa sozinho. `until`: a hora de desistir, quando vários passos dividem a mesma paciência."""
+        until, wait = until or self.now() + PATIENCE, 5
         while True:
             try:
                 return step()

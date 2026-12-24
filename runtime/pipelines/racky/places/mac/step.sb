@@ -27,17 +27,18 @@
 (allow file-read* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom") (subpath "/dev/fd"))
 (allow file-write-data (literal "/dev/null"))
 
-; só leitura: o Python com as bibliotecas dele, os pacotes do pipeline, o motor e a pasta do conector ou do pipeline
+; só leitura: o Python com as bibliotecas dele, os pacotes do pipeline, o motor, a pasta do conector ou do pipeline e, num passo, a das linhas
+; guardadas (`keep`)
 (allow file-read* file-map-executable
   (subpath (param "PYTHON")) (subpath (param "LIBRARIES")) (subpath (param "LINKS")) (subpath (param "PACKAGES")))
-(allow file-read* (subpath (param "RACKY")) (subpath (param "CODE")))
+(allow file-read* (subpath (param "RACKY")) (subpath (param "CODE")) (subpath (param "KEEP")))
 (allow file-read-data (literal (param "ABOVE_RACKY"))) ; o `import racky` lista a pasta de cima
 (deny file-read* (require-all (subpath (param "CODE")) (regex #"/(\.git|\.env[^/]*)(/|$)")))
 ; das pastas de cima, só nome e data
 (allow file-read-metadata
   (path-ancestors (param "PYTHON")) (path-ancestors (param "LIBRARIES")) (path-ancestors (param "LINKS"))
-  (path-ancestors (param "PACKAGES")) (path-ancestors (param "RACKY")) (path-ancestors (param "CODE")) (path-ancestors (param "SCRATCH"))
-  (path-ancestors (param "TABLES")))
+  (path-ancestors (param "PACKAGES")) (path-ancestors (param "KEEP")) (path-ancestors (param "RACKY")) (path-ancestors (param "CODE"))
+  (path-ancestors (param "SCRATCH")) (path-ancestors (param "TABLES")))
 
 ; leitura e escrita: só o rascunho deste processo. A pasta em si não pode sair do lugar: trocada por um link, nossa limpeza apagaria o alvo
 (allow file-read* file-write* (subpath (param "SCRATCH")))

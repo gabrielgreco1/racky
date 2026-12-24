@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -20,9 +21,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from racky.engine.core import Engine
-from racky.engine.worker import InProcess
-from racky.places.aws import template
+from racky.places import package
 from racky.places.aws.deploy import AwsDeployer
 from racky.places.aws.session import QUIET
 from racky.places.base import Approval, Command, Deployment, Plan
@@ -43,6 +42,8 @@ THINGS = [  # o que a pessoa já teria na conta
 class OnMoto(unittest.TestCase):
     def setUp(self) -> None:
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="racky-live-")))
+        shutil.copytree(package.ENGINE, self.folder / "racky", ignore=shutil.ignore_patterns("__pycache__", "library", "control"))
+        self.enterContext(mock.patch.object(package, "ENGINE", self.folder / "racky"))  # quem edita o motor agora não muda o pacote no meio
         self.enterContext(warnings.catch_warnings(action="ignore", category=ResourceWarning))  # as threads do motor, com a conexão delas
         url = self.enterContext(live.moto())
         self.enterContext(mock.patch.dict(os.environ, live.signed_in(self.folder / "home", url), clear=True))
@@ -50,6 +51,7 @@ class OnMoto(unittest.TestCase):
         self.command = Command("aws", env={**QUIET, "AWS_ENDPOINT_URL": url})
         self.deployer = AwsDeployer(self.command)
         self.account, = self.deployer.accounts()
+        self.saved: list[Deployment] = []
 
     def aws(self, words: str) -> Any:
         """Um comando da pessoa, e não do Racky."""
@@ -59,21 +61,17 @@ class OnMoto(unittest.TestCase):
 
     def write(self, tidy: str = "row", needs: str = "") -> None:
         files = {**self.outside.files(tidy), "requirements.txt": needs}
-        self.pipeline = shop.folder(self.folder / "shop", files=files, nodes=self.outside.nodes({"shop": {"start": {"webhook": True}}}))
+        self.pipeline = shop.folder(self.folder / "shop", files=files, nodes=self.outside.nodes())
 
     def create(self, current: Deployment | None = None) -> tuple[Plan, Deployment]:
         plan = self.deployer.plan(self.pipeline, self.account, current)
-        return plan, self.deployer.create(self.pipeline, plan, yes(plan), shop.CONNECTIONS, lambda _: None)
+        return plan, self.deployer.create(self.pipeline, plan, yes(plan), shop.connections(self.pipeline), lambda _: None, self.saved.append)
 
-    def remove(self, made: Deployment, data: bool) -> Plan:
+    def remove(self, made: Deployment, data: bool) -> list[str]:
+        """O que ainda está na conta."""
         plan = self.deployer.removal("shop-orders", made, data)
-        self.deployer.remove(plan, made, yes(plan), lambda _: None)
-        return plan
-
-    def address(self, made: Deployment) -> str:
-        engine = Engine(self.deployer.connect(made), self.pipeline, InProcess())
-        self.addCleanup(engine.close)
-        return engine.register("shop", made.address)
+        self.assertNotIn("Found, made by Racky", {item.detail for item in plan.items if "/webhook-" not in item.name})
+        return [item.service for item in self.deployer.remove(plan, made, yes(plan), lambda _: None, self.saved.append)]
 
     def names(self, made: Deployment, key: str) -> str:
         return "\n".join(zipfile.ZipFile(io.BytesIO(self.deployer.connect(made).files.get(key))).namelist())
@@ -85,7 +83,9 @@ class OnMoto(unittest.TestCase):
         self.write()
         plan, made = self.create()
         self.assertEqual({item.change for item in plan.items}, {"create"})
-        address = self.address(made)
+        address = self.deployer.connect(made).secrets.get("webhook-shop")["address"]  # o próprio pipeline o criou
+        self.assertEqual({one["state"] for one in made.things}, {"made"})
+        self.assertEqual(self.deployer.running(self.account), [made])
         self.assertEqual((self.outside.send(address, order(1)), self.outside.send(address, order(1), token="wrong")), (200, 401))
         self.assertEqual(self.outside.totals(), {"1": "1.50"})
 
@@ -95,12 +95,12 @@ class OnMoto(unittest.TestCase):
         self.assertEqual([one["command"] for one in self.command.ran if one["changes"]], [])
 
         self.write(tidy='{**row, "total": "1.00"}', needs="pydantic-core==2.41.5\n")
+        self.command.ran.clear()
         plan, made = self.create(made)
-        changed = [item for item in plan.items if item.change != "keep"]
-        self.assertEqual([(item.service, item.change) for item in changed], [("Code", "update")])
-        whole, plain = (self.names(made, f"code/{plan.version}{end}.zip") for end in ("-aws", ""))
-        self.assertRegex(whole, r"\nsite/pydantic_core/\S+\.cpython-312-aarch64-linux-gnu\.so\n")  # o sistema da função, e não o deste Mac
-        self.assertNotIn("site/", plain)
+        self.assertEqual((plan.does, [(item.service, item.change) for item in plan.items]), ("code", [("Code", "update")]))
+        self.assertEqual([one["command"] for one in self.command.ran if one["changes"]], [])
+        self.assertRegex(self.names(made, f"code/{plan.version}.zip"),  # o sistema da função, e não o deste Mac
+                         r"\npipeline/packages/pydantic_core/\S+\.cpython-312-aarch64-linux-gnu\.so\n")
 
         self.deployer.pause(made, True)
         self.assertEqual(self.outside.send(address, order(2)), 200)
@@ -110,10 +110,9 @@ class OnMoto(unittest.TestCase):
         self.assertEqual(self.outside.totals()["3"], "1.00")
 
         self.assertEqual(self.stacks(), {"racky-shop-orders-data", "racky-shop-orders-app"})
-        plan = self.remove(made, data=False)
-        self.assertEqual({item.service for item in plan.items if item.change == "keep"}, {"S3", "DynamoDB", "CloudFormation"})
+        self.assertEqual(self.remove(made, data=False), ["S3", "DynamoDB", "CloudFormation"])
         self.assertEqual((self.stacks(), self.aws("ssm describe-parameters")["Parameters"]), ({"racky-shop-orders-data"}, []))
-        self.remove(made, data=True)
+        self.assertEqual(self.remove(self.saved[-1], data=True), [])
         self.assertEqual((self.stacks(), self.aws("s3api list-buckets")["Buckets"]), (set(), []))
         self.assertEqual(self.aws("dynamodb list-tables")["TableNames"], [])
         last = self.deployer.plan(self.pipeline, self.account, None)

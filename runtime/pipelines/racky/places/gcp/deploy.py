@@ -10,8 +10,8 @@ from typing import Any
 from racky.engine import hold
 from racky.engine.kit import Kit
 from racky.model import Pipeline
-from racky.places.base import Account, Approval, Command, Deployment, NotApproved, Plan, Say, Thing
-from racky.places.gcp import clear, found, planner
+from racky.places.base import Account, Approval, Command, Deployment, Item, NotApproved, Plan, Save, Say, Thing
+from racky.places.gcp import clear, found, packages, planner
 from racky.places.gcp.build import Build
 from racky.places.gcp.crashes import crashes
 from racky.places.gcp.session import GCLOUD, Session
@@ -33,15 +33,17 @@ class GcpDeployer:
     def found(self, account: Account) -> list[Thing]:
         return found.found(self._session, account)
 
-    def plan(self, pipeline: Pipeline, account: Account, current: Deployment | None) -> Plan:
-        return planner.plan(self._session, pipeline, account, current)
+    def running(self, account: Account) -> list[Deployment]:
+        return found.running(self._session, account)
 
-    def create(self, pipeline: Pipeline, plan: Plan, approval: Approval, secrets: Mapping[str, Mapping[str, Any]], say: Say) -> Deployment:
-        """Lança `build.Unfinished` se parar no meio."""
-        session = self._session.allowed(plan, approval)
-        if plan.does != "create":
+    def plan(self, pipeline: Pipeline, account: Account, current: Deployment | None) -> Plan:
+        return planner.plan(self._session, pipeline, packages.content(pipeline, self._uv), account, current)
+
+    def create(self, pipeline: Pipeline, plan: Plan, approval: Approval, secrets: Mapping[str, Mapping[str, Any]], say: Say, save: Save) -> Deployment:
+        if plan.does not in ("create", "code"):
             raise NotApproved("This is not a plan to create anything.")
-        return Build(session, self._uv, pipeline, plan, approval.by, say).run(secrets)
+        with self._session.allowed(plan, approval) as session:
+            return Build(session, pipeline, packages.content(pipeline, self._uv), plan, approval.by, say, save).run(secrets)
 
     def connect(self, deployment: Deployment) -> Place:
         return self._session.connect(deployment)
@@ -57,11 +59,11 @@ class GcpDeployer:
     def removal(self, pipeline: str, deployment: Deployment, data: bool) -> Plan:
         return clear.plan(self._session, pipeline, deployment, data)
 
-    def remove(self, plan: Plan, deployment: Deployment, approval: Approval, say: Say) -> None:
-        session = self._session.allowed(plan, approval)
+    def remove(self, plan: Plan, deployment: Deployment, approval: Approval, say: Say, save: Save) -> list[Item]:
         if plan.does != "remove":
             raise NotApproved("This is not a plan to remove anything.")
-        clear.remove(session, plan, deployment, say)
+        with self._session.allowed(plan, approval) as session:
+            return clear.remove(session, plan, deployment, say, save)
 
     def crashes(self, deployment: Deployment, since: float) -> list[dict[str, Any]]:
         return crashes(self._session.google(deployment.account), deployment.names, since)

@@ -161,8 +161,9 @@ class Azurite(PortsContract, unittest.TestCase):
 
     def test_a_message_dies_and_comes_back(self):
         queue = self.kept.queue
+        queue.LIVES = 5  # as vinte de verdade levariam meio minuto: o relógio do Azurite não pula
         queue.send([{"n": 1, "body": "x" * 60_000}, {"n": 2}])
-        for _ in range(5):
+        for _ in range(queue.LIVES):
             self.drain(queue, 2, lease=1)
             self.wait(1.2)
         self.assertEqual(queue.receive(10, 30), [])

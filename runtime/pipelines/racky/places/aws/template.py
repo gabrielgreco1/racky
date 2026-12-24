@@ -19,12 +19,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from racky.model import Node, Pipeline
-from racky.places.aws import brake, cost
-from racky.places.aws.clock import crons
+from racky.model import EVENTS_PER_DAY, Node, Pipeline
+from racky.places.aws import cost
 from racky.ports import PlaceError
 
-PYTHON = "python3.12"  # a mesma versão na função, na imagem do Playwright e nos pacotes de requirements.txt
+PYTHON = "python3.12"  # a da imagem do Playwright: os pacotes de requirements.txt são os mesmos na função e nos contêineres
 PLAYWRIGHT = "1.66.0"
 IMAGES = {"job": "public.ecr.aws/docker/library/python:3.12-slim", "browser": f"mcr.microsoft.com/playwright/python:v{PLAYWRIGHT}-noble"}
 LOG_DAYS = 14
@@ -35,7 +34,7 @@ WORKERS = 10       # lotes ao mesmo tempo, para o pipeline não tomar a conta in
 FEW_WORKERS = 4    # em conta nova, que só tem 10 execuções no total
 KEEP_DAYS = {"queue/": 15, "stage/": 30, "flush/": 30, "logs/": 30, "raw/": 90, "runs/": 90}
 _BODY, _RIGHTS, _VARIABLES = 51_200, 10_240, 4_096  # o máximo da AWS: do molde, das permissões de um papel e do ambiente de uma função
-_CODE = "code/${Version}-aws.zip"
+_CODE = "racky/${Version}.zip"  # fora de `code/`, onde o motor só guarda os últimos: a AWS volta a este quando uma troca falha
 _TICK, _ARM = '{"racky":"tick"}', '{"racky":"arm"}'
 _KEPT = {"DeletionPolicy": "Delete", "UpdateReplacePolicy": "Retain"}  # apagar é um pedido da pessoa; trocar por outro nunca leva o dado
 
@@ -85,8 +84,10 @@ def compact(body: str) -> str:
 
 
 def _size(value: Any) -> int:
-    """Letras depois que a AWS troca cada referência pelo endereço de verdade, que não passa de 130."""
-    return len(re.sub(r'\{"(Ref|Fn::GetAtt)":[^{}]*\}', "x" * 130, compact(json.dumps(value))))
+    """Letras depois que a AWS troca cada referência pelo endereço de verdade, que não passa de 130, e a região e a conta, de 14."""
+    text = re.sub(r"\$\{AWS::\w+\}", "x" * 14, compact(json.dumps(value)))
+    text = re.sub(r'\{"Fn::Sub":("[^"]*")\}', r"\1", text)
+    return len(re.sub(r'\{"(Ref|Fn::GetAtt)":[^{}]*\}', "x" * 130, text))
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +115,7 @@ class Here:
     pipeline: Pipeline
     account: str
     region: str
+    engine: str        # resumo do motor que vai junto: quando ele muda, as funções mudam; o resto do código se troca com tudo no ar
     room: bool = True  # sobra na conta o bastante para reservar `RESERVED` execuções
 
     def name(self, what: str) -> str:
@@ -159,14 +161,19 @@ class Here:
         packages = self.pipeline.folder and self.pipeline.folder / "requirements.txt"
         return 1024 if packages and packages.is_file() and packages.read_bytes().strip() else 512
 
-    @functools.cached_property
+    @property
     def events(self) -> int:
-        """O teto por dia."""
-        return brake.limit(self.pipeline)
+        """O teto por dia. Quem conta e pausa é o motor."""
+        return self.pipeline.limits.get("events_per_day", EVENTS_PER_DAY)
+
+    @property
+    def workers(self) -> int:
+        return WORKERS if self.room else FEW_WORKERS
 
 
 def data(here: Here) -> Stack:
-    return Stack(here.name("data"), f"Racky pipeline {here.pipeline.name}: the data it keeps.", [_files(here), _state(here)])
+    return Stack(here.name("data"), f"Racky pipeline {here.pipeline.name}: the data it keeps.", [_files(here), _state(here)],
+                 outputs=_stores(here))
 
 
 def app(here: Here) -> Stack:
@@ -219,21 +226,23 @@ def _queues(here: Here) -> list[Part]:
 def _receive(here: Here) -> list[Part]:
     reserved = {"ReservedConcurrentExecutions": RESERVED} if here.room else {}
     anyone = {"FunctionName": _get("Receive", "Arn"), "Principal": "*"}
-    makes = {
-        "Receive": _function(here, "receive", timeout=10, memory=512, env=_places(), **reserved),
+    makes = {"Receive": _function(here, "receive", timeout=10, memory=512, env=_places(), **reserved)}
+    address = {
         "ReceiveUrl": _made("Lambda::Url", {"TargetFunctionArn": _get("Receive", "Arn"), "AuthType": "NONE", "InvokeMode": "BUFFERED"}),
         # Um endereço público precisa das duas permissões desde outubro de 2025; só com a primeira ele responde 403.
         "ReceiveUrlOpen": _permission({**anyone, "Action": "lambda:InvokeFunctionUrl", "FunctionUrlAuthType": "NONE"}),
         "ReceiveUrlRuns": _permission({**anyone, "Action": "lambda:InvokeFunction", "InvokedViaFunctionUrl": True}),
     }
     apps = _names(here.pipeline.connectors[node.connector or ""].title for node in here.hooks)
-    papers = ["webhook-*", *dict.fromkeys(node.connection for node in here.hooks if node.connection)]
+    connections = dict.fromkeys(node.connection for node in here.hooks if node.connection)
+    papers = ["webhook-*", *(paper for name in connections for paper in (name, f"{name}.*"))]
     rights = [
         *_send_rights(here),
         _allow("dynamodb:PutItem", _table_arn(here), {"ForAllValues:StringEquals": {"dynamodb:LeadingKeys": ["batch"]}}),  # quantos recusou
-        _allow("ssm:GetParameter", [_secret_arn(here, name) for name in papers]),
+        _allow("ssm:GetParameters", [_secret_arn(here, name) for name in papers]),
     ]
-    return [Part("aws_lambda", "Lambda", here.name("receive"), f"Takes events from {apps}", makes, public=True),
+    return [Part("aws_lambda", "Lambda", here.name("receive"), f"Takes events from {apps}", makes),
+            Part("aws_lambda", "Public address", here.name("receive"), f"Open to the internet, for the events of {apps}", address, public=True),
             _role(here, "receive", "lambda", rights, "Puts events in the queue and reads what proves who sent them")]
 
 
@@ -241,7 +250,7 @@ def _work(here: Here) -> list[Part]:
     mapping = _made("Lambda::EventSourceMapping", {
         "EventSourceArn": _get("Queue", "Arn"), "FunctionName": _get("Work", "Arn"), "BatchSize": 10, "Enabled": True,
         "FunctionResponseTypes": ["ReportBatchItemFailures"],
-        "ScalingConfig": {"MaximumConcurrency": WORKERS if here.room else FEW_WORKERS}})
+        "ScalingConfig": {"MaximumConcurrency": here.workers}})
     work = _function(here, "work", timeout=here.timeout, memory=here.memory, env={**_places(), **_jobs_places(here)})
     does = f"Runs {many(len(here.short), 'short step')}" if here.short else "Starts the jobs"
     detail = f"{does}, up to {here.events:,} events a day"
@@ -250,36 +259,27 @@ def _work(here: Here) -> list[Part]:
 
 
 def _clock(here: Here) -> list[Part]:
-    """`live`: todo minuto. `runs`: só nos horários marcados, e nada fica ligado entre uma corrida e outra. E uma vez por dia os alarmes
-    recomeçam."""
-    times, detail = _wakes(here.pipeline)
-
-    def when(name: str, expression: str, zone: str, function: str, ask: str) -> dict[str, Any]:
+    """Todo minuto, nos dois modos: quem sabe se já é hora é o motor, com o fuso do pipeline. E uma vez por dia o alarme recomeça."""
+    def when(name: str, rate: str, function: str, ask: str) -> dict[str, Any]:
         return _made("Scheduler::Schedule", {
             "Name": f"{here.name('clock')}-{name}", "GroupName": _ref("Clock"), "FlexibleTimeWindow": {"Mode": "OFF"},
-            "ScheduleExpression": expression, "ScheduleExpressionTimezone": zone,
-            "Target": {"Arn": _get(function, "Arn"), "RoleArn": _get("ClockRole", "Arn"), "Input": ask}})
+            "ScheduleExpression": rate, "Target": {"Arn": _get(function, "Arn"), "RoleArn": _get("ClockRole", "Arn"), "Input": ask}})
 
-    marks = {_digest(f"{expression} {zone}", 8): (expression, zone) for expression, zone in times}
     makes = {"Clock": _made("Scheduler::ScheduleGroup", {"Name": here.name("clock")}),
-             **{f"Clock{mark}": when(mark, *time, "Work", _TICK) for mark, time in marks.items()},
-             "ClockArm": when("arm", "rate(1 day)", "UTC", "Brake", _ARM)}
+             "ClockTick": when("tick", "rate(1 minute)", "Work", _TICK), "ClockArm": when("arm", "rate(1 day)", "Brake", _ARM)}
     ours = _arn("scheduler", f"schedule-group/{here.name('clock')}")
     trust = {"StringEquals": {"aws:SourceAccount": _ref("AWS::AccountId"), "aws:SourceArn": ours}}
     calls = _allow("lambda:InvokeFunction", [_get("Work", "Arn"), _get("Brake", "Arn")])
-    return [Part("aws_eventbridge", "EventBridge", here.name("clock"), f"{detail}, and once a day to set the alarm again", makes),
+    return [Part("aws_eventbridge", "EventBridge", here.name("clock"), _wakes(here.pipeline), makes),
             _role(here, "clock", "scheduler", [calls], "Calls the functions of this pipeline and nothing else", trust)]
 
 
-def _wakes(pipeline: Pipeline) -> tuple[list[tuple[str, str]], str]:
-    """Quando o relógio acorda o motor, para o Scheduler e em palavras."""
-    if pipeline.mode == "live":
-        return [("rate(1 minute)", "UTC")], "Every minute"
+def _wakes(pipeline: Pipeline) -> str:
     timings = dict.fromkeys(timing for timing in (pipeline.schedule, *(node.timing for node in pipeline.of("source"))) if timing)
-    if not timings:  # quem começa é um app; o relógio só arruma o que ficou para trás
-        return [("cron(0 3 * * ? *)", "UTC")], "Once a day, to tidy up"
+    if pipeline.mode == "live" or not timings:
+        return "Every minute"
     words = "; ".join(f"{timing.words()} ({timing.zone})" if timing.at else timing.words() for timing in timings)
-    return list(dict.fromkeys(one for timing in timings for one in crons(timing))), words
+    return f"{words}, checked every minute"
 
 
 # O que não cabe na função ------------------------------------------------------------------------------------------------------------
@@ -339,26 +339,18 @@ def _task(here: Here, kind: str) -> dict[str, Any]:
 
 # O freio e os registros ----------------------------------------------------------------------------------------------------------------
 def _brake(here: Here) -> list[Part]:
-    dollars = cost.most(here.events)
-    alarms = {"Money": _money(here, dollars), **({"Flood": _flood(here)} if here.hooks else {})}
-    names = [alarm["Properties"]["AlarmName"] for alarm in alarms.values()]
-    env = {**_places(), **_jobs_places(here), "mapping": _ref("WorkQueue"), "alarms": ",".join(names),
-           **({"receive": here.name("receive")} if here.hooks else {})}
-    rights = [*_send_rights(here),
-              _allow(["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:Query"], _table_arn(here)),
-              _allow("lambda:UpdateEventSourceMapping", _arn("lambda", "event-source-mapping:${WorkQueue}")),
-              _allow("cloudwatch:SetAlarmState", [_arn("cloudwatch", f"alarm:{name}") for name in names]),
-              *([_allow("lambda:UpdateFunctionUrlConfig", _get("Receive", "Arn"))] if here.hooks else []),
-              *(_stop_rights(here) if here.long else [])]
-    lets = {f"{id}Rings": _permission({
+    """O alarme fica fora do nosso código, para valer mesmo quando o defeito é nele."""
+    dollars, name = cost.most(here.events), here.name("money")
+    rights = [_allow("lambda:UpdateEventSourceMapping", _arn("lambda", "event-source-mapping:${WorkQueue}")),
+              _allow("cloudwatch:SetAlarmState", _arn("cloudwatch", f"alarm:{name}"))]
+    env = {"mapping": _ref("WorkQueue"), "alarm": name, "workers": str(here.workers)}
+    alarm = {"Money": _money(here, dollars), "MoneyRings": _permission({
         "FunctionName": _get("Brake", "Arn"), "Action": "lambda:InvokeFunction", "Principal": "lambda.alarms.cloudwatch.amazonaws.com",
-        "SourceAccount": _ref("AWS::AccountId"), "SourceArn": _get(id, "Arn")}) for id in alarms}
-    calls = f"{here.events * brake.FLOOD:,} calls come in a day or " if here.hooks else ""
-    stop = {"Brake": _function(here, "brake", timeout=60, memory=512, env=env)}
-    return [Part("aws_lambda", "Lambda", here.name("brake"), "Stops the pipeline when an alarm rings or when you pause it", stop),
-            _role(here, "brake", "lambda", rights, "Closes the address, stops the queue and the jobs"),
-            Part("aws_cloudwatch", "CloudWatch", _names(names), f"The alarm: rings if {calls}a day of work costs over US$ {dollars}",
-                 {**alarms, **lets})]
+        "SourceAccount": _ref("AWS::AccountId"), "SourceArn": _get("Money", "Arn")})}
+    return [Part("aws_lambda", "Lambda", here.name("brake"), "Slows the pipeline down when the alarm rings",
+                 {"Brake": _function(here, "brake", timeout=60, memory=512, env=env)}),
+            _role(here, "brake", "lambda", rights, "Changes how much runs at the same time, and nothing else"),
+            Part("aws_cloudwatch", "CloudWatch", name, f"The alarm: rings if a day of work costs over US$ {dollars}", alarm)]
 
 
 def _money(here: Here, dollars: int) -> dict[str, Any]:
@@ -372,23 +364,14 @@ def _money(here: Here, dollars: int) -> dict[str, Any]:
     for id, (space, name, of, _) in watched.items():
         metric = {"Namespace": space, "MetricName": name, "Dimensions": _dimensions(of)}
         metrics.append({"Id": id, "ReturnData": False, "MetricStat": {"Stat": "Sum", "Period": 86400, "Metric": metric}})
-    return _alarm(here, "money", dollars, f"The work of {here.pipeline.name} cost over US$ {dollars} in 24 hours.", Metrics=metrics)
-
-
-def _flood(here: Here) -> dict[str, Any]:
-    most = here.events * brake.FLOOD
-    return _alarm(here, "flood", most, f"{most:,} calls to {here.pipeline.name} in 24 hours.", Namespace="AWS/Lambda",
-                  MetricName="Invocations", Dimensions=_dimensions({"FunctionName": here.name("receive")}), Statistic="Sum", Period=86400)
+    return _made("CloudWatch::Alarm", {
+        "AlarmName": here.name("money"), "AlarmDescription": f"The work of {here.pipeline.name} cost over US$ {dollars} in 24 hours.",
+        "ComparisonOperator": "GreaterThanThreshold", "Threshold": dollars, "EvaluationPeriods": 1, "TreatMissingData": "notBreaching",
+        "AlarmActions": [_get("Brake", "Arn")], "Metrics": metrics})
 
 
 def _dimensions(of: Mapping[str, str]) -> list[dict[str, str]]:
     return [{"Name": name, "Value": value} for name, value in of.items()]
-
-
-def _alarm(here: Here, what: str, most: int, about: str, **watched: Any) -> dict[str, Any]:
-    return _made("CloudWatch::Alarm", {
-        "AlarmName": here.name(what), "AlarmDescription": about, "ComparisonOperator": "GreaterThanThreshold", "Threshold": most,
-        "EvaluationPeriods": 1, "TreatMissingData": "notBreaching", "AlarmActions": [_get("Brake", "Arn")], **watched})
 
 
 def _logs(here: Here) -> Part:
@@ -417,14 +400,15 @@ def _send_rights(here: Here) -> list[dict[str, Any]]:
 
 
 def _engine_rights(here: Here) -> list[dict[str, Any]]:
-    """O que o motor usa onde trabalha, só nos recursos deste pipeline. O código que roda não pode trocar a si mesmo: isso só o login da
-    pessoa faz."""
+    """O que o motor usa onde trabalha, só nos recursos deste pipeline. O código que roda não pode trocar a si mesmo nem mexer no registro da
+    criação: isso só o login da pessoa faz. De credencial, ele só apaga as partes de uma que trocou."""
     return [
         _allow("sqs:SendMessage", _get("Queue", "Arn")),
         _allow(["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query"], _table_arn(here)),
         _allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], _files_arn(here, "*")), _allow("s3:ListBucket", _files_arn(here)),
-        {**_allow(["s3:PutObject", "s3:DeleteObject"], _files_arn(here, "code/*")), "Effect": "Deny"},
-        _allow(["ssm:GetParameter", "ssm:PutParameter", "ssm:AddTagsToResource"], _secret_arn(here, "*")),
+        {**_allow(["s3:PutObject", "s3:DeleteObject"], [_files_arn(here, "code/*"), _files_arn(here, "racky/*")]), "Effect": "Deny"},
+        _allow(["ssm:GetParameters", "ssm:PutParameter", "ssm:AddTagsToResource"], _secret_arn(here, "*")),
+        _allow("ssm:DeleteParameters", _secret_arn(here, "*.*.*")),
         *(right for one in here.folders for right in _folder_rights(one))]
 
 
@@ -443,22 +427,17 @@ def _work_rights(here: Here) -> list[dict[str, Any]]:
     ours = {"ArnEquals": {"ecs:cluster": _get("Cluster", "Arn")}}
     passed = {"StringEquals": {"iam:PassedToService": "ecs-tasks.amazonaws.com"}}
     return [
-        *rights, *_stop_rights(here),
+        *rights,
+        _allow(["ecs:DescribeTasks", "ecs:StopTask"], _arn("ecs", f"task/{here.name('jobs')}/*")), _allow("ecs:ListTasks", "*", ours),
         _allow("ecs:RunTask", [_arn("ecs", f"task-definition/{here.name(kind)}:*") for kind in here.long], ours),
         _allow("ecs:TagResource", _arn("ecs", f"task/{here.name('jobs')}/*"), {"StringEquals": {"ecs:CreateAction": "RunTask"}}),
         _allow("iam:PassRole", [_get("JobRole", "Arn"), _get("StartRole", "Arn")], passed)]
 
 
-def _stop_rights(here: Here) -> list[dict[str, Any]]:
-    return [_allow(["ecs:DescribeTasks", "ecs:StopTask"], _arn("ecs", f"task/{here.name('jobs')}/*")),
-            _allow("ecs:ListTasks", "*", {"ArnEquals": {"ecs:cluster": _get("Cluster", "Arn")}})]
-
-
 def _touches(here: Here) -> str:
     count = len({node.connection for node in here.pipeline.nodes if node.connection})
     theirs = dict.fromkeys(f"your bucket {one.bucket}" for one in here.folders)
-    *most, last = ["1 table", "1 bucket", "2 queues", *([many(count, "sign-in")] if count else []), *theirs]
-    return f"{', '.join(most)} and {last}"
+    return listed(["1 table", "1 bucket", "2 queues", *([many(count, "sign-in")] if count else []), *theirs])
 
 
 # Os nomes que o código recebe ----------------------------------------------------------------------------------------------------------
@@ -475,7 +454,7 @@ def _jobs_places(here: Here) -> dict[str, Any]:
 
 
 def _env(here: Here, names: Mapping[str, Any]) -> dict[str, Any]:
-    every = {"place": "aws", "pipeline": here.pipeline.name, "version": _ref("Version"), **_stores(here), **names}
+    every = {"place": "aws", "pipeline": here.pipeline.name, "version": _ref("Version"), "engine": here.engine, **_stores(here), **names}
     return {f"RACKY_{name.upper()}": value for name, value in every.items()}
 
 
@@ -485,8 +464,7 @@ def _stores(here: Here) -> dict[str, str]:
 
 def _outputs(here: Here) -> dict[str, Any]:
     door = {"receive": here.name("receive"), "address": _get("ReceiveUrl", "FunctionUrl")} if here.hooks else {}
-    return {**_stores(here), **_places(), **_jobs_places(here), **door, "work": here.name("work"), "brake": here.name("brake"),
-            "mapping": _ref("WorkQueue")}
+    return {**_places(), **_jobs_places(here), **door, "work": here.name("work")}
 
 
 def log(pipeline: str, what: str) -> str:
@@ -553,9 +531,14 @@ def _digest(text: str, size: int) -> str:
 
 # Palavras ----------------------------------------------------------------------------------------------------------------------------
 def _names(names: Iterable[str]) -> str:
-    """"Shopify, HubSpot and Slack", sem repetir. Com mais de quatro: "Shopify, HubSpot, Slack and 3 more"."""
+    """Com mais de quatro: "Shopify, HubSpot, Slack and 3 more"."""
     found = list(dict.fromkeys(names))
-    *most, last = found if len(found) <= 4 else [*found[:3], f"{len(found) - 3} more"]
+    return listed(found if len(found) <= 4 else [*found[:3], f"{len(found) - 3} more"])
+
+
+def listed(names: Iterable[str]) -> str:
+    """"Shopify, HubSpot and Slack", sem repetir."""
+    *most, last = dict.fromkeys(names)
     return f"{', '.join(most)} and {last}" if most else last
 
 

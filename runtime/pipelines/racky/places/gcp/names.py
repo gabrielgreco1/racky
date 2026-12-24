@@ -13,19 +13,13 @@ from collections.abc import Mapping
 from racky.model import Pipeline
 
 
+DATABASE = "(default)"  # o único banco do Firestore com cota grátis: todos os pipelines do projeto moram nele, cada um sob `racky/<pipeline>/`
+
+
 def names(pipeline: Pipeline, project: str, number: str, region: str) -> dict[str, str]:
     """`number` é o número do projeto: entra no nome do bucket, que é único no mundo inteiro."""
-    base = f"racky-{pipeline.name}"
-    worker = short(f"{base}-work", 49)
-    found = {
-        "project": project, "number": number, "region": region, "base": base,
-        "bucket": bucket(number, pipeline.name),
-        "database": base,
-        "topic": base, "dead": f"{base}_dead",  # a assinatura de cada tópico tem o mesmo nome dele
-        "worker": worker, "inside": _address(worker, number, region),
-        "clock": base,
-        "work_account": short(f"{base}-work", 30), "call_account": short(f"{base}-call", 30),
-    }
+    found = common(pipeline.name, project, number, region)
+    base = found["base"]
     if any(node.webhook for node in pipeline.nodes):
         receiver = short(f"{base}-in", 49)
         found |= {"receiver": receiver, "address": _address(receiver, number, region), "receive_account": short(f"{base}-in", 30)}
@@ -35,6 +29,20 @@ def names(pipeline: Pipeline, project: str, number: str, region: str) -> dict[st
     found |= {f"secret:{name}": secret(base, name) for name in kept}
     found |= {f"job:{node.id}": _job(base, node.id) for node in pipeline.nodes if node.runs != "function"}
     return found
+
+
+def common(name: str, project: str, number: str, region: str) -> dict[str, str]:
+    """O que todo pipeline tem: dá para saber só pelo nome dele, sem a pasta."""
+    base = f"racky-{name}"
+    worker = short(f"{base}-work", 49)
+    return {
+        "project": project, "number": number, "region": region, "base": base,
+        "bucket": bucket(number, name), "database": DATABASE,
+        "topic": base, "dead": f"{base}_dead",  # a assinatura de cada tópico tem o mesmo nome dele
+        "worker": worker, "inside": _address(worker, number, region),
+        "clock": base,
+        "work_account": short(f"{base}-work", 30), "call_account": short(f"{base}-call", 30),
+    }
 
 
 def webhook(source: str) -> str:

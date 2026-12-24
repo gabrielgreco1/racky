@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import functools
-import hashlib
 import io
 import json
 import os
@@ -31,9 +30,11 @@ from racky import http, model
 from racky.engine import worker
 from racky.engine.core import Engine
 from racky.engine.worker import InProcess
+from racky.places import package
 from racky.places.gcp import entry
+from racky.places.gcp.names import webhook
 from racky.places.gcp.serve import Answer, Request
-from racky.ports import Place, Unavailable
+from racky.ports import Message, Place, Unavailable
 from tests.fakes.gcp.server import stamp
 
 START = 180  # segundos que o `boot.py` insiste em baixar o código
@@ -74,11 +75,13 @@ def close(engine: Engine) -> None:
 
 class Pretend:
     """Confere o que o `boot.py` confere, na hora e sem processo. Quem atende é o `entry.py` de verdade, com o código que está no bucket. O motor
-    tem três linhas, ou é o de verdade quando `real`."""
+    é o `_Engine` daqui, ou o de verdade quando `real`."""
 
     def __init__(self, cloud: Any):
         self.breaks = ""  # o que o código escreve ao quebrar no começo
         self.real = False
+        self.refuses = ""  # por que o motor não abre um código novo com o contêiner no ar
+        self.stuck = False  # o app não deixa tirar o endereço
         self.account = ""  # a conta de serviço de quem está rodando agora
         self.heard: list[tuple[str, str, int]] = []  # quem foi chamado, em que porta e o que respondeu
         self._cloud = cloud
@@ -142,17 +145,17 @@ class Pretend:
     def _boot(self, account: str, env: dict[str, str]) -> str:
         """O que o contêiner escreve ao morrer, ou vazio."""
         bucket, waited = json.loads(env["RACKY_NAMES"])["bucket"], 0
-        for file in filter(None, (f"code/{env['RACKY_VERSION']}.zip", env.get("RACKY_PACKAGES"))):
-            full = f"projects/_/buckets/{bucket}/objects/{file}"
-            while not self._cloud.may(account, "storage.objects.get", f"b/{bucket}", full):
-                if waited >= START:
-                    return "RuntimeError: storage.googleapis.com did not give this container what it needs to start: HTTP Error 403"
-                self._cloud.pass_time(10)
-                waited += 10
-            if file not in self._cloud.objects[bucket]:
-                return "RuntimeError: storage.googleapis.com did not give this container what it needs to start: HTTP Error 404"
-        code = self._cloud.objects[bucket][f"code/{env['RACKY_VERSION']}.zip"][0]
-        if hashlib.sha256(code).hexdigest() != env["RACKY_CODE_SHA256"]:
+        file = f"boot/{env['RACKY_VERSION']}.zip"
+        while not self._cloud.may(account, "storage.objects.get", f"b/{bucket}", f"projects/_/buckets/{bucket}/objects/{file}"):
+            if waited >= START:
+                return "RuntimeError: storage.googleapis.com did not give this container what it needs to start: HTTP Error 403"
+            self._cloud.pass_time(10)
+            waited += 10
+        if file not in self._cloud.objects[bucket]:
+            return "RuntimeError: storage.googleapis.com did not give this container what it needs to start: HTTP Error 404"
+        with zipfile.ZipFile(io.BytesIO(self._cloud.objects[bucket][file][0])) as archive:
+            sha256 = package.digest({name: archive.read(name) for name in archive.namelist()})
+        if sha256 != env["RACKY_CODE_SHA256"]:
             return "RuntimeError: The code in the bucket is not the code that was approved."
         return self.breaks
 
@@ -161,11 +164,11 @@ class Pretend:
         env, role = _env(container), container["args"][-1]
         place = entry.place(role, {**env, "RACKY_ADDRESSES": json.dumps(self._cloud.addresses(account))}, now)
         folder = Path(self._folder.name, f"{key.replace('/', '-')}-{env['RACKY_VERSION']}")
-        zipfile.ZipFile(io.BytesIO(self._cloud.objects[json.loads(env["RACKY_NAMES"])["bucket"]][f"code/{env['RACKY_VERSION']}.zip"][0])
+        zipfile.ZipFile(io.BytesIO(self._cloud.objects[json.loads(env["RACKY_NAMES"])["bucket"]][f"boot/{env['RACKY_VERSION']}.zip"][0])
                         ).extractall(folder)
         pipeline = model.load(folder / "pipeline")
-        engine: Any = Engine(place, pipeline, InProcess(), now) if self.real else _Engine(place, env["RACKY_VERSION"], now)
-        return Inside(engine, place, engine.receive if role == "receive" else entry.Doors(engine, pipeline, place, env["RACKY_VERSION"], now).answer)
+        engine: Any = Engine(place, pipeline, InProcess(), now) if self.real else _Engine(self, place, pipeline, env["RACKY_VERSION"], now)
+        return Inside(engine, place, engine.receive if role == "receive" else entry.Doors(engine, place, now).answer)
 
 
 class Processes:
@@ -250,14 +253,36 @@ socketserver.TCPServer.server_bind = near
 
 
 class _Engine:
-    """Do motor, só o que a criação espera: a batida do relógio deixa a marca dela, a não ser que esteja pausado."""
+    """Do motor, só o que criar e apagar esperam: abrir o código que vale agora, pôr e tirar o endereço do app e deixar a marca do relógio."""
 
-    def __init__(self, place: Place, version: str, now: Any):
-        self._place, self._version, self._now = place, version, now
+    def __init__(self, home: Pretend, place: Place, pipeline: model.Pipeline, version: str, now: Any):
+        self._home, self._place, self._now = home, place, now
+        self.pipeline, self.swap, self.version = pipeline, self, version
+
+    def look(self, *, now: bool) -> None:
+        code = self._place.state.get("meta", "code")
+        if code and code.data["version"] != self.version and self._home.refuses:
+            self._place.state.put("incident", "new-code", {"text": self._home.refuses})
+        elif code:
+            self.version = code.data["version"]
+
+    def work(self, messages: list[Message], deadline: float) -> None:
+        (message,) = messages
+        if message.body["t"] == "hook":
+            name = webhook(message.body["source"])
+            paper = {"key": "k", "address": "x", **(self._place.secrets.get(name) or {})}
+            if message.body["on"]:
+                paper["registered"] = {"id": "1"}
+            elif self._home.stuck:
+                return self._place.queue.retry(message, 10)
+            else:
+                paper.pop("registered", None)
+            self._place.secrets.put(name, paper)
+        self._place.queue.ack(message)
 
     def tick(self) -> None:
         if self._place.state.get("meta", "paused") is None:
-            self._place.state.put("meta", "health", {"at": self._now(), "version": self._version, "looked": 0})
+            self._place.state.put("meta", "health", {"at": self._now(), "version": self.version, "looked": 0})
 
     def receive(self, request: Request) -> Answer:
         return Answer(404)

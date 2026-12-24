@@ -272,11 +272,11 @@ class WhoHoldsAMessage(OnDisk):
         self.queue.send([{"n": 1}])
         for _ in range(8):
             self.queue.retry(self.queue.receive(1, 900)[0], 0)
-        for _ in range(5):
+        for _ in range(20):
             self.assertEqual(len(self.queue.receive(1, 900)), 1)
             self.queue.recover()
         self.assertEqual((self.queue.receive(1, 900), self.queue.depth().dead), ([], 1))
-        self.assertEqual([(m.body, m.deliveries) for m in self.queue.dead(10)], [({"n": 1}, 13)])
+        self.assertEqual([(m.body, m.deliveries) for m in self.queue.dead(10)], [({"n": 1}, 28)])
         self.assertEqual((self.queue.redrive(10), self.queue.redrive(10)), (1, 0))
         self.assertEqual(self.queue.receive(1, 900)[0].deliveries, 1)
 
@@ -306,6 +306,44 @@ class WhoHoldsAMessage(OnDisk):
         self.queue.retry(message, 7)
         self.assertTrue(self.queue.news.is_set())
         self.assertAlmostEqual(self.queue.pause(60), 7, delta=1)
+
+
+class WhoRenewsASignIn(OnDisk):
+    """Um token que se troca a cada uso: dois que trocam juntos encerram o login da pessoa."""
+
+    def other(self):
+        """Outro pipeline deste Mac, com a mesma conexão."""
+        place = mac.place("customer-360", self.home, ports.FileVault(self.home / "vault"))
+        self.addCleanup(mac.close, place)
+        return place.secrets
+
+    def test_one_at_a_time_among_all_the_pipelines(self):
+        with self.here.secrets.turn("slack-main") as mine, self.other().turn("slack-main") as late, self.other().turn("stripe") as another:
+            self.assertEqual((mine, late, another), (True, False, True))
+        with self.other().turn("slack-main") as mine:
+            self.assertTrue(mine, "who had the turn gave it back")
+        self.assertEqual((self.home / "pipelines" / "locks").stat().st_mode & 0o777, 0o700)
+
+    def test_an_error_gives_the_turn_back(self):
+        for error in (ValueError("a bug"), BlockingIOError("the network")):
+            with self.assertRaises(type(error)), self.here.secrets.turn("slack-main"):
+                raise error
+        with self.other().turn("slack-main") as mine:
+            self.assertTrue(mine)
+
+    def test_another_program_and_one_that_was_killed(self):
+        program = ("import sys, time; from pathlib import Path; from racky.places.mac.ports import Secrets\n"
+                   "with Secrets(None, Path(sys.argv[1])).turn('slack-main') as mine: print(mine, flush=True); time.sleep(60)")
+        with subprocess.Popen([sys.executable, "-B", "-c", program, str(self.home / "pipelines" / "locks")], cwd=ROOT,
+                              stdout=subprocess.PIPE, text=True) as other:
+            try:
+                self.assertEqual(other.stdout.readline(), "True\n")
+                with self.here.secrets.turn("slack-main") as mine:
+                    self.assertFalse(mine)
+            finally:
+                other.kill()
+        with self.here.secrets.turn("slack-main") as mine:
+            self.assertTrue(mine)
 
 
 if __name__ == "__main__":

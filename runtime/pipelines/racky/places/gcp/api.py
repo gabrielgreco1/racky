@@ -32,10 +32,9 @@ _SERVICES = {  # como a pessoa conhece, e onde fica
     "sql": ("Cloud SQL", "https://sqladmin.googleapis.com/v1"),
     "bigquery": ("BigQuery", "https://bigquery.googleapis.com/bigquery/v2"),
     "billing": ("Google Cloud Billing", "https://cloudbilling.googleapis.com/v1"),
-    "budgets": ("Google Cloud Billing", "https://billingbudgets.googleapis.com/v1"),
 }
 # Com o login de uma pessoa, estes só respondem quando o pedido diz de que projeto é a cota. O próprio gcloud manda o mesmo.
-_QUOTA = frozenset({"firestore", "secrets", "run", "run_v1", "monitoring", "scheduler", "artifacts", "logs", "sql", "budgets"})
+_QUOTA = frozenset({"firestore", "secrets", "run", "run_v1", "monitoring", "scheduler", "artifacts", "logs", "sql"})
 # Nestes erros o Google repete o valor recusado, que pode ser um segredo.
 _ECHO = re.compile(r"(\(TYPE_\w+\)|\(type\.googleapis\.com/[\w.]+\)), .*", re.DOTALL)
 _LONGEST_WAIT = 30.0

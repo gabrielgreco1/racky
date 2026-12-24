@@ -20,6 +20,7 @@ _REST = {"live": (0.5, 1.0), "runs": (0.1, 0.3)}             # armazenamento, fi
 _MONTH = 30 * 86_400
 EVENTS = 40_000                                              # por mês, num pipeline ao vivo
 _RECEIVE, _WORK, _CLOCK, _POLL = 1.0, 1.5, 1.5, 3.0          # segundos; o Azure cobra no mínimo um
+_IDLE = 1.0                                                  # o minuto em que o relógio só olha e volta, que no modo runs são quase todos
 _STEP, _JOB = 30.0, 300.0                                    # segundos de um nó curto, no modo runs, e de um longo
 _ARRIVALS = 900                                              # corridas por mês abertas por eventos
 
@@ -32,12 +33,13 @@ class Price:
 
 
 def price(pipeline: Pipeline, region: str, memory: int) -> Price:
-    """`memory` é a de cada função, em MB."""
+    """`memory` é a de cada função, em MB. O relógio toca a cada minuto nos dois modos."""
+    ticks = _MONTH / 60
     if pipeline.mode == "live":
         polls = sum(_times(node.timing) for node in pipeline.nodes if node.timing and node.runs == "function")
         away = sum(_times(node.timing) for node in pipeline.nodes if node.timing and node.runs != "function")
         doors = EVENTS if any(node.webhook for node in pipeline.nodes) else 0
-        ticks, looks = _MONTH / 60, away * (1 + _JOB / 60)  # quem toma conta do contêiner olha uma vez por minuto
+        looks = away * (1 + _JOB / 60)  # quem toma conta do contêiner olha uma vez por minuto
         runs = doors + EVENTS + ticks + polls + looks
         seconds = doors * _RECEIVE + EVENTS * _WORK + ticks * _CLOCK + polls * _POLL + looks
         jobs = away * _JOB
@@ -45,8 +47,8 @@ def price(pipeline: Pipeline, region: str, memory: int) -> Price:
     else:
         starts = _starts(pipeline)
         short = sum(node.runs == "function" for node in pipeline.nodes)
-        runs = starts * (short + 1)
-        seconds = starts * (short * _STEP + 1)
+        runs = ticks + starts * (short + 1)
+        seconds = ticks * _IDLE + starts * (short * _STEP + 1)
         jobs = starts * (len(pipeline.nodes) - short) * _JOB
         counts = f"The price counts {starts:,.0f} runs a month, 30 seconds for a short step and 5 minutes for a long one."
     space = seconds * memory / 1024
@@ -68,7 +70,7 @@ def _times(timing: Timing) -> float:
 
 
 def _words(low: float, high: float) -> str:
-    if high < 1:
-        return "Under US$ 1 a month"
-    least, most = max(1, round(low)), math.ceil(high)
+    least, most = round(low), math.ceil(high)
+    if least < 1:
+        return f"Under US$ {most:,} a month"
     return f"About US$ {most:,} a month" if least >= most else f"US$ {least:,} to {most:,} a month"

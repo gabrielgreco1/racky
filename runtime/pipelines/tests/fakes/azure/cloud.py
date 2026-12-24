@@ -12,6 +12,7 @@ entra nos dados quem o molde deixou entrar.
 from __future__ import annotations
 
 import base64
+import dataclasses
 import email.utils
 import http.server
 import json
@@ -46,7 +47,7 @@ AUDIENCE = {"blob": "https://storage.azure.com/", "queue": "https://storage.azur
 ROLES = {"blob": {"b7e6dc6d-f1e8-4753-8033-0f276bb0955b", "ba92f5b4-2d11-453d-a403-e96b0029c9fe"},
          "queue": {"974c5e8b-45b9-4653-ba55-5f855dd0fb88"},
          "table": {"0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3"}, "vault": {"b86a8fe4-44ce-4948-aee5-eccb2c155cd7"},
-         "sites": {"de139f84-1756-47ae-9be6-808fbbe84772"}, "jobs": {"b9a307c4-5aa3-4b52-ba60-2b17c136cd7b"}}
+         "jobs": {"b9a307c4-5aa3-4b52-ba60-2b17c136cd7b"}}
 
 
 def token(audience: str, who: str, expires: float) -> str:
@@ -92,8 +93,9 @@ class FakeAzure:
 
     def addresses_of(self, storage: str, vault: str) -> Addresses:
         """Como `Addresses.of`: um nome que não existe na assinatura não responde, como no DNS."""
-        there = {one["name"] for one in self.account.resources.values()}
-        return self.addresses if {storage, vault} <= {*there, ""} else Addresses(*["http://127.0.0.1:1"] * 4, *self.addresses[4:])
+        there, nowhere = {"", *(one["name"] for one in self.account.resources.values())}, "http://127.0.0.1:1"
+        found = self.addresses if storage in there else dataclasses.replace(self.addresses, blob=nowhere, queue=nowhere, table=nowhere)
+        return found if vault in there else dataclasses.replace(found, vault=nowhere)
 
     @property
     def identity(self) -> dict[str, str]:
@@ -158,7 +160,7 @@ class FakeAzure:
             return True
         parts = ("/" + asked.path).lower().split("/")
         what, at = (asked.service, "") if asked.service != "arm" else (parts[7], "/".join(parts[:9]))
-        return any(one["properties"]["principalId"] == who and one["properties"]["roleDefinitionId"].rpartition("/")[2] in ROLES[what]
+        return any(one["properties"]["principalId"] == who and one["properties"]["roleDefinitionId"].rpartition("/")[2] in ROLES.get(what, ())
                    and id.startswith(at) for id, one in list(self.account.resources.items())
                    if one["type"] == "Microsoft.Authorization/roleAssignments")
 

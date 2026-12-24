@@ -51,7 +51,8 @@ first-run plan $F --profile $P
 aws cloudformation describe-stacks --query "Stacks[?starts_with(StackName, 'racky-')].StackName"
 ```
 
-- Uma linha por coisa, todas `create`. Só `racky-first-run-receive` diz `(public)`.
+- Uma linha por coisa, todas `create`. Só a linha `Public address` diz `(public)`.
+- A linha do login diz para onde ele vai: `only checks what arrives and goes nowhere`.
 - O preço diz `US$ 2 to 4 a month`.
 - Dois avisos falam do seu bucket: o pipeline vai ler e gravar só o que começa com `orders-file/` e com `rates-file/`.
 - Numa conta do plano grátis, um aviso diz o dia em que a AWS a fecha. Numa conta nova, outro diz que ela roda poucas funções ao mesmo tempo.
@@ -70,12 +71,13 @@ Responda qualquer coisa menos `yes`. Aparece `Nothing changed.`, e o comando das
 Repita o comando do passo 4 e responda `yes`. Leva de 3 a 6 minutos. A última linha é `Done in ... seconds.` e a anterior, `Checking that it answers`:
 nessa hora a própria função leu a tabela, o bucket, a fila e o segredo com o papel dela, e o endereço público respondeu com o nosso código.
 
-Se parar no meio, a mensagem diz o que ficou na conta. O mesmo comando continua dali, e o passo 14 apaga.
+Se parar no meio, a mensagem diz o que ficou na conta. O mesmo comando continua dali, e o passo 14 apaga. Vale tentar de propósito: feche o terminal
+no meio da criação, abra de novo, repita o bloco do passo 0 e rode o mesmo comando. `$F/made.json` diz o que existe a cada momento.
 
 ## 6. O endereço público
 
 ```
-first-run send $F 1            # 200
+first-run send $F 1            # 200. "The address is not ready yet": espere um minuto, é o pipeline que o cria
 first-run send $F 1            # 200, e não vira outra linha: a loja repete quando duvida
 first-run send $F 2 --wrong    # 401: o segredo está errado
 first-run send $F 3 --large    # 200: passa de 900 KB, então vai por um arquivo
@@ -93,7 +95,7 @@ first-run look $F              # rates-file: 2 rows
 aws s3 cp s3://$B/rates-file/$(date -u +%F).csv -
 ```
 
-Sem ninguém pedir nada, em até cinco minutos o arquivo tem o câmbio do dia, em BRL e EUR.
+Sem ninguém pedir nada, um ou dois minutos depois da criação o arquivo tem o câmbio do dia, em BRL e EUR: a primeira pergunta não espera o horário.
 
 ## 8. Pausar
 
@@ -126,19 +128,22 @@ first-run release $F
 first-run look $F              # em dois minutos: Incident, closed
 ```
 
-- Na lista do `create`, só a linha `Code` diz `update`. As outras dizem `keep`. Responda `yes`.
+- A lista do `create` tem uma linha só, `Code`: nenhum recurso muda. Responda `yes`. Ele termina em segundos.
 - O pedido 5 chega ao arquivo com a observação `BREAK`: o passo consertado escreve em maiúsculas. Nada se perdeu.
 
 ## 10. O freio
 
 ```
+M=$(aws lambda list-event-source-mappings --function-name racky-first-run-work --query "EventSourceMappings[0].UUID" --output text)
 aws cloudwatch set-alarm-state --alarm-name racky-first-run-money --state-value ALARM --state-reason "first run"
-first-run look $F              # em um minuto: Paused: cost
-aws cloudwatch set-alarm-state --alarm-name racky-first-run-flood --state-value ALARM --state-reason "first run"
-first-run send $F 7            # em um minuto: 403, a porta fechou
-first-run resume $F
-first-run send $F 7            # em um minuto: 200, e o pedido chega ao arquivo
+aws lambda get-event-source-mapping --uuid $M --query ScalingConfig     # em um minuto: 2 no lugar de 10
+first-run send $F 7                                                     # 200, e o pedido chega ao arquivo
+aws lambda invoke --function-name racky-first-run-brake --cli-binary-format raw-in-base64-out --payload '{"racky":"arm"}' /dev/null
+aws lambda get-event-source-mapping --uuid $M --query ScalingConfig     # 10 de novo
 ```
+
+O alarme de gasto só diminui quantos lotes trabalham ao mesmo tempo: o endereço não fecha e a fila não para. Uma vez por dia o próprio pipeline faz o
+que o penúltimo comando fez. Numa conta nova, o número de sempre é 4.
 
 ## 11. Pacotes de fora
 
@@ -148,7 +153,7 @@ first-run create $F --profile $P
 first-run send $F 8 --note packed
 ```
 
-A função passa a ter 1 GB, e o código, vários MB. O pedido 8 chega ao arquivo com `Packed`: o pacote, que tem código nativo, abriu na função.
+Desta vez a função também muda, porque passa a ter 1 GB, e o código tem vários MB. O pedido 8 chega ao arquivo com `Packed`: o pacote, que tem código nativo, abriu na função.
 
 ## 12. Contêiner e navegador
 
@@ -160,7 +165,7 @@ aws s3 cp s3://$B/long-file/$(date -u +%F).jsonl -
 aws ecs list-tasks --cluster racky-first-run-jobs
 ```
 
-- A lista ganha a rede e as duas tarefas, e o preço passa para `US$ 19 to 21 a month`: ele conta as duas ligadas a cada meia hora.
+- A lista ganha a rede e as duas tarefas, e o preço passa para `US$ 19 to 20 a month`: ele conta as duas ligadas a cada meia hora.
 - Em até 10 minutos o arquivo tem três linhas: BRL, EUR e `Example Domain`, que o navegador leu.
 - A última lista mostra as tarefas enquanto rodam, e fica vazia quando acabam.
 - Numa conta que nunca usou o ECS a criação pode falhar por falta do papel dele. Crie-o uma vez, com o comando abaixo, e repita o `create`:
@@ -192,7 +197,8 @@ aws s3 rb s3://$B --force
 ```
 
 - O primeiro guarda os dados: S3 e DynamoDB dizem `keep`. O `create` aproveita os dois, com outro endereço para os avisos.
-- Os outros dois apagam tudo. Cada um termina com `Removed.` O último comando apaga o SEU bucket.
+- Os outros dois apagam tudo. Cada um termina com `Removed.` Se algo não sair, a linha `Still there` diz o quê e por quê, e o mesmo comando tenta de novo.
+- O último comando apaga o SEU bucket.
 
 ## 15. Conferir que não ficou nada
 
@@ -210,7 +216,7 @@ No dia seguinte, no Cost Explorer, o total fica abaixo de US$ 1.
 
 ## Se der para deixar um dia no ar
 
-Antes do passo 14, deixe o pipeline rodando até o dia seguinte. Uma vez por dia os alarmes voltam ao começo, e isso também roda na função do freio. O
+Antes do passo 14, deixe o pipeline rodando até o dia seguinte. Uma vez por dia o alarme volta ao começo, e isso também roda na função do freio. O
 primeiro comando tem que responder 1 ou mais, e o segundo, 0:
 
 ```
@@ -245,9 +251,10 @@ Uma pilha vazia em `REVIEW_IN_PROGRESS`, que sobra se o Mac desligar no meio da 
 | As permissões de cada papel bastam, e uma permissão nova passa a valer dentro dos dois minutos que esperamos | 5 a 13 |
 | O endereço público abre com as duas permissões | 6 |
 | O papel do pipeline grava no seu bucket sem chave | 6 |
-| O Scheduler chama a função, no minuto certo e no fuso certo | 7, 13 |
+| O Scheduler chama a função a cada minuto | 7, 13 |
 | Uma função morta não perde o que segurava, e o registro dela sai como esperamos | 9 |
-| O alarme do CloudWatch chama a função do freio | 10 |
+| O alarme do CloudWatch chama a função do freio, e ela muda quantos lotes trabalham | 10 |
+| A AWS aceita as duas listas de mudança antes de o bucket e o código existirem | 5 |
 | Os pacotes para ARM abrem na função | 11 |
 | As imagens públicas ligam no Fargate, a tarefa pega o código no S3 e o Chromium abre | 12 |
 | Apagar não deixa nada | 14, 15 |

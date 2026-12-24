@@ -23,6 +23,8 @@ from moto.awslambda.models import LambdaFunction, lambda_backends
 from moto.cloudformation.models import ChangeSet
 from moto.cloudformation.parsing import OutputMap
 from moto.core.common_models import CloudFormationModel
+from moto.core.responses import ActionResult, BaseResponse
+from moto.s3.responses import S3Response
 from moto.server import main
 
 sys.dont_write_bytecode = True  # a pasta a seguir é deste repositório
@@ -52,7 +54,14 @@ def apply(change: ChangeSet) -> None:
     stack.output_map = OutputMap(stack.resource_map, change.template_dict, stack.stack_id)
 
 
-LambdaFunction._invoke_lambda, ChangeSet.apply = run, apply
+def listed(response: S3Response, result: ActionResult) -> Any:
+    """O moto esquece a região na lista de buckets."""
+    for bucket in result.result.get("Buckets", ()) if isinstance(result.result, dict) else ():
+        bucket["BucketRegion"] = response.region
+    return BaseResponse.serialized(response, result)
+
+
+LambdaFunction._invoke_lambda, ChangeSet.apply, S3Response.serialized = run, apply, listed
 
 
 class Fixed:
@@ -94,7 +103,7 @@ class Alarm(Fixed, CloudFormationModel):
 
 
 class Address(Fixed, CloudFormationModel):
-    """Um servidor em 127.0.0.1 na frente da função. Fechado, responde o que a AWS responde a quem não assina o pedido."""
+    """Um servidor em 127.0.0.1 na frente da função."""
 
     __module__ = "moto.awslambda"
 
@@ -105,10 +114,8 @@ class Address(Fixed, CloudFormationModel):
             def do_POST(self) -> None:
                 body = self.rfile.read(int(self.headers.get("content-length") or 0))
                 headers = {name.lower(): value for name, value in self.headers.items()}
-                answer = {"statusCode": 403, "headers": {}, "body": ""}
-                if config.config["AuthType"] == "NONE":
-                    said, failed, _ = run(function, web_event(self.command, self.path, headers, body))
-                    answer = {**answer, "statusCode": 502} if failed else json.loads(said)
+                said, failed, _ = run(function, web_event(self.command, self.path, headers, body))
+                answer = {"statusCode": 502, "headers": {}, "body": ""} if failed else json.loads(said)
                 self.send_response(answer["statusCode"])
                 for name, value in answer["headers"].items():
                     self.send_header(name, value)

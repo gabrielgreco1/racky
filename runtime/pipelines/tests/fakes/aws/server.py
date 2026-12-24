@@ -38,7 +38,8 @@ FIELDS = {  # os campos que cada operação aceita aqui, e depois da barra os ob
     "sqs.ChangeMessageVisibility": "| QueueUrl ReceiptHandle VisibilityTimeout",
     "sqs.ChangeMessageVisibilityBatch": "| QueueUrl Entries",
     "sqs.GetQueueAttributes": "AttributeNames | QueueUrl",
-    "ssm.GetParameter": "WithDecryption | Name",
+    "ssm.GetParameters": "WithDecryption | Names",
+    "ssm.DeleteParameters": "| Names",
     "ssm.PutParameter": "Type Tier Overwrite Tags | Name Value",
     "ecs.RunTask": "cluster launchType count clientToken propagateTags overrides networkConfiguration | taskDefinition",
     "ecs.DescribeTasks": "cluster | tasks",
@@ -253,8 +254,7 @@ class FakeAws:
         self.call_it({
             "bucket": "data", "table": "state", "queue": f"{self.url}/{ACCOUNT}/work", "dead": f"{self.url}/{ACCOUNT}/dead",
             "cluster": "cluster", "subnets": "subnet-1,subnet-2", "group": "sg-1", "tasks": json.dumps({"hotels": "racky-x-browser"}),
-            "receive": "racky-x-receive", "work": "racky-x-work", "brake": "racky-x-brake", "address": f"{self.url}/door/",
-            "mapping": "11111111-2222-3333-4444-555555555555"})
+            "receive": "racky-x-receive", "work": "racky-x-work", "address": f"{self.url}/door/"})
         threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         return self
 
@@ -495,16 +495,25 @@ class FakeAws:
         return {"Attributes": {name: str(found[name]) for name in fields["AttributeNames"]}}
 
     # Parameter Store -------------------------------------------------------------------------------------------------------------
-    def ssm_GetParameter(self, fields: dict[str, Any]) -> dict[str, Any]:
-        if fields["Name"] not in self.parameters:
-            raise Wrong(400, "ParameterNotFound", "")
-        held = self.parameters[fields["Name"]]
-        value = held["Value"] if fields.get("WithDecryption") else "AQECAH..."
-        return {"Parameter": {"Name": fields["Name"], "Type": held["Type"], "Value": value}}
+    def ssm_GetParameters(self, fields: dict[str, Any]) -> dict[str, Any]:
+        """Não diz erro pelos que faltam, e devolve na ordem que quer."""
+        names = self._ten(fields)
+        found = [{"Name": name, "Type": self.parameters[name]["Type"], "Value": self.parameters[name]["Value"] if fields.get("WithDecryption") else "AQEC"}
+                 for name in sorted(names, reverse=True) if name in self.parameters]
+        return {"Parameters": found, "InvalidParameters": [name for name in names if name not in self.parameters]}
+
+    def ssm_DeleteParameters(self, fields: dict[str, Any]) -> dict[str, Any]:
+        gone = [name for name in self._ten(fields) if self.parameters.pop(name, None)]
+        return {"DeletedParameters": gone, "InvalidParameters": sorted(set(fields["Names"]) - set(gone))}
+
+    def _ten(self, fields: dict[str, Any]) -> list[str]:
+        if not 1 <= len(fields["Names"]) <= 10:
+            raise Wrong(400, "ValidationException", "Member must have length less than or equal to 10")
+        return fields["Names"]
 
     def ssm_PutParameter(self, fields: dict[str, Any]) -> dict[str, Any]:
         size, name = len(fields["Value"].encode()), re.fullmatch(r"(/[a-zA-Z0-9_.-]+)+", fields["Name"])
-        if fields["Type"] != "SecureString" or not name or size > 8192 or (size > 4096 and fields["Tier"] == "Standard"):
+        if fields["Type"] != "SecureString" or not name or fields["Tier"] != "Standard" or size > 4096:
             raise Wrong(400, "ValidationException", f"Value '{fields['Value']}' at 'value' failed to satisfy constraint")
         if fields.get("Overwrite") and "Tags" in fields:
             raise Wrong(400, "ValidationException", "Invalid request: tags and overwrite can't be used together.")
@@ -513,7 +522,7 @@ class FakeAws:
         tags = {tag["Key"]: tag["Value"] for tag in fields.get("Tags", ())}
         old = self.parameters.get(fields["Name"], {"times": 0, "tags": tags})
         self.parameters[fields["Name"]] = {**fields, "times": old["times"] + 1, "tags": old["tags"]}
-        return {"Version": old["times"] + 1, "Tier": "Advanced" if size > 4096 else "Standard"}
+        return {"Version": old["times"] + 1, "Tier": "Standard"}
 
     # Fargate e Lambda --------------------------------------------------------------------------------------------------------------
     def ecs_RunTask(self, fields: dict[str, Any]) -> dict[str, Any]:

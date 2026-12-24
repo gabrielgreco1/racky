@@ -71,10 +71,10 @@ class Price:
 def price(pipeline: Pipeline, memory: float, events: int) -> Price:
     """`memory` é a da função que trabalha, em GB, e `events` o teto por dia."""
     hooks = any(node.webhook for node in pipeline.nodes)
-    still = Use(asks=_IDLE, alarms=4 if hooks else 3)
+    still = Use(asks=_IDLE, alarms=3) + _tick(memory) * (DAYS * 1440)
     if pipeline.mode == "live":
         fetches = [(node, _times(node.timing)) for node in pipeline.nodes if node.timing]
-        month = sum((_once(node, 3, memory) * times for node, times in fetches), still + _tick(memory) * (DAYS * 1440))
+        month = sum((_once(node, 3, memory) * times for node, times in fetches), still)
         if hooks:
             full = month + event(memory) * events * DAYS
             month += event(memory) * EVENTS
@@ -85,7 +85,7 @@ def price(pipeline: Pipeline, memory: float, events: int) -> Price:
     else:
         timings = [timing for timing in (pipeline.schedule, *(node.timing for node in pipeline.nodes)) if timing]
         runs = sum(map(_times, timings)) + (_ARRIVALS if hooks else 0)
-        month = sum((_once(node, _SHORT, memory) for node in pipeline.nodes), _tick(memory)) * runs + still
+        month = sum((_once(node, _SHORT, memory) for node in pipeline.nodes), Use()) * runs + still
         counts = f"The price counts {runs:,.0f} runs a month, {_SHORT} seconds for a short step and {_LONG // 60} minutes for a long one."
     return Price(_words(month.dollars(FREE), month.dollars({})), counts)
 
@@ -101,12 +101,12 @@ def most(events: int) -> int:
 
 
 def _tick(memory: float) -> Use:
-    return Use(calls=1, gigabyte_seconds=0.3 * memory, asks=0.2, wakes=1, writes=1, reads=13)
+    return Use(calls=1, gigabyte_seconds=0.3 * memory, asks=0.2, wakes=1, writes=0.1, reads=4.5)
 
 
 def _once(node: Node, seconds: float, memory: float) -> Use:
     """Uma busca, ou um passo de uma corrida. O que não cabe na função liga um contêiner só para isso."""
-    each = Use(calls=3, asks=9, writes=45, reads=35, puts=5, gets=2)
+    each = Use(calls=2, asks=8, writes=33, reads=37, puts=4, gets=2)
     if node.runs == "function":
         return each + Use(gigabyte_seconds=seconds * memory)
     return each + Use(gigabyte_seconds=memory, hours=(_LONG + _IMAGE) / 3600)

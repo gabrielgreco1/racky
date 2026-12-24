@@ -42,7 +42,7 @@ class FakeCli:
         self.profiles: dict[str, dict[str, str]] = {"acme": {"region": REGION}}
         self.free, self.networks, self.count = 1000, 1, 0
         self.closes = ""                               # o dia em que a AWS fecha a conta, no plano grátis
-        self.door, self.wheels = "NONE", {}            # o AuthType do endereço, e os arquivos que o `uv` instala
+        self.wheels: dict[str, str] = {}               # os arquivos que o `uv` instala
         self.wanted = ("shop-acme", "sheet-acme")      # os logins que o pipeline usa
 
     # O programa -------------------------------------------------------------------------------------------------------------------
@@ -64,9 +64,7 @@ class FakeCli:
         threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         self.env = {"PATH": f"{BIN}:{os.environ['PATH']}", "RACKY_FAKE_PORT": str(self._server.server_address[1])}
         self.aws.functions |= {
-            r"POST /2015-03-31/functions/racky-[\w-]+-work/invocations": lambda fields: (200, self.check()),
-            r"POST /2015-03-31/functions/racky-[\w-]+-brake/invocations": lambda fields: (200, None),
-            r"GET /2021-10-31/functions/racky-[\w-]+-receive/url": lambda fields: (200, {"AuthType": self.door})}
+            r"POST /2015-03-31/functions/racky-[\w-]+-work/invocations": lambda fields: (200, self.check())}
         return self
 
     def __exit__(self, *_: Any) -> None:
@@ -161,16 +159,17 @@ class FakeCli:
         gone = [name for name in options["names"] if self.aws.parameters.pop(name, None)]
         return {"DeletedParameters": gone, "InvalidParameters": sorted(set(options["names"]) - set(gone))}
 
-    def s3api_put_object(self, options: dict[str, list[str]]) -> dict[str, Any]:
-        assert options["expected-bucket-owner"] == [ACCOUNT] and options["bucket"] == [self.aws.called["bucket"]], options
-        self.aws.objects[options["key"][0]] = (Path(options["body"][0]).read_bytes(), self.aws.now(), {})
-        return {"ETag": '"0a"'}
+    def s3api_list_buckets(self, options: dict[str, list[str]]) -> dict[str, Any]:
+        held = [self.aws.called["bucket"]] if any(stack["name"].endswith("-data") for stack in self.standing()) else []
+        found = [name for name in (*held, *self.aws.theirs) if name.startswith("".join(options.get("prefix", [])))]
+        return {"Buckets": [{"Name": name, "BucketRegion": REGION} for name in found]}
 
     def check(self) -> dict[str, Any]:
-        """O que a função que trabalha responderia: a versão dela e os logins que faltam."""
+        """O que a função que trabalha responderia: a versão que vale, da ficha `meta/code`, e os logins que faltam."""
         app = next(stack for stack in self.standing() if stack["name"].endswith("-app"))
-        folder = f"/racky/{app['name'][6:-4]}/"
-        return {"version": app["version"], "missing": [name for name in self.wanted if folder + name not in self.aws.parameters]}
+        folder, code = f"/racky/{app['name'][6:-4]}/", self.aws.items.get(("meta", "code"))
+        return {"version": json.loads(code["data"]["S"])["version"] if code else app["version"],
+                "missing": [name for name in self.wanted if folder + name not in self.aws.parameters]}
 
     # CloudFormation ---------------------------------------------------------------------------------------------------------------
     def standing(self) -> list[dict[str, Any]]:
@@ -184,6 +183,9 @@ class FakeCli:
         raise Said("ValidationError", "DescribeStacks", f"Stack with id {name} does not exist")
 
     def cloudformation_describe_stacks(self, options: dict[str, list[str]]) -> dict[str, Any]:
+        if "stack-name" not in options:
+            shown = [stack["id"] for stack in self.stacks.values() if stack["status"] != "DELETE_COMPLETE"]
+            return {"Stacks": [self.cloudformation_describe_stacks({"stack-name": [id]})["Stacks"][0] for id in shown]}
         stack = self.stack(options["stack-name"][0])
         said = {"StackId": stack["id"], "StackName": stack["name"], "StackStatus": stack["status"], "Tags": stack["tags"]}
         if stack["version"]:
@@ -191,6 +193,11 @@ class FakeCli:
         if stack["outputs"]:
             said["Outputs"] = [{"OutputKey": key, "OutputValue": value} for key, value in stack["outputs"].items()]
         return {"Stacks": [said]}
+
+    def cloudformation_describe_stack_resources(self, options: dict[str, list[str]]) -> dict[str, Any]:
+        stack = self.stack(options["stack-name"][0])
+        last = {event["LogicalResourceId"]: event for event in stack["events"] if event["ResourceType"] != "AWS::CloudFormation::Stack"}
+        return {"StackResources": [{name: event[name] for name in ("LogicalResourceId", "ResourceType", "ResourceStatus")} for event in last.values()]}
 
     def cloudformation_get_template(self, options: dict[str, list[str]]) -> dict[str, Any]:
         assert options["template-stage"] == ["Original"]
@@ -204,6 +211,9 @@ class FakeCli:
         update = options["change-set-type"] == ["UPDATE"]
         if update:
             stack = self.stack(name)
+        elif waiting := next((one for one in self.stacks.values() if one["name"] == name and one["status"] != "DELETE_COMPLETE"), None):
+            assert waiting["status"] == "REVIEW_IN_PROGRESS", "AlreadyExistsException"
+            stack = waiting
         else:
             assert options["on-stack-failure"] == ["DELETE"]
             self.count += 1
@@ -284,9 +294,8 @@ class FakeCli:
         queues = {name: value.replace(f"https://sqs.{REGION}.amazonaws.com", self.aws.url) for name, value in made.outputs.items()}
         stack["outputs"] = {name: {**queues, **address}[name] for name in own}
         names = {name.lower(): value for name, value in {**queues, **address}.items()}
-        kept = {"bucket": made.properties("Files")["BucketName"], "table": made.properties("State")["TableName"]}
         queues_now = self.aws.queues
-        self.aws.call_it({**self.aws.called, **names, **kept})
+        self.aws.call_it({**self.aws.called, **names})
         self.aws.queues |= {name: held for name, held in queues_now.items() if name in self.aws.queues}
 
     def cloudformation_delete_stack(self, options: dict[str, list[str]]) -> None:

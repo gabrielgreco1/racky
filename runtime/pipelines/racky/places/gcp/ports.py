@@ -35,7 +35,7 @@ def place(google: Google, pipeline: str, names: Mapping[str, str], version: str 
     publicado. `keep`: segundos que um segredo lido fica na memória, só para quem nunca troca um. `measures`: se a fila pode perguntar ao
     Cloud Monitoring quantas mensagens esperam."""
     files = StorageFiles(google, names["bucket"])
-    state = FirestoreState(google, f"projects/{names['project']}/databases/{names['database']}/documents", now)
+    state = FirestoreState(google, f"projects/{names['project']}/databases/{names['database']}/documents", pipeline, now)
     queue = PubSubQueue(google, files, state, names, now, measures)
     jobs = RunJobs(google, files, names) if any(name.startswith("job:") for name in names) else None
     info = {"region": names["region"], "address": names.get("address", ""), "worker": "Cloud Run", "version": version,
@@ -135,7 +135,9 @@ def _absent(error: Refused) -> bool:
 
 
 class FirestoreState:
-    """Um documento em `racky/<part>/docs/<key>`. `put` guarda o JSON inteiro em `data`; `add` soma no mapa `sum`, um número por nome.
+    """Um documento em `racky/<pipeline>/parts/<part>/racky-<pipeline>/<key>`. O banco é de todos os pipelines do projeto; o grupo de coleções, só
+    deste: é por ele que o vencido some sozinho e que apagar o pipeline leva tudo de uma vez. `put` guarda o JSON inteiro em `data`; `add` soma no
+    mapa `sum`, um número por nome.
 
     A versão é a hora da última gravação, mais o prazo quando há um. O Firestore não muda essa hora quando a gravação não muda nada: por
     isso cada uma leva uma marca sorteada. Ela também reconhece a nossa própria gravação quando a resposta se perde e o pedido repete: sem
@@ -144,9 +146,10 @@ class FirestoreState:
 
     _CHANGED = frozenset({"ALREADY_EXISTS", "FAILED_PRECONDITION", "NOT_FOUND"})  # o documento não estava como a condição pedia
 
-    def __init__(self, google: Google, root: str, now: Clock = time.time):
+    def __init__(self, google: Google, root: str, pipeline: str, now: Clock = time.time):
         self._google = google
         self._root = root
+        self._parts, self._group = f"racky/{pipeline}/parts", f"racky-{pipeline}"
         self._now = now
 
     def get(self, part: str, key: str) -> Doc | None:
@@ -227,7 +230,7 @@ class FirestoreState:
 
     def count(self, part: str) -> int:
         """Quantos há, sem ler um por um. Só a fila usa: nas partes dela nada vence."""
-        ask = {"structuredQuery": {"from": [{"collectionId": "docs"}]}, "aggregations": [{"alias": "n", "count": {}}]}
+        ask = {"structuredQuery": {"from": [{"collectionId": self._group}]}, "aggregations": [{"alias": "n", "count": {}}]}
         answer = self._call("runAggregationQuery", part, json={"structuredAggregationQuery": ask}).json()
         return next(int(one["result"]["aggregateFields"]["n"]["integerValue"]) for one in answer if "result" in one)
 
@@ -246,7 +249,7 @@ class FirestoreState:
         edges = [("GREATER_THAN", after), ("LESS_THAN_OR_EQUAL", until)]
         rules = [{"fieldFilter": {"field": {"fieldPath": "__name__"}, "op": op, "value": {"referenceValue": self._name(part, edge)}}}
                  for op, edge in edges if edge]
-        ask: dict[str, Any] = {"from": [{"collectionId": "docs"}], "limit": size,
+        ask: dict[str, Any] = {"from": [{"collectionId": self._group}], "limit": size,
                                "orderBy": [{"field": {"fieldPath": "__name__"}, "direction": "ASCENDING"}]}
         if rules:
             ask["where"] = {"compositeFilter": {"op": "AND", "filters": rules}}
@@ -262,11 +265,11 @@ class FirestoreState:
 
     def _call(self, verb: str, part: str = "", **options: Any) -> Any:
         """Todo pedido é um POST: a chave, que pode ser um e-mail, vai no corpo e nunca no endereço."""
-        inside = f"/racky/{urllib.parse.quote(_id(part), safe='')}" if part else ""
+        inside = f"/{self._parts}/{urllib.parse.quote(_id(part), safe='')}" if part else ""
         return self._google.call("firestore", "POST", f"{self._root}{inside}:{verb}", **options)
 
     def _name(self, part: str, key: str) -> str:
-        return f"{self._root}/racky/{_id(part)}/docs/{_id(key)}"
+        return f"{self._root}/{self._parts}/{_id(part)}/{self._group}/{_id(key)}"
 
     def _same(self, version: str) -> dict[str, str]:
         stamp, _, end = version.partition("~")

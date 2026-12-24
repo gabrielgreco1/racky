@@ -5,7 +5,7 @@ import unittest
 import warnings
 
 from racky.places.aws.api import Access, Refused
-from racky.places.aws.ports import S3Files, place
+from racky.places.aws.ports import S3Files, place, whose
 from racky.places.aws.sign import Keys, Login
 from racky.ports import ABSENT, Conflict, PlaceError, Unavailable
 from tests.fakes.aws.server import ID, REGION, SECRET, TOKEN, FakeAws, Wrong
@@ -214,9 +214,9 @@ class Queue(OnFakeAws):
 class Secrets(OnFakeAws):
     def test_the_value_never_shows_in_an_error(self):
         echo = Wrong(400, "ValidationException", "Value 'top-secret' at 'value'")
-        for value, refusal in (({"k": "top-secret" * 1000}, None), ({"k": "top-secret"}, echo)):
+        for value, refusal in (({"k": "top-secret" * 7000}, None), ({"k": "top-secret"}, echo), ({"k": "top-secret" * 1000}, echo)):
             self.aws.refuse["PutParameter"] = [refusal] if refusal else []
-            with self.subTest(refusal), self.assertRaises(PlaceError) as caught:
+            with self.subTest(len(value["k"])), self.assertRaises(PlaceError) as caught:
                 self.here.secrets.put("shopify", value)
             self.assertNotIn("top-secret", str(caught.exception))
             self.assertIsNone(caught.exception.__cause__)
@@ -239,9 +239,48 @@ class Secrets(OnFakeAws):
         for _ in range(3):
             keeps.get("shopify")["key"] = "changed by the caller"
             self.here.secrets.get("shopify")
-        self.assertEqual(len(self.asked("GetParameter")), 4)
+        self.assertEqual(len(self.asked("GetParameters")), 5)  # uma antes de gravar, uma de quem guarda e as três do outro
         self.assertEqual(keeps.get("shopify"), {"key": 1})
-        self.assertEqual(self.asked("GetParameter")[0]["Name"], "/racky/hotel-prices/shopify")
+        self.assertEqual(self.asked("GetParameters")[0]["Names"], ["/racky/hotel-prices/shopify"])
+
+    def held(self):
+        return sorted(name.rpartition("/")[2] for name in self.aws.parameters)
+
+    def test_a_large_one_goes_in_parts_and_the_old_parts_leave(self):
+        """Um parâmetro grátis guarda 4 KB, e uma credencial até 64 KB."""
+        secrets = self.here.secrets
+        for size in (60_000, 9_000, 10):
+            value = {"access_token": "é\U0001f600" * (size // 18), "n": size}
+            secrets.put("shopify", value)
+            self.assertEqual(secrets.get("shopify"), value)
+            names = self.held()
+            self.assertEqual(names[0], "shopify")
+            self.assertEqual([name for name in names[1:] if whose(name) != "shopify"], [])
+            self.assertEqual(sorted(int(name.rpartition(".")[2]) for name in names[1:]), list(range(1, len(names))))
+        self.assertEqual(self.held(), ["shopify"])
+        self.assertLessEqual(max(len(fields["Value"]) for fields in self.asked("PutParameter")), 4096)
+
+    def test_a_new_one_that_stops_in_the_middle_leaves_the_old_one_whole(self):
+        old, new = {"token": "a" * 9_000}, {"token": "b" * 9_000}
+        self.here.secrets.put("shopify", old)
+        self.aws.refuse["PutParameter"] = [Wrong(400, "AccessDeniedException", "")]
+        with self.assertRaises(PlaceError):
+            self.here.secrets.put("shopify", new)
+        self.assertEqual(self.here.secrets.get("shopify"), old)
+        self.here.secrets.put("shopify", new)
+        self.assertEqual(self.here.secrets.get("shopify"), new)
+
+    def test_who_reads_while_it_changes_gets_the_new_one(self):
+        secrets, whole = self.here.secrets, self.access.call
+        secrets.put("shopify", {"token": "a" * 9_000})
+
+        def changing(service, operation, **fields):
+            if len(fields.get("Names", ())) > 1:  # já leu a lista das partes, e elas dão lugar a outras
+                self.access.call = whole
+                secrets.put("shopify", {"token": "b" * 9_000})
+            return whole(service, operation, **fields)
+        self.access.call = changing
+        self.assertEqual(secrets.get("shopify"), {"token": "b" * 9_000})
 
 
 class Jobs(OnFakeAws):

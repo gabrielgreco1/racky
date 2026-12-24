@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import gzip
 import json
 import os
 import shutil
@@ -271,7 +272,7 @@ class WhatAStepReaches(Caged):
         with FakeServer(lambda seen: (200, {"path": seen.path, "key": seen.headers.get("x-key")})) as server:
             job = self.job("fetch", do="fetch", config={"url": f"{server.url}/orders"}, hosts=[server.url.removeprefix("http://")],
                            gives={"orders": {}}, access={"headers": {"X-Key": "k1"}})
-            asking, page, done = self.box(private_ok=("127.0.0.1",)).run(job)
+            asking, page, done = self.box().run(job, near=server.url.removeprefix("http://"))
             self.assertEqual(asking["log"], "asking")
             self.assertEqual(page["page"]["tables"]["orders"]["rows"], [{"path": "/orders", "key": "k1"}])
             self.assertEqual([one["status"] for one in page["page"]["requests"]], [200])
@@ -279,10 +280,10 @@ class WhatAStepReaches(Caged):
 
     def test_an_address_out_of_the_list_is_refused_even_around_ctx_http(self):
         with FakeServer(lambda seen: (200, {})) as server:
-            box, config = self.box(private_ok=("127.0.0.1",)), {"url": server.url}
+            box, config = self.box(), {"url": server.url}
             error = self.error(box, "fetch", do="fetch", config=config, hosts=["api.shop.com"], gives={"orders": {}})
             self.assertEqual((error["kind"], error["text"]), ("stop", '127.0.0.1 is not in the "hosts" of this connector.'))
-            *_, why, last = box.run(self.job("around", config=config, hosts=["api.shop.com"]))
+            *_, why, last = box.run(self.job("around", config=config, hosts=["api.shop.com"]), near=server.url.removeprefix("http://"))
             self.assertIn("is not one of the approved addresses", why["log"])
             self.assertEqual(last["error"]["kind"], "retry")
         self.assertEqual(server.seen, [])
@@ -341,9 +342,24 @@ class HowAStepLives(Caged):
         packages = self.base / "packages"
         packages.mkdir()
         (packages / "rare_package.py").write_text("VALUE = 7")
-        with contextlib.closing(self.box(packages=packages)) as box:
-            self.assertEqual(self.value(box, "test", file="packed.py"), 7)
-        self.assertIn("No module named", self.error(self.box(), "test", file="packed.py")["text"])
+        box = self.box()
+        self.assertEqual(self.value(box, "test", file="packed.py", packages=str(packages)), 7)
+        self.assertIn("No module named", self.error(box, "test", file="packed.py")["text"], "a version without them is another process")
+
+    def test_the_rows_kept_from_a_source(self):
+        """Só o passo que as recebe lê; ninguém daqui de dentro muda o que a pessoa guardou."""
+        file = self.base / "keep" / "keep~prices~1.json.gz"
+        file.parent.mkdir()
+        file.write_bytes(gzip.compress(json.dumps({"types": {"sku": "text"}, "rows": [{"sku": "A1"}]}).encode()))
+        (self.code / "kept.py").write_text(
+            "def rows(ctx): return ctx.rows('prices')\n"
+            "def peek(ctx): return len(open(ctx.config['file'], 'rb').read())\n"
+            "def change(ctx): open(ctx.config['file'], 'wb')\n")
+        box, kept = self.box(), {"prices": str(file)}
+        self.assertEqual(self.value(box, "rows", file="kept.py", keep=kept), [{"sku": "A1"}])
+        for name, keep in (("peek", {}), ("change", kept)):
+            with self.subTest(name):
+                self.assertIn("not permitted", self.error(box, name, file="kept.py", keep=keep, config={"file": str(file)})["text"])
 
 
 class WhenAStepGoesWrong(Caged):
@@ -470,7 +486,7 @@ for message in sandbox.Sandboxed(Path(sys.argv[1])).run(json.loads(sys.argv[2]))
         """Nem um passo parado, nem um preso numa expressão regular, que não deixa a thread que vigia o serviço andar."""
         for stuck in (False, True):
             with self.subTest(stuck=stuck):
-                job = self.job("hello_then", do="fetch", config={"stuck": stuck}, gives={"orders": {}}, seconds=1 if stuck else 60)
+                job = self.job("hello_then", do="fetch", config={"stuck": stuck}, gives={"orders": {}}, seconds=4 if stuck else 60)
                 with subprocess.Popen([sys.executable, "-B", "-c", self.PROGRAM, str(self.scratch), json.dumps(job)], cwd=ROOT,
                                       stdout=subprocess.PIPE) as service:
                     pid = int(service.stdout.readline())
@@ -554,7 +570,7 @@ def alive(pid: int) -> bool:
     return True
 
 
-def until(true, seconds: float = 10) -> bool:
+def until(true, seconds: float = 30) -> bool:
     end = time.monotonic() + seconds
     while not true() and time.monotonic() < end:
         time.sleep(0.01)

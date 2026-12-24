@@ -35,7 +35,7 @@ def signed(host, path, region, keys, now):
 
 def code():
     region, host = os.environ["AWS_REGION"], f"{os.environ['RACKY_BUCKET']}.s3.{os.environ['AWS_REGION']}.amazonaws.com"
-    path = f"/code/{os.environ['RACKY_VERSION']}-aws.zip"
+    path = f"/racky/{os.environ['RACKY_VERSION']}.zip"
     with urllib.request.urlopen(ROLE + os.environ["AWS_CONTAINER_CREDENTIALS_RELATIVE_URI"], timeout=10) as answer:
         keys = json.load(answer)
     request = urllib.request.Request(f"https://{host}{path}", headers=signed(host, path, region, keys, time.time()))
