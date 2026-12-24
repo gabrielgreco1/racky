@@ -16,7 +16,6 @@ Protocolo: https://www.postgresql.org/docs/current/protocol.html. SCRAM: RFC 580
 from __future__ import annotations
 
 import base64
-import binascii
 import contextlib
 import datetime as dt
 import hashlib
@@ -43,6 +42,7 @@ SMALL = 64 * 1024          # bytes de uma mensagem antes do login: até lá não
 LARGE = 256 * 1024 * 1024  # depois do login: uma linha com arquivos dentro
 CHUNK = 256 * 1024         # bytes de cada pedaço do COPY
 PAGE = 4 * 1024 * 1024     # bytes que uma página de `pages` procura ter
+GREETING = 1024 * 1024     # bytes do login inteiro: um servidor falso mandaria ajustes sem parar, e todos ficam guardados
 PATIENCE = 30.0            # segundos para o login inteiro: quem aceita a conexão e se cala não segura o trabalho todo
 MOST_ROUNDS = 1_000_000    # voltas do SCRAM: o padrão é 4.096, e um servidor falso pediria bilhões só para travar quem se liga
 MOST_NOTICES = 100
@@ -344,7 +344,7 @@ class Connection:
         while True:
             head = self._take(5)
             size = int.from_bytes(head[1:], "big") - 4
-            if not 0 <= size <= self._largest:
+            if not 0 <= size <= self._largest or self._largest == SMALL and self._got > GREETING:
                 raise Refused("server", "This address answered, but not as a PostgreSQL server." if self._largest == SMALL else
                               f"The database sent one row larger than {LARGE // 1024**2} MB.")
             kind, body = head[:1], self._take(size)
@@ -513,11 +513,11 @@ class _Scram:
     def answer(self, said: str) -> str:
         fields = dict(part.split("=", 1) for part in said.split(",") if "=" in part)
         nonce, salt, rounds = fields.get("r", ""), fields.get("s", ""), fields.get("i", "")
-        if not nonce.startswith(self._nonce) or nonce == self._nonce or not rounds.isdigit() or not 0 < int(rounds) <= MOST_ROUNDS:
+        if not nonce.startswith(self._nonce) or nonce == self._nonce or not re.fullmatch("[0-9]{1,9}", rounds) or not 0 < int(rounds) <= MOST_ROUNDS:
             raise Refused("server", "The database gave an answer to the sign-in that Racky does not accept.")
         try:
             salted = hashlib.pbkdf2_hmac("sha256", self._password, base64.b64decode(salt, validate=True), int(rounds))
-        except binascii.Error:
+        except ValueError:
             raise Refused("server", "The database gave an answer to the sign-in that Racky does not accept.") from None
         final = f"c={base64.b64encode(self._header.encode() + self._bound).decode()},r={nonce}"
         whole = f"{self.bare},{said},{final}".encode()
@@ -638,12 +638,21 @@ def _fields(body: bytes) -> dict[str, str]:
     return {part[:1].decode("latin-1"): _said(part[1:]) for part in body.split(b"\0") if part}
 
 
+def _strange() -> Refused:
+    """Um tamanho que não bate. Seguir leria um valor no lugar de outro."""
+    return Refused("server", "The database sent an answer Racky does not understand.")
+
+
 def _columns(body: bytes) -> list[Column]:
     found, at = [], 2
     for _ in range(int.from_bytes(body[:2], "big")):
-        end = body.index(b"\0", at)
+        end = body.find(b"\0", at)
+        if end < 0:
+            raise _strange()
         found.append(Column(_said(body[at:end]), int.from_bytes(body[end + 7:end + 11], "big")))
         at = end + 19
+    if at != len(body):
+        raise _strange()
     return found
 
 
@@ -652,7 +661,7 @@ def _row(body: bytes, readers: Sequence[Callable[[str], Any] | None]) -> tuple[A
     for read in readers:
         size = int.from_bytes(body[at:at + 4], "big", signed=True)
         at += 4
-        if size < 0:
+        if size == -1:
             row.append(None)
             continue
         text = _said(body[at:at + size])
@@ -661,6 +670,8 @@ def _row(body: bytes, readers: Sequence[Callable[[str], Any] | None]) -> tuple[A
             row.append(read(text) if read else text)
         except (ValueError, ArithmeticError, RecursionError):  # JSON fundo demais, número de 5 mil dígitos: fica como texto
             row.append(text)
+    if at != len(body):
+        raise _strange()
     return tuple(row)
 
 

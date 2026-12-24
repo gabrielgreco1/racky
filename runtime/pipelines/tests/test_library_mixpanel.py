@@ -67,13 +67,13 @@ class MixpanelTests(LibraryCase):
         self.app_ = Mixpanel()
         self.server = self.enterContext(FakeServer(self.app_.answer))
 
-    def ask(self, cursor=None, now=None, access=ACCESS, hosts=("data.mixpanel.com", "mixpanel.com"), run=None, most=10 ** 6, **config):
+    def ask(self, cursor=None, now=None, access=ACCESS, hosts=("data.mixpanel.com", "mixpanel.com"), run=None, most=10 ** 6, tables=("events",), zone="UTC", **config):
         """`most`: quantos pedidos cabem no tempo desta chamada."""
         self.app_.now = now or self.app_.now
         before = len(self.server.seen)
         with self.at(dict.fromkeys(hosts, self.server)), \
                 mock.patch.object(worker.Context, "hurry", lambda ctx: len(self.server.seen) - before >= most):
-            got = self.call("fetch", config={"bring": "events", **config}, access=access, cursor=cursor, now=self.app_.now, run=run)
+            got = self.call("fetch", config=config, access=access, cursor=cursor, now=self.app_.now, run=run, tables=list(tables), zone=zone)
         self.seen = self.server.seen[before:]
         return got
 
@@ -219,11 +219,11 @@ class MixpanelTests(LibraryCase):
         for n in range(40):
             self.app_.add("Tap", NOW - n * DAY)
         self.app_.people = [{"$distinct_id": str(n), "$properties": {}} for n in range(7)]
-        [whole], asked = self.round(10 ** 6, bring="events, people", start_from="2026-11-15")
+        [whole], asked = self.round(10 ** 6, tables=["events", "people"], start_from="2026-11-15")
         self.assertEqual((len(whole.raw("events")), len(whole.raw("people"))), (39, 7))
         for most in range(1, 16):
             with self.subTest(most):
-                found, asked = self.round(most, bring="events, people", start_from="2026-11-15")
+                found, asked = self.round(most, tables=["events", "people"], start_from="2026-11-15")
                 for table, key in (("events", "id"), ("people", "$distinct_id")):
                     self.assertEqual(sorted(row[key] for got in found for row in got.raw(table)), sorted(row[key] for row in whole.raw(table)))
                 self.assertEqual(asked.count("2026-12-23"), 1)
@@ -252,11 +252,18 @@ class MixpanelTests(LibraryCase):
         nine_at_night = NOW + 9 * HOUR  # 21:00 no relógio de lá, gravado como se fosse UTC
         self.app_.events.append({"event": "Tap", "properties": {"time": nine_at_night, "mp_processing_time_ms": NOW * 1000}})
         access = {"values": {"project": "12345", "zone": "America/Sao_Paulo"}}
-        got = self.good(self.ask(now=NOW + 13 * HOUR, access=access, start_from="2026-12-23"))
+        got = self.good(self.ask(now=NOW + 13 * HOUR, access=access, start_from="2026-12-23", zone="America/Sao_Paulo"))
         self.assertEqual(self.days(), ["2026-12-23"])
         row = got.rows("events")[0]
         self.assertEqual(row["happened_at"], dt.datetime(2026, 12, 24, 0, tzinfo=dt.timezone.utc))
         self.assertEqual(len(row["event_id"]), 32, "an event without an id gets one from its own content")
+
+    def test_it_starts_at_the_midnight_of_the_pipeline(self):
+        """Meia-noite de 23/12 em Tóquio ainda é 22/12 em UTC, que é como a Mixpanel corta os dias."""
+        for zone, first in (("Asia/Tokyo", "2026-12-22"), ("America/Sao_Paulo", "2026-12-23")):
+            for asked in ("0d", "2026-12-23"):
+                self.good(self.ask(start_from=asked, zone=zone))
+                self.assertEqual(min(self.days()), first)
 
     def test_only_the_chosen_events_in_the_chosen_region(self):
         access = {"values": {"project": "12345", "region": "EU"}}
@@ -266,25 +273,41 @@ class MixpanelTests(LibraryCase):
     # Pessoas ---------------------------------------------------------------------------------------------------------------------
     def test_people_come_once_a_day_page_by_page(self):
         self.app_.people = [{"$distinct_id": str(n), "$properties": {"$name": f"P{n}", "$email": f"p{n}@example.com"}} for n in range(5)]
-        got = self.good(self.ask(bring=["people"]))
+        got = self.good(self.ask(tables=["people"]))
         self.assertEqual([one.form() for one in self.seen], [{}, *({"session_id": "session-1", "page": page} for page in "12")])
         self.assertEqual({one.query["project_id"] for one in self.seen}, {"12345"})
         self.assertEqual([row["person_id"] for row in got.rows("people")], ["0", "1", "2", "3", "4"])
         self.assertEqual(got.rows("people")[1]["email"], "p1@example.com")
-        self.good(self.ask(got.cursor, NOW + HOUR, bring=["people"]))
+        self.good(self.ask(got.cursor, NOW + HOUR, tables=["people"]))
         self.assertEqual(self.seen, [])
-        self.good(self.ask(got.cursor, NOW + DAY, bring=["people"]))
+        self.good(self.ask(got.cursor, NOW + DAY, tables=["people"]))
         self.assertEqual(len(self.seen), 3)
 
     def test_people_go_on_from_where_they_stopped(self):
         self.app_.people = [{"$distinct_id": str(n), "$properties": {}} for n in range(5)]
-        got = self.good(self.ask(bring=["people"], most=1))
+        got = self.good(self.ask(tables=["people"], most=1))
         self.assertEqual(got.cursor["people"], {"session": "session-1", "page": 1})
-        rest = self.good(self.ask(got.cursor, bring=["people"]))
+        rest = self.good(self.ask(got.cursor, tables=["people"]))
         self.assertEqual([row["person_id"] for row in rest.rows("people")], ["2", "3", "4"])
         self.app_.sessions = 9  # a sessão antiga venceu
-        again = self.good(self.ask(got.cursor, bring=["people"]))
+        again = self.good(self.ask(got.cursor, tables=["people"]))
         self.assertEqual([row["person_id"] for row in again.rows("people")], ["0", "1", "2", "3", "4"])
+
+    def test_an_export_mixpanel_cut_short_is_asked_again(self):
+        """Ela já respondeu 200 quando para no meio: só a última linha diz. Seguir assim fecharia o dia sem os eventos que faltaram."""
+        self.app_.add("Tap", NOW - 60)
+        whole = self.app_.answer
+        for cut, text in (("terminated early\n", "before the end"), ('{"event": "Tap", "prop', "before the end"), (None, "data region")):
+            def answer(seen, cut=cut):
+                status, body, headers = whole(seen)
+                return status, "terminated early" if cut is None else body + cut, headers
+            with self.subTest(cut), mock.patch.object(self.app_, "answer", answer):
+                self.server.answer = answer
+                got = self.ask()
+                self.assertEqual((got.error["kind"], got.pages), ("retry", []), got.error)
+                self.assertIn(text, got.error["text"])
+        with self.at({"data.mixpanel.com": self.server}):
+            self.assertIn("data region", self.call("test", access=ACCESS).error["text"])
 
     # O que dá errado -------------------------------------------------------------------------------------------------------------
     def test_every_refusal_says_what_to_do(self):
@@ -303,8 +326,7 @@ class MixpanelTests(LibraryCase):
     def test_a_wrong_setting_is_explained_before_any_request(self):
         for values, config, text in (({}, {}, "project ID is missing"), ({"region": "br"}, {}, "Use us, eu or in"),
                                      ({"project": "1", "zone": "Brazil/Nowhere"}, {}, "is not a time zone"),
-                                     ({"project": "1"}, {"bring": "groups"}, '"bring" takes'),
-                                     ({"project": "1"}, {"start_from": "yesterday"}, "must be a date like")):
+                                     ({"project": "1"}, {"start_from": "yesterday"}, "or a date, like 2026-01-31")):
             with self.subTest(text):
                 got = self.ask(access={"values": values}, **config)
                 self.assertEqual((got.error["kind"], self.seen), ("stop", []))

@@ -8,17 +8,17 @@
   "hosts": ["{host}"],
   "auth": {"provider": "mcp", "optional": true},
   "settings": [
-    {"name": "host", "title": "Address", "hint": "Only the name, like mcp.example.com. A sign-in already knows it."},
-    {"name": "path", "title": "Path", "hint": "Empty is /mcp."},
+    {"name": "host", "title": "Address", "hint": "Only the name, like mcp.example.com. Not needed after a sign-in."},
+    {"name": "path", "title": "Path", "hint": "What comes after the name, like /v1/mcp. Empty is /mcp."},
     {"name": "tool", "title": "Tool", "hint": "Like list_issues. It has to be one that only reads.", "needed": true},
-    {"name": "arguments", "title": "Arguments",
+    {"name": "arguments", "title": "Arguments", "type": "object",
      "hint": "What the tool asks for, like {\"status\": \"paid\"}. Ask for the largest page it has."},
     {"name": "list", "title": "Where the list is", "hint": "Like data.items. Empty when the answer is the list."},
     {"name": "page_param", "title": "Page argument", "hint": "Like cursor or page. Empty when there is only one page."},
     {"name": "page_at", "title": "Where the next page is", "hint": "Like next_cursor. Empty counts the pages: 1, 2, 3."},
     {"name": "more_at", "title": "Where it says there is more", "hint": "Like has_more, when the answer has it."},
-    {"name": "key", "title": "Key", "hint": "The columns that identify one row, like id."},
-    {"name": "fields", "title": "Columns", "hint": "Which field becomes which column. Racky proposes it from the first rows."}
+    {"name": "key", "title": "Key", "type": "list", "hint": "The columns that tell one row from another, like id."},
+    {"name": "fields", "title": "Columns", "type": "object", "hint": "Which field becomes which column. Racky proposes it from the first rows."}
   ],
   "asks": {
     "every": "15m",

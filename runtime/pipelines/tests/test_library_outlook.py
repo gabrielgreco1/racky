@@ -168,9 +168,12 @@ class OutlookTests(EveryMailbox, LibraryCase):
     def forget(self) -> None:
         self.outlook.links += 1
 
-    def ask(self, cursor: Any = None, now: int = NOW, do: str = "fetch", **config: Any) -> Got:
+    def ask(self, cursor: Any = None, now: int = NOW, do: str = "fetch", job: dict[str, Any] | None = None, **config: Any) -> Got:
         self.server.seen.clear()
-        return self.call(do, config=config, cursor=cursor, now=now)
+        return self.call(do, config=config, cursor=cursor, now=now, **job or {})
+
+    def files_read(self) -> int:
+        return sum("/attachments/" in one.path for one in self.server.seen)
 
     # O que é só do Outlook ---------------------------------------------------------------------------------------------------------
     def test_a_visit_with_nothing_new_is_one_request(self):
@@ -229,13 +232,13 @@ class OutlookTests(EveryMailbox, LibraryCase):
                 self.numbered(6)
                 self.outlook.during = [lambda: self.outlook.leave(list(self.outlook.mails)[gone])]  # logo depois da primeira página
                 wanted = [f"Stock {number}" for number in range(1, 7) if number != gone + 1]
-                self.assertEqual(self.subjects(self.good(self.ask(None, start_from=1))), wanted)
+                self.assertEqual(self.subjects(self.good(self.ask(None, start_from="1d"))), wanted)
 
     def test_many_emails_in_the_same_second(self):
         for number in range(1, 8):
             self.arrive(letter(Subject=f"Stock {number}"), at="2026-12-23T11:00:00+00:00")
         self.numbered(1, minute=7)
-        whole, wanted = self.good(self.ask(None, start_from=1)), [f"Stock {number}" for number in range(1, 9)]
+        whole, wanted = self.good(self.ask(None, start_from="1d")), [f"Stock {number}" for number in range(1, 9)]
         self.assertEqual(self.subjects(whole), wanted)
         for before, after in self.from_each_page(whole):
             self.assertEqual(self.subjects(before, after), wanted)

@@ -8,8 +8,8 @@
   "hosts": ["www.googleapis.com"],
   "auth": {"provider": "google", "scopes": ["https://www.googleapis.com/auth/calendar.events.readonly"]},
   "settings": [
-    {"name": "calendar", "title": "Calendar", "hint": "The calendar ID, in its settings. Empty reads your main calendar."},
-    {"name": "start_from", "title": "Since", "hint": "A date like 2026-01-01. Empty brings events from the last 30 days on."}
+    {"name": "calendar", "title": "Calendar", "hint": "Its ID, in the settings of the calendar, like team@example.com. Empty reads your main one."},
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings the last 30 days and what comes next."}
   ],
   "receives": {
     "signature": {"scheme": "google_channel"},

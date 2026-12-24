@@ -277,13 +277,14 @@ class Found:
 def sign_in(
     url: str, back: oauth.Loopback, open: Callable[[str], Any], now: Callable[[], float],
     *, title: str = "", scopes: Sequence[str] = (), app: Mapping[str, str] | None = None, document: str = "",
-    seconds: float = oauth.WAIT, client: http.Client | None = None,
+    old: Mapping[str, Any] | None = None, seconds: float = oauth.WAIT, client: http.Client | None = None,
 ) -> dict[str, Any]:
     """Entra com um clique e devolve a conexão, com o endereço em `fields`.
 
     `scopes`: só o que o conector usa; ou, quando faltou acesso, os que a conexão já tinha e os de `SignInAgain.scopes`. `document`: o
     endereço público que descreve o Racky (Client ID Metadata Document); a Airtable avisa que às vezes o recusa, e para ela é melhor deixar
-    vazio. `app`: o `client_id` e o `client_secret` de quem já tem um app lá.
+    vazio. `app`: o `client_id` e o `client_secret` de quem já tem um app lá. `old`: a conexão de antes, ao entrar de novo: os usos que a
+    pessoa já tinha permitido continuam.
 
     `SignInFailed` com o código `open`: o servidor não pede login, e `auth.typed("key", "mcp", {"url", "host"}, now)` já é a conexão. Com o
     código `register`: não aceita app novo, e é a pessoa que tem de trazer um `app`.
@@ -295,7 +296,7 @@ def sign_in(
         wants.append("offline_access")
     server = dataclasses.replace(found.server, client_auth=known.pop("client_auth"), says={} if app else _FORGOT)
     options = {**known, "scopes": wants, "server": dataclasses.asdict(server),
-               "fields": {"url": url, "host": urllib.parse.urlsplit(url).netloc.lower()}}
+               "fields": {"url": url, "host": urllib.parse.urlsplit(url).netloc.lower()}, "for": (old or {}).get("for")}
     return oauth.sign_in("mcp", options, back, open, now, seconds=seconds, client=client)
 
 

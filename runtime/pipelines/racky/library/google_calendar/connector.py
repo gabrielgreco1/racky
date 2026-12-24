@@ -19,7 +19,7 @@ WAIT = ("rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded")
 
 def fetch(ctx):
     """O cursor é o que mandar no próximo pedido: por onde começar ou de onde continuar, e a página."""
-    begin = {"timeMin": _start(ctx)}
+    begin = {"timeMin": _iso(ctx.since("30d").timestamp())}
     place = ctx.cursor or begin
     page = _list(ctx, place, forgot=(400, 410))
     if page is None:  # o lugar guardado venceu: o Google manda ler tudo de novo
@@ -34,7 +34,7 @@ def fetch(ctx):
 
 
 def rows(ctx, event):
-    asked, found = {"timeMin": _start(ctx), "updatedMin": _iso(event.at - BEFORE)}, []
+    asked, found = {"timeMin": _iso(ctx.since("30d").timestamp()), "updatedMin": _iso(event.at - BEFORE)}, []
     page = _list(ctx, asked, forgot=(410,))  # 410: o aviso ficou guardado por semanas, e a leitura de sempre já trouxe a mudança
     while page:
         found += _rows(page)
@@ -111,14 +111,6 @@ def _ask(ctx, method, url, **request):
         if error.status in (400, 403):
             ctx.stop(f"Google Calendar refused: {said.get('message') or reason or error}")
         raise
-
-
-def _start(ctx):
-    asked = str(ctx.config.get("start_from") or "").strip()
-    try:
-        return f"{dt.date.fromisoformat(asked)}T00:00:00Z" if asked else _iso(ctx.now - 30 * DAY)
-    except ValueError:
-        ctx.stop(f'"start_from" must be a date like 2026-01-01, not "{asked[:40]}".')
 
 
 def _iso(seconds):

@@ -4,7 +4,6 @@ O webhook e a pergunta trazem a mesma coisa: eventos, cada um com o objeto intei
 vez só e depois segue a de eventos, em vez de reler tudo atrás do que mudou. A Stripe guarda 30 dias deles: parado há mais tempo, recomeça.
 """
 
-import datetime as dt
 import re
 from decimal import Decimal
 
@@ -15,15 +14,16 @@ API = "https://api.stripe.com/v1"
 VERSION = "2026-12-16.endive"
 PAGE = 100       # o máximo da Stripe
 OVERLAP = 300    # segundos: um evento pode entrar na lista pouco depois da hora dele, então os últimos são relidos na próxima vez
-LISTS = ("charges", "customers", "invoices", "refunds", "subscriptions")
 DATED = ("charges", "invoices", "refunds")  # as que "start_from" corta: cliente e assinatura antigos ainda valem, e vêm todos
-EVENTS = (
-    "charge.succeeded", "charge.failed", "charge.pending", "charge.captured", "charge.expired", "charge.updated", "charge.refunded",
-    "charge.dispute.created", "refund.created", "refund.updated", "refund.failed", "customer.created", "customer.updated",
-    "customer.deleted", "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted",
-    "invoice.created", "invoice.finalized", "invoice.updated", "invoice.paid", "invoice.voided", "invoice.marked_uncollectible",
-    "invoice.deleted",
-)
+EVENTS = {
+    "charges": ("charge.succeeded", "charge.failed", "charge.pending", "charge.captured", "charge.expired", "charge.updated",
+                "charge.refunded", "charge.dispute.created"),
+    "refunds": ("refund.created", "refund.updated", "refund.failed"),
+    "customers": ("customer.created", "customer.updated", "customer.deleted"),
+    "subscriptions": ("customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted"),
+    "invoices": ("invoice.created", "invoice.finalized", "invoice.updated", "invoice.paid", "invoice.voided",
+                 "invoice.marked_uncollectible", "invoice.deleted"),
+}
 GONE = ("customer.deleted", "invoice.deleted")  # a assinatura "deleted" só acabou: continua na Stripe, e na tabela
 MONEY = ("amount", "amount_refunded", "total", "total_excluding_tax", "amount_paid", "amount_remaining")
 # Moedas que não têm duas casas. A coroa islandesa e o xelim de Uganda não têm centavos, mas a Stripe manda como se tivessem.
@@ -46,12 +46,17 @@ def fetch(ctx):
 
 
 def _read(ctx):
-    """As listas, na primeira vez, e depois os eventos. A marca neles vem antes das listas: o que mudar durante a leitura chega por eles."""
-    place = ctx.cursor or {"event": _newest(ctx), "list": LISTS[0]}
-    while "list" in place and not ctx.hurry():
-        table = place["list"]
-        page = _get(ctx, table, limit=PAGE, starting_after=place.get("after"), **_only(ctx, table))
-        place = _next(place, page)
+    """A lista de cada tabela, uma vez, e depois os eventos. A marca neles vem antes das listas: o que mudar durante a leitura chega por
+    eles. Tabela que a pessoa escolheu depois ainda não está em `read`, e a que ela tirou e pôs de volta recomeça."""
+    place = ctx.cursor or {"event": _newest(ctx), "read": []}
+    place = {**place, "read": [table for table in place["read"] if table in ctx.tables]}
+    while (left := [table for table in EVENTS if table in ctx.tables and table not in place["read"]]) and not ctx.hurry():
+        table = left[0]
+        page = _get(ctx, table, limit=PAGE, starting_after=place.get("after", {}).get(table), **_only(ctx, table))
+        if page["has_more"]:
+            place = {**place, "after": {table: page["data"][-1]["id"]}}
+        else:
+            place = {"event": place["event"], "read": [*place["read"], table]}
         ctx.cursor = place
         yield {table: [_in_money(one) for one in page["data"]]}
     event, more = place["event"], True
@@ -63,8 +68,9 @@ def _read(ctx):
         if not found:
             return
         event = found[0]["id"]
-        rows = _tables([*reversed(found), *_unnamed_refunds(ctx, found)])
-        ctx.cursor = {"event": next((one["id"] for one in found if one["created"] < ctx.now - OVERLAP), ctx.cursor["event"])}
+        rows = _tables(ctx, [*reversed(found), *_unnamed_refunds(ctx, found)])
+        place = {**place, "event": next((one["id"] for one in found if one["created"] < ctx.now - OVERLAP), place["event"])}
+        ctx.cursor = place
         yield rows
 
 
@@ -75,30 +81,24 @@ def _newest(ctx):
 def _only(ctx, table):
     if table == "subscriptions":
         return {"status": "all"}  # sem isto as canceladas não vêm
-    return {"created[gte]": _start(ctx)} if table in DATED else {}
-
-
-def _next(place, page):
-    if page["has_more"]:
-        return {**place, "after": page["data"][-1]["id"]}
-    left = LISTS[LISTS.index(place["list"]) + 1:]
-    return {"event": place["event"], **({"list": left[0]} if left else {})}
+    since = ctx.since() if table in DATED else None
+    return {"created[gte]": int(since.timestamp())} if since else {}
 
 
 def _unnamed_refunds(ctx, events):
     """A lista traz os eventos na versão da API que a conta usa. Antes de 2024-10-28 o reembolso só aparecia no evento da cobrança, que não
     diz qual foi: é preciso perguntar."""
-    for event in events:
+    for event in events if "refunds" in ctx.tables else ():
         if event["type"] == "charge.refunded" and (event["api_version"] or "") < "2024-10-28":
             for one in _get(ctx, "refunds", limit=PAGE, charge=event["data"]["object"]["id"])["data"]:
                 yield {"type": "refund.created", "data": {"object": one}}
 
 
 def rows(ctx, event):
-    return _tables([event.body])
+    return _tables(ctx, [event.body])
 
 
-def _tables(events):
+def _tables(ctx, events):
     """O objeto de cada evento, na tabela dele. O que mudou três vezes sai uma vez só, como ficou."""
     tables = {}
     for event in events:
@@ -106,13 +106,13 @@ def _tables(events):
         table = one["object"] + "s"
         if table == "disputes":  # na cobrança só isto muda, e a Stripe não manda a cobrança junto
             table, row = "charges", {"id": one["charge"], "disputed": True}
-        elif table not in LISTS or "id" not in one:  # o aviso da fatura que ainda vai nascer vem sem id
+        elif table not in EVENTS or "id" not in one:  # o aviso da fatura que ainda vai nascer vem sem id
             continue
         else:
             row = {"id": one["id"], "_deleted": True} if event["type"] in GONE else _in_money(one)
         known = tables.setdefault(table, {})
         known[row["id"]] = {**known.get(row["id"], {}), **row}
-    return {table: list(known.values()) for table, known in tables.items()}
+    return {table: list(known.values()) for table, known in tables.items() if table in ctx.tables}
 
 
 def _in_money(one):
@@ -140,7 +140,8 @@ def _per_period(items):
 def register(ctx, address):
     """O segredo só aparece quando o webhook nasce: registrar de novo cria outro e apaga o antigo."""
     old = [hook["id"] for hook in _get(ctx, "webhook_endpoints", limit=PAGE)["data"] if hook["url"] == address]
-    asked = {"url": address, "enabled_events[]": EVENTS, "api_version": VERSION, "description": "Racky"}
+    events = [name for table, names in EVENTS.items() if table in ctx.tables for name in names]
+    asked = {"url": address, "enabled_events[]": events, "api_version": VERSION, "description": "Racky"}
     new = _ask(ctx, "POST", "webhook_endpoints", form=asked).json()
     for id in old:
         unregister(ctx, {"id": id})
@@ -177,11 +178,3 @@ def _ask(ctx, method, path, **more):
         if error.status in (400, 403, 404):
             ctx.stop(f"Stripe refused: {said.get('message') or error}")
         raise
-
-
-def _start(ctx):
-    asked = str(ctx.config.get("start_from") or "").strip()
-    try:
-        return int(dt.datetime.fromisoformat(f"{dt.date.fromisoformat(asked)}T00:00:00Z").timestamp()) if asked else None
-    except ValueError:
-        ctx.stop(f'"start_from" must be a date like 2026-01-01, not "{asked[:40]}".')

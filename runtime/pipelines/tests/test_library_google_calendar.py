@@ -121,9 +121,11 @@ class CalendarTests(LibraryCase):
 
     def test_first_time_brings_thirty_days_or_the_date_asked(self):
         self.good(self.ask(Calendar()))
-        self.assertEqual(self.seen[0].query["timeMin"], "2026-11-23T12:00:00Z")
+        self.assertEqual(self.seen[0].query["timeMin"], "2026-11-23T00:00:00Z")
         self.good(self.ask(Calendar(), config={"start_from": "2026-01-01"}))
         self.assertEqual(self.seen[0].query["timeMin"], "2026-01-01T00:00:00Z")
+        self.good(self.ask(Calendar(), config={"start_from": "7d"}, zone="America/Sao_Paulo"))
+        self.assertEqual(self.seen[0].query["timeMin"], "2026-12-16T03:00:00Z")
         self.assertEqual(self.ask(Calendar(), config={"start_from": "last week"}).error["kind"], "stop")
 
     def test_empty_calendar(self):
@@ -173,7 +175,7 @@ class CalendarTests(LibraryCase):
         self.assertEqual(self.ids(got), ["4k", "x1", "x2"])  # duas páginas, e o que mudou há três dias ficou de fora
         self.assertEqual([raw["_deleted"] for raw in got.raw("events")], [False, True, True])
         asked = self.seen[0].query
-        self.assertEqual((asked["updatedMin"], asked["timeMin"]), ("2026-12-23T11:50:00Z", "2026-11-23T12:00:00Z"))
+        self.assertEqual((asked["updatedMin"], asked["timeMin"]), ("2026-12-23T11:50:00Z", "2026-11-23T00:00:00Z"))
         [polled] = self.good(self.ask(Calendar(self.meeting))).rows("events")
         self.assertEqual(got.rows("events")[0], polled)  # a pergunta e o aviso dão a mesma linha
 

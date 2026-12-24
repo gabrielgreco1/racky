@@ -9,6 +9,7 @@
   "total_tax_set": {"shop_money": {"amount": "0.0", "currency_code": "BRL"}},
   "total_discounts_set": {"shop_money": {"amount": "0.0", "currency_code": "BRL"}}, "currency": "BRL",
   "shipping_address": {"country_code": "BR"}, "source_name": "web", "tags": "vip, wholesale", "test": false,
+  "items": [{"sku": "BAG-01", "title": "Canvas bag", "quantity": 2, "price": "196.45"}], "tracking_numbers": ["AA123456785BR"],
   "processed_at": "2026-12-20T18:00:26Z", "cancelled_at": null, "updated_at": "2026-12-22T13:12:40Z"
  }
 ]

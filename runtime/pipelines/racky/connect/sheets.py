@@ -46,6 +46,8 @@ MAX_LINE = 2_000_000     # letras numa linha. Sem isto, um XLSX de 300 KB enche 
 MAX_CELL = 128 * 1024    # letras numa célula; é também o limite do módulo csv
 MAX_COLUMNS = 2_000      # com nome
 MAX_ROWS = 200_000
+MAX_BLANK = 1_000_000    # linhas de CSV sem nada: 25 MB delas prendem o computador por meio minuto
+MAX_FORMAT = 1_000       # letras num formato de célula; o Excel aceita 255
 CHUNK = 64 * 1024
 SAMPLE = 100             # linhas de CSV que decidem o separador, até 1 MB delas
 
@@ -82,9 +84,9 @@ def read(name: str, data: bytes, sheet: str | None = None, header: int = 1, limi
     for number, cells in _book(data, sheet) if data.startswith(_ZIP) else _text(data, header):
         if number < header or not cells:
             continue
+        if len(cells) > MAX_COLUMNS:
+            raise Unreadable(f"has more than {MAX_COLUMNS:,} columns.")
         if empty is None:
-            if len(cells) > MAX_COLUMNS:
-                raise Unreadable(f"has more than {MAX_COLUMNS:,} columns.")
             names = {at: _free(" ".join(name.split()), taken) for at, value in cells.items() if (name := clean.text(value))}
             empty = dict.fromkeys(names.values())
             continue
@@ -182,7 +184,7 @@ def _text(data: bytes, header: int) -> Lines:
             yield line
 
     reader = csv.reader(feed(), delimiter=delimiter, quotechar=quote, skipinitialspace=True, strict=True)
-    width = 0  # quantas colunas tem a primeira linha
+    width = blank = 0  # quantas colunas tem a primeira linha, e quantas linhas não têm nada
     while True:
         number, letters = start + reader.line_num, 0
         fed.clear()
@@ -199,6 +201,9 @@ def _text(data: bytes, header: int) -> Lines:
                 raise Unreadable(f"has a quote out of place on line {number}.") from error
         cells = _unwrapped(cells, delimiter, quote, width)
         if not (found := {at: value for at, cell in enumerate(cells) if (value := _tidy(cell)) is not None}):
+            blank += 1
+            if blank > MAX_BLANK:
+                raise Unreadable(f"has more than {MAX_BLANK:,} empty lines.")
             continue
         width = width or len(cells)
         if header and max(found) >= width:  # um separador solto no meio empurra os valores para a coluna errada
@@ -600,7 +605,7 @@ def _formats(book: _Zip, part: str | None) -> dict[str, str]:
 
 def _shape(code: str) -> str | None:
     """O que um formato mostra: "percent", "date", "clock", "both" (dia e hora), "length" (36:00:00), ou None para um número comum."""
-    code = _NOISE.sub("", code).split(";")[0].lower()
+    code = _NOISE.sub("", code[:MAX_FORMAT]).split(";")[0].lower()
     if re.search("[0#?]", code):
         return "percent" if "%" in code else None
     if "[" in code:

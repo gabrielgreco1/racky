@@ -9,11 +9,11 @@
   "auth": {"provider": "mixpanel"},
   "settings": [
     {"name": "project", "title": "Project ID", "hint": "The number in Project settings, Overview.", "needed": true, "on": "connection"},
-    {"name": "region", "title": "Data region", "hint": "us, eu or in. Empty is us.", "on": "connection"},
+    {"name": "region", "title": "Data region", "hint": "Where Mixpanel keeps the project, in its Overview. Empty is us.", "on": "connection",
+     "type": "choice", "options": ["us", "eu", "in"]},
     {"name": "zone", "title": "Project time zone", "hint": "Only for a project created before 2023, like America/Sao_Paulo. Empty is UTC.", "on": "connection"},
-    {"name": "bring", "title": "What to bring", "hint": "events, people. Empty brings both."},
-    {"name": "events", "title": "Only these events", "hint": "Like Signed up, Purchase. Empty brings every event."},
-    {"name": "start_from", "title": "Since", "hint": "A date like 2026-01-01. Empty brings the last 7 days."}
+    {"name": "events", "title": "Only these events", "type": "list", "hint": "Like Signed up, Purchase. Empty brings every event."},
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings the last 7 days."}
   ],
   "asks": {"every": "1h", "overlap": "5d", "about": "Phones send events up to 5 days late, so the last days are read again. People are read once a day."},
   "gives": {

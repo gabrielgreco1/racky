@@ -9,8 +9,7 @@
   "auth": {"provider": "github", "scopes": ["repo"], "optional": true},
   "settings": [
     {"name": "repository", "title": "Repository", "hint": "octocat/hello-world, or its link.", "needed": true},
-    {"name": "bring", "title": "What to bring", "hint": "repo_issues, pull_requests, commits. Empty brings all of them."},
-    {"name": "start_from", "title": "Since", "hint": "A date like 2026-01-01. Empty brings everything."}
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings everything."}
   ],
   "receives": {
     "signature": {"scheme": "github"},
@@ -24,7 +23,7 @@
   "asks": {"every": "15m", "about": "Only what changed since the last time."},
   "gives": {
     "repo_issues": {
-      "about": "One row per issue.",
+      "about": "One row per issue, without the pull requests.",
       "key": ["repository", "number"],
       "fields": {
         "repository": {"type": "text", "needed": true},

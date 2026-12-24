@@ -16,7 +16,7 @@ from racky.http import HTTPError
 
 API = "https://api.linkedin.com/rest"
 VERSION = "202611"  # cada versão mensal vale pelo menos um ano
-FIRST = 30          # dias na primeira vez, sem `start_from`
+FIRST = "30d"       # na primeira vez, sem `start_from`
 OVERLAP = 30
 SPAN = 90           # dias por pedido
 MOST = 15_000
@@ -32,9 +32,6 @@ class _Refused(Exception):
 
 
 def fetch(ctx):
-    bring = _list(ctx.config.get("bring")) or ["campaigns", "daily_results"]
-    if set(bring) - {"campaigns", "daily_results"}:
-        ctx.stop('"bring" takes campaigns, daily_results or both.')
     cursor = ctx.cursor = {"round": {}, **(ctx.cursor or {})}
     for account in _accounts(ctx):
         place = cursor["round"]
@@ -42,7 +39,7 @@ def fetch(ctx):
             continue
         good, refused = place.get("good", False), place.get("refused") or []
         try:
-            whole = yield from _account(ctx, bring, account)
+            whole = yield from _account(ctx, account)
             good = True
         except _Refused as error:  # as outras contas seguem
             whole, refused = True, [*refused, str(error)]
@@ -88,24 +85,24 @@ def _visible(ctx):
     return sorted(found, key=lambda account: account["id"])
 
 
-def _account(ctx, bring, account):
+def _account(ctx, account):
     """Uma conta. Devolve falso quando o tempo acabou no meio dela: `round` diz em que dia continuar."""
     id, cursor, today = account["id"], ctx.cursor, dt.datetime.fromtimestamp(ctx.now, dt.timezone.utc).date()
     place, days = cursor["round"], cursor.get("days") or {}
     if "name" not in account:
         account = _get(ctx, f"/adAccounts/{id}", f"ad account {id}")
     middle = place.get("next") == id and "day" in place
-    if "campaigns" in bring and not middle:
+    if "campaigns" in ctx.tables and not middle:
         path = f"/adAccounts/{id}/adCampaigns?q=search&search=(status:(values:List({STATUS})))"
         for page in _pages(ctx, path, f"ad account {id}"):
             yield {"campaigns": [{**one, "group": _number(one.get("campaignGroup")), "ad_account": _short(account)} for one in page]}
-    if "daily_results" not in bring:
+    if "daily_results" not in ctx.tables:
         return True
     began = place["began"] if middle else today.isoformat()
     if middle:
         start = dt.date.fromisoformat(place["day"])
     else:  # o que ainda podia mudar na última leitura é lido de novo
-        start = dt.date.fromisoformat(days[str(id)]) - DAY * OVERLAP if str(id) in days else _start(ctx, today)
+        start = dt.date.fromisoformat(days[str(id)]) - DAY * OVERLAP if str(id) in days else ctx.since(FIRST).astimezone(ctx.zone).date()
     while start <= today:
         end = min(start + DAY * (SPAN - 1), today)
         for until, elements in _days(ctx, account, start, end):
@@ -175,14 +172,6 @@ def _number(urn):
 
 def _short(account):
     return {name: account.get(name) for name in ("id", "name", "currency")}
-
-
-def _start(ctx, today):
-    asked = str(ctx.config.get("start_from") or "").strip()
-    try:
-        return dt.date.fromisoformat(asked) if asked else today - DAY * FIRST
-    except ValueError:
-        ctx.stop(f'"start_from" must be a date like 2026-01-01, not "{asked[:40]}".')
 
 
 def _list(raw):

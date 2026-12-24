@@ -32,7 +32,7 @@ PAGE = 1_000    # linhas por página entregue
 TEXT = 50_000   # letras que cabem numa célula
 EPOCH = dt.datetime(1899, 12, 30)
 MOMENTS = ("DATE", "DATE_TIME", "TIME")
-BOOK = "properties(timeZone),sheets(properties(sheetId,title,sheetType,gridProperties(rowCount,columnCount)))"
+BOOK = "properties(timeZone),sheets(merges,properties(sheetId,title,sheetType,gridProperties(rowCount,columnCount)))"
 GRID = "sheets(data(startColumn,rowData(values(effectiveValue,effectiveFormat(numberFormat)))))"
 
 
@@ -49,6 +49,8 @@ class Tab:
     styles: dict = dataclasses.field(default_factory=dict)  # posição → o último formato de número visto na coluna
     used: set = dataclasses.field(default_factory=set)      # posições em uso, com título ou com valor
     fields: dict = dataclasses.field(default_factory=dict)  # `config.fields` com os títulos desta aba
+    twice: dict = dataclasses.field(default_factory=dict)   # título repetido → o nome que a segunda coluna ganhou
+    merges: list = dataclasses.field(default_factory=list)  # as áreas mescladas, como o Google as descreve
 
 
 # Ler -----------------------------------------------------------------------------------------------------------------------------
@@ -59,7 +61,7 @@ def fetch(ctx):
     outra vez; sem isso, o destino ficaria para sempre com o valor desfeito.
     """
     fields, tab, old = _fields(ctx), _open(ctx), ctx.cursor or {}
-    whole = ctx.config.get("bring") == "all" and ctx.run is not None  # ao vivo o destino já tem o resto: só o que mudou dá a mesma tabela
+    whole = ctx.config.get("every_row") and ctx.run is not None  # ao vivo o destino já tem o resto: só o que mudou dá a mesma tabela
     size, reading, known = old.get("size", 1), old.get("reading", 0) + 1, set() if whole else _unpack(old.get("rows", ""))
     mark = {} if whole else {"_reading": reading}  # uma linha que volta a ser como era antes também é novidade para o motor
     digests, bad, page, pages, here = {}, {}, [], [], {}
@@ -146,8 +148,6 @@ def test(ctx):
 def _fields(ctx):
     """O mapa de colunas, conferido antes de ler. Sem mapa as linhas vão como a pessoa as vê: é o que `learn` recebe."""
     fields = ctx.config.get("fields") or {}
-    if ctx.config.get("bring") not in (None, "", "changes", "all"):
-        ctx.stop('"bring" takes changes or all.')
     for column, field in fields.items():
         if not isinstance(field, dict) or not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", column):
             ctx.stop(f'"{column}" is not right in "fields". Write it like "order_total": {{"from": "Order total", "type": "money"}}.')
@@ -175,6 +175,10 @@ def _settle(ctx, tab, fields):
         if not any(found):
             ctx.stop(f'There is no column "{asked[0]}" in "{tab.title}" now. The columns are: {", ".join(tab.where)[:300]}.')
         tab.fields[column] = {**field, "from": " | ".join(filter(None, found))}
+    used = {title for field in tab.fields.values() for title in field["from"].split(" | ")}
+    for title, second in tab.twice.items():
+        if title in used and second not in used:  # a de antes pode ser qualquer uma delas: alguém pôs outra ao lado
+            ctx.stop(f'"{tab.title}" has two columns called "{title}". Rename one of them, or add "{second}" to "fields" to read both.')
 
 
 def _typed(ctx, tab, lines, bad):
@@ -213,7 +217,7 @@ def _lines(ctx, tab, fields, digests):
         how = {name: value for name, value in field.items() if name != "from"}
         plan += [(column, i, how, title) for i, title in enumerate(field["from"].split(" | "))]
     ours = {title for *_, title in plan} or set(tab.where)
-    for number, cells in grid:
+    for number, cells in _unmerged(tab, grid):
         row, errors = _row(tab, names, cells, ours)
         used = [[column, i, how, row[title]] for column, i, how, title in plan if row.get(title) is not None]
         used = used if plan else sorted([name, value] for name, value in row.items() if value is not None)
@@ -225,6 +229,24 @@ def _lines(ctx, tab, fields, digests):
             yield {**row, "_row": number}, digests[number]
     if broken:
         ctx.log(f"{len(broken)} cells show an error and were left out: {', '.join(broken[:10])}.", "warn")
+
+
+def _unmerged(tab, grid):
+    """Numa célula mesclada só a primeira linha tem o valor, mas a pessoa o vê em todas. Uma linha sem nada dela continua vazia: a área pode
+    passar do fim da tabela."""
+    starts, open = {one.get("startRowIndex", 0) + 1: [] for one in tab.merges}, {}  # coluna → (última linha, célula)
+    for one in tab.merges:
+        starts[one.get("startRowIndex", 0) + 1].append(one)
+    for number, cells in grid:
+        if open and any(cell.get("effectiveValue") for cell in cells):
+            cells = [*cells, *({} for _ in range(max(open) + 1 - len(cells)))]
+            for i, (last, cell) in open.items():
+                if number <= last:
+                    cells[i] = cell
+        for one in starts.get(number, ()):
+            i = one.get("startColumnIndex", 0)
+            open[i] = one.get("endRowIndex", tab.rows), cells[i] if i < len(cells) else {}
+        yield number, cells
 
 
 def _row(tab, names, cells, ours):
@@ -247,7 +269,8 @@ def _names(ctx, tab, cells):
         value = _value(tab, cells[i]) if i < len(cells) else None
         name = " ".join(("" if value is None else str(value)).replace("|", " ").split())
         if name in names:
-            name = next(f"{name} {n}" for n in itertools.count(2) if f"{name} {n}" not in names)
+            name, first = next(f"{name} {n}" for n in itertools.count(2) if f"{name} {n}" not in names), name
+            tab.twice.setdefault(first, name)
         names.append(name or None)
     if not any(names):
         ctx.stop(f'Row {tab.top} of "{tab.title}" is empty. Put the column names there, or say in "header_row" which row has them.')
@@ -483,11 +506,12 @@ def _find(ctx):
         ctx.stop(f'Racky does not know the time zone of this spreadsheet, {found["properties"]["timeZone"]}. Change it in File, Settings.')
     wanted = str(ctx.config.get("tab") or "").strip().casefold()
     gid = re.search(r"[#?&]gid=(\d+)", str(ctx.config.get("sheet")))
-    for one in (sheet["properties"] for sheet in found["sheets"]):
+    for sheet in found["sheets"]:
+        one = sheet["properties"]
         id, size = one.get("sheetId", 0), one.get("gridProperties", {})
         right = one["title"].strip().casefold() == wanted if wanted else not gid or id == int(gid[1])
         if right and one.get("sheetType", "GRID") == "GRID":
-            return Tab(id, one["title"], zone, size["rowCount"], size["columnCount"], int(top))
+            return Tab(id, one["title"], zone, size["rowCount"], size["columnCount"], int(top), merges=sheet.get("merges") or [])
     return None
 
 

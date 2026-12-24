@@ -59,12 +59,12 @@ class HttpApi(LibraryCase):
     def setUp(self):
         self.server = self.enterContext(FakeServer(lambda seen: self.answer(seen)))
 
-    def ask(self, answer, cursor=None, access=None, hosts=(HOST,), run=None, most=10 ** 6, now=NOW, **config):
+    def ask(self, answer, cursor=None, access=None, hosts=(HOST,), run=None, most=10 ** 6, now=NOW, job=None, **config):
         """`most`: quantos pedidos cabem no tempo desta chamada."""
         self.answer, before = answer, len(self.server.seen)
         with self.at(dict.fromkeys(hosts, self.server)), \
                 mock.patch.object(worker.Context, "hurry", lambda ctx: len(self.server.seen) - before >= most):
-            got = self.call("fetch", config={"host": HOST, "path": "/v1/orders", **config}, access=access, cursor=cursor, run=run, now=now)
+            got = self.call("fetch", config={"host": HOST, "path": "/v1/orders", **config}, access=access, cursor=cursor, run=run, now=now, **(job or {}))
         self.seen = self.server.seen[before:]
         return got
 
@@ -147,7 +147,7 @@ class HttpApi(LibraryCase):
                 return (200, ITEMS[(page - 1) * 3:page * 3]) if page <= 3 else after_the_end
             return answer
         for name, answer, config, requests in (
-                ("a short page", pages((500, "never asked")), {"size_param": "per_page", "page_size": 3}, 3),
+                ("a short page and a refusal", pages((400, {"message": "Invalid page"})), {"size_param": "per_page", "page_size": 3}, 4),
                 ("an empty page", pages((200, [])), {}, 4),
                 ("not found", pages((404, {"detail": "Invalid page."})), {}, 4),
                 ("the last page again", pages((200, ITEMS[6:])), {}, 4)):
@@ -156,15 +156,59 @@ class HttpApi(LibraryCase):
                 self.assertEqual(sorted(set(self.ids(got))), [1, 2, 3, 4, 5, 6, 7])
                 self.assertEqual([one.query["page"] for one in self.seen], [str(n + 1) for n in range(requests)])
 
+    def test_an_api_that_sends_less_than_asked_is_read_to_the_end(self):
+        """Pedir 100 por página a quem só manda até 3 não pode acabar na primeira: a página veio curta, e ainda havia mais."""
+        for paging, first in (("page", 1), ("offset", 0)):
+            def answer(seen: Seen, paging=paging):
+                at = int(seen.query[paging])
+                found = ITEMS[at:][:3] if paging == "offset" else ITEMS[at * 3 - 3:][:3]
+                return (200, found) if found else (status, {"message": "rest_post_invalid_page_number"})
+            for status in (400, 404, 422):
+                for most in (1, 2, 3, 10 ** 6):
+                    with self.subTest(paging, status=status, most=most):
+                        found = self.round(most, answer, paging=paging, size_param="per_page", page_size=100)
+                        self.assertEqual([id for got in found for id in self.ids(got)], [1, 2, 3, 4, 5, 6, 7])
+
+    def test_what_was_read_before_a_refusal_is_not_read_again(self):
+        """60 pedidos por hora e páginas de 10: recomeçar do zero a cada recusa gastaria a hora sempre nas mesmas páginas, para sempre."""
+        def answer(seen: Seen):
+            left.append(1)
+            at = int(seen.query["offset"])
+            return (200, ITEMS[at:at + 1]) if len(left) <= 3 else (429, {"message": "Slow down"}, {"retry-after": "3600"})
+        for config in ({}, {"since_param": "since", "since_at": "updated_at"}):
+            for run in (None, 7):
+                with self.subTest(run=run, since=bool(config)):
+                    cursor, came = None, []
+                    for _ in range(4):
+                        left = []
+                        got = self.ask(answer, cursor, run=run, paging="offset", key="id", **config)
+                        cursor, came = got.cursor or cursor, came + [row["id"] for row in got.raw("items")]
+                        if not got.error:
+                            break
+                        self.assertEqual((got.error["kind"], got.error["after"]), ("retry", 3600))
+                    self.assertIsNone(got.error)
+                    self.assertEqual(came, [1, 2, 3, 4, 5, 6, 7])
+
+    def test_a_limit_that_comes_as_a_403_is_a_wait(self):
+        """O GitHub recusa quem passou do limite com um 403, sem `Retry-After`: quem diz são os cabeçalhos dele. Outras contam em segundos."""
+        for reset, after in ((str(NOW + 1800), 1800), ("90", 90), (str(NOW - 5), 0), ("soon", None)):
+            limit = {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset}
+            answers = [(200, ITEMS[:2]), (403, {"message": "API rate limit exceeded"}, limit)]
+            with self.subTest(reset):
+                got = self.ask(lambda seen, answers=answers: answers.pop(0), paging="page")
+                self.assertEqual((got.error["kind"], got.error["after"]), ("retry", after), got.error)
+                self.assertEqual([row["id"] for row in got.raw("items")], [1, 2])
+        self.assertIn("answered 403", self.stopped(self.ask(lambda seen: (403, {"message": "No"}, {"x-ratelimit-remaining": "12"}))))
+
     def test_an_api_that_counts_pages_from_zero(self):
         got = self.ask(lambda seen: (200, ITEMS[int(seen.query["p"]) * 4:][:4]), paging="page", page_param="p", first_page=0, page_size=4, size_param="n")
         self.assertEqual(self.ids(got), [1, 2, 3, 4, 5, 6, 7])
-        self.assertEqual([one.query for one in self.seen], [{"p": "0", "n": "4"}, {"p": "1", "n": "4"}])
+        self.assertEqual([one.query for one in self.seen], [{"p": str(n), "n": "4"} for n in range(3)])
 
     def test_pages_by_offset(self):
         got = self.ask(lambda seen: (200, ITEMS[int(seen.query["offset"]):][:3]), paging="offset", size_param="limit", page_size=3)
         self.assertEqual(self.ids(got), [1, 2, 3, 4, 5, 6, 7])
-        self.assertEqual([one.query["offset"] for one in self.seen], ["0", "3", "6"])
+        self.assertEqual([one.query["offset"] for one in self.seen], ["0", "3", "6", "7"])
 
     def test_pages_by_cursor(self):
         def answer(seen: Seen):
@@ -228,6 +272,33 @@ class HttpApi(LibraryCase):
         got = self.good(self.ask(lambda seen: (200, [{"id": 1}]), since_param="from", start_from="2026-12-01"))
         self.assertEqual(self.seen[0].query, {"from": "2026-11-30T23:55:00Z"})
         self.assertEqual(self.place(got), {"since": NOW}, "the time of this reading")
+
+    def test_it_starts_at_the_midnight_of_the_pipeline(self):
+        for asked in ("22d", "2026-12-01"):
+            self.good(self.ask(lambda seen: (200, []), since_param="from", since_as="seconds", start_from=asked, job={"zone": "America/Sao_Paulo"}))
+            first = dt.datetime(2026, 12, 1, 3, tzinfo=dt.timezone.utc).timestamp()
+            self.assertEqual(self.seen[0].query, {"from": str(int(first) - 300)})
+
+    def test_the_day_goes_in_the_address(self):
+        """Refazer a corrida do dia 20 pede de novo o dia 20."""
+        config = {"path": "/v1/{date}/orders", "params": {"until": "{date}T23:59", "limit": 5}}
+        for job, day in (({"zone": "Pacific/Auckland"}, "2026-12-24"), ({"run": 7, "day": "2026-12-20"}, "2026-12-20")):
+            self.good(self.ask(lambda seen: (200, []), run=job.pop("run", None), job=job, **config))
+            self.assertEqual((self.seen[0].path, self.seen[0].query), (f"/v1/{day}/orders", {"until": f"{day}T23:59", "limit": "5"}))
+        body = {"filter": {"days": ["{date}"]}, "limit": 5}
+        self.good(self.ask(lambda seen: (200, []), method="POST", body=body, job={"day": "2026-12-20"}))
+        self.assertEqual(self.seen[0].json(), {"filter": {"days": ["2026-12-20"]}, "limit": 5})
+
+    def test_a_reading_that_crosses_midnight_ends_the_day_it_began(self):
+        """A página 2 é da lista de ontem: pedi-la à lista de hoje deixaria um buraco nas duas."""
+        def answer(seen: Seen):
+            return 200, ITEMS[int(seen.query["page"]) * 2 - 2:][:2]
+        config = {"path": "/v1/{date}/orders", "paging": "page"}
+        first = self.good(self.ask(answer, most=1, now=NOW + 12 * 3600 - 60, **config))
+        self.good(self.ask(answer, first.cursor, now=NOW + 12 * 3600 + 60, **config))
+        self.assertEqual((self.seen[0].path, self.seen[0].query["page"]), ("/v1/2026-12-23/orders", "2"))
+        self.good(self.ask(answer, now=NOW + 12 * 3600 + 60, **config))
+        self.assertEqual(self.seen[0].path, "/v1/2026-12-24/orders")
 
     def test_a_date_in_the_future_does_not_hide_what_comes_next(self):
         got = self.good(self.ask(lambda seen: (200, [{"id": 1, "updated_at": "2099-01-01T00:00:00Z"}]), since_param="since", since_at="updated_at"))
@@ -486,9 +557,10 @@ class HttpApi(LibraryCase):
 
     def test_a_wrong_setting_is_explained_before_any_request(self):
         for config, text in (({"path": "v1/orders"}, '"path" must start with /'), ({"method": "DELETE"}, "this connector only reads"),
-                             ({"paging": "pages"}, "Use one of: next, page, offset, cursor"), ({"since_as": "unix"}, "Use one of: iso, date"),
                              ({"since_as": "id"}, '"since_at" is missing'), ({"paging": "page", "page_size": "many"}, "must be a whole number"),
-                             ({"start_from": "someday"}, '"start_from" is not a time')):
+                             ({"start_from": "someday", "since_param": "since"}, "or a date, like 2026-01-31"),
+                             ({"start_from": "60d"}, '"start_from" needs "since_param"'),
+                             ({"start_from": "12", "since_param": "after", "since_at": "id", "since_as": "id"}, "Take it out")):
             with self.subTest(config):
                 self.assertIn(text, self.stopped(self.ask(lambda seen: (200, ITEMS), **config)))
         self.assertIn('No item has "changed"', self.stopped(self.ask(lambda seen: (200, ITEMS), since_param="since", since_at="changed")))

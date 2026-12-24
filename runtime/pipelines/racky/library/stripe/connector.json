@@ -8,10 +8,14 @@
   "hosts": ["api.stripe.com"],
   "auth": {
     "provider": "stripe",
-    "scopes": ["event_read", "charge_read", "customer_read", "invoice_read", "subscription_read", "webhook_write"]
+    "scopes": {
+      "*": ["event_read", "webhook_write"],
+      "charges": ["charge_read"], "customers": ["customer_read"], "invoices": ["invoice_read"], "refunds": ["charge_read"],
+      "subscriptions": ["subscription_read"]
+    }
   },
   "settings": [
-    {"name": "start_from", "title": "Since", "hint": "A date like 2026-01-01, for charges, invoices and refunds. Empty brings everything."}
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Customers and subscriptions always come whole. Empty brings everything."}
   ],
   "receives": {
     "signature": {"scheme": "stripe"},

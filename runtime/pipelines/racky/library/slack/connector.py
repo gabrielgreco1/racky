@@ -2,7 +2,8 @@
 
 O Slack não tem como dizer "esta mensagem eu já mandei". Por isso cada mensagem nossa leva uma marca no `block_id`, que ninguém vê: a
 primeira e a última linha que ela conta. Antes de escrever, lemos o canal, e o que já está lá não vai de novo. A mesma marca separa o que
-nós escrevemos do que as pessoas escreveram.
+nós escrevemos do que as pessoas escreveram. O motor também marca cada linha antes de enviar (`writes.once`), mas o lote inteiro: quando
+o Slack recusa no meio dele, é a marca do canal que diz quais já saíram.
 """
 
 import datetime as dt
@@ -28,7 +29,7 @@ _channels = {}            # (equipe, nome) → id: um aviso por mensagem não po
 def fetch(ctx):
     """As mais novas vêm primeiro, então `newest` só vira ponto de partida quando a leitura chega ao fim."""
     channel, place = _channel(ctx), dict(ctx.cursor or {})
-    oldest = place.get("oldest") or f"{max(_start(ctx), float(place.get('newest') or 0) - DAY):.6f}"
+    oldest = place.get("oldest") or f"{max(ctx.since('30d').timestamp(), float(place.get('newest') or 0) - DAY):.6f}"
     while True:
         answer = _history(ctx, channel, oldest, place.get("page"))
         page = _next(answer)
@@ -93,10 +94,7 @@ def count(ctx):
 
 
 def _limit(ctx):
-    try:
-        return max(1, int(ctx.config.get("per_minute") or 20))
-    except ValueError:
-        ctx.stop('"per_minute" must be a number, like 20.')
+    return max(1, int(ctx.config.get("per_minute") or 20))
 
 
 def _post(ctx, channel, group):
@@ -196,11 +194,3 @@ def _channel(ctx):
         page = _next(answer)
         if not page:
             ctx.stop(NOT_THERE)
-
-
-def _start(ctx):
-    asked = str(ctx.config.get("start_from") or "").strip()
-    try:
-        return dt.datetime.fromisoformat(asked).replace(tzinfo=dt.timezone.utc).timestamp() if asked else ctx.now - 30 * DAY
-    except ValueError:
-        ctx.stop(f'"start_from" must be a date like 2026-01-01, not "{asked[:40]}".')

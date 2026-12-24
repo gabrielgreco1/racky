@@ -42,6 +42,11 @@ def denied(permission):
 BAD_KEY = refused(401, "Invalid API Key provided: rk_test_***")
 
 
+def mark(event):
+    """Onde a leitura para quando todas as listas já foram lidas."""
+    return {"event": event, "read": ["charges", "refunds", "customers", "subscriptions", "invoices"]}
+
+
 class Account:
     """`refuse`: respostas que saem antes da de verdade, uma por pedido. `falls`: depois de quantos pedidos ela para de responder."""
 
@@ -122,7 +127,7 @@ class StripeTests(LibraryCase):
         got = self.good(self.run_at(self.whole(), "fetch"))
         for table in self.connector().gives:
             self.assertEqual(got.raw(table), self.sample(f"{table}.json"))
-        self.assertEqual(list(self.module.EVENTS), self.connector().receives["events"])
+        self.assertEqual([name for names in self.module.EVENTS.values() for name in names], self.connector().receives["events"])
 
     def test_every_event_becomes_clean_columns(self):
         money = {text: Decimal(text) for text in ("99.90", "0.00", "142.80", "120.00", "120.50", "250.00", "5000.00", "15.00")}
@@ -186,7 +191,7 @@ class StripeTests(LibraryCase):
         body = self.body("charge.dispute.created")
         disputed = event(3, {**body["data"]["object"], "charge": "ch_2"}, body["type"])
         both = Account(events=[event(1, charge(1)), event(2, charge(2)), disputed])
-        row = self.good(self.run_at(both, "fetch", cursor={"event": "evt_1"})).rows("charges")
+        row = self.good(self.run_at(both, "fetch", cursor=mark("evt_1"))).rows("charges")
         self.assertEqual([(one["charge_id"], one["amount"], one["disputed"]) for one in row], [("ch_2", Decimal("10.00"), True)])
 
     def test_any_event_counts_when_it_brings_an_item(self):
@@ -197,9 +202,9 @@ class StripeTests(LibraryCase):
             event(4, {"id": "di_1", "object": "discount"}, "customer.discount.created"),
             event(5, {"object": "invoice", "currency": "usd", "total": 1}, "invoice.upcoming"),
         ])
-        got = self.good(self.run_at(account, "fetch", cursor={"event": "evt_1"}))
+        got = self.good(self.run_at(account, "fetch", cursor=mark("evt_1")))
         self.assertEqual(([page["tables"].keys() for page in got.pages], got.raw("invoices")[0]["id"], got.cursor),
-                         ([{"invoices"}], late["id"], {"event": "evt_5"}))
+                         ([{"invoices"}], late["id"], mark("evt_5")))
 
     def test_a_refund_of_an_account_in_an_old_version(self):
         """Antes de 2024-10-28 só o evento da cobrança avisa do reembolso, e ele não diz qual foi."""
@@ -209,7 +214,7 @@ class StripeTests(LibraryCase):
         for version, expected in ("2023-10-16", asked), (None, asked), (VERSION, []):
             with self.subTest(version):
                 account.lists["events"] = [event(1, charge(1)), event(2, paid, "charge.refunded", version=version)]
-                got = self.good(self.run_at(account, "fetch", cursor={"event": "evt_1"}))
+                got = self.good(self.run_at(account, "fetch", cursor=mark("evt_1")))
                 self.assertEqual([(row["refund_id"], row["charge_id"], row["amount"]) for row in got.rows("refunds")], expected)
                 self.assertEqual(got.rows("charges")[0]["amount_refunded"], Decimal("3.00"))
 
@@ -251,8 +256,8 @@ class StripeTests(LibraryCase):
         first = self.good(self.run_at(account, "fetch", page=2))
         self.assertEqual([one["id"] for one in first.raw("charges")], ["ch_5", "ch_4", "ch_3", "ch_2", "ch_1"])
         self.assertEqual((len(first.raw("customers")), len(first.raw("subscriptions"))), (1, 1))
-        self.assertEqual(first.pages[0]["cursor"], {"event": "evt_1", "list": "charges", "after": "ch_4"})
-        self.assertEqual(first.cursor, {"event": "evt_1"})
+        self.assertEqual(first.pages[0]["cursor"], {"event": "evt_1", "read": [], "after": {"charges": "ch_4"}})
+        self.assertEqual(first.cursor, mark("evt_1"))
         account.asked.clear()
         quiet = self.good(self.run_at(account, "fetch", cursor=first.cursor))
         self.assertEqual((quiet.pages, account.asked), ([], [("events", {"limit": "100", "ending_before": "evt_1"})]))
@@ -275,34 +280,34 @@ class StripeTests(LibraryCase):
                 rest = self.good(self.run_at(account, "fetch", page=2, cursor=first.cursor))
                 latest = {one["id"]: one.get("description") for one in [*first.raw("charges"), *rest.raw("charges")]}
                 self.assertEqual(latest, {"ch_1": None, "ch_2": None, "ch_3": None, "ch_4": "new", "ch_5": "new", "ch_6": "new"})
-                self.assertEqual(rest.cursor, {"event": "evt_6"})
+                self.assertEqual(rest.cursor, mark("evt_6"))
                 self.assertLessEqual(len(rest.pages), 9 - len(first.pages))  # não recomeça do zero
 
     def test_an_event_of_now_is_read_again_next_time(self):
         """Um evento atrasado entra na lista atrás dos que já foram lidos."""
         account = Account(events=[event(1, charge(1)), event(2, charge(2)), event(4, charge(4), ago=60)])
-        first = self.good(self.run_at(account, "fetch", cursor={"event": "evt_1"}))
+        first = self.good(self.run_at(account, "fetch", cursor=mark("evt_1")))
         soon = self.good(self.run_at(account, "fetch", cursor=first.cursor))
-        self.assertEqual((first.cursor, soon.cursor, len(soon.raw("charges"))), ({"event": "evt_2"}, {"event": "evt_2"}, 1))
+        self.assertEqual((first.cursor, soon.cursor, len(soon.raw("charges"))), (mark("evt_2"), mark("evt_2"), 1))
         account.lists["events"].insert(2, event(3, charge(3), ago=61))
         again = self.good(self.run_at(account, "fetch", cursor=first.cursor, now=NOW + 900))
-        self.assertEqual(([one["id"] for one in again.raw("charges")], again.cursor), (["ch_3", "ch_4"], {"event": "evt_4"}))
+        self.assertEqual(([one["id"] for one in again.raw("charges")], again.cursor), (["ch_3", "ch_4"], mark("evt_4")))
 
     def test_when_the_mark_is_gone_it_reads_everything_again(self):
         """Mais de 30 dias parado; uma conta sem evento nenhum que ganhou mais de uma página deles; um item apagado no meio da leitura."""
         account = Account(charges=[charge(1), charge(2)], events=[event(5, charge(2)), *(event(n, charge(1)) for n in (6, 7, 8))])
-        for cursor in ({"event": "evt_1"}, {"event": None}, {"event": "evt_5", "list": "charges", "after": "ch_deleted"}):
+        for cursor in (mark("evt_1"), mark(None), {"event": "evt_5", "read": [], "after": {"charges": "ch_deleted"}}):
             with self.subTest(cursor):
                 got = self.good(self.run_at(account, "fetch", page=2, cursor=cursor))
-                self.assertEqual(([one["id"] for one in got.raw("charges")], got.cursor), (["ch_2", "ch_1"], {"event": "evt_8"}))
+                self.assertEqual(([one["id"] for one in got.raw("charges")], got.cursor), (["ch_2", "ch_1"], mark("evt_8")))
 
     def test_an_empty_account(self):
         account = Account()
         got = self.good(self.run_at(account, "fetch"))
-        self.assertEqual((got.cursor, [page["tables"] for page in got.pages if page["tables"]]), ({"event": None}, []))
+        self.assertEqual((got.cursor, [page["tables"] for page in got.pages if page["tables"]]), (mark(None), []))
         account.lists["events"] = [event(1, charge(1))]
         news = self.good(self.run_at(account, "fetch", cursor=got.cursor))
-        self.assertEqual((len(news.raw("charges")), news.cursor), (1, {"event": "evt_1"}))
+        self.assertEqual((len(news.raw("charges")), news.cursor), (1, mark("evt_1")))
 
     def test_items_with_gaps_and_old_versions_of_the_api(self):
         bare = charge(1, billing_details=None, payment_method_details=None)
@@ -318,12 +323,32 @@ class StripeTests(LibraryCase):
         self.assertEqual(self.came(body)["subscriptions"][0]["period_ends_at"], datetime(2027, 1, 20, 18, 0, 2, tzinfo=UTC))
 
     def test_since_cuts_what_happened_and_keeps_who_it_happened_to(self):
-        midnight = datetime(2026, 1, 1, tzinfo=UTC).timestamp()
+        midnight = datetime(2026, 1, 1, 3, tzinfo=UTC).timestamp()  # em São Paulo
         account = Account(charges=[charge(1, created=midnight - 1), charge(2, created=midnight)], customers=[customer(created=1)])
-        got = self.good(self.run_at(account, "fetch", config={"start_from": "2026-01-01"}))
+        got = self.good(self.run_at(account, "fetch", config={"start_from": "2026-01-01"}, zone="America/Sao_Paulo"))
         self.assertEqual(([one["id"] for one in got.raw("charges")], len(got.raw("customers"))), (["ch_2"], 1))
-        wrong = self.run_at(account, "fetch", config={"start_from": "01/02/2026"}).error
-        self.assertEqual((wrong["kind"], wrong["text"]), ("stop", '"start_from" must be a date like 2026-01-01, not "01/02/2026".'))
+
+    def test_only_the_chosen_tables_are_asked(self):
+        paid = event(2, charge(1, amount_refunded=300), "charge.refunded", version=None)
+        account = Account(charges=[charge(1)], customers=[customer()], events=[event(1, customer(), "customer.updated"), paid])
+        got = self.good(self.run_at(account, "fetch", tables=["charges"], cursor={"event": "evt_1", "read": []}))
+        self.assertEqual(({name for name, _ in account.asked}, {table for page in got.pages for table in page["tables"]}),
+                         ({"charges", "events"}, {"charges"}))
+        self.good(self.run_at(account, "register", address=ADDRESS, tables=["charges", "refunds"]))
+        [hook] = account.hooks.values()
+        self.assertEqual({name.partition(".")[0] for name in hook["enabled_events"]}, {"charge", "refund"})
+        body = self.body("customer.updated")
+        self.assertEqual(self.good(self.run_at(account, "rows", tables=["charges"], event={"type": body["type"], "body": body})).value, {})
+
+    def test_a_table_chosen_later_comes_whole(self):
+        """Os eventos só contam o que mudou: sem ler a lista, os clientes de antes nunca chegariam. O que saiu e voltou também recomeça."""
+        account = Account(charges=[charge(1)], customers=[customer()], events=[event(1, charge(1))])
+        first = self.good(self.run_at(account, "fetch", tables=["charges"]))
+        both = self.good(self.run_at(account, "fetch", cursor=first.cursor, tables=["charges", "customers"]))
+        self.assertEqual((len(both.raw("charges")), len(both.raw("customers"))), (0, 1))
+        account.lists["events"].append(event(2, customer(), "customer.updated"))
+        alone = self.good(self.run_at(account, "fetch", cursor=both.cursor, tables=["customers"]))
+        self.assertEqual((alone.cursor["read"], len(alone.raw("customers"))), (["customers"], 1))
 
     def test_too_many_requests(self):
         got = self.good(self.run_at(Account(charges=[charge(1)], refuse=[BUSY] * 3), "fetch"))

@@ -168,7 +168,10 @@ def register(ctx, address):
 
 
 def unregister(ctx, registered):
-    ctx.http.delete(f"{API}/bases/{_base(ctx)}/webhooks/{registered['id']}", ok=(200, 204, 404))
+    """Pergunta antes se ele ainda existe: ele vence sozinho, e para o que não existe o Airtable responde 403, como para o que é proibido."""
+    hooks = f"bases/{_base(ctx)}/webhooks"
+    if any(hook["id"] == registered["id"] for hook in _ask(ctx, "GET", hooks)["webhooks"]):
+        ctx.http.delete(f"{API}/{hooks}/{registered['id']}", ok=(200, 204, 404))
 
 
 def test(ctx):
@@ -373,11 +376,8 @@ def _places(table):
 
 
 def _start(ctx):
-    asked = str(ctx.config.get("start_from") or "").strip()
-    try:
-        return f"{dt.date.fromisoformat(asked)} 00:00:00" if asked else None
-    except ValueError:
-        ctx.stop(f'"start_from" must be a date like 2026-01-01, not "{asked[:40]}".')
+    since = ctx.since()
+    return since and _written(since.timestamp())
 
 
 def _written(seconds):

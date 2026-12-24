@@ -1,0 +1,39 @@
+name: pipelines
+
+# O motor dos pipelines roda em Linux nas nuvens e no Mac da pessoa: os dois são provados a cada push, também nos ramos de trabalho.
+on:
+  push:
+    paths: ["runtime/pipelines/**", ".github/workflows/pipelines.yml"]
+  pull_request:
+    paths: ["runtime/pipelines/**", ".github/workflows/pipelines.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pipelines-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: ${{ matrix.os }}, Python ${{ matrix.python }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: "3.11"}   # o mais antigo que prometemos
+          - {os: ubuntu-latest, python: "3.13"}   # o que o app leva
+          - {os: ubuntu-latest, python: "3.14"}   # o das nuvens
+          - {os: macos-latest, python: "3.13"}    # o lugar "este Mac"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: runtime/pipelines
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      # Só biblioteca padrão: nada para instalar. O que falta na máquina (Postgres, emuladores, sandbox do Mac) é pulado e contado.
+      - run: python -m tests.run --jobs 4

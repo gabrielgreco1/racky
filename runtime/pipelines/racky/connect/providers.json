@@ -209,7 +209,7 @@
           "url": "https://dev.shopify.com/dashboard/"
         },
         {"text": "In Versions, set App URL to https://shopify.dev/apps/default-app-home and leave the redirection URLs empty."},
-        {"text": "Add the scopes read_orders, read_all_orders, read_products and read_customers, and click Release."},
+        {"text": "Add the scopes read_orders, read_all_orders and read_customers, and click Release."},
         {"text": "If Shopify does not accept read_all_orders, take it out and click Release again. Then only the orders of the last 60 days come."},
         {"text": "Open the app, click Install app, choose your store and click Install."},
         {"text": "In Settings, copy the Client ID and the Client secret."}

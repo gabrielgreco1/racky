@@ -8,19 +8,20 @@
   "hosts": ["graph.microsoft.com"],
   "auth": {"provider": "microsoft", "scopes": ["Mail.Read"]},
   "settings": [
-    {"name": "from", "title": "From", "hint": "orders@example.com, or *@example.com for everyone there. Empty takes any sender."},
+    {"name": "from", "title": "From", "type": "list", "hint": "orders@example.com, or *@example.com for everyone there. Empty takes any sender."},
     {"name": "subject", "title": "Subject has", "hint": "A piece of the subject, like Daily stock."},
     {"name": "has", "title": "Text has", "hint": "A piece of the subject or of the text."},
-    {"name": "attachments", "title": "With these files", "hint": "Like csv, xlsx. Only e-mails that bring one of them."},
+    {"name": "attachments", "title": "With these files", "type": "list", "hint": "Like csv, xlsx. Only e-mails that bring one of them."},
     {"name": "tab", "title": "Tab", "hint": "Its name in the Excel file, like Prices. Empty reads the first one."},
-    {"name": "header_row", "title": "Header row", "hint": "The row with the column names. Empty is the first one with text. 0 when the file has no names."},
+    {"name": "header_row", "title": "Header row", "type": "number",
+     "hint": "The row with the column names. Empty is the first one with text. 0 when the file has no names."},
     {"name": "folder", "title": "Folder", "hint": "Like Suppliers, or Inbox/Suppliers. Empty reads the inbox."},
-    {"name": "start_from", "title": "Start from", "hint": "How many past days to bring, like 7. Empty starts with the next e-mail."}
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty starts with the next e-mail."}
   ],
-  "asks": {"every": "1m", "about": "Each check asks only for what arrived after the last one."},
+  "asks": {"every": "1m", "about": "Each check asks only for what arrived after the last one. An older e-mail moved into the folder does not count."},
   "gives": {
     "emails": {
-      "about": "One row per e-mail.",
+      "about": "One row per e-mail, with the names of its files.",
       "key": ["message_id"],
       "fields": {
         "message_id": {"type": "id", "needed": true},

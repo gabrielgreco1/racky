@@ -6,14 +6,17 @@
   "kind": "app",
   "about": "Rows of a sheet, both ways.",
   "hosts": ["sheets.googleapis.com"],
-  "auth": {"provider": "google", "scopes": ["https://www.googleapis.com/auth/spreadsheets"]},
+  "auth": {"provider": "google", "scopes": {
+    "rows": ["https://www.googleapis.com/auth/spreadsheets.readonly"], "write": ["https://www.googleapis.com/auth/spreadsheets"]
+  }},
   "settings": [
     {"name": "sheet", "title": "Spreadsheet", "hint": "Paste its address from the browser.", "needed": true},
     {"name": "tab", "title": "Tab", "hint": "Its name, like Leads. Empty uses the tab in the address, or the first one."},
-    {"name": "header_row", "title": "Header row", "hint": "The row with the column names. Empty is 1."},
-    {"name": "bring", "title": "What to bring", "hint": "changes, or all for a list that every run needs whole. Empty brings changes."},
-    {"name": "key", "title": "Key", "hint": "The columns that identify one row, like email."},
-    {"name": "fields", "title": "Columns", "hint": "Which header becomes which column. Racky proposes it from the first rows."}
+    {"name": "header_row", "title": "Header row", "type": "number", "hint": "The row with the column names. Empty is 1."},
+    {"name": "every_row", "title": "Every row, each run", "type": "switch",
+     "hint": "For a list that each run needs whole, like a price list. Off brings only what changed."},
+    {"name": "key", "title": "Key", "type": "list", "hint": "The columns that tell one row from another, like email."},
+    {"name": "fields", "title": "Columns", "type": "object", "hint": "Which header becomes which column. Racky proposes it from the first rows."}
   ],
   "asks": {"every": "15m", "about": "Only new and changed rows. A row deleted from the sheet stays in the destination."},
   "gives": {"rows": {"about": "One row per line of the tab, by the names in its header.", "key": [], "fields": {}}},

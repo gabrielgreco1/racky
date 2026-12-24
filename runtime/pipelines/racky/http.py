@@ -140,12 +140,22 @@ def proxy() -> tuple[str, int] | None:
     return (parts.hostname, parts.port or 80) if parts and parts.hostname else None
 
 
+class _Exact(http.client.HTTPResponse):
+    """A resposta do intermediário, sem ler adiantado: num servidor que fala primeiro, o cumprimento dele vem logo atrás e se perderia."""
+
+    def __init__(self, sock: socket.socket, *more: Any, **options: Any):
+        super().__init__(sock, *more, **options)
+        self.fp.close()
+        self.fp = sock.makefile("rb", 0)
+
+
 def dial(host: str, port: int, timeout: float = 20.0) -> socket.socket:
     """Uma conexão crua (banco, e-mail), passando pelo intermediário quando existe um."""
     through = proxy()
     if not through:
         return socket.create_connection((host, port), timeout)
     connection = http.client.HTTPConnection(*through, timeout=timeout)
+    connection.response_class = _Exact
     connection.set_tunnel(host, port)
     try:
         connection.connect()

@@ -482,6 +482,8 @@ def _make(ctx, db):
         if changes:
             db.run(f"ALTER TABLE {table.name} {', '.join(changes)}")
         if not _unique(db, table, unique):
+            if table.ours and db.query("SELECT 1 FROM pg_index WHERE indrelid = $1 AND indisprimary", [table.oid]).rows:
+                ctx.stop(f'{table.name} was made with another "key" or "how". Choose another table name, or delete this table and Racky makes it again.')
             command = f"CREATE UNIQUE INDEX ON {table.name} ({_listed(unique)})"
             if table.size > SMALL and not table.ours:
                 ctx.stop(f"{table.name} needs a unique index, so the same row is never written twice. Run this once and try again: "
@@ -516,12 +518,12 @@ def _save(ctx, db, rows):
         if not merge:
             db.run(f"{insert} _racky ON CONFLICT (_row) DO NOTHING")
             return
-        newest = f"(SELECT DISTINCT ON ({_listed(key)}) * FROM _racky ORDER BY {_listed(key)}, _v DESC) AS s"
+        newest = f"(SELECT DISTINCT ON ({_listed(key)}) * FROM _racky ORDER BY {_listed(key)}, _v DESC, ctid DESC) AS s"
         if any(row.get("_deleted") for row in rows):
             same = " AND ".join(f"t.{pg.quoted(column)} = s.{pg.quoted(column)}" for column in key)
-            db.run(f"DELETE FROM {table.name} AS t USING {newest} WHERE s._deleted AND {same} AND t._v < s._v")
+            db.run(f"DELETE FROM {table.name} AS t USING {newest} WHERE s._deleted AND {same} AND coalesce(t._v, -1) < s._v")
         changed = ", ".join(f"{pg.quoted(name)} = excluded.{pg.quoted(name)}" for name in [*names, "_v"] if name not in key)
-        db.run(f"{insert} {newest} WHERE NOT _deleted ON CONFLICT ({_listed(key)}) DO UPDATE SET {changed} WHERE excluded._v > t._v")
+        db.run(f"{insert} {newest} WHERE NOT _deleted ON CONFLICT ({_listed(key)}) DO UPDATE SET {changed} WHERE excluded._v > coalesce(t._v, -1)")
 
 
 def _whole(rows):
@@ -565,7 +567,7 @@ def _quoted(ctx, name):
     try:
         return pg.quoted(name)
     except ValueError as error:
-        ctx.stop(f"{error}.")
+        ctx.stop(f"{error}. Give this column a shorter name in the pipeline.")
 
 
 # Banco ---------------------------------------------------------------------------------------------------------------------------

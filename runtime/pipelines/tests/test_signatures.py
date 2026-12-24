@@ -318,12 +318,28 @@ class Setup(unittest.TestCase):
 
     def test_a_base64_secret_that_gives_no_key(self):
         case = CASES["hmac as Standard Webhooks"]
+        replace(case, secrets={"webhook_secret": "whsec_" + case.secrets["webhook_secret"]}).verify()  # muita gente copia com o começo
         message = b"msg_p5jXN8AQM9LWM0D4loKWxJek.1614265330." + case.body
         forged = "v1," + base64.b64encode(hmac.new(b"", message, "sha256").digest()).decode()  # quem não tem o segredo assina com nada
         for secret in ("whsec_", "whsec_MfKQ-9r8G", "whsec_é"):
             with self.subTest(secret), self.assertRaises(Refused) as caught:
                 replace(case, secrets={"webhook_secret": secret}, headers={**case.headers, "webhook-signature": forged}).verify()
             self.assertEqual((caught.exception.status, caught.exception.reason), (500, "The signing secret is not valid base64."))
+
+
+    def test_a_secret_that_is_broken_does_not_stop_the_other(self):
+        """Durante uma troca há dois, e o antigo pode ter sido colado pela metade."""
+        case = CASES["hmac as Standard Webhooks"]
+        good = case.secrets["webhook_secret"]
+        for both in ([good, "whsec_"], ["not base64!", good], ["", good]):
+            with self.subTest(both):
+                replace(case, secrets={"webhook_secret": both}).verify()
+        with self.assertRaises(Refused):
+            replace(case, secrets={"webhook_secret": ["whsec_", "whsec_b3RoZXI="]}).verify()
+
+    def test_what_everybody_knows_is_not_a_secret(self):
+        for name in ("client_id", "webhook_secret | provider", "Account", "address"):
+            self.wrong({"scheme": "hmac", "header": "x-sign", "secret": name}, "is not a secret")
 
 
 class Hello(unittest.TestCase):

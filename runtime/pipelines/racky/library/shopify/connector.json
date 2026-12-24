@@ -6,10 +6,12 @@
   "kind": "app",
   "about": "Orders, customers and refunds of a store.",
   "hosts": ["{shop}.myshopify.com"],
-  "auth": {"provider": "shopify", "scopes": ["read_orders", "read_all_orders", "read_customers"]},
+  "auth": {"provider": "shopify", "scopes": {
+    "orders": ["read_orders", "read_all_orders", "read_customers"], "customers": ["read_customers"], "refunds": ["read_orders", "read_all_orders"]
+  }},
   "settings": [
     {"name": "shop", "title": "Store", "hint": "acme, from acme.myshopify.com", "needed": true, "on": "connection"},
-    {"name": "start_from", "title": "Since", "hint": "A date like 2026-01-01. Empty brings everything."}
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings everything."}
   ],
   "receives": {
     "signature": {"scheme": "shopify"},
@@ -26,7 +28,7 @@
   "asks": {"every": "15m", "overlap": "15m", "about": "Orders and customers that were deleted arrive only by webhook."},
   "gives": {
     "orders": {
-      "about": "One row per order, in the currency of the store. An empty shipping status means not shipped yet.",
+      "about": "One row per order, in the currency of the store. An empty shipping status means not shipped yet. The price of an item is for one unit.",
       "key": ["order_id"],
       "events": ["orders/create", "orders/updated"],
       "fields": {
@@ -47,6 +49,8 @@
         "country": {"from": "shipping_address.country_code", "type": "country"},
         "source": {"from": "source_name", "type": "text"},
         "tags": {"type": "text"},
+        "items": {"type": "json"},
+        "tracking_numbers": {"type": "json"},
         "test": {"type": "boolean"},
         "ordered_at": {"from": "processed_at", "type": "time"},
         "cancelled_at": {"type": "time"},

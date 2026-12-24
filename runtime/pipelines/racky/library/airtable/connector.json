@@ -8,12 +8,14 @@
   "hosts": ["api.airtable.com"],
   "auth": {
     "provider": "airtable",
-    "scopes": ["data.records:read", "data.records:write", "schema.bases:read", "schema.bases:write", "webhook:manage"]
+    "scopes": {
+      "*": ["data.records:read", "schema.bases:read"], "records": ["webhook:manage"], "write": ["data.records:write", "schema.bases:write"]
+    }
   },
   "settings": [
     {"name": "base", "title": "Address", "hint": "Open the table in Airtable and copy the address.", "needed": true},
-    {"name": "table", "title": "Table", "hint": "Its name. Empty uses the table in the address. To write, a new name creates it."},
-    {"name": "start_from", "title": "Since", "hint": "To read: a date like 2026-01-01. Empty brings every record."}
+    {"name": "table", "title": "Table", "hint": "Its name, like Orders. Empty uses the one in the address. To write, a new name creates it."},
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings every record."}
   ],
   "receives": {
     "signature": {"scheme": "hmac", "header": "x-airtable-content-mac", "prefix": "hmac-sha256=", "key": "base64"},
@@ -25,7 +27,7 @@
   "asks": {
     "every": "1h",
     "overlap": "5m",
-    "about": "The records that changed. Deleted ones only come with the webhook. A Free workspace has 1,000 requests a month."
+    "about": "The records that someone changed: a new result of a formula or a lookup alone does not count. Deleted ones only come with the webhook. A Free workspace has 1,000 requests a month."
   },
   "gives": {
     "records": {"about": "One row per record: record_id, created_at and the columns of the table.", "key": [], "fields": {}}

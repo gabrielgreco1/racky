@@ -270,6 +270,10 @@ def _make(ctx, db):
     name, key, merge = _name(ctx, ctx.table["name"]), list(ctx.table.get("key") or ()), ctx.table["how"] == "merge"
     want, unique = {**dict.fromkeys(key if merge else (), "text"), **ctx.table["columns"]}, key if merge else ["_row"]
     new = {column: SQL[type] for column, type in want.items()} | {"_v": "INTEGER NOT NULL DEFAULT 0"} | ({} if merge else {"_row": "TEXT"})
+    names = {}
+    for column in new:
+        if names.setdefault(_folded(column), column) != column:
+            ctx.stop(f'SQLite sees "{names[_folded(column)]}" and "{column}" as the same column. Rename one of them in the pipeline.')
     sql = _find(db, name)
     if sql is None:
         columns = ", ".join(f"{_quoted(column)} {type}" for column, type in new.items())
@@ -277,16 +281,21 @@ def _make(ctx, db):
     elif not re.match(r"CREATE TABLE\b", sql, re.IGNORECASE):
         ctx.stop(f'"{name}" is not a plain table, and rows can only be written to one. Choose another name.')
     else:
-        has = {one.lower(): type for one, type in _has(db, name).items()}
+        has = {_folded(one): (one, type) for one, type in _has(db, name).items()}
         for column, type in new.items():
-            if column.lower() not in has:
+            if _folded(column) not in has:
                 db.execute(f"ALTER TABLE {_quoted(name)} ADD COLUMN {_quoted(column)} {type}")
-        wider = {column: (has[column], type) for column, type in want.items() if type in WIDER.get(has.get(column, ""), ())}
+        there = [(*has.get(_folded(column), ("", "")), type) for column, type in want.items()]
+        wider = {column: (old, type) for column, old, type in there if type in WIDER.get(old, ())}
         if MADE in sql:
             _rebuild(db, name, wider)
         if not _unique(db, name, unique):
-            index = _quoted("_".join([name, "by", *unique]))
-            db.execute(f"CREATE UNIQUE INDEX {index} ON {_quoted(name)} ({_listed(unique)})")
+            if MADE in sql:
+                ctx.stop(f'"{name}" was made with another "key" or "how". Choose another table name, or delete this table and Racky makes it again.')
+            index, taken = "_".join([name, "by", *unique]), {_folded(one) for one, in db.execute("SELECT name FROM sqlite_schema")}
+            while _folded(index) in taken:
+                index += "_"
+            db.execute(f"CREATE UNIQUE INDEX {_quoted(index)} ON {_quoted(name)} ({_listed(unique)})")
     if sql is None or MADE in sql:
         _view(db, name)
 
@@ -329,13 +338,13 @@ def _view(db, name):
 
 def _save(ctx, db, rows):
     name, key, merge = _name(ctx, ctx.table["name"]), list(ctx.table.get("key") or ()), ctx.table["how"] == "merge"
-    has = {one.lower(): type for one, type in _has(db, name).items()}
+    has = {_folded(one): type for one, type in _has(db, name).items()}
     names = list(dict.fromkeys([*(key if merge else ()), *ctx.table["columns"]]))
 
     def cells(row, columns):
         for column in columns:
             try:
-                yield _cell(row.get(column), has[column.lower()])
+                yield _cell(row.get(column), has[_folded(column)])
             except OverflowError:
                 ctx.stop(f'"{column}" has a number too big for SQLite. Keep it as text.')
     insert = f"INSERT INTO {_quoted(name)} AS t ({_listed([*names, '_v'])}{'' if merge else ', _row'}) " \
@@ -353,10 +362,15 @@ def _save(ctx, db, rows):
             newest[own] = row
     same = " AND ".join(f"{_quoted(column)} = ?" for column in key)
     changed = ", ".join(f"{_quoted(column)} = excluded.{_quoted(column)}" for column in [*names, "_v"] if column not in key)
-    db.executemany(f"DELETE FROM {_quoted(name)} WHERE {same} AND _v < ?",
+    db.executemany(f"DELETE FROM {_quoted(name)} WHERE {same} AND coalesce(_v, -1) < ?",
                    ([*own, row.get("_v") or 0] for own, row in newest.items() if row.get("_deleted")))
-    db.executemany(f"{insert} ON CONFLICT ({_listed(key)}) DO UPDATE SET {changed} WHERE excluded._v > t._v",
+    db.executemany(f"{insert} ON CONFLICT ({_listed(key)}) DO UPDATE SET {changed} WHERE excluded._v > coalesce(t._v, -1)",
                    ([*cells(row, names), row.get("_v") or 0] for row in newest.values() if not row.get("_deleted")))
+
+
+def _folded(name):
+    """Como o SQLite compara dois nomes: só as letras sem acento perdem a maiúscula."""
+    return re.sub("[A-Z]+", lambda found: found[0].lower(), name)
 
 
 def _ids(ctx, rows):

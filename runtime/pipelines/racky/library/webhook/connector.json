@@ -5,7 +5,6 @@
   "logo": "webhook",
   "kind": "app",
   "about": "Any app that sends a message to an address when something happens.",
-  "hosts": ["webhook.invalid"],
   "auth": {
     "fields": [
       {"name": "webhook_secret", "title": "Secret", "secret": true,
@@ -13,16 +12,16 @@
     ]
   },
   "settings": [
-    {"name": "signature", "title": "Proof",
+    {"name": "signature", "title": "Proof", "type": "object",
      "hint": "How the app proves a message is from it. Empty: it sends the secret in the header X-Webhook-Secret."},
     {"name": "type", "title": "Event name", "hint": "Where it is, like header:x-event or body:event. Empty: body:type."},
     {"name": "id", "title": "Message id", "hint": "Where it is, like body:id. Empty: header:webhook-id, or the content itself."},
     {"name": "time", "title": "Time", "hint": "When it happened, like body:created_at. Empty: body:timestamp, or when it arrived."},
-    {"name": "events", "title": "Events", "hint": "The ones you want, like order.paid. Empty takes them all."},
-    {"name": "deletes", "title": "Deletes", "hint": "The events that remove the row, like order.deleted."},
+    {"name": "events", "title": "Events", "type": "list", "hint": "The ones you want, like order.paid. Empty takes them all."},
+    {"name": "deletes", "title": "Deletes", "type": "list", "hint": "The events that remove the row, like order.deleted."},
     {"name": "list", "title": "Where the rows are", "hint": "Like data or data.items. Empty when the message is the row."},
-    {"name": "key", "title": "Key", "hint": "The columns that identify one row, like order_id."},
-    {"name": "fields", "title": "Columns", "hint": "Which field becomes which column. Racky proposes it from the first messages."}
+    {"name": "key", "title": "Key", "type": "list", "hint": "The columns that identify one row, like order_id."},
+    {"name": "fields", "title": "Columns", "type": "object", "hint": "Which field becomes which column. Racky proposes it from the first messages."}
   ],
   "receives": {
     "signature": {"scheme": "token", "header": "x-webhook-secret"},

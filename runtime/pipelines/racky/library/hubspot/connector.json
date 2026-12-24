@@ -6,9 +6,12 @@
   "kind": "app",
   "about": "Contacts, companies and deals. The webhook is part of an app that you create in HubSpot; asking needs only a key.",
   "hosts": ["api.hubapi.com"],
-  "auth": {"provider": "hubspot", "scopes": ["crm.objects.contacts.read", "crm.objects.companies.read", "crm.objects.deals.read"]},
+  "auth": {"provider": "hubspot", "scopes": {
+    "contacts": ["crm.objects.contacts.read", "crm.objects.companies.read"], "companies": ["crm.objects.companies.read"],
+    "deals": ["crm.objects.deals.read", "crm.objects.companies.read"]
+  }},
   "settings": [
-    {"name": "start_from", "title": "Since", "hint": "A date like 2026-01-01. Empty brings everything."}
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings everything."}
   ],
   "receives": {
     "signature": {"scheme": "hubspot"},

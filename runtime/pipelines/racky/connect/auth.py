@@ -1,7 +1,14 @@
 """A conexão com um app: o documento que mora no cofre, o que dele chega ao código e a renovação.
 
-O documento é {"provider", "kind": "oauth" | "app" | "key" | "cloud", "account", "access_token", "refresh_token", "expires_at", "scopes",
-"client_id", "client_secret", "webhook_secret", "fields": {...}, "signed_in_at", "for": [...]}, mais "renewed_at" e, num servidor MCP, "server".
+O documento é {"provider", "kind": "oauth" | "app" | "key" | "session" | "cloud", "account", "access_token", "refresh_token", "expires_at",
+"scopes", "client_id", "client_secret", "webhook_secret", "fields": {...}, "signed_in_at", "for": [...]}, mais o que só alguns têm:
+  "renewed_at"  quando o token foi trocado pela última vez
+  "server"      o servidor de login de quem não está em `providers.json` (MCP, ou o `oauth` do conector), como a pessoa o aprovou
+  "cookies"     de um site em que a pessoa entrou (`cookies.py`)
+  "dial"        "10.0.0.5:5432", o banco ou a caixa de e-mail que a PESSOA digitou: o único endereço da rede dela que o sandbox do Mac abre
+
+`filled` monta o documento nas quatro formas de `auth` do conector. Uma chave ou uma sessão já está pronta; `oauth` segue para `oauth.sign_in`
+com ele em `options`, e `app` para `oauth.renew`. Depois do sim da pessoa, `allow`, e só então o cofre.
 
 `for` diz onde esta credencial pode ser usada: `[{"pipeline", "app", "hosts"}]`, gravado por `allow` quando a PESSOA entra ou aprova um plano.
 Quem escreve o conector é um agente: sem isso, bastava ele citar o nome de outra conexão para a chave ir a um endereço dele.
@@ -19,21 +26,25 @@ import math
 import re
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from racky import http, ports
-from racky.connect import oauth
+from racky.connect import cookies, oauth
 from racky.connect.oauth import Loopback, SignInAgain, SignInFailed, begin, finish
 from racky.model import Connector
 
-__all__ = ["Loopback", "NotForThis", "SignInAgain", "SignInFailed", "access", "addresses", "allow", "begin", "client_file", "finish", "fresh", "test", "typed"]
+__all__ = ["Loopback", "NotForThis", "SignInAgain", "SignInFailed", "access", "addresses", "allow", "begin", "client_file", "copies", "filled", "finish",
+           "fresh", "remember", "scopes", "test", "typed"]
 
 DAY = 86400
 MARGIN = 300  # segundos antes do fim em que o token já se troca
 SPARE = 30    # com menos que isto, o token pode acabar no meio do trabalho
 HOLD = 300    # duração da trava: mais que o pior pedido de renovação, com as novas tentativas dele
+OVER = "The site ended this sign-in. Sign in again."
+_PORTS = {"database": "", "mail": "993"}  # os `kind` que podem falar com a rede da pessoa, e a porta de quem não digitou uma
 _BEARER = {"headers": {"Authorization": "Bearer {access_token}"}}
 _PROOF = frozenset({"webhook_secret", "signing_secret", "verify_token"})  # os campos que só a porta usa, para saber de onde veio um aviso
 _HOLE = re.compile(r"\{(\w+)\}")
@@ -45,9 +56,68 @@ class NotForThis(SignInAgain):
 
 
 # Entrar ---------------------------------------------------------------------------------------------------------------------------
+def filled(
+    connector: Connector, values: Mapping[str, str], now: float, tables: Sequence[str] = (),
+    *, kind: str = "", jar: Sequence[Mapping[str, Any]] = (), old: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """O documento do que a pessoa deu para este conector, em qualquer das quatro formas de `auth`.
+
+    `kind` escolhe entre os caminhos de um provedor (oauth, app, key); sem ele, o melhor da tabela. `jar`: os cookies da janela em que ela
+    entrou. `old`: a conexão de antes, ao entrar de novo: os usos que ela já tinha permitido continuam.
+    """
+    auth = connector.auth
+    kind = kind or next((way for way in ("oauth", "session") if way in auth), "") or (oauth.entry(auth["provider"])["kind"] if "provider" in auth else "key")
+    connection = {**typed(kind, auth.get("provider", ""), values, now, scopes(connector, tables)), "provider": auth.get("provider") or connector.app}
+    goes = addresses(connector, connection)
+    if "oauth" in auth:
+        connection["server"] = asdict(_server(connector, connection["fields"], goes))
+    if kind == "session":
+        connection["cookies"] = cookies.live(cookies.reaching(cookies.Jar(jar, goes).cookies, goes), now)
+        if not connection["cookies"]:
+            raise SignInFailed(f"{connector.title} did not keep you signed in. Sign in again.")
+    if dial := _dial(connector, connection["fields"]):
+        connection["dial"] = dial
+    return {**connection, "for": list(old["for"])} if old and old.get("for") else connection
+
+
+def _server(connector: Connector, fields: Mapping[str, str], goes: Sequence[str]) -> oauth.Server:
+    """O servidor de login que o conector descreve. O segredo do app da pessoa vai para ele: só pode ser um dos endereços que ela vê."""
+    way = connector.auth["oauth"]
+    links = {name: oauth.fill(way[name], fields, connector.title) for name in ("authorize", "token")}
+    if not all(cookies.within(link, goes) for link in links.values()):
+        raise SignInFailed(f"The sign-in of {connector.title} goes to an address that is not in its list.")
+    # Sem `rotates` ninguém olhou: entrar mais uma vez custa um minuto, e uma cópia errada derruba o login dos dois lados.
+    return oauth.Server(connector.title, **links, client_auth="either", rotates=way.get("rotates", True))
+
+
+def _dial(connector: Connector, fields: Mapping[str, str]) -> str:
+    whole = next((host for host in connector.hosts if _HOLE.fullmatch(host)), None)
+    if whole is None or connector.kind not in _PORTS:
+        return ""
+    host, _, port = http.fill_host(whole, fields).partition(":")
+    port = port or fields.get("port") or _PORTS[connector.kind]
+    # O número, e não o texto: "05432" abre a mesma porta, e o sandbox compara letra por letra.
+    return f"{host}:{int(port)}" if port.isdecimal() and len(port) < 10 and 0 < int(port) < 65536 else ""
+
+
+def scopes(connector: Connector, tables: Sequence[str] = ()) -> list[str]:
+    """O que pedir no login para estas tabelas, sem o que as outras precisariam. `*` vai sempre."""
+    asks = connector.auth.get("scopes") or (connector.auth.get("oauth") or {}).get("scopes") or ()
+    groups = [asks.get(name, ()) for name in ("*", *tables)] if isinstance(asks, Mapping) else [asks]
+    return list(dict.fromkeys(scope for group in groups for scope in group))
+
+
+def copies(connection: Mapping[str, Any]) -> bool:
+    """Dá para copiar para a nuvem? Falso = a pessoa entra outra vez, para aquele lugar: o token de renovação e os cookies de um site mudam com o
+    uso, e o lado que mudar primeiro derruba o outro."""
+    if connection["kind"] == "oauth":
+        return not (connection.get("server") or oauth.entry(connection["provider"])).get("rotates", True)
+    return connection["kind"] in ("key", "app")
+
+
 def typed(kind: str, provider: str, values: Mapping[str, str], now: float, scopes: Sequence[str] = ()) -> dict[str, Any]:
-    """O que a pessoa digitou, no formato do cofre. `key` já está pronta para `test`; `app` ainda pede o primeiro token (`oauth.renew`); e
-    `oauth` é o que `oauth.sign_in` e `oauth.begin_device` recebem em `options`."""
+    """O que a pessoa digitou, no formato do cofre; com um conector à mão, use `filled`. `key` já está pronta para `test`; `app` ainda pede o
+    primeiro token (`oauth.renew`); e `oauth` é o que `oauth.sign_in` e `oauth.begin_device` recebem em `options`."""
     way = oauth.providers().get(provider, {}).get("key" if kind == "key" else "client") or {}
     given = {one["name"]: one["default"] for one in way.get("fields", ()) if "default" in one}
     given |= {name: value.strip() for name, value in values.items() if value.strip()}
@@ -83,12 +153,14 @@ def client_file(text: str) -> tuple[str, dict[str, str]]:
 def test(connection: Mapping[str, Any], *, client: http.Client | None = None) -> str:
     """Prova o login com a chamada mais barata do provedor. Devolve o nome da conta: é por ele que a pessoa vê se entrou na certa.
 
-    Só para provedor com `test` na tabela. Sem ele (banco, nuvem, servidor MCP, app que não está na tabela), quem prova é a função `test` do
-    conector.
+    Só para provedor com `test` na tabela. Sem ele (banco, nuvem, servidor MCP, site, app que não está na tabela), quem prova é a função `test`
+    do conector.
     """
-    table = oauth.entry(connection["provider"])
+    table = _table(connection)
     if connection["kind"] == "app" and "service_account" in table and connection["access_token"]:
         return connection["client_id"]  # já se provou: só quem tem a chave troca a assinatura por um token
+    if "test" not in table:
+        raise SignInFailed("Only the connector of this app can test the sign-in.")
     ask, title, allowed = table["test"], table["title"], _access({}, connection)
     try:
         said = oauth.read((client or oauth.WEB).request(
@@ -127,17 +199,28 @@ def allow(connection: Mapping[str, Any], pipeline: str, connector: Connector) ->
     return {**connection, "for": [*others, use]}
 
 
+def _table(connection: Mapping[str, Any]) -> Mapping[str, Any]:
+    """O que `providers.json` diz do provedor. Um app que o conector descreve pode ter o mesmo nome de um da tabela, e não é ele."""
+    return {} if connection.get("server") else oauth.providers().get(connection.get("provider", ""), {})
+
+
+def _title(connection: Mapping[str, Any]) -> str:
+    return (connection.get("server") or _table(connection)).get("title", "")
+
+
 def _checked(connector: Connector, connection: Mapping[str, Any], pipeline: str) -> None:
     goes = addresses(connector, connection)
     used = next((one for one in connection.get("for") or () if (one["pipeline"], one["app"]) == (pipeline, connector.app)), None)
     if used is None or not set(goes) <= set(used["hosts"]):
-        name = connection.get("account") or oauth.providers().get(connection.get("provider", ""), {}).get("title") or "this account"
+        title, account = _title(connection), connection.get("account")
+        name = f"{title} ({account})" if title and account else title or account or "this account"
         raise NotForThis(f"{connector.title} wants to use {name}. It sends data to {', '.join(goes) or 'no address'}.", "not for this")
 
 
 # Usar -----------------------------------------------------------------------------------------------------------------------------
 def access(connector: Connector, connection: Mapping[str, Any], pipeline: str | None) -> dict[str, Any]:
-    """O que o código do conector recebe: o que vai em cada pedido (`headers`, `params`) e os campos da conexão (`values`, o `ctx.values`).
+    """O que o código do conector recebe: o que vai em cada pedido (`headers`, `params`, `cookies`) e os campos da conexão (`values`, o
+    `ctx.values`). De um site em que a pessoa entrou só vão os cookies que os `hosts` deste conector podem receber.
 
     `pipeline` é o nome de quem vai usar: sem um `for` para ele e este app, `NotForThis`. None só para provar o login na hora em que a pessoa entra.
     `hide` são os valores que não podem aparecer em log, erro nem linha: `worker` os troca por pontos.
@@ -151,14 +234,37 @@ def access(connector: Connector, connection: Mapping[str, Any], pipeline: str | 
     if pipeline is not None:
         _checked(connector, connection, pipeline)
     found = _access(connector.auth, connection)
-    secret = {one["name"] for one in (*connector.auth.get("fields", ()), *connector.settings) if one.get("secret")}
-    hidden = [connection.get(name) for name in ("access_token", "client_secret", "webhook_secret")] + [found["values"].get(name) for name in secret]
-    hidden += [value.removeprefix("Basic ") for value in found["headers"].values() if value.startswith("Basic ")]
-    return {**found, "hide": sorted({value for value in hidden if value})}
+    jar = cookies.reaching(connection.get("cookies") or (), addresses(connector, connection)) if connection["kind"] == "session" else []
+    if connection["kind"] == "session" and not jar:
+        raise SignInAgain(OVER)
+    way = _table(connection).get("key") or {}
+    names = [one["name"] for one in (*connector.auth.get("fields", ()), *connector.settings, *way.get("fields", ())) if one.get("secret")]
+    hidden = {connection.get(name) for name in ("access_token", "client_secret", "webhook_secret")} | {connection["fields"].get(name) for name in names}
+    hidden = {value for value in (*hidden, *(one["value"] for one in jar if _secret(one))) if value}
+    # Sem o "Bearer" ou o "Basic" da frente: um app que repete a chave num erro não repete a palavra.
+    hidden |= {value.split()[-1] for value in found["headers"].values() if value.startswith("Basic ") or any(one in value for one in hidden)}
+    for value in tuple(hidden):  # como ela volta dentro de um endereço, ou de um JSON que escapa a barra
+        hidden |= {urllib.parse.quote(value, safe=""), urllib.parse.quote_plus(value), value.replace("/", "\\/")}
+    return {**found, "cookies": jar, "hide": sorted(hidden)}
+
+
+def _secret(cookie: Mapping[str, Any]) -> bool:
+    """O valor parece uma credencial. O que se esconde some também das linhas, e um "accepted" do aviso de cookies apagaria a situação de um pedido."""
+    value = cookie["value"]
+    return bool(cookie.get("httpOnly") or len(value) >= 16 and "://" not in value and re.search(r"\d", value) and re.search(r"[A-Za-z]", value))
+
+
+def remember(name: str, secrets: ports.Secrets, before: Sequence[Mapping[str, Any]], after: Sequence[Mapping[str, Any]]) -> None:
+    """Guarda o que um site mudou nos cookies durante um trabalho: `before` é o que `access` deu, `after` o que `Jar.cookies` tem no fim."""
+    held = secrets.get(name)
+    if held and held["kind"] == "session":  # senão a pessoa saiu, ou trocou o jeito de entrar, enquanto isto rodava
+        new = cookies.merge(held["cookies"], before, after)
+        if new != held["cookies"]:
+            secrets.put(name, {**held, "cookies": new})
 
 
 def _access(auth: Mapping[str, Any], connection: Mapping[str, Any]) -> dict[str, Any]:
-    table = oauth.providers().get(connection["provider"], {})
+    table = _table(connection)
     way = table.get("key", {}) if connection["kind"] == "key" else {}
     send = next((one["send"] for one in (auth, way, table) if "send" in one), _BEARER if connection.get("access_token") else {})
     known = {**{name: connection.get(name) for name in ("access_token", "client_id")}, **connection["fields"]}
@@ -197,11 +303,16 @@ def fresh(
         sleep(wait)
         now += wait
         held = vault.read()
+        if held["kind"] == "session":  # um site não troca nada: ou os cookies ainda valem, ou só a pessoa resolve
+            kept = cookies.live(held["cookies"], now)
+            if not kept:
+                raise SignInAgain(OVER)
+            return {**held, "cookies": kept}
         if _lasts(held, now, refused):
             return held
         works = _left(held, now, refused) > SPARE
         try:
-            with _turn(name, state, now) as note:
+            with _turn(name, secrets, state, now) as note:
                 found = _renew(vault, note, now, refused, client) if note else None
         except ports.Unavailable:
             if not works:
@@ -244,15 +355,20 @@ class _Vault:
 
 
 _here: dict[str, threading.Lock] = {}
+_unsaved: dict[str, dict[str, Any]] = {}  # marca do token já gasto → o documento novo que o cofre ainda não aceitou
 
 
 @contextlib.contextmanager
-def _turn(name: str, state: ports.State, now: float) -> Iterator[dict[str, Any] | None]:
+def _turn(name: str, secrets: ports.Secrets, state: ports.State, now: float) -> Iterator[dict[str, Any] | None]:
     """A vez de renovar, ou None se é de outro trabalho.
 
-    São duas travas. A do State vale entre máquinas, mas é de um pipeline só. No Mac vários pipelines usam a mesma conexão, cada um com o
-    seu State; como todos rodam neste processo, uma trava na memória resolve.
+    A trava do State vale entre máquinas, mas é de um pipeline só, e uma na memória poupa a ida ao banco. No Mac vários pipelines usam a mesma
+    conexão, cada um com o seu State, e o comando `racky` roda em outro processo: lá quem dá a vez é o próprio cofre.
     """
+    if turn := getattr(secrets, "turn", None):
+        with turn(name) as mine:
+            yield {"used": ""} if mine else None  # `used` é para um cofre que se atrasa, e o deste Mac não se atrasa
+        return
     here = _here.setdefault(name, threading.Lock())
     if not here.acquire(blocking=False):
         yield None
@@ -292,17 +408,22 @@ def _renew(vault: _Vault, note: dict[str, Any], now: float, refused: str, client
         return held
     if note["used"] and note["used"] == _mark(held):
         return None
+    spent = _mark(held)
+    waited = _unsaved.get(spent)
     try:
-        new = oauth.renew(held, now, client=client)
+        new = waited or oauth.renew(held, now, client=client)
     except SignInAgain:
         latest = vault.read()
         if _replaced(held, latest, now):  # a pessoa entrou de novo, ou a trava venceu e outro trabalho renovou
             return latest
         raise
+    if spent:  # se o cofre ficar fora do ar mais do que `keep` espera, o token novo só existe aqui
+        _unsaved[spent] = new
     kept = vault.keep(held, new)
-    if _mark(kept) != _mark(held):
-        note["used"] = _mark(held)
-    return kept
+    _unsaved.pop(spent, None)
+    if _mark(kept) != spent:
+        note["used"] = spent
+    return _renew(vault, note, now, refused, client) if waited and not _lasts(kept, now, refused) else kept
 
 
 def _left(held: Mapping[str, Any], now: float, refused: str) -> float:

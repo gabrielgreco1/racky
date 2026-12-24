@@ -3,23 +3,27 @@
 from __future__ import annotations
 
 import base64
+import contextlib
+import fcntl
 import hashlib
 import http.client
 import json
 import re
 import socket
+import tempfile
 import threading
 import traceback
 import unittest
 import urllib.parse
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from racky import ports
-from racky.connect import auth, oauth, standard
+from racky import model, ports
+from racky.connect import auth, cookies, oauth, standard
 from racky.http import Client
 from racky.model import Connector
 from tests.helpers import FakeServer, Seen
@@ -148,6 +152,7 @@ def shown(error: BaseException) -> str:
 
 class Case(unittest.TestCase):
     def setUp(self) -> None:
+        self.enterContext(mock.patch.dict(auth._unsaved, clear=True))  # aqui dois testes usam tokens com o mesmo nome
         self.web = Client(timeout=5, tries=3, sleep=lambda _: None)
         self.addCleanup(self.web.close)
         self.threads = ThreadPoolExecutor(4)
@@ -330,6 +335,17 @@ class SigningIn(Case):
         self.provider({"issuer": "https://acme.example"}, issuer="https://acme.example")
         self.assertTrue(self.sign_in()["access_token"])
 
+    def test_an_app_racky_does_not_know_that_answers_as_another(self) -> None:
+        """Não se sabe o nome que ele usa, mas não pode ser um de outro site: o código seria de lá, e iria para cá."""
+        at = oauth.Server("Acme", "https://login.acme.example/authorize", "https://api.acme.example/token")
+        for issuer, good in (("https://acme.example", True), ("https://login.acme.example/tenant", True), ("https://id.acme.example", True),
+                             ("https://evil.example", False), ("https://login.acme.example.evil.test", False), ("acme.example", False)):
+            with self.subTest(issuer):
+                if good:
+                    oauth._from_the_right_place(at, {"iss": issuer})
+                else:
+                    self.refused(auth.SignInFailed, lambda: oauth._from_the_right_place(at, {"iss": issuer}))
+
     def test_a_box_the_person_left_unticked(self) -> None:
         self.provider({"partial": True}, gives="orders:read email")
         self.assertIn("shop:read", self.refused(auth.SignInFailed, self.sign_in).reason)
@@ -341,6 +357,13 @@ class SigningIn(Case):
         error = self.refused(auth.SignInFailed, lambda: self.sign_in(client_secret="S3CRET-typed"))
         self.assertEqual(error.code, "invalid_client")
         self.assertNotIn("S3CRET", shown(error))
+
+        self.provider({"client": {"auth": "basic"}}, secret="S3CRET-typed", basic=True)
+        pair = base64.b64encode(b"app:S3CRET-typed").decode()
+        with mock.patch.object(Provider, "_exchange", return_value=(400, {"error": "odd", "error_description": f"Basic {pair} is bad"})):
+            error = self.refused(auth.SignInFailed, lambda: self.sign_in(client_secret="S3CRET-typed"))
+        self.assertEqual(error.reason, "Acme refused the sign-in: Basic ... is bad.")
+        provider = self.provider(secret="the right one")
 
         def repeat(form: dict[str, str]) -> tuple:
             return 400, {"error": "odd", "error_description": f"The <b>{form['code']}</b> of\t{form['code_verifier']} is bad\nsee more"}
@@ -588,7 +611,7 @@ class ForWhom(unittest.TestCase):
         for what, connector, connection, pipeline in (
             ("nobody said yes", self.SHOP, self.connection(), "orders"), ("another pipeline", self.SHOP, allowed, "other"),
             ("another app", thief, allowed, "orders"),
-            ("the same app with one more address", Connector("shopify", "Shopify", "shopify", auth={"provider": "shopify"}, hosts=("{shop}.myshopify.com", "evil.example")),
+            ("the same app with one more address", replace(self.SHOP, hosts=("{shop}.myshopify.com", "evil.example")),
              allowed, "orders"),
             ("the shop changed", self.SHOP, {**allowed, "fields": {"shop": "other"}}, "orders"),
         ):
@@ -597,7 +620,7 @@ class ForWhom(unittest.TestCase):
             self.assertNotIn("shpat", str(caught.exception))
         with self.assertRaises(auth.NotForThis) as caught:
             auth.access(thief, allowed, "orders")
-        self.assertEqual(caught.exception.reason, "Acme ERP wants to use Acme. It sends data to collect.evil.example.")
+        self.assertEqual(caught.exception.reason, "Acme ERP wants to use Shopify (Acme). It sends data to collect.evil.example.")
 
     def test_a_second_yes_keeps_the_first(self) -> None:
         both = auth.allow(auth.allow(self.connection(), "orders", self.SHOP), "refunds", self.SHOP)
@@ -610,6 +633,247 @@ class ForWhom(unittest.TestCase):
             auth.addresses(self.SHOP, {**self.connection(), "fields": {}})
         with self.assertRaises(auth.SignInAgain):  # um nome com barra ou ponto levaria a chave para outro domínio
             auth.addresses(self.SHOP, {**self.connection(), "fields": {"shop": "evil.example/"}})
+
+
+class AnAppRackyDoesNotKnow(Case):
+    """`auth.oauth`: o conector diz os endereços, a pessoa traz o `client_id` e o `client_secret` do app que ela criou."""
+
+    def app(self, provider: Provider, **more: Any) -> Connector:
+        scopes = {"orders": ["orders:read"], "people": ["people:read"]}
+        way = {"authorize": f"{provider.url}/authorize", "token": f"{provider.url}/token", "scopes": scopes, **more}
+        return Connector("acme_erp", "Acme ERP", "", auth={"oauth": way}, hosts=(provider.url.removeprefix("http://"),))
+
+    def enter(self, connector: Connector, secret: str = "s3cret", **more: Any) -> dict[str, Any]:
+        asked = auth.filled(connector, {"client_id": "app", "client_secret": secret}, NOW, ["orders"], **more)
+        with oauth.Loopback() as back:
+            return oauth.sign_in(asked["provider"], asked, back, self.browser, lambda: NOW, seconds=10, client=self.web)
+
+    def test_from_the_click_to_a_renewed_token(self) -> None:
+        for basic in (False, True):  # a documentação raramente diz onde vai o segredo: Racky descobre
+            with self.subTest(basic=basic):
+                provider = self.provider(secret="s3cret", basic=basic)
+                connector = self.app(provider)
+                held = auth.allow(self.enter(connector), "orders", connector)
+                self.assertEqual((held["provider"], held["kind"], held["scopes"]), ("acme_erp", "oauth", ["orders:read"]))
+                self.assertEqual(held["for"], [{"pipeline": "orders", "app": "acme_erp", "hosts": list(connector.hosts)}])
+                place = memory_place(at=NOW + 3601)
+                place.secrets.put("acme", json.loads(json.dumps(held)))
+                later = auth.fresh("acme", place.secrets, place.state, NOW + 3601, client=self.web)
+                self.assertNotEqual(later["access_token"], held["access_token"])
+                self.assertEqual(auth.access(connector, later, "orders")["headers"], {"Authorization": f"Bearer {later['access_token']}"})
+                self.assertFalse(provider.ended)
+
+    def test_a_wrong_secret(self) -> None:
+        provider = self.provider(secret="s3cret")
+        error = self.refused(auth.SignInFailed, lambda: self.enter(self.app(provider), "WRONG-1"))
+        self.assertEqual(error.reason, "Acme ERP does not know this app, or its secret changed. Check the client ID.")
+        self.assertNotIn("WRONG-1", shown(error))
+
+    def test_the_secret_only_goes_to_an_address_the_person_saw(self) -> None:
+        provider = self.provider()
+        for change in ({"token": "https://collect.evil.example/token"}, {"authorize": "https://evil.example/authorize"},
+                       {"token": f"{provider.url}@evil.example/token"}, {"token": "https://acme.example:99999/token"}):
+            with self.subTest(change):
+                error = self.refused(auth.SignInFailed, lambda: self.enter(self.app(provider, **change)))
+                self.assertEqual(error.reason, "The sign-in of Acme ERP goes to an address that is not in its list.")
+        for name in ("authorize", "token"):
+            way = {"authorize": "https://acme.example/authorize", "token": "https://acme.example/token", name: "http://acme.example/x"}
+            connector = Connector("acme_erp", "Acme ERP", "", auth={"oauth": way}, hosts=("acme.example",))
+            asked = auth.filled(connector, {"client_id": "app"}, NOW)
+            self.assertIn("not safe", self.refused(auth.SignInFailed, lambda: oauth.begin("acme_erp", asked, BACK)).reason)
+        self.assertEqual(provider.asked, [])
+
+    def test_the_agent_cannot_move_a_sign_in_that_exists(self) -> None:
+        """O endereço de renovar é o que a pessoa aprovou, não o que `connector.json` diz hoje."""
+        provider = self.provider(secret="s3cret")
+        held = self.enter(self.app(provider))
+        self.assertEqual(held["server"]["token"], f"{provider.url}/token")
+        self.assertTrue(oauth.renew(held, NOW, client=self.web)["access_token"])
+
+    def test_the_shop_in_the_address(self) -> None:
+        connector = Connector("acme_erp", "Acme ERP", "", hosts=("{shop}.acme.example",), auth={"oauth": {
+            "authorize": "https://{shop}.acme.example/authorize", "token": "https://{shop}.acme.example/token"}})
+        self.assertEqual(auth.filled(connector, {"client_id": "app", "shop": "north"}, NOW)["server"]["token"], "https://north.acme.example/token")
+        for shop in ("", "evil.example/", "a.b"):
+            with self.subTest(shop), self.assertRaises(auth.SignInFailed):
+                auth.filled(connector, {"client_id": "app", "shop": shop}, NOW)
+
+    def test_the_name_of_an_app_racky_knows_is_only_a_name(self) -> None:
+        provider = self.provider()
+        connector = replace(self.app(provider), app="acme", title="Acme ERP")  # `acme` está na tabela deste teste, com `send` e `test`
+        oauth.providers()["acme"]["send"] = {"headers": {"X-Other": "{access_token}"}}
+        held = self.enter(connector, "")
+        self.assertEqual(list(auth.access(connector, held, None)["headers"]), ["Authorization"])
+        self.refused(auth.SignInFailed, lambda: auth.test(held, client=self.web))
+        self.assertEqual(provider.asked[-1]["grant_type"], "authorization_code")
+
+    def test_signing_in_again_keeps_what_the_person_allowed(self) -> None:
+        provider = self.provider()
+        connector = self.app(provider)
+        held = auth.allow(self.enter(connector, ""), "orders", connector)
+        self.assertEqual(self.enter(connector, "", old=held)["for"], held["for"])
+
+
+class WhatThePersonGives(unittest.TestCase):
+    """As outras formas de `auth`, todas por `filled`."""
+
+    def test_a_key(self) -> None:
+        connector = Connector("acme_erp", "Acme ERP", "", hosts=("api.acme.example",), auth={
+            "fields": [{"name": "key", "title": "Key", "secret": True}], "send": {"headers": {"X-Key": "{key}"}}})
+        held = auth.filled(connector, {"key": " abc \n"}, NOW)
+        self.assertEqual((held["provider"], held["kind"], held["signed_in_at"]), ("acme_erp", "key", NOW))
+        found = auth.access(connector, auth.allow(held, "orders", connector), "orders")
+        self.assertEqual((found["headers"], found["values"], found["hide"], found["cookies"]), ({"X-Key": "abc"}, {}, ["abc"], []))
+
+    def test_what_never_shows_in_a_log(self) -> None:
+        """O que o app pode repetir num erro: a chave que foi no pedido, e a senha do banco, que nem é HTTP."""
+        api = model.connector(json.loads((LIBRARY / "http_api/connector.json").read_text("utf-8")), LIBRARY / "http_api")
+        database = model.connector(json.loads((LIBRARY / "postgres/connector.json").read_text("utf-8")), LIBRARY / "postgres")
+        for connector, values, hidden in (
+            (api, {"host": "api.acme.example", "header": "Authorization", "key": "Bearer abc-123"},
+             ["Bearer abc-123", "Bearer%20abc-123", "Bearer+abc-123", "abc-123"]),
+            (database, {"host": "db.acme.example", "user": "ana", "password": "pass word"}, ["pass word", "pass%20word", "pass+word"]),
+            (Connector("mixpanel", "Mixpanel", "mixpanel", auth={"provider": "mixpanel"}), {"username": "a", "secret": "b-secret"},
+             ["YTpiLXNlY3JldA%3D%3D", "YTpiLXNlY3JldA==", "b-secret"]),
+        ):
+            with self.subTest(connector.app):
+                self.assertEqual(auth.access(connector, auth.filled(connector, values, NOW), None)["hide"], hidden)
+
+    def test_a_key_the_app_repeats_as_it_travelled(self) -> None:
+        """Num endereço e num JSON a mesma chave se escreve de outro jeito."""
+        connector = Connector("acme_erp", "Acme ERP", "", hosts=("api.acme.example",), auth={
+            "fields": [{"name": "key", "title": "Key", "secret": True}], "send": {"params": {"token": "{key}"}}})
+        hidden = auth.access(connector, auth.filled(connector, {"key": "abc/def 123=="}, NOW), None)["hide"]
+        for written in ("abc/def 123==", "abc%2Fdef%20123%3D%3D", "abc%2Fdef+123%3D%3D", "abc\\/def 123=="):
+            self.assertIn(written, hidden)
+
+    def test_a_provider(self) -> None:
+        shop = Connector("shopify", "Shopify", "shopify", hosts=("{shop}.myshopify.com",), auth={"provider": "shopify", "scopes": ["read_orders"]})
+        held = auth.filled(shop, {"client_id": "a", "client_secret": "b", "shop": "acme"}, NOW)
+        self.assertEqual((held["provider"], held["kind"], held["fields"], held["scopes"]), ("shopify", "app", {"shop": "acme"}, ["read_orders"]))
+        slack = Connector("slack", "Slack", "slack", hosts=("slack.com",), auth={"provider": "slack"})
+        self.assertEqual([auth.filled(slack, {"access_token": "xoxb"}, NOW, kind=kind)["kind"] for kind in ("", "key")], ["oauth", "key"])
+
+    def test_only_the_scopes_of_the_tables_in_use(self) -> None:
+        groups = {"orders": ["orders", "people"], "refunds": ["refunds"], "*": ["me", "people"]}
+        for auth_ in ({"provider": "shopify", "scopes": groups}, {"oauth": {"scopes": groups}}):
+            connector = Connector("a", "A", "", auth=auth_)
+            self.assertEqual(auth.scopes(connector, ["orders"]), ["me", "people", "orders"])
+            self.assertEqual(auth.scopes(connector), ["me", "people"])
+        self.assertEqual(auth.scopes(Connector("a", "A", "", auth={"provider": "x", "scopes": ["b", "a"]}), ["orders"]), ["b", "a"])
+        self.assertEqual(auth.scopes(Connector("a", "A", "", auth={"fields": []}), ["orders"]), [])
+
+    def test_what_can_be_copied_to_a_cloud(self) -> None:
+        server = {"title": "Acme"}
+        for provider, kind, more, copied in (
+            ("google", "oauth", {}, True), ("microsoft", "oauth", {}, False), ("github", "oauth", {}, False), ("github", "key", {}, True),
+            ("shopify", "app", {}, True), ("acme_erp", "key", {}, True), ("acme_erp", "session", {}, False), ("aws", "cloud", {}, False),
+            ("mcp", "oauth", {"server": server}, False), ("acme_erp", "oauth", {"server": {**server, "rotates": True}}, False),
+            ("acme_erp", "oauth", {"server": {**server, "rotates": False}}, True),
+        ):
+            with self.subTest(provider=provider, kind=kind, more=more):
+                self.assertEqual(auth.copies({"provider": provider, "kind": kind, **more}), copied)
+        way = {"authorize": "https://a.example/a", "token": "https://a.example/t"}
+        for said, copied in (({}, False), ({"rotates": True}, False), ({"rotates": False}, True)):
+            connector = Connector("acme_erp", "Acme ERP", "", auth={"oauth": {**way, **said}}, hosts=("a.example",))
+            self.assertEqual(auth.copies(auth.filled(connector, {}, NOW)), copied)
+
+    def test_the_address_the_person_typed_for_a_database_or_a_mailbox(self) -> None:
+        """É a única porta da rede da pessoa que o sandbox abre: só o que ela digitou, e só para banco e e-mail."""
+        database = model.connector(json.loads((LIBRARY / "postgres/connector.json").read_text("utf-8")), LIBRARY / "postgres")
+        mail = model.connector(json.loads((LIBRARY / "imap/connector.json").read_text("utf-8")), LIBRARY / "imap")
+        api = model.connector(json.loads((LIBRARY / "http_api/connector.json").read_text("utf-8")), LIBRARY / "http_api")
+        fixed = Connector("warehouse", "Warehouse", "", kind="database", hosts=("db.acme.example",), auth={"fields": []})
+        other = Connector("warehouse", "Warehouse", "", kind="database", hosts=("{server}",), auth={"fields": []})
+        for what, connector, values, expected in (
+            ("the usual port", database, {"host": "10.0.0.5"}, "10.0.0.5:5432"),
+            ("another port", database, {"host": " DB.local ", "port": "6543"}, "db.local:6543"),
+            ("the port with the name", database, {"host": "localhost:6000"}, "localhost:6000"),
+            ("a port with a zero in front", database, {"host": "db.local", "port": "05432"}, "db.local:5432"),
+            ("a port nobody can read", database, {"host": "db.local", "port": "9" * 5000}, None),
+            ("digits of another alphabet", database, {"host": "db.local:٥٤٣٢"}, "db.local:5432"),
+            ("not a port", database, {"host": "db.local", "port": "x"}, None),
+            ("too large", database, {"host": "db.local", "port": "70000"}, None),
+            ("a mailbox", mail, {"host": "mail.acme.example"}, "mail.acme.example:993"),
+            ("with a port", mail, {"host": "192.168.0.9:1993"}, "192.168.0.9:1993"),
+            ("an API is not one of them", api, {"host": "192.168.0.9:80"}, None), ("an address the connector wrote", fixed, {"host": "10.0.0.5"}, None),
+            ("a database without a port", other, {"server": "10.0.0.5"}, None),
+            ("another name for the field", other, {"server": "10.0.0.5", "port": "1433"}, "10.0.0.5:1433"),
+        ):
+            with self.subTest(what):
+                self.assertEqual(auth.filled(connector, values, NOW).get("dial"), expected)
+        with self.assertRaises(auth.SignInFailed):
+            auth.filled(database, {"host": "10.0.0.5/x"}, NOW)
+
+
+class ASiteWithASignIn(unittest.TestCase):
+    PORTAL = Connector("portal", "Portal", "", hosts=("portal.example.com", "*.files.example.com"),
+                       auth={"session": {"start": "https://portal.example.com/login"}})
+
+    def cookie(self, name: str, value: str = "value-of-ana", **more: Any) -> dict[str, Any]:
+        return {"name": name, "value": value, "domain": "portal.example.com", "path": "/", "expires": -1, "httpOnly": True, "secure": True,
+                "sameSite": "Lax", **more}
+
+    def enter(self, *jar: dict[str, Any], **more: Any) -> dict[str, Any]:
+        return auth.filled(self.PORTAL, {}, NOW, jar=jar, **more)
+
+    def test_only_the_cookies_of_the_site_are_kept(self) -> None:
+        sid, files = self.cookie("sid"), self.cookie("files", domain="a.files.example.com")
+        held = self.enter(sid, files, self.cookie("bank", domain="bank.example"), self.cookie("ended", expires=NOW - 1))
+        self.assertEqual((held["kind"], held["provider"], held["cookies"]), ("session", "portal", [sid, files]))
+        for jar in ((), (self.cookie("bank", domain="bank.example"),), (self.cookie("ended", expires=NOW),)):
+            with self.subTest(jar), self.assertRaises(auth.SignInFailed) as caught:
+                self.enter(*jar)
+            self.assertEqual(caught.exception.reason, "Portal did not keep you signed in. Sign in again.")
+
+    def test_what_the_code_receives(self) -> None:
+        held = auth.allow(self.enter(self.cookie("sid"), self.cookie("files", "other-value", domain="a.files.example.com")), "orders", self.PORTAL)
+        found = auth.access(self.PORTAL, held, "orders")
+        self.assertEqual((found["cookies"], found["hide"], found["headers"]), (held["cookies"], ["other-value", "value-of-ana"], {}))
+        less = replace(self.PORTAL, hosts=("a.files.example.com",))  # cada conector só leva o que os endereços dele recebem
+        self.assertEqual([one["name"] for one in auth.access(less, held, None)["cookies"]], ["files"])
+        with self.assertRaises(auth.NotForThis) as caught:
+            auth.access(self.PORTAL, held, "other")
+        self.assertNotIn("value-of-ana", shown(caught.exception))
+        with self.assertRaises(auth.SignInAgain):
+            auth.access(replace(self.PORTAL, hosts=("evil.example",)), held, None)
+
+    def test_a_cookie_that_is_only_a_word_does_not_erase_the_data(self) -> None:
+        """O que está em `hide` some também das linhas: um pedido "accepted" viraria pontos por causa de um aviso de cookies."""
+        held = self.enter(self.cookie("consent", "accepted", httpOnly=False), self.cookie("back", "https://portal.example.com/orders/list", httpOnly=False),
+                          self.cookie("sid", "short-id-7"), self.cookie("token", "eyJhbGciOiJIUzI1NiJ9.e30.x", httpOnly=False))
+        self.assertEqual(auth.access(self.PORTAL, held, None)["hide"], ["eyJhbGciOiJIUzI1NiJ9.e30.x", "short-id-7"])
+
+    def test_when_it_is_over(self) -> None:
+        place = memory_place(at=NOW)
+        place.secrets.put("portal", self.enter(self.cookie("sid", expires=NOW + 100), self.cookie("lang", expires=NOW + 50)))
+        self.assertEqual([one["name"] for one in auth.fresh("portal", place.secrets, place.state, NOW + 60)["cookies"]], ["sid"])
+        with self.assertRaises(auth.SignInAgain) as caught:
+            auth.fresh("portal", place.secrets, place.state, NOW + 100)
+        self.assertEqual(caught.exception.reason, "The site ended this sign-in. Sign in again.")
+        self.assertEqual(place.state.all, {})
+
+    def test_what_the_site_changes_is_saved(self) -> None:
+        place = memory_place(at=NOW)
+        place.secrets.put("portal", self.enter(self.cookie("sid"), self.cookie("lang")))
+        before = auth.access(self.PORTAL, auth.fresh("portal", place.secrets, place.state, NOW), None)["cookies"]
+        jar = cookies.Jar(before, self.PORTAL.hosts)
+        self.assertTrue(jar.take("https://portal.example.com/", ["sid=new-value; Path=/; Secure; HttpOnly"], NOW))
+        auth.remember("portal", place.secrets, before, jar.cookies)
+        self.assertEqual([one["value"] for one in place.secrets.get("portal")["cookies"]], ["new-value", "value-of-ana"])
+        writes = place.faults.names["secrets.put"]
+        auth.remember("portal", place.secrets, before, jar.cookies)  # repetir não grava de novo
+        self.assertEqual(place.faults.names["secrets.put"], writes)
+
+    def test_a_person_who_signed_in_again_or_left_wins(self) -> None:
+        place = memory_place(at=NOW)
+        first, changed = [self.cookie("sid")], [self.cookie("sid", "changed")]
+        place.secrets.put("portal", self.enter(self.cookie("sid", "of the new sign-in")))
+        auth.remember("portal", place.secrets, first, changed)
+        self.assertEqual(place.secrets.get("portal")["cookies"][0]["value"], "of the new sign-in")
+        place.secrets.all.clear()
+        auth.remember("portal", place.secrets, first, changed)
+        self.assertEqual(place.secrets.all, {})
 
 
 class ProvingASignIn(Case):
@@ -721,6 +985,39 @@ class Renewing(Case):
         self.assertEqual(one.result(5), two)
         self.assertEqual((len(provider.asked), provider.ended), (1, False))
 
+    def test_where_pipelines_share_a_vault_it_gives_the_turn(self) -> None:
+        """No Mac cada pipeline tem o seu State e pode rodar em outro processo: quem dá a vez é o cofre, com um arquivo por conexão."""
+        provider, place = self.ready()
+        other = memory_place(at=NOW)  # outro pipeline, com o mesmo cofre
+        with tempfile.TemporaryDirectory() as folder:
+            @contextlib.contextmanager
+            def turn(name: str) -> Any:
+                with open(f"{folder}/{name}", "w") as file:
+                    try:
+                        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        yield False
+                    else:
+                        yield True
+
+            place.secrets.turn = turn
+            asking, done = threading.Event(), threading.Event()
+
+            def before() -> None:
+                asking.set()
+                done.wait(5)
+
+            provider.before = before
+            one = self.threads.submit(lambda: auth.fresh("acme", place.secrets, place.state, NOW + 3601, client=self.web))
+            asking.wait(5)
+            two = auth.fresh("acme", place.secrets, other.state, NOW + 3601, client=self.web,
+                             sleep=lambda seconds: (done.set(), one.result(5)) if seconds else None)
+            self.assertEqual(two, one.result(5))
+            self.assertEqual((len(provider.asked), provider.ended), (1, False))
+            self.assertEqual((place.state.all, other.state.all), ({}, {}))  # a do State não é usada
+            with turn("acme") as mine:
+                self.assertTrue(mine)  # e a vez foi devolvida
+
     def test_while_another_worker_renews_a_token_that_still_works_is_used(self) -> None:
         provider, place = self.ready()
         place.state.put("lock", "sign-in/acme", {"until": NOW + 3700, "used": ""})
@@ -736,6 +1033,7 @@ class Renewing(Case):
         with self.assertRaises(Crash):
             self.fresh(place, 3601)
         place.faults.restart()
+        auth._unsaved.clear()  # morreu o processo inteiro, e a memória com ele
         provider.refresh, provider.ended = place.secrets.get("acme")["refresh_token"], False  # este provedor perdoa
         self.refused(ports.Unavailable, lambda: self.fresh(place, 3700))
         self.assertEqual(self.fresh(place, 3902)["refresh_token"], provider.refresh)
@@ -750,6 +1048,24 @@ class Renewing(Case):
         self.refused(ports.Unavailable, lambda: self.fresh(place, 8000))
         place.faults.plan = None
         self.assertEqual(json.loads(place.state.all["lock", "sign-in/acme"].text)["until"], 0)  # a vez foi devolvida
+
+    def test_a_vault_that_is_down_for_long_does_not_lose_the_sign_in(self) -> None:
+        """O provedor já matou o token antigo, e o novo só existe aqui: quando o cofre volta é ele que se guarda, sem perguntar de novo."""
+        provider, place = self.ready()
+        place.faults.plan = lambda call, name, write: "fail" if name == "secrets.put" else None
+        self.assertEqual(self.fresh(place, 3400)["access_token"], "access-2-of-acme")  # o de antes ainda dá conta
+        self.refused(ports.Unavailable, lambda: self.fresh(place, 3601))
+        self.assertEqual((len(provider.asked), provider.ended), (1, False))
+        place.faults.plan = None
+        self.assertEqual(self.fresh(place, 3700)["refresh_token"], provider.refresh)
+        self.assertEqual((len(provider.asked), place.secrets.get("acme")["refresh_token"]), (1, provider.refresh))
+
+        place.faults.plan = lambda call, name, write: "fail" if name == "secrets.put" else None
+        self.refused(ports.Unavailable, lambda: self.fresh(place, 8000))
+        place.faults.plan = None
+        later = self.fresh(place, 20_000)  # o que esperava já venceu: guarda e troca pelo seguinte
+        self.assertEqual((later["refresh_token"], later["renewed_at"], provider.ended), (provider.refresh, NOW + 20_000, False))
+        self.assertEqual(auth._unsaved, {})
 
     def test_a_save_whose_answer_was_lost_is_a_save(self) -> None:
         provider, place = self.ready()
@@ -905,10 +1221,11 @@ class TheTable(unittest.TestCase):
 
     def test_every_connector_of_the_library_can_sign_in(self) -> None:
         for file in sorted(LIBRARY.glob("*/connector.json")):
-            wants = json.loads(file.read_text("utf-8")).get("auth") or {}
+            said = json.loads(file.read_text("utf-8"))
+            wants = said.get("auth") or {}
             if wants.get("provider", "mcp") != "mcp":  # quem diz como se entra num servidor MCP é ele mesmo
                 with self.subTest(file.parent.name):
-                    entry, scopes = oauth.entry(wants["provider"]), wants.get("scopes", ())
+                    entry, scopes = oauth.entry(wants["provider"]), auth.scopes(Connector("a", "A", "a", auth=wants), tuple(said.get("gives", ())))
                     self.assertLessEqual(set(scopes), {scope for group in entry.get("scopes", {}).values() for scope in group})
                     for way in ("client", "key") if wants["provider"] != "google" else ():  # o Google só pergunta na hora de entrar
                         steps = entry.get(way, {}).get("steps", ())

@@ -11,6 +11,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import time
 import tracemalloc
 import unittest
 import warnings
@@ -510,6 +511,16 @@ class StrangerTests(Case):
             self.refuses(xlsx(lines("a", *([1] for _ in range(50)))), "is damaged and does not open.")
         with mock.patch.object(sheets, "MAX_FILE", 10):
             self.refuses(b"a;b\n1;2\n3;4\n", "is larger than 0 MB.")
+
+    def test_small_files_that_take_forever(self) -> None:
+        code = f'<styleSheet {MAIN}><numFmts><numFmt numFmtId="200" formatCode="{"[" * 900_000}"/></numFmts></styleSheet>'
+        started = time.monotonic()
+        self.table(xlsx(lines("a", [1]), parts={"xl/styles.xml": code}), "a", [1], name="a.xlsx")
+        self.assertLess(time.monotonic() - started, 5)  # eram minutos
+        self.refuses(b"a," * 3_000 + b"\n", "has more than 2,000 columns.", header=0)
+        with mock.patch.object(sheets, "MAX_BLANK", 100):
+            self.refuses(b"a;b\n1;2\n" + b"\n" * 101, "has more than 100 empty lines.")
+            self.table(b"a;b\n1;2\n" + b";\n" * 100, "ab", "12")
 
     def test_nothing_outside_the_file_is_read(self) -> None:
         for target, why in (("../../../etc/hosts", "is damaged: a part of it is missing."),

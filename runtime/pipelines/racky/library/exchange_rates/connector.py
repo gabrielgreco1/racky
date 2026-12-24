@@ -10,7 +10,7 @@ import re
 from racky.http import HTTPError
 
 URL = "https://api.frankfurter.dev/v2"
-FIRST = 7      # dias na primeira vez, sem `start_from`: sempre pega um dia útil
+FIRST = "7d"   # na primeira vez, sem `start_from`: sempre pega um dia útil
 OVERLAP = 5    # as últimas taxas ainda mudam por 1 ou 2 dias úteis: relê sempre
 SPAN = 366     # dias por pedido
 
@@ -21,9 +21,8 @@ def fetch(ctx):
         ctx.stop('"base" is one currency. Put the others in "currencies".')
     wanted = _codes(ctx, "currencies")
     bank = str(ctx.config.get("bank") or "").strip().lower()
-    today = dt.datetime.fromtimestamp(ctx.now, dt.timezone.utc).date()
     cursor = ctx.cursor = dict(ctx.cursor or {})  # last: a última taxa que veio. next: de onde continuar um passado longo
-    start, seen = _start(ctx, today), set()
+    today, start, seen = ctx.day, _start(ctx), set()
     while start <= today:
         end = min(start + dt.timedelta(days=SPAN - 1), today)
         rows = _rates(ctx, bank, {"from": start.isoformat(), "to": end.isoformat(), "base": base, "quotes": ",".join(wanted)})
@@ -55,18 +54,15 @@ def _rates(ctx, bank, params):
         raise
 
 
-def _start(ctx, today):
+def _start(ctx):
+    """Refazer uma corrida antiga acaba no dia dela, mesmo que a leitura já tenha passado dele."""
     if "next" in ctx.cursor:
-        return dt.date.fromisoformat(ctx.cursor["next"])
+        return min(dt.date.fromisoformat(ctx.cursor["next"]), ctx.day)
     if ctx.cursor.get("last"):
-        return dt.date.fromisoformat(ctx.cursor["last"]) - dt.timedelta(days=OVERLAP)
-    asked = str(ctx.config.get("start_from") or "").strip()
-    try:
-        start = dt.date.fromisoformat(asked) if asked else today - dt.timedelta(days=FIRST)
-    except ValueError:
-        ctx.stop(f'"start_from" must be a date like 2026-01-01, not "{asked[:40]}".')
-    if start > today:
-        ctx.stop(f'"start_from" is {asked}, which has not come yet.')
+        return min(dt.date.fromisoformat(ctx.cursor["last"]), ctx.day) - dt.timedelta(days=OVERLAP)
+    start = ctx.since(FIRST).astimezone(ctx.zone).date()
+    if start > ctx.day:
+        ctx.stop(f'"start_from" is {start}, which has not come yet.')
     return start
 
 

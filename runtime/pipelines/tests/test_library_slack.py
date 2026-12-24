@@ -12,6 +12,7 @@ from tests.helpers import FakeServer
 from tests.library_case import LibraryCase
 
 NOW = 1798027200
+START = 1795392000  # trinta dias antes, desde a meia-noite
 CHANNEL = "C0ACME00001"
 ORDER = {"order_id": "1042", "name": "Ana Souza", "order_total": Decimal("249.90"), "_v": (NOW - 5) * 1000}
 
@@ -98,7 +99,9 @@ class SlackTests(LibraryCase):
         slack = FakeSlack([person(NOW - 86400), person(NOW - 20 * 86400), person(NOW - 40 * 86400)], page=9)
         self.assertEqual(len(self.good(self.ask(slack, "fetch")).rows("messages")), 2)
         self.assertEqual(len(self.good(self.ask(slack, "fetch", config={"start_from": "2026-12-20"})).rows("messages")), 1)
-        self.assertEqual(float(self.seen[0].query["oldest"]), 1797724800)  # meia-noite em UTC, em qualquer computador
+        self.assertEqual(float(self.seen[0].query["oldest"]), 1797724800)  # meia-noite no fuso do pipeline, em qualquer computador
+        self.good(self.ask(slack, "fetch", config={"start_from": "3d"}, zone="America/Sao_Paulo"))
+        self.assertEqual(float(self.seen[0].query["oldest"]), 1797724800 + 3 * 3600)
         got = self.good(self.ask(slack, "fetch", config={"start_from": "2000-01-01"}))
         self.assertEqual((len(got.rows("messages")), float(got.cursor["newest"])), (3, NOW - 86400))
         self.assertEqual(self.ask(slack, "fetch", config={"start_from": "last week"}).error["kind"], "stop")
@@ -113,7 +116,7 @@ class SlackTests(LibraryCase):
     def test_empty_channel(self):
         got = self.good(self.ask(FakeSlack(), "fetch"))
         self.assertEqual((got.rows("messages"), len(got.pages)), ([], 1))
-        self.assertEqual(float(got.cursor["newest"]), NOW - 30 * 86400)
+        self.assertEqual(float(got.cursor["newest"]), START)
 
     def test_columns(self):
         fields = self.connector().gives["messages"]["fields"]
@@ -274,14 +277,13 @@ class SlackTests(LibraryCase):
 
     def test_no_more_than_the_limit_in_a_minute(self):
         slack = FakeSlack()
-        self.good(self.write(slack, [{**ORDER, "order_id": str(n)} for n in range(2)], config={"per_minute": "3"}))
+        self.good(self.write(slack, [{**ORDER, "order_id": str(n)} for n in range(2)], config={"per_minute": 3}))
         more = [{**ORDER, "order_id": str(n)} for n in range(10, 13)]
-        waiting = self.write(slack, more, config={"per_minute": "3"})
+        waiting = self.write(slack, more, config={"per_minute": 3})
         self.assertEqual((waiting.error["kind"], waiting.error["after"], len(slack.posts)), ("retry", 61, 3))
-        self.good(self.write(slack, more, config={"per_minute": "3"}, now=NOW + 62))
+        self.good(self.write(slack, more, config={"per_minute": 3}, now=NOW + 62))
         self.assertEqual(len(slack.posts), 5)
-        self.assertEqual(self.write(slack, [ORDER], config={"per_minute": "many"}).error["kind"], "stop")
-        self.good(self.write(FakeSlack(), [ORDER], config={"per_minute": "-1"}))
+        self.good(self.write(FakeSlack(), [ORDER], config={"per_minute": -1}))
 
     def test_what_comes_in_a_row_cannot_call_the_channel(self):
         slack = FakeSlack()
@@ -314,6 +316,12 @@ class SlackTests(LibraryCase):
         self.assertEqual([post["text"].count("|Open>") for post in slack.posts], [1, 10])
         self.good(self.write(slack, [{**ORDER, "order_id": "x" * 3000}], ids=["long"], config=link))
         self.assertEqual(slack.posts[2]["text"], "Ana Souza")  # cortado ao meio, o endereço levaria a outro lugar
+
+    def test_an_alert_can_use_it(self):
+        """O motor só envia um aviso por um destino que acrescenta e tem `text`, e marca cada linha antes de falar com gente."""
+        writes = self.connector().writes
+        self.assertEqual((writes["how"], writes["once"]), (["append"], True))
+        self.assertIn("text", [setting["name"] for setting in self.connector().settings])
 
     def test_prepare(self):
         self.good(self.ask(FakeSlack(), "prepare", config={"channel": "#Sales"}))

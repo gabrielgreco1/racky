@@ -66,8 +66,8 @@ Do Mac: `connect(deployment)` monta o MESMO `Place` com o login da pessoa. É as
 - `job` sem navegador usa `python:3.14-slim` do Docker Hub, nos três. `browser` usa a imagem pública do Playwright na versão fixa. O código vem de `Files`, então trocar código não
   refaz imagem. A imagem do Playwright só existe no plano quando algum nó pede. Roda `python -m racky.places.<lugar>.entry job`.
 - O Cloud Run não aceita imagem de `mcr.microsoft.com`: no Google ela passa por um repositório do Artifact Registry do projeto, com linha própria no plano. Preferir o que não precisa de build.
-- **Conserto na nuvem** (`limits.repair_usd_per_day` acima de 0): um job próprio com identidade própria, que só lê `repairs/in/<id>/`, grava `repairs/out/<id>/` e chama o modelo. Não lê
-  segredo, não toca `State`, fila nem `code/`. Roda `python -m racky.repair think|judge`. O plano mostra o teto por dia e o passo que só a pessoa faz uma vez (liberar o modelo na conta).
+- **Conserto na nuvem** (`limits.repair_usd_per_day` acima de 0): duas identidades a mais, `@think` e `@judge`, como diz `08-conserto-na-nuvem.md`. Sem teto, nada disso existe na conta. O plano mostra o
+  teto por dia e o passo que só a pessoa faz uma vez (liberar o modelo na conta).
 
 ## Particular
 - **AWS** (nota `aws.md`): dois moldes, `base.yaml` (bucket) e `pipeline.yaml`. Function URL precisa das DUAS permissões. Falha parcial de lote devolve

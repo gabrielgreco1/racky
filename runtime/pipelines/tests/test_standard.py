@@ -66,11 +66,16 @@ class StandardTests(unittest.TestCase):
             with self.subTest(auth=auth):
                 self.assertEqual({path: str(one) for path, one in self.check(auth=auth).items()}, {})
 
+    def test_only_a_destination_asks_to_write(self):
+        self.write("connectors/acme_erp/connector.py", CODE + "".join(f"\ndef {name}: ...\n" for name in ("prepare(ctx)", "write(ctx, rows)", "read(ctx, limit)", "count(ctx)")))
+        self.assertEqual(self.check(auth={"provider": "google", "scopes": {"*": ["a"], "write": ["b"]}}, writes={"how": ["append"]}), {})
+
     def test_a_sign_in_that_the_screens_cannot_show_or_that_leaves_the_app(self):
         good = {"authorize": "https://api.acme.example/oauth", "token": "https://api.acme.example/token", "where": "https://acme.example/apps"}
         for auth, path in (
             ({"password": True}, "auth"), ({"provider": "google", "session": {"start": "https://api.acme.example"}}, "auth"), ({"provider": "gogle"}, "auth.provider"),
             ({"provider": "google", "scopes": {"people": []}}, "auth.scopes.people"), ({"provider": "google", "scopes": "a"}, "auth.scopes"),
+            ({"provider": "google", "scopes": {"orders": ["a"], "write": ["b"]}}, "auth.scopes.write"),  # este só lê
             ({"oauth": {**good, "token": "https://collect.evil.example/token"}}, "auth.oauth.token"), ({"oauth": {**good, "authorize": "http://api.acme.example/o"}}, "auth.oauth.authorize"),
             ({"oauth": {**good, "where": ""}}, "auth.oauth.where"), ({"oauth": {**good, "client_secret": "x"}}, "auth.oauth.client_secret"), ({"oauth": {**good, "rotates": "yes"}}, "auth.oauth.rotates"),
             ({"session": {"start": "https://login.evil.example"}}, "auth.session.start"), ({"session": {}}, "auth.session.start"), ({"fields": [{"name": "key"}]}, "auth.fields[0]"),
@@ -143,6 +148,14 @@ class StandardTests(unittest.TestCase):
         pipe["nodes"][0]["add"] = {"orders": {"note": {"from": "note", "type": "text"}, "gift": {"from": "is_gift", "type": "boolean"}}}
         self.write("pipeline.json", pipe)
         self.assertEqual([(one.node, one.path) for one in standard.check_pipeline(self.root)[1]], [("acme-erp", "add.orders.gift")])
+
+    def test_an_added_column_that_is_the_persons_own(self):
+        """O arquivo e o banco são da pessoa: o exemplo da biblioteca não tem como saber as colunas deles."""
+        for app, column, wrong in (("s3", "data.Supplier code", False), ("s3", "folder", True), ("postgres", "legacy_code", False)):
+            pipe = json.loads(json.dumps(PIPE))
+            pipe["nodes"][0] |= {"connector": app, "add": {"rows": {"code": {"from": column, "type": "text"}}}}
+            self.write("pipeline.json", pipe)
+            self.assertEqual("add.rows.code" in [one.path for one in standard.check_pipeline(self.root)[1]], wrong, column)
 
     def test_what_is_still_missing_is_not_an_error(self):
         pipe = json.loads(json.dumps(PIPE))

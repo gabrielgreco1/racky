@@ -75,9 +75,9 @@ class WhatsAppTests(LibraryCase):
         with FakeServer(meta.answer) as server, self.at({"graph.facebook.com": server}):
             return self.call(do, access=access, **job)
 
-    def came(self, body):
+    def came(self, body, **job):
         with self.at({}):  # nada é perguntado à Meta
-            return self.good(self.call("rows", event={"body": body}))
+            return self.good(self.call("rows", event={"body": body}, **job))
 
     def one(self, table, body):
         rows = self.came(body).rows(table)
@@ -217,6 +217,8 @@ class WhatsAppTests(LibraryCase):
         names = [(row["message_id"], row["name"]) for row in got.rows("messages")]
         self.assertEqual(names, [("2", "Bia Lima"), ("1", "Ana Souza"), ("4", "Bia Lima")])
         self.assertEqual([row["status_id"] for row in got.rows("statuses")], ["3"])
+        for table in ("messages", "statuses"):
+            self.assertEqual(list(self.came(body, tables=[table]).value), [table])
 
     def test_what_is_not_a_message(self):
         """O vazio, o que usa `statuses` para outra coisa (ligação e pagamento) e um tipo que ainda não existe."""
@@ -266,6 +268,14 @@ class WhatsAppTests(LibraryCase):
         for _ in range(2):  # a segunda vez já não há o que tirar
             self.good(self.run_at(meta, "unregister", registered=made))
             self.assertEqual(meta.subscribed, [])
+
+    def test_an_account_that_is_gone_has_nothing_to_take_back(self):
+        """A Meta não responde 404 pelo que não existe mais: é um 400 com o código 100. Sem isto, tirar a fonte ficaria pendente para sempre."""
+        said = "Unsupported delete request. Object with ID '102290129340398' does not exist, cannot be loaded due to missing permissions"
+        with FakeServer(lambda seen: (400, {"error": {"message": said, "type": "GraphMethodException", "code": 100}})) as server:
+            with self.at({"graph.facebook.com": server}):
+                self.good(self.call("unregister", access=ACCESS, registered={"id": ACCOUNT}))
+                self.assertEqual(self.call("register", access=ACCESS, address=ADDRESS).error["kind"], "stop")
 
     def test_what_the_person_does_at_meta(self):
         """O endereço do app só muda na tela da Meta. O de outro sistema não é trocado, nem aparece inteiro: ele pode levar uma chave."""

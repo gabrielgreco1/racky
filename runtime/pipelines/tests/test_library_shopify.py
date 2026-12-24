@@ -11,7 +11,7 @@ from tests.library_case import LibraryCase
 ACCESS = {"values": {"shop": "acme"}, "headers": {"X-Shopify-Access-Token": "test"}}
 ADDRESS = "https://pipes.example.com/in/shopify/k1"
 ORDER, CUSTOMER, REFUND = 5824360906931, 7309412532403, 912345678901
-TWO = {"attempt": 50}  # páginas de dois: a cada tentativa o conector pede uma menor
+TWO = {"attempt": 50, "tables": ["orders"]}  # páginas de dois: a cada tentativa o conector pede uma menor
 
 
 def bag(amount):
@@ -25,6 +25,14 @@ def refund():
     }
 
 
+def line(sku="BAG-01"):
+    return {"sku": sku, "title": "Canvas bag", "quantity": 2, "originalUnitPriceSet": bag("196.45")}
+
+
+def sent(status, *numbers):
+    return {"status": status, "trackingInfo": [{"number": number} for number in numbers]}
+
+
 def order(**changes):
     """O pedido de `samples/orders-updated.json`, como a API o mostra."""
     return {
@@ -34,7 +42,8 @@ def order(**changes):
         "subtotalPriceSet": bag("392.9"), "totalShippingPriceSet": bag("20.0"), "totalTaxSet": bag("0.0"), "totalDiscountsSet": bag("0.0"),
         "currencyCode": "BRL", "shippingAddress": {"city": "São Paulo", "countryCodeV2": "BR"}, "sourceName": "web",
         "tags": ["vip", "wholesale"], "test": False, "processedAt": "2026-12-20T18:00:26Z", "cancelledAt": None,
-        "updatedAt": "2026-12-22T13:12:40Z", "refunds": [refund()], **changes,
+        "updatedAt": "2026-12-22T13:12:40Z", "refunds": [refund()], "lines": [line()],
+        "fulfillments": [sent("SUCCESS", "AA123456785BR")], **changes,
     }
 
 
@@ -100,15 +109,17 @@ class Shop:
 
     def __init__(self, orders=(), customers=(), refuse=()):
         self.lists = {"orders": list(orders), "customers": list(customers)}
-        self.hooks, self.refuse, self.asked = {}, list(refuse), []
+        self.hooks, self.refuse, self.asked, self.queries, self.made = {}, list(refuse), [], [], 0
 
     def answer(self, seen):
         assert seen.path == "/admin/api/2026-10/graphql.json" and seen.headers["x-shopify-access-token"] == "test"
         given = seen.json()["variables"]
         self.asked.append(given)
+        self.queries.append(seen.json()["query"])
         if self.refuse:
             return self.refuse.pop(0)
         fields, fragments = select(seen.json()["query"])
+        self.lines = int((re.search(r"lineItems\(first: (\d+)", seen.json()["query"]) or [0, 0])[1])
         data = {alias: show(getattr(self, name)(name, given), inside, fragments) for alias, name, inside in fields}
         return 200, {"data": data}
 
@@ -121,10 +132,18 @@ class Shop:
         start = sum(place(one) <= tuple(given["after"].split("/")) for one in found) if given["after"] else 0
         end = start + given["first"]
         assert end <= self.LONGEST, "Shopify shows nothing after this"
-        shown = found[start:end]
+        shown = [{**one, "lineItems": self.items(one, 0)} for one in found[start:end]]
         return {"nodes": shown, "pageInfo": {"hasNextPage": len(found) > end, "endCursor": "/".join(place(shown[-1])) if shown else None}}
 
     customers = orders
+
+    def items(self, order, start):
+        lines, end = order.get("lines", ()), start + self.lines
+        return {"nodes": lines[start:end], "pageInfo": {"hasNextPage": len(lines) > end, "endCursor": str(end)}}
+
+    def order(self, _, given):
+        found = next(one for one in self.lists["orders"] if given["id"] == f"gid://shopify/Order/{one['legacyResourceId']}")
+        return {"lineItems": self.items(found, int(given["after"]))}
 
     def refund(self, _, given):
         return next((one for order in self.lists["orders"] for one in order["refunds"] if one["id"] == given["id"]), None)
@@ -138,7 +157,8 @@ class Shop:
     def webhookSubscriptionCreate(self, _, given):
         if (given["topic"], given["address"]) in self.hooks.values():
             return {"webhookSubscription": None, "userErrors": [{"message": "Address for this topic has already been taken"}]}
-        id = f"gid://shopify/WebhookSubscription/{len(self.hooks) + 1}"
+        self.made += 1
+        id = f"gid://shopify/WebhookSubscription/{self.made}"
         self.hooks[id] = (given["topic"], given["address"])
         return {"webhookSubscription": {"id": id}, "userErrors": []}
 
@@ -194,6 +214,36 @@ class ShopifyTests(LibraryCase):
         self.assertEqual((row["payment_status"], row["shipping_status"]), ("partially_refunded", "fulfilled"))
         self.assertEqual((row["tags"], row["country"]), ("vip, wholesale", "BR"))
         self.assertEqual(row["ordered_at"].isoformat(), "2026-12-20T18:00:26+00:00")
+        self.assertEqual(row["items"], [{"sku": "BAG-01", "title": "Canvas bag", "quantity": 2, "price": "196.45"}])
+        self.assertEqual(row["tracking_numbers"], ["AA123456785BR"])
+
+    def test_every_item_of_a_long_order_comes(self):
+        skus = [f"BAG-{i:03}" for i in range(320)]
+        got = self.good(self.run_at(Shop([order(lines=[line(sku) for sku in skus])]), "fetch", tables=["orders"]))
+        self.assertEqual([item["sku"] for item in got.rows("orders")[0]["items"]], skus)
+
+    def test_a_cancelled_shipment_has_nothing_to_follow(self):
+        packages = [sent("CANCELLED", "AA000000000BR"), sent("SUCCESS", "AA123456785BR", None), sent("SUCCESS", "AA123456785BR", "BB2")]
+        asked = self.good(self.run_at(Shop([order(fulfillments=packages)]), "fetch", tables=["orders"]))
+        body = [{"status": "cancelled", "tracking_numbers": ["AA000000000BR"]}, {"status": "success", "tracking_numbers": ["AA123456785BR", "BB2"]}]
+        came = self.good(self.run_at(Shop(), "rows", event=self.event("orders-updated", fulfillments=body)))
+        for got in (asked, came):
+            self.assertEqual(got.rows("orders")[0]["tracking_numbers"], ["AA123456785BR", "BB2"])
+
+    def test_only_the_chosen_tables_are_asked_and_registered(self):
+        for table, asked in (("orders", {"lineItems", "customer"}), ("customers", {"defaultEmailAddress"}), ("refunds", {"totalRefundedSet"})):
+            with self.subTest(table):
+                shop = Shop([order()], [customer()])
+                got = self.good(self.run_at(shop, "fetch", tables=[table]))
+                self.assertEqual((len(got.raw(table)), list(got.cursor)), (1, [table]))
+                self.assertEqual({name for name in ("lineItems", "customer", "defaultEmailAddress", "totalRefundedSet")
+                                  if re.search(rf"\b{name}\b", shop.queries[0])}, asked)
+                self.good(self.run_at(shop, "register", address=ADDRESS))
+                self.good(self.run_at(shop, "register", address=ADDRESS, tables=[table]))
+                self.assertEqual({topic.partition("_")[0].lower() for topic, _ in shop.hooks.values()}, {table})
+        shop = Shop([order()])
+        self.assertEqual(self.good(self.run_at(shop, "rows", event=self.event("refunds-create"), tables=["orders"])).value, {})
+        self.assertEqual(shop.asked, [])
 
     def test_a_customer_is_the_same_row_by_webhook_and_by_asking(self):
         asked = self.good(self.run_at(Shop([order()], [customer()]), "fetch"))
@@ -209,8 +259,16 @@ class ShopifyTests(LibraryCase):
         row = came.rows("refunds")[0]
         self.assertEqual((row["refund_id"], row["order_id"]), (str(REFUND), str(ORDER)))
         self.assertEqual((row["amount"], row["currency"]), (Decimal("196.45"), "BRL"))
-        late = self.run_at(Shop([order(refunds=[])]), "rows", event=self.event("refunds-create"))
+        late = self.run_at(Shop([order(refunds=[])]), "rows", event=self.event("refunds-create", created_at="2026-12-23T08:59:00-03:00"))
         self.assertEqual(late.error["kind"], "retry")
+
+    def test_a_refund_shopify_does_not_show_anymore_does_not_wait_forever(self):
+        """O pedido dele foi apagado, ou é de antes do que o app pode ler. O webhook diz o resto, só não diz o total."""
+        got = self.good(self.run_at(Shop(), "rows", event=self.event("refunds-create", created_at="2026-12-20T10:00:00-03:00")))
+        [row] = got.rows("refunds")
+        self.assertEqual((row["refund_id"], row["order_id"], row["note"]), (str(REFUND), str(ORDER), "Came with a torn strap"))
+        self.assertIsNotNone(row["refunded_at"])
+        self.assertNotIn("amount", row)
 
     def test_every_event_becomes_a_row(self):
         shop, topics = Shop([order()]), self.connector().receives["events"]
@@ -232,7 +290,7 @@ class ShopifyTests(LibraryCase):
         rest = self.good(self.run_at(shop, "fetch", cursor=first.cursor, **TWO))
         self.assertEqual([row["id"] for row in rest.raw("orders")], ["3", "4", "5", "6", "7"])
         self.assertEqual(rest.cursor["orders"], times[6])
-        quiet = self.good(self.run_at(shop, "fetch", cursor=rest.cursor))
+        quiet = self.good(self.run_at(shop, "fetch", cursor=rest.cursor, tables=["orders"]))
         self.assertEqual(([row["id"] for row in quiet.raw("orders")], quiet.cursor), (["7"], rest.cursor))
 
     def test_a_long_list_starts_again_before_it_ends(self):
@@ -295,7 +353,7 @@ class ShopifyTests(LibraryCase):
 
     def test_an_empty_store_and_an_order_with_gaps(self):
         empty = self.good(self.run_at(Shop(), "fetch"))
-        self.assertEqual(([page["tables"] for page in empty.pages], empty.cursor), ([{}, {}], {"orders": "", "customers": ""}))
+        self.assertEqual(([page["tables"] for page in empty.pages], empty.cursor), ([{}, {}, {}], {"orders": "", "customers": "", "refunds": ""}))
         bare = order(customer=None, email=None, shippingAddress=None, tags=[], totalTaxSet=None, displayFinancialStatus=None,
                      displayFulfillmentStatus="ON_HOLD", refunds=[])
         row = self.good(self.run_at(Shop([bare]), "fetch")).rows("orders")[0]
@@ -303,12 +361,13 @@ class ShopifyTests(LibraryCase):
         gone = ("customer_id", "email", "country", "tags", "tax", "payment_status", "shipping_status")
         self.assertEqual({row.get(name) for name in gone}, {None})
 
-    def test_since_is_a_date(self):
-        shop = Shop(many(["2025-12-31T23:59:59Z", "2026-01-01T00:00:00Z"]))
-        got = self.good(self.run_at(shop, "fetch", config={"start_from": "2026-01-01"}))
-        self.assertEqual([row["id"] for row in got.raw("orders")], ["2"])
-        wrong = self.run_at(shop, "fetch", config={"start_from": "01/02/2026"})
-        self.assertEqual(wrong.error["text"], '"start_from" must be a date like 2026-01-01, not "01/02/2026".')
+    def test_it_starts_where_the_person_asked(self):
+        """2026-01-31 começa à meia-noite de São Paulo, três horas depois da de Londres."""
+        for asked, before, after in (("2026-01-31", "2026-01-31T02:59:59Z", "2026-01-31T03:00:00Z"),
+                                     ("60d", "2026-10-24T02:59:59Z", "2026-10-24T03:00:00Z")):
+            with self.subTest(asked):
+                got = self.good(self.run_at(Shop(many([before, after])), "fetch", config={"start_from": asked}, zone="America/Sao_Paulo"))
+                self.assertEqual([row["id"] for row in got.raw("orders")], ["2"])
 
     def test_registering_twice_makes_one_webhook_per_topic(self):
         shop, topics = Shop(), self.connector().receives["events"]

@@ -6,13 +6,16 @@
   "kind": "app",
   "about": "Posts to a channel, or reads the messages of one. An app has to be invited to the channel first: type /invite in it.",
   "hosts": ["slack.com"],
-  "auth": {"provider": "slack", "scopes": ["chat:write", "channels:read", "channels:history", "groups:read", "groups:history"]},
+  "auth": {"provider": "slack", "scopes": {
+    "*": ["channels:read", "channels:history", "groups:read", "groups:history"], "write": ["chat:write"]
+  }},
   "settings": [
-    {"name": "channel", "title": "Channel", "hint": "#sales, or the link of the channel.", "needed": true},
-    {"name": "text", "title": "Message", "hint": "To post: {name} bought {order_total:money}"},
-    {"name": "link", "title": "Link", "hint": "To post, where it leads: https://app.example.com/orders/{order_id}"},
-    {"name": "per_minute", "title": "Messages a minute", "hint": "To post: 20 when empty. Above it, one message sums them up."},
-    {"name": "start_from", "title": "Since", "hint": "To read: a date like 2026-01-01. Empty brings the last 30 days."}
+    {"name": "channel", "title": "Channel", "hint": "Like #sales, or the link of the channel.", "needed": true},
+    {"name": "text", "title": "Message", "hint": "To post, like {name} bought {order_total:money}. An alert brings its own."},
+    {"name": "link", "title": "Link", "hint": "To post, the page to open, like https://app.example.com/orders/{order_id}."},
+    {"name": "per_minute", "title": "Messages a minute", "type": "number",
+     "hint": "To post. Empty is 20. When more rows come at once, one message sums them up."},
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings the last 30 days."}
   ],
   "receives": {
     "signature": {"scheme": "slack"},
@@ -21,6 +24,7 @@
     "time": "body:event_time",
     "events": ["message"],
     "register": "hand",
+    "where": "https://api.slack.com/apps",
     "answer_in": 3
   },
   "asks": {"every": "15m", "overlap": "1d", "about": "Reads the last day again to catch edits. Replies in threads come only by webhook."},
@@ -43,7 +47,7 @@
       }
     }
   },
-  "writes": {"how": ["append"], "about": "One message per row. When too many come at once, one message sums them up."},
+  "writes": {"how": ["append"], "once": true, "about": "One message per row. When too many come at once, one message sums them up."},
   "says": {"message": "{text}"},
   "docs": [
     "https://docs.slack.dev/reference/methods/chat.postMessage",

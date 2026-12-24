@@ -261,6 +261,8 @@ Claude to continue."
    - Fonte: roda o `fetch` novo de verdade (só leitura, login guardado), do começo e com o `cursor` do código velho, e compara a SAÍDA com a última corrida boa: pelo menos 90% das mesmas chaves, as mesmas colunas
      preenchidas, todas as conferências. Coluna que mudou na maioria das linhas iguais reprova (o site diz "Handed over", o código continua dando `DELIVERED`).
    - Passo: os segurados, as amostras e as entradas da última corrida boa, no código velho e no novo. Nenhuma linha boa muda, o corte de linhas fica dentro de 10%.
+   - As travas moram em `racky/repair/locks.py`: não rodam código, não tocam disco nem rede; recebem arquivos e linhas e dizem, numa frase cada, o que não passa. `harness.py` roda o código no sandbox e chama
+     as travas. Na nuvem quem chama as mesmas é o juiz e o motor. Nenhuma trava existe em dois lugares.
    - Os dois: `tests/`, nenhuma conferência some ou afrouxa, `key`, `needed` e `auth` iguais. `hosts` novo é permitido, aparece em destaque e nunca é automático.
 5. Passou: vira mudança (`changes/<id>`, "Fix ready"), Needs You, notificação. A pessoa aprova: publica, solta os segurados, aplica na pasta.
 6. **`auto_fix`** só aplica se, além do passo 4: mudou só o arquivo do nó que quebrou; nenhum `import` novo; nenhuma chamada nova a `ctx.http.post|put|patch|delete`, `ctx.dial`, `ctx.values` ou `ctx.now`; endereços iguais; no
@@ -268,9 +270,8 @@ Claude to continue."
    nunca na pasta do pipeline.
 7. Conserto pedido no terminal da pessoa ("fix hotel-prices"): `racky pipeline fix start|try|propose`, com as mesmas travas.
 
-**Com o Mac fechado** (`racky/repair`, só se `limits.repair_usd_per_day` > 0): o mesmo contrato, num job próprio com identidade própria, que só lê `repairs/in/<id>/`, grava `repairs/out/<id>/` e chama o modelo pela própria
-nuvem (Bedrock, Vertex AI, Foundry). O arnês que decide roda num SEGUNDO contêiner limpo, a partir do diff. Quem confere as travas, e troca o código se `auto_fix` está ligado, é o motor. Começa com `put(ABSENT)` em
-`fix/<incidente>` e só se `meta/app` tem mais de 10 minutos. Uma tentativa por incidente, 3 por dia, teto de gasto por dia.
+**Com o Mac fechado**, se a pessoa pôs um teto por dia, quem conserta é a própria nuvem, com as mesmas travas: `08-conserto-na-nuvem.md`. O serviço grava `meta/app` a cada minuto (a nuvem só começa 10 minutos depois da
+última), não começa outro enquanto `fix/<id>` está `thinking` ou `judging`, traz o que ficou `ready` para `changes/` e mostra o que foi `applied` com o diff e "Go back".
 
 ## Arquivos e donos
 Prontos: `gate.py server.py stream.py` · `parts.py` (o que cada peça promete às outras: comece por ele) · `store.py` · `look.py` (a foto de um pipeline, de onde sai toda tela) · `jobs.py` · `words.py` ·

@@ -7,7 +7,6 @@ e é tentado de novo em toda leitura: os outros seguem, e ele não se perde quan
 
 import base64
 import collections
-import copy
 import datetime as dt
 import hashlib
 import json
@@ -26,8 +25,6 @@ RECENT = 5_000    # quando a API diz só o que mudou bastam os últimos: são os
 PAGE = 1_000      # linhas por página entregue: cada uma custa gravar o cursor
 UNSURE = bytes(6)  # no lugar do conteúdo de um item: não se sabe o que o destino tem dele
 END = ["end"]     # o lugar de quem leu a última página junto com o fim do tempo: o motor pergunta de novo, e não há mais nada a pedir
-PAGINGS = ("next", "page", "offset", "cursor")
-TIMES = ("iso", "date", "seconds", "ms", "id")
 _SECRET = re.compile(r"(^|[_-])(authorization|cookie|api[_-]?key|secret|passw(or)?d|token|signature)$", re.IGNORECASE)
 _PUBLIC = re.compile(r"([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9](:\d+)?")
 
@@ -47,16 +44,38 @@ def fetch(ctx):
 def _reading(ctx, state):
     since, newest, place, began = state.get("since", _start(ctx)), state.get("newest"), state.get("place"), state.get("began", int(ctx.now))
     waited, told, seen = state.get("left") or {}, dict(state.get("told") or {}), _Known(ctx, state)
+    # Uma leitura ao vivo que passa da meia-noite acaba no dia em que começou: a página guardada é da lista daquele dia.
+    day = ctx.day if ctx.run is not None or place is None else dt.datetime.fromtimestamp(began, ctx.zone).date()
     before, again, over = None, [json.loads(item) for _, item in waited.values()], {"over": True} if state.get("over") else {}
-    left, why, page = {}, {}, []
+    left, why, page, short = {}, {}, [], state.get("short", False)
+
+    def deliver(after):
+        if page and (unsure := seen.unsure(ctx.cursor or {})):
+            ctx.cursor = unsure
+            yield {}
+        kept = {name: dict(value) for name, value in (("left", left), ("told", told)) if value} | seen.kept(after is None)
+        if after is not None:
+            ctx.cursor = {"since": since, "newest": newest, "place": after, "began": began, **({"short": True} if short else {}), **over, **kept}
+        elif ctx.config.get("since_param"):
+            ctx.cursor = {"since": since if newest is None else newest, **kept}
+        else:  # quem lê tudo a cada vez não precisa lembrar mais nada: o item ilegível também vem de novo
+            ctx.cursor = seen.kept(True) or None
+        yield {"items": page}
+
     while True:
         saved = before is None and place is not None and not over
-        body, answer, url = _ask(ctx, since, place, saved) if place != END else (None, None, "")
+        try:
+            body, answer, url = _ask(ctx, since, place, saved, day, short) if place != END else (None, None, "")
+        except Exception:  # o que já veio segue: senão uma API com limite por hora daria sempre as mesmas páginas
+            if page:
+                yield from deliver(place)
+            raise
         items = _items(ctx, body) if answer else []
         newest = _newest(ctx, items, newest, began)
         after = _following(ctx, body, answer, url, items, place) if answer and items != before else None
         if after is not None and after == place:
             ctx.stop('The API sent the same next page twice. Check "page_at".')
+        short = len(items) < _whole(ctx, "page_size", 0)
         if after is None and place != END and ctx.hurry():
             after = END
         old = set(left) | set(waited)
@@ -67,17 +86,7 @@ def _reading(ctx, state):
         late = after == END or after is not None and ctx.hurry()
         full = len(page) >= PAGE and (seen.key or not seen.before)  # sem chave, só no fim se sabe o que saiu da lista
         if after is None or late or full:
-            if page and (unsure := seen.unsure(ctx.cursor or {})):
-                ctx.cursor = unsure
-                yield {}
-            kept = {name: dict(value) for name, value in (("left", left), ("told", told)) if value} | seen.kept(after is None)
-            if after is not None:
-                ctx.cursor = {"since": since, "newest": newest, "place": after, "began": began, **over, **kept}
-            elif ctx.config.get("since_param"):
-                ctx.cursor = {"since": since if newest is None else newest, **kept}
-            else:  # quem lê tudo a cada vez não precisa lembrar mais nada: o item ilegível também vem de novo
-                ctx.cursor = seen.kept(True) or None
-            yield {"items": page}
+            yield from deliver(after)
             page = []
         if after is None:
             break
@@ -184,7 +193,7 @@ def test(ctx):
     """Só prova a chave: um 404 aqui é caminho que não existe, não chave errada."""
     _check(ctx)
     try:
-        ctx.http.get(f"https://{_host(ctx)}{ctx.config.get('path') or '/'}")
+        ctx.http.get(f"https://{_host(ctx)}{_dated(ctx.config.get('path') or '/', ctx.day)}")
     except HTTPError as error:
         if error.status in (401, 403):
             ctx.sign_in(f"{_host(ctx)} did not accept this key.")
@@ -211,9 +220,10 @@ def _check(ctx):
         ctx.stop('"path" must start with /, like /v1/orders.')
     if _method(ctx) not in ("GET", "POST"):
         ctx.stop('"method" must be GET or POST: this connector only reads.')
-    for name, known in (("paging", PAGINGS), ("since_as", TIMES)):
-        if config.get(name) and config[name] not in known:
-            ctx.stop(f'"{name}" is "{str(config[name])[:40]}". Use one of: {", ".join(known)}.')
+    if config.get("start_from") and not config.get("since_param"):
+        ctx.stop('"start_from" needs "since_param": the name of the parameter that asks for what changed.')
+    if config.get("start_from") and config.get("since_as") == "id":
+        ctx.stop('"start_from" is a day, and this API counts with numbers. Take it out.')
     if config.get("since_as") == "id" and not config.get("since_at"):
         ctx.stop('"since_at" is missing: the field of each item with the number that grows.')
     for place in ("params", "headers"):
@@ -240,11 +250,11 @@ def _identity(config):
     return [name.strip() for name in key.split(",")] if isinstance(key, str) else key
 
 
-def _ask(ctx, since, place, saved):
+def _ask(ctx, since, place, saved, day, short):
     """O corpo, a resposta e o endereço pedido. Sem resposta = essa página não existe: a anterior era a última. `saved`: a página foi guardada
-    por outra chamada, quem sabe há dias."""
-    config, method = ctx.config, _method(ctx)
-    url, asked = f"https://{_host(ctx)}{config.get('path') or '/'}", _asked(ctx, since, place)
+    por outra chamada, quem sabe há dias. `short`: a anterior veio com menos itens do que se pediu, e há API que recusa a que não existe."""
+    config, method = _dated(ctx.config, day), _method(ctx)
+    url, asked = f"https://{_host(ctx)}{config.get('path') or '/'}", _asked(ctx, config, since, place)
     if config.get("paging") == "next" and place:
         url, asked = place, asked if method == "POST" else {}
     headers = {"accept": "application/json", **{name.lower(): str(value) for name, value in (config.get("headers") or {}).items()}}
@@ -255,19 +265,30 @@ def _ask(ctx, since, place, saved):
         answer = ctx.http.get(url, headers=headers) if method == "GET" else ctx.http.post(url, json=asked, headers=headers, repeat=True)
         return answer.json(), answer, url
     except HTTPError as error:
-        if error.status == 404 and place and config.get("paging") in ("page", "offset"):
+        if place and config.get("paging") in ("page", "offset") and (error.status == 404 or short and error.status in (400, 410, 422)):
             return None, None, url
         if error.status in (400, 404, 410, 422) and saved:
             raise _Forgotten from None
+        if error.headers.get("x-ratelimit-remaining") == "0" and error.status in (403, 429):
+            ctx.retry(f"{_host(ctx)} asked to wait: too many requests.", after=_reset(ctx, error))
         _refused(ctx, error)
     except ValueError:
         ctx.stop(f"{_host(ctx)} did not answer in JSON. It starts with: {answer.text.strip()[:80]}")
 
 
-def _asked(ctx, since, place):
+def _dated(value, day):
+    """Uma cópia em que `{date}`, no caminho, num parâmetro ou no corpo, é o dia."""
+    if isinstance(value, dict):
+        return {name: _dated(inside, day) for name, inside in value.items()}
+    if isinstance(value, list):
+        return [_dated(inside, day) for inside in value]
+    return value.replace("{date}", day.isoformat()) if isinstance(value, str) else value
+
+
+def _asked(ctx, config, since, place):
     """Os parâmetros deste pedido: na query de um GET, no corpo de um POST."""
-    config, paging = ctx.config, ctx.config.get("paging")
-    asked = copy.deepcopy((config.get("params") if _method(ctx) == "GET" else config.get("body")) or {})
+    paging = config.get("paging")
+    asked = config.get("params" if _method(ctx) == "GET" else "body") or {}  # já é uma cópia: `_dated` fez outra
     put = asked.__setitem__ if _method(ctx) == "GET" else lambda name, value: _deep(asked, name, value)
     if since is not None and config.get("since_param"):
         put(config["since_param"], _since(config, since))
@@ -296,6 +317,14 @@ def _refused(ctx, error):
     said = re.sub(r"<[^>]*>", " ", error.body[:4000].decode("utf-8", "replace"))
     said = " ".join(str(_message(error.json()) or said).split())[:200]
     ctx.stop(f"{_host(ctx)} answered {error.status} to {_method(ctx)} {ctx.config.get('path') or '/'}" + (f": {said}" if said else "."))
+
+
+def _reset(ctx, error):
+    """Quando o limite volta. Umas APIs dizem a hora, em segundos desde 1970, e outras quanto falta."""
+    at = error.headers.get("x-ratelimit-reset", "")
+    if error.retry_after is not None or not at.isdecimal():
+        return error.retry_after
+    return max(0, int(at) - ctx.now) if int(at) > 10 ** 9 else int(at)
 
 
 def _message(body):
@@ -388,7 +417,7 @@ def _following(ctx, body, answer, url, items, place):
     if not paging or (config.get("more_at") and not clean.pick(body, config["more_at"])):
         return None
     if paging in ("page", "offset"):
-        if not items or len(items) < _whole(ctx, "page_size", 0):
+        if not items:  # uma página curta não é a última: muita API manda no máximo 100 a quem pede 250, sem dizer
             return None
         return (place or 0) + len(items) if paging == "offset" else (_whole(ctx, "first_page", 1) if place is None else place) + 1
     at = str(config.get("page_at") or "")
@@ -420,10 +449,8 @@ def _names(url):
 
 # Desde quando --------------------------------------------------------------------------------------------------------------------
 def _start(ctx):
-    asked = ctx.config.get("start_from")
-    if asked in (None, ""):
-        return None
-    return _whole(ctx, "start_from", 0) if ctx.config.get("since_as") == "id" else _seconds(ctx, asked, "start_from")
+    since = ctx.since()
+    return int(since.timestamp()) if since else None
 
 
 def _newest(ctx, items, newest, began):

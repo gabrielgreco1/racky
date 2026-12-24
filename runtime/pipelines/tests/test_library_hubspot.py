@@ -256,12 +256,22 @@ class HubSpotTests(LibraryCase):
         kept, *gone = self.good(self.run_at(account, "fetch")).raw("contacts")
         self.assertEqual((kept["id"], gone), ("60250000103", [{"id": "148", "_deleted": True}, {"id": "149", "_deleted": True}]))
 
-    def test_since(self):
-        account = Account().put("contacts", "1", ago=DAY * 400).put("contacts", "2")
-        got = self.good(self.run_at(account, "fetch", config={"start_from": "2026-01-01"}))
-        self.assertEqual([one["id"] for one in got.raw("contacts")], ["2"])
-        wrong = self.run_at(account, "fetch", config={"start_from": "01/02/2026"}).error
-        self.assertEqual((wrong["kind"], wrong["text"]), ("stop", '"start_from" must be a date like 2026-01-01, not "01/02/2026".'))
+    def test_it_starts_where_the_person_asked(self):
+        """Meia-noite de 24 de outubro em São Paulo são três da manhã em UTC, 60,375 dias antes do meio-dia de 23 de dezembro."""
+        account = Account().put("contacts", "1", ago=DAY * 60.375 + 1).put("contacts", "2", ago=DAY * 60.375)
+        for asked in ("60d", "2026-10-24"):
+            got = self.good(self.run_at(account, "fetch", config={"start_from": asked}, zone="America/Sao_Paulo"))
+            self.assertEqual([one["id"] for one in got.raw("contacts")], ["2"])
+
+    def test_only_the_chosen_tables_are_asked(self):
+        account = self.whole()
+        got = self.good(self.run_at(account, "fetch", tables=["companies"]))
+        self.assertEqual({table for page in got.pages for table in page["tables"]}, {"companies"})
+        self.assertTrue(all(path.startswith("/crm/objects/2026-09/companies") for path, _ in account.asked), account.asked)
+        account.asked.clear()
+        body = [{"subscriptionType": "deal.creation", "objectId": 7891023}, {"subscriptionType": "company.creation", "objectId": 5790939450}]
+        got = self.good(self.run_at(account, "rows", event={"type": "deal.creation", "body": body}, tables=["companies"]))
+        self.assertEqual((list(got.value), [path for path, _ in account.asked]), (["companies"], ["/crm/objects/2026-09/companies/batch/read"]))
 
     # Os avisos -------------------------------------------------------------------------------------------------------------------
     def test_every_event_becomes_clean_columns(self):
@@ -329,12 +339,21 @@ class HubSpotTests(LibraryCase):
         spent = self.run_at(Account(refuse=[busy("DAILY")] * 9), "fetch").error
         self.assertEqual((spent["kind"], spent["text"], spent["after"]), ("retry", "HubSpot's daily limit is used up.", 3600))
 
+    def test_what_passes_by_itself_is_asked_again(self):
+        """423: muita coisa em pouco tempo, dois segundos bastam. 477: a conta está mudando de lugar, e o HubSpot diz quanto esperar."""
+        for refusal, after in ((refused(423, "Locked"), 0), ((477, {"message": "Migration in progress"}, {"retry-after": "7200"}), 7200)):
+            error = self.run_at(Account(refuse=[refusal]), "fetch").error
+            self.assertEqual((error["kind"], error["after"]), ("retry", after), error)
+
     def test_a_refusal_tells_what_to_do(self):
         scopes = refused(403, "This app hasn't been granted all required scopes to make this call.", category="MISSING_SCOPES")
         got = self.run_at(Account(refuse=[scopes]), "fetch").error
         self.assertEqual((got["kind"], got["text"]), ("stop", (
             "HubSpot refused: This app hasn't been granted all required scopes to make this call. "
             "The key needs crm.objects.contacts.read, crm.objects.companies.read and crm.objects.deals.read.")))
+        for table, needs in ("companies", "crm.objects.companies.read"), ("deals", "crm.objects.companies.read and crm.objects.deals.read"):
+            text = self.run_at(Account(refuse=[scopes]), "fetch", tables=[table]).error["text"]
+            self.assertTrue(text.endswith(f"make this call. The key needs {needs}."), text)
         got = self.run_at(Account(refuse=[refused(400, "There was a problem with the request.")]), "fetch").error
         self.assertEqual((got["kind"], got["text"]), ("stop", "HubSpot refused: There was a problem with the request."))
         self.assertEqual(self.run_at(Account(refuse=[refused(401, "The key is expired.")]), "fetch").error["kind"], "sign_in")

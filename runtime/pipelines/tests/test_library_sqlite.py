@@ -533,6 +533,34 @@ class Writing(WritingCase):
             self.assertEqual((self.there(columns="id, zip, at"), view.call_count), ([(1, "B-1", "soon"), (2, 1310, None)], 2))
         self.assertEqual(self.there("pragma_schema_version")[0][0], before[0][0] + 2)  # só a vista, que ganhou as colunas novas
 
+    def test_capital_letters_in_a_column(self):
+        """Para o SQLite `Zip` e `zip` são a mesma coluna, mas `ação` e `AÇÃO` não."""
+        self.assertIsNone(self.save(self.table({"id": "integer", "Zip": "integer"}), {"id": 1, "Zip": 1310, "_v": 1}))
+        self.assertIsNone(self.save(self.table({"id": "integer", "zip": "text"}), {"id": 2, "zip": "01310", "_v": 1}))
+        self.assertEqual(self.there(columns="id, zip"), [(1, "1310"), (2, "01310")])
+        for number, name in enumerate(("ação", "AÇÃO"), 3):
+            self.assertIsNone(self.save(self.table({"id": "integer", name: "text"}), {"id": number, name: "x", "_v": 1}))
+        self.assertEqual(self.there(columns='id, "ação", "AÇÃO"')[2:], [(3, "x", None), (4, None, "x")])
+        self.assertEqual(self.save(self.table({"id": "integer", "Zip": "text", "zip": "text"}), {"id": 1, "Zip": "a", "zip": "b", "_v": 2}),
+                         ("stop", 'SQLite sees "Zip" and "zip" as the same column. Rename one of them in the pipeline.'))
+
+    def test_the_key_of_the_pipeline_changed(self):
+        columns = {"id": "integer", "name": "text"}
+        said = ("stop", '"people" was made with another "key" or "how". Choose another table name, or delete this table and Racky makes it again.')
+        self.assertIsNone(self.save(self.table(columns), {"id": 1, "name": "a", "_v": 1}))
+        for other in (self.table(columns, key=("id", "name")), self.table(columns, key=(), how="append", ids=["x"])):
+            self.assertEqual(self.save(other, {"id": 1, "name": "b", "_v": 2}), said)
+        self.assertEqual(self.there(), [(1, "a", 1)])
+
+    def test_a_copy_of_our_table_with_rows_of_the_person(self):
+        with contextlib.closing(sqlite3.connect(self.file)) as db:
+            db.executescript("""CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, _v INTEGER); CREATE INDEX people_by_name ON people (id);
+                INSERT INTO people VALUES (1, 'old', NULL), (2, 'gone', NULL)""")
+        table = self.table({"id": "integer", "name": "text"})
+        self.assertIsNone(self.save(table, {"id": 1, "name": "new", "_v": 5}, {"id": 2, "_v": 5, "_deleted": True}))
+        self.assertEqual(self.there(), [(1, "new", 5)])
+        self.assertIsNone(self.save(self.table({"id": "integer", "name": "text"}, key=("name",)), {"id": 3, "name": "b", "_v": 5}))
+
     def test_a_table_that_only_grows(self):
         table = self.table({"text": "text"}, "log", (), "append", ["a", "b"])
         for _ in range(2):  # a resposta se perdeu e o motor mandou de novo

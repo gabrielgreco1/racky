@@ -1,8 +1,8 @@
 """Qualquer app que manda um aviso para um endereço: ninguém escreve código para receber um aviso comum.
 
 A porta já conferiu a prova quando o aviso chega aqui. Este arquivo acha as linhas dentro dele e dá nome e tipo às colunas de
-`config.fields`; sem `fields` elas vão como vieram, e `learn` propõe o mapa a partir das primeiras. Daqui não sai pedido nenhum: o endereço
-que está em `hosts` não existe.
+`config.fields`; sem `fields` elas vão como vieram, e `learn` propõe o mapa a partir das primeiras. Daqui não sai pedido nenhum, e
+por isso não há `hosts`.
 
 `config.signature`, `type`, `id` e `time` têm o formato de `receives` e tomam o lugar do que está em connector.json. O jeito que muitos
 apps seguem, Standard Webhooks, é este:

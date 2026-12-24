@@ -28,12 +28,14 @@ HOW = ("merge", "append", "replace")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 NOTICE = "notice"        # em `alerts.to`: a tela e a notificação do Mac
 EVENTS_PER_DAY = 20_000  # execuções da função por dia, quando `limits` não diz
-TAKEN = ("api", "assets", "computers", "connections", "data", "library", "new", "sessions", "start")  # caminhos da página
+# Caminhos da página, e as pastas que o Racky tem ao lado das dos pipelines
+TAKEN = ("api", "assets", "computers", "connections", "data", "library", "locks", "new", "runtime", "sessions", "start", "tmp")
 LIBRARY = Path(__file__).parent / "library"
 
 _NAME = re.compile(r"[a-z][a-z0-9-]{1,38}[a-z0-9]")
 _APP = re.compile(r"[a-z][a-z0-9_]{0,38}")
-_COLUMN = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+_COLUMN = re.compile(r"[a-z][a-z0-9_]{0,62}")  # `_id` não: o motor tira da linha tudo que começa com `_`
+_COLUMN_HINT = "Lowercase letters, numbers and _, starting with a letter. Names that start with _ belong to Racky."
 _EVERY = re.compile(r"(\d+)\s*(m|min|h|d)")
 _AT = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 _HOST = re.compile(r"(\*\.)?[a-z0-9{}_.-]+(:\d+)?")
@@ -420,7 +422,7 @@ def connector(data: Any, folder: Path | None = None) -> Connector:
         fields = inner.object("fields")
         for column, how in fields.items():
             if not _COLUMN.fullmatch(column):
-                inner.bad(f"fields.{column}", "is not a column name.", "Lowercase letters, numbers and _.")
+                inner.bad(f"fields.{column}", "is not a column name.", _COLUMN_HINT)
             if not isinstance(how, dict) or not isinstance(how.get("type"), str):
                 inner.bad(f"fields.{column}", 'needs a "type".', "Types: see racky.clean.TYPES.")
         for column in inner.items("key", str):
@@ -495,7 +497,7 @@ def _node(data: Any, path: str, problems: list[Problem], mode: str, folder: Path
         config=read.object("config"), webhook=bool(webhook), timing=when, tables=read.items("tables", str), add=read.object("add"),
         keep=read.flag("keep"), code=read.text("code"), function=read.text("function", match=re.compile(r"[a-z_][a-z0-9_]*")),
         match=read.data.get("match"), rules=read.rules("rules", live=mode == "live"), when=read.rules("when", live=True),
-        key=read.items("key", str, _COLUMN, "A column name."), how=read.text("how", "merge", one_of=HOW),
+        key=read.items("key", str, _COLUMN, _COLUMN_HINT), how=read.text("how", "merge", one_of=HOW),
         runs=read.text("runs", "function", one_of=WORK), tries=read.number("tries", 3, 1, 10), timeout=read.number("timeout", 120, 5, 6 * 3600),
         why=read.text("why", ""))
     if kind == "source":

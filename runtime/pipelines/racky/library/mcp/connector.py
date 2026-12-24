@@ -12,6 +12,9 @@ from racky import clean
 from racky.connect import mcp
 from racky.http import HTTPError
 
+READS = {"get", "list", "search", "find", "read", "fetch", "query", "describe", "count"}
+WRITES = {"create", "add", "insert", "update", "upsert", "write", "edit", "set", "delete", "remove", "archive", "cancel", "send", "post", "publish"}
+
 
 def fetch(ctx):
     fields, key = _fields(ctx)
@@ -83,7 +86,7 @@ def _check(ctx, server):
     if name not in tools:
         why = server.skipped.get(name) or "this server does not have it"
         ctx.stop(f'Racky cannot use the tool "{name}": {why}. The tools are: {", ".join(tools)[:500]}.')
-    if clean.pick(tools[name], "annotations.readOnlyHint") is False:
+    if _writes(tools[name]):
         ctx.stop(f'"{name}" changes things in the app, and a source only reads. Choose another tool.')
     if not isinstance(asked, dict):
         ctx.stop('"arguments" is not right. Write it like {"status": "paid"}.')
@@ -91,6 +94,15 @@ def _check(ctx, server):
     for one in [*asked, *filter(None, [ctx.config.get("page_param")])] if takes and isinstance(takes, dict) else ():
         if one not in takes:
             ctx.stop(f'"{name}" does not take "{one}". It takes: {", ".join(takes)[:500]}.')
+
+
+def _writes(tool):
+    """O que o servidor diz da ferramenta. Quando ele não diz, o nome: a especificação manda desconfiar, e muitos calam até nas que só leem."""
+    reads, breaks = clean.pick(tool, "annotations.readOnlyHint"), clean.pick(tool, "annotations.destructiveHint")
+    if reads is not None or breaks:
+        return not reads
+    words = [word.lower() for word in re.findall(r"[A-Z]?[a-z]+|[A-Z]+", tool["name"])] or [""]
+    return words[0] not in READS and bool({words[0], words[-1]} & WRITES)
 
 
 def _first(ctx, server):

@@ -14,6 +14,7 @@ import tracemalloc
 import unittest
 import urllib.parse
 import zipfile
+import zoneinfo
 from decimal import Decimal
 from pathlib import Path
 from unittest import mock
@@ -129,11 +130,13 @@ class Case(LibraryCase):
     def setUp(self):
         self.bucket = Bucket()
 
-    def ask(self, do, *, config=None, keys=True, **job):
-        """`self.seen` fica com os pedidos que saíram."""
-        access = {"values": {"access_key_id": "key-id", "secret_access_key": "key-secret"}} if keys else {}
+    def ask(self, do, *, config=None, place=None, keys=True, **job):
+        """`self.seen` fica com os pedidos que saíram. O bucket vem da conexão; sem uma, dentro da AWS, vem do pipeline."""
+        where, config = {"bucket": "acme-archive", "region": "us-east-1", **(place or {})}, config or {}
+        if keys:
+            job |= {"connection": "aws-acme", "access": {"values": {**where, "access_key_id": "key-id", "secret_access_key": "key-secret"}}}
         with FakeServer(self.bucket.answer) as server, self.at({HOST: server}):
-            got = self.call(do, config={"bucket": "acme-archive", "region": "us-east-1", **(config or {})}, access=access, **job)
+            got = self.call(do, config=config if keys else {**where, **config}, **job)
         self.seen: list[Seen] = server.seen
         return got
 
@@ -151,12 +154,14 @@ HOTELS = [{"hotel": "Copacabana Palace", "price": Decimal("2490.90"), "stars": 5
 class Write(Case):
     path = "hotels/{date}.csv"
 
-    def send(self, rows, *, run=45, how="append", ids=None, columns=None, at=NOW, now=NOW + 3 * 86400, **config):
-        """Como o motor manda: `_v` é a hora dos dados, que não é a de agora, e o id de uma linha é o conteúdo dela mais a corrida."""
+    def send(self, rows, *, run=45, how="append", ids=None, columns=None, at=NOW, now=NOW + 3 * 86400, zone="UTC", **config):
+        """Como o motor manda: `_v` é a hora dos dados e `day` o dia da corrida, que não são os de agora, e o id de uma linha é o conteúdo dela
+        mais a corrida."""
         batch = values.encode({"_v": at * 1000, **row} for row in rows)
         types = columns or {name: kind for name, kind in batch["types"].items() if name[0] != "_"}
         ids = ids if ids is not None else [values.dumps([run, row]) for row in rows]
-        return self.ask("write", config={"path": self.path, **config}, run=run, now=now, batch=batch,
+        day = dt.datetime.fromtimestamp(now if run is None else at, zoneinfo.ZoneInfo(zone)).date().isoformat()
+        return self.ask("write", config={"path": self.path, **config}, run=run, now=now, day=day, zone=zone, batch=batch,
                         table={"name": "archive", "key": [], "how": how, "columns": types, "ids": ids})
 
     def file(self, name="hotels/2026-12-23.csv"):
@@ -226,7 +231,7 @@ class Write(Case):
     def test_replace_with_an_empty_run_leaves_the_header(self):
         self.good(self.send(HOTELS, run=45, how="replace"))
         for _ in range(2):
-            self.good(self.send([], run=46, how="replace", columns={"hotel": "text", "price": "decimal"}, now=NOW))
+            self.good(self.send([], run=46, how="replace", columns={"hotel": "text", "price": "decimal"}))
             self.assertEqual(self.file(), b"hotel,price\n")
         self.assertEqual(self.puts(), [])
 
@@ -266,6 +271,19 @@ class Write(Case):
         self.good(self.send(HOTELS, at=late, zone="America/Sao_Paulo"))
         self.good(self.send(HOTELS, at=late))
         self.assertEqual(sorted(self.bucket.files), ["y=2026/m=12/d=23/22h-45-2026-12-23.csv", "y=2026/m=12/d=24/01h-45-2026-12-24.csv"])
+
+    def test_the_day_of_a_run_is_the_one_the_engine_says(self):
+        """A corrida das 23:50 grava depois da meia-noite: o arquivo é o do dia em que ela abriu, também sem linha nenhuma."""
+        for how, rows in (("append", HOTELS), ("replace", [])):
+            self.bucket.files.clear()
+            self.good(self.ask("write", config={"path": self.path}, run=45, day="2026-12-23", zone="America/Sao_Paulo", now=NOW + 15.5 * 3600,
+                               batch=values.encode({**row, "_v": int(NOW + 15.5 * 3600) * 1000} for row in rows),
+                               table={"name": "archive", "key": [], "how": how, "columns": {"hotel": "text"}}))
+            self.assertEqual(list(self.bucket.files), ["hotels/2026-12-23.csv"])
+
+    def test_live_the_day_of_a_row_is_counted_where_the_person_is(self):
+        self.good(self.send([{"n": 1, "_v": (NOW + 14 * 3600) * 1000}, {"n": 2, "_v": (NOW + 15 * 3600) * 1000}], run=None, zone="America/Sao_Paulo"))
+        self.assertEqual((self.column("n"), self.column("n", "hotels/2026-12-24.csv")), (["1"], ["2"]))
 
     def test_live_each_row_goes_to_the_file_of_its_own_day(self):
         self.good(self.send([{"n": 1, "_v": (NOW - 86400) * 1000}, {"n": 2, "_v": NOW * 1000}, {"n": 3, "_v": NOW * 1000}], run=None))
@@ -394,8 +412,6 @@ class Write(Case):
                 got = self.ask(do, config={"path": path}, table={"how": "append", "columns": {}, "ids": []}, run=1, batch={"rows": []})
                 self.assertIn(why, got.error["text"], path)
                 self.assertEqual(self.seen, [])
-        got = self.ask("prepare", config={"path": "a.csv", "zone": "Sao Paulo"}, table={"columns": {}})
-        self.assertIn("is not a time zone", got.error["text"])
         self.good(self.ask("prepare", config={"path": "/a/{date}.csv"}, table={"columns": {}}))
 
     def test_strange_names_are_signed_the_way_s3_checks(self):
@@ -469,8 +485,14 @@ class Aws(Case):
 
     def test_the_bucket_and_the_region_must_be_names(self):
         for wrong in ({"bucket": "a/b"}, {"bucket": ""}, {"region": "us-east"}, {"region": "evil.example.com/"}):
-            self.assertEqual(self.ask("test", config=wrong).error["kind"], "stop")
+            self.assertEqual(self.ask("test", place=wrong).error["kind"], "stop")
             self.assertEqual(self.seen, [])
+
+    def test_the_pipeline_cannot_send_the_key_to_another_bucket(self):
+        self.good(self.ask("test", config={"bucket": "somebody-else", "region": "eu-west-1"}))
+        self.assertEqual([one.path for one in self.seen], ["/"])  # `at` só conhece o endereço do bucket da conexão
+        error = self.ask("test", config={"bucket": "acme-archive"}, place={"bucket": ""}).error
+        self.assertEqual((error["kind"], self.seen), ("stop", []))
 
 
 def excel(rows):
@@ -490,8 +512,8 @@ def excel(rows):
 
 
 class Read(Case):
-    def fetch(self, cursor=None, run=None, **config):
-        return self.ask("fetch", config={"folder": "in/", **config}, cursor=cursor, run=run)
+    def fetch(self, cursor=None, run=None, now=NOW, zone="UTC", **config):
+        return self.ask("fetch", config={"folder": "in/", **config}, cursor=cursor, run=run, now=now, zone=zone)
 
     def opened(self):
         return [one.path[1:] for one in self.seen if one.path != "/"]
@@ -672,8 +694,24 @@ class Read(Case):
     def test_since(self):
         self.bucket.put("in/a.csv", "n\n1\n", at=NOW - 86400)
         self.bucket.put("in/b.csv", "n\n2\n", at=NOW)
-        self.assertEqual([row["file"] for row in self.good(self.fetch(start_from="2026-12-23")).rows("rows")], ["in/b.csv"])
-        self.assertIn("must be a date", self.fetch(start_from="yesterday").error["text"])
+        for asked in ("2026-12-23", "0d"):
+            self.assertEqual([row["file"] for row in self.good(self.fetch(start_from=asked)).rows("rows")], ["in/b.csv"])
+        self.assertEqual(len(self.good(self.fetch(start_from="1d")).rows("rows")), 2)
+        self.bucket.put("in/b.csv", "n\n2\n", at=NOW - 10 * 3600)  # 23 de dezembro, 02:00 em Londres; em São Paulo ainda é dia 22
+        self.assertEqual(self.good(self.fetch(start_from="2026-12-23", zone="America/Sao_Paulo")).rows("rows"), [])
+        self.assertIn("must be days, like 60d, or a date", self.fetch(start_from="yesterday").error["text"])
+
+    def test_since_does_not_walk_with_the_days(self):
+        """Parado cinco dias, um pipeline que pediu "1d" ainda recebe o arquivo do segundo dia."""
+        first = self.good(self.fetch(start_from="1d"))
+        self.bucket.put("in/a.csv", "n\n1\n", at=NOW + 86400)
+        self.assertEqual(len(self.good(self.fetch(first.cursor, start_from="1d", now=NOW + 6 * 86400)).rows("rows")), 1)
+
+    def test_another_folder_starts_over(self):
+        self.bucket.put("in/a.csv", "n\n1\n", at=NOW)
+        self.bucket.put("old/b.csv", "n\n2\n", at=NOW - 90 * 86400)
+        first = self.good(self.fetch())
+        self.assertEqual([row["file"] for row in self.good(self.fetch(first.cursor, folder="old/")).rows("rows")], ["old/b.csv"])
 
     def test_an_empty_folder_says_so_once(self):
         first = self.good(self.fetch())

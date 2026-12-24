@@ -4,7 +4,6 @@ A busca não passa de 10.000 registros. Por isso ela anda pelos ids: cada págin
 apagado some dela e fica 90 dias numa lista à parte. O webhook só diz qual registro mudou: quem diz como ele ficou é uma leitura.
 """
 
-import datetime as dt
 import hashlib
 import re
 from decimal import Decimal
@@ -32,24 +31,24 @@ COMPANY = {"contacts": 1, "deals": 5}  # o código da ligação de cada um com a
 TABLES = {"contact": "contacts", "0-1": "contacts", "company": "companies", "0-2": "companies", "deal": "deals", "0-3": "deals"}
 IDS = ("objectId", "fromObjectId", "primaryObjectId", "newObjectId")  # onde um aviso pode trazer o id de um registro
 GONE = ("deletion", "privacyDeletion", "merge")  # depois de um destes o id pode não existir mais
-SCOPES = "crm.objects.contacts.read, crm.objects.companies.read and crm.objects.deals.read"
 
 
 def fetch(ctx):
     ctx.cursor = dict(ctx.cursor or {})
-    names = _names(ctx)
+    tables = [table for table in PROPERTIES if table in ctx.tables]
+    names = _names(ctx) if "deals" in tables else {}
     mark = hashlib.sha256(repr(names).encode()).hexdigest()
     if ctx.cursor.get("names") != mark:  # uma etapa mudou de nome: os negócios já lidos também têm de mudar
         ctx.cursor = {**ctx.cursor, "names": mark, "deals": None}
-    for table in PROPERTIES:
+    for table in tables:
         yield from _changed(ctx, table, names)
-    for table in PROPERTIES:
+    for table in tables:
         yield from _archived(ctx, table)
 
 
 def _changed(ctx, table, names):
     """Uma volta por tudo que mudou, do menor id ao maior. O que mudar no meio dela entra na próxima, que conta de quando esta começou."""
-    place, more = {"id": "0", "next": int(ctx.now - OVERLAP) * 1000, **(ctx.cursor.get(table) or {"since": _start(ctx)})}, True
+    place, more = {"id": "0", "next": int(ctx.now - OVERLAP) * 1000, **(ctx.cursor.get(table) or {"since": _since(ctx)})}, True
     while more and not ctx.hurry():
         filters = [{"propertyName": "hs_object_id", "operator": "GT", "value": place["id"]}]
         if place["since"]:
@@ -81,7 +80,7 @@ def rows(ctx, event):
     for one in event.body:
         kind, _, what = clean.pick(one, "subscriptionType | eventType", "").partition(".")
         table = TABLES.get(clean.pick(one, "objectTypeId | fromObjectTypeId", kind))
-        if table:
+        if table in ctx.tables:
             ids = {str(id) for id in (*map(one.get, IDS), *(one.get("mergedObjectIds") or ())) if id}
             asked.setdefault(table, set()).update(ids)
             gone |= {(table, id) for id in ids if what in GONE}
@@ -153,14 +152,19 @@ def _ask(ctx, method, path, **more):
         said = error.json() or {}
         if said.get("policyName") == "DAILY":
             ctx.retry("HubSpot's daily limit is used up.", after=3600)
+        if error.status in (423, 477):  # coisa demais em pouco tempo; ou a conta está mudando de lugar, e ele diz quanto falta
+            ctx.retry("HubSpot is busy with this account.", after=error.retry_after)
         if error.status in (400, 403, 404):
-            ctx.stop(f"HubSpot refused: {said.get('message') or error}{f' The key needs {SCOPES}.' if error.status == 403 else ''}")
+            ctx.stop(f"HubSpot refused: {said.get('message') or error}{_needs(ctx) if error.status == 403 else ''}")
         raise
 
 
-def _start(ctx):
-    asked = str(ctx.config.get("start_from") or "").strip()
-    try:
-        return int(dt.datetime.fromisoformat(f"{dt.date.fromisoformat(asked)}T00:00:00Z").timestamp()) * 1000 if asked else None
-    except ValueError:
-        ctx.stop(f'"start_from" must be a date like 2026-01-01, not "{asked[:40]}".')
+def _needs(ctx):
+    """A empresa principal de um contato ou de um negócio também pede o acesso às empresas."""
+    *some, last = [f"crm.objects.{table}.read" for table in PROPERTIES if table in ctx.tables or table == "companies"]
+    return f" The key needs {', '.join(some)}{' and ' if some else ''}{last}."
+
+
+def _since(ctx):
+    since = ctx.since()
+    return int(since.timestamp()) * 1000 if since else None

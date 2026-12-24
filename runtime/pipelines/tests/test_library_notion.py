@@ -349,7 +349,9 @@ class Source(NotionCase):
         notion = self.orders(3)
         notion.pages["p0"]["last_edited_time"] = "2025-12-31T23:59:00.000Z"
         self.assertEqual(self.names(notion, config={"start_from": "2026-01-01"})[0], ["p1", "p2"])
-        self.stopped(self.ask(notion, "fetch", config={"start_from": "last week"}), '"start_from"', '"last week"')
+        self.good(self.ask(notion, "fetch", config={"start_from": "2026-01-01"}, zone="America/Sao_Paulo"))
+        self.assertIn("2026-01-01T03:00:00Z", str([seen.json() for seen in self.seen if seen.path.endswith("/query")]))
+        self.stopped(self.ask(notion, "fetch", config={"start_from": "last week"}), '"start_from" must be days')
 
     def test_which_data_source(self):
         notion = self.orders(1)

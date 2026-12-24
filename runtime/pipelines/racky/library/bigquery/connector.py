@@ -4,7 +4,8 @@ O PREÇO MANDA NO DESENHO
 O BigQuery cobra pelos bytes que lê: uns US$ 6,25 por TiB, e o primeiro de cada mês é de graça. Um MERGE que troca linhas lê a tabela inteira
 (numa dividida por mês, os meses que ele muda): de minuto em minuto, uma tabela de 1 GB leria 40 TiB por mês. Por isso:
 - é um MERGE só por gravação, com um teto de bytes (`maximumBytesBilled`): passou dele, o Google recusa sem cobrar;
-- `pace` diz quanto esperar até a próxima, pela conta de verdade das anteriores: o mês cabe no TiB de graça, ou em `monthly_usd`;
+- quem gastou mais que o ritmo do mês espera (`_paced`), pela conta de verdade das anteriores: o mês cabe no TiB de graça, ou em
+  `monthly_usd`. O TiB é um só para a conta inteira: as tabelas em que gravamos num dataset o dividem (`_sharing`);
 - as linhas chegam por carga (load job), que é de graça, e não por insertAll, que cobra por linha. Uma tabela só aceita 1.500 cargas por
   dia: a de passagem é nova a cada gravação, e some sozinha em um dia se nós não a apagarmos.
 
@@ -43,7 +44,6 @@ API = "https://bigquery.googleapis.com/bigquery/v2"
 UPLOAD = "https://bigquery.googleapis.com/upload/bigquery/v2"
 TIB, PRICE = 2 ** 40, 6.25              # o primeiro do mês é de graça; cada outro custa isto, em dólares
 MONTH, BURST = 30 * 86_400, 7 * 86_400  # segundos; e quanto do mês pode ser gasto de uma vez, para a primeira carga não se arrastar
-LEAST = 60                              # segundos entre duas gravações
 ROOM = 100 * 2 ** 20                    # folga dos tetos: cada tabela citada conta como 10 MB, por menor que seja
 CHEAP = 100 * 2 ** 20                   # até este tamanho, procurar as linhas mais novas custa menos de um décimo de centavo
 PAGE = 5000
@@ -52,11 +52,13 @@ LATE, FAR = 7 * DAY, 40 * DAY           # quanto uma linha pode chegar atrasada;
 EPOCH = datetime(1970, 1, 1)
 OURS = {"_v", "_row", "_deleted", *values.MARKS}
 MADE = {"made_by": "racky"}             # a etiqueta da tabela que nós criamos: só nela trocamos o tipo de uma coluna
+TURN = "_racky_turn_"                    # o começo do nome da tabelinha de cada tabela em que gravamos
 GUARD = "Racky uses this empty table to write one batch at a time. Do not delete it while a pipeline runs."
 SQL = {"text": "STRING", "integer": "INT64", "decimal": "NUMERIC", "boolean": "BOOL", "date": "DATE", "time": "TIMESTAMP", "json": "JSON",
        "bytes": "BYTES"}
 OLD = {"INTEGER": "INT64", "FLOAT": "FLOAT64", "BOOLEAN": "BOOL", "RECORD": "STRUCT"}  # como a API ainda chama alguns tipos
 NUMBERS = ("INT64", "NUMERIC", "BIGNUMERIC")  # cada um cabe no seguinte, e o ALTER troca um pelo outro
+MOST = {"NUMERIC": Decimal("1E+29"), "BIGNUMERIC": Decimal("5.78E+38")}
 MOMENTS = ("DATE", "DATETIME", "TIMESTAMP")
 WIDER = {"INT64": ("NUMERIC", "BIGNUMERIC", "STRING", "JSON"), "NUMERIC": ("BIGNUMERIC", "STRING", "JSON"), "STRING": ("JSON",),
          "DATE": ("TIMESTAMP", "STRING", "JSON"), **dict.fromkeys(("BIGNUMERIC", "BOOL", "TIMESTAMP", "BYTES"), ("STRING", "JSON"))}
@@ -66,6 +68,7 @@ CASTS = {"STRING": "{0}", "BYTES": "FROM_BASE64({0})", "JSON": "PARSE_JSON({0}, 
 AS_TEXT = {"TIMESTAMP": "FORMAT_TIMESTAMP('%FT%H:%M:%E*SZ', {0}, 'UTC')", "BYTES": "TO_BASE64({0})"}
 AGAIN = {"backendError", "internalError", "jobBackendError", "jobInternalError", "rateLimitExceeded", "jobRateLimitExceeded", "quotaExceeded",
          "apiLimitExceeded", "storageUnusable", "tableUnavailable"}
+PROJECT = r"([\w.-]+:)?\w[\w-]*"
 BUSY = re.compile("concurrent update|conflicting update|too many dml statements|queued for too long", re.IGNORECASE)
 CHANGES = re.compile("updat|modif|chang|delet|cancel|expir|birth|born")  # datas ruins para dividir uma tabela por mês
 
@@ -145,7 +148,8 @@ def fetch(ctx):
         ctx.stop("Choose a table or write a query: one of them.")
     payer = _project(ctx)
     source = _place(ctx, name, payer).sql if name else "(\n" + query.rstrip("; \n\t") + "\n)"
-    cursor = _cursor(ctx, _shape(ctx, payer, source), column) if column else None
+    shape = _shape(ctx, payer, source) if query or column else ()
+    cursor = _cursor(ctx, shape, column) if column else None
     about = hashlib.sha256(f"{payer}\0{source}\0{cursor}".encode("utf-8", "replace")).hexdigest()[:16]
     state = ctx.cursor if isinstance(ctx.cursor, dict) and ctx.cursor.get("about") == about else {"about": about}
     if "job" not in state:
@@ -213,6 +217,8 @@ def _shape(ctx, payer, source):
     """As colunas, sem gastar nada: com `dryRun` o BigQuery confere a consulta e não a roda."""
     query = {"query": f"SELECT * FROM {source} AS t", "useLegacySql": False}
     found = _call(ctx, "POST", f"projects/{payer}/jobs", json={"configuration": {"dryRun": True, "query": query}}, repeat=True).json()
+    if found["statistics"]["query"].get("statementType", "SELECT") != "SELECT":  # um ")" no meio dela fecharia o nosso SELECT
+        ctx.stop("This query does more than read. Use one query that starts with select.")
     return found["statistics"]["query"]["schema"]["fields"]
 
 
@@ -270,18 +276,6 @@ def count(ctx):
     return int(table["numRows"]) if table else 0
 
 
-def pace(ctx):
-    """Quantos segundos esperar até gravar de novo. Cada MERGE adianta o relógio pelo que custou: 1% do mês em bytes, 1% do mês em tempo.
-    Enquanto ele estiver menos de uma semana à frente, nada muda: é o que deixa a primeira carga andar."""
-    place = _place(ctx, ctx.table["name"])
-    guard = _get(ctx, _guard(place))
-    last = _noted(guard) if guard else {}
-    if not last:
-        return LEAST
-    job = _job(ctx, place._replace(location=guard["location"]), last["job"])
-    return max(LEAST, round((_paid(ctx, last, job) if job else last["paid"]) - ctx.now - BURST))
-
-
 def _ready(ctx, place, rows=()):
     """A tabela como está, depois de criada ou de ganhar o que falta."""
     want = _wanted(ctx, rows)
@@ -289,13 +283,14 @@ def _ready(ctx, place, rows=()):
     if table.get("type", "TABLE") != "TABLE":
         ctx.stop(f'"{place.table}" is not a plain table in BigQuery, and rows can only be written to one. Choose another name.')
     place, has = place._replace(location=table["location"]), _has(table)
-    missing = [f"ADD COLUMN IF NOT EXISTS {_quoted(column)} {type}" for column, type in want.items() if column not in has]
+    missing = [f"ADD COLUMN IF NOT EXISTS {_quoted(column)} {type}" for column, type in want.items() if column.lower() not in has]
     ours = MADE.items() <= (table.get("labels") or {}).items()
-    wider = {column: type for column, type in want.items() if ours and column in has and type in WIDER.get(has[column][1], ())}
+    there = [(*has.get(column.lower(), ("", "")), type) for column, type in want.items() if ours]
+    wider = {column.lower(): type for column, old, type in there if type in WIDER.get(old, ())}
     if missing:
         _run(ctx, place, f"ALTER TABLE {place.sql} {', '.join(missing)}")
     for column in [one for one in wider if {wider[one], has[one][1]} <= {*NUMBERS}]:
-        _run(ctx, place, f"ALTER TABLE {place.sql} ALTER COLUMN {_quoted(column)} SET DATA TYPE {wider.pop(column)}")
+        _run(ctx, place, f"ALTER TABLE {place.sql} ALTER COLUMN {_quoted(has[column][0])} SET DATA TYPE {wider.pop(column)}")
         missing.append(column)
     if wider:
         _rebuild(ctx, place, table, wider)
@@ -305,7 +300,10 @@ def _ready(ctx, place, rows=()):
 def _wanted(ctx, rows):
     """O tipo de cada coluna. Um número vai para o menor tipo que guarda todos os algarismos dele: NUMERIC tem 9 casas, BIGNUMERIC tem 38."""
     want = {**dict.fromkeys(_keys(ctx), "STRING"), **{column: SQL[type] for column, type in ctx.table["columns"].items()}, "_v": "INT64"}
+    names = {}
     for column, type in want.items():
+        if names.setdefault(column.lower(), column) != column:
+            ctx.stop(f'BigQuery sees "{names[column.lower()]}" and "{column}" as the same column. Rename one of them in the pipeline.')
         if type in NUMBERS:
             sizes = (_size(row.get(column)) for row in rows)
             want[column] = NUMBERS[max(sizes, default=0) if type == "INT64" else max([1, *sizes])]
@@ -361,7 +359,7 @@ def _lines(ctx, table, rows):
     tipo é o MERGE, pelo da coluna de destino. Assim a carga nunca falha por uma linha, e uma tabela da pessoa serve como está."""
     has, keys, append = _has(table), _keys(ctx), ctx.table["how"] != "merge"
     names = list(dict.fromkeys([*keys, *ctx.table["columns"]]))
-    columns, lines = [has[name] for name in names], []
+    columns, lines = [has[name.lower()] for name in names], []
     for name, type in columns:
         if type not in CASTS:
             ctx.stop(f'"{name}" is {type} in BigQuery, and Racky cannot write to it. Use another name for this column.')
@@ -453,20 +451,22 @@ def _turn(ctx, place, mark):
         if now is None:
             _call(ctx, "POST", _beside(guard), json={"tableReference": guard.reference, "description": GUARD}, also=(409,), repeat=True)
             continue
-        last, paid = _noted(now), 0
+        last, owed = _noted(now), 0
         if last:
             job = _ended(ctx, place, last["job"])
             if mark and mark == last["mark"] and _worked(job):
                 return None
-            paid = _paid(ctx, last, job)
-        mine = {"job": f"racky_{uuid.uuid4().hex}", "mark": mark, "paid": paid}
+            rate = _rate(ctx, _sharing(ctx, place))
+            owed = _owed(ctx, last, job, rate)
+            _paced(ctx, owed, _billed(job), rate)
+        mine = {"job": f"racky_{uuid.uuid4().hex}", "mark": mark, "owed": owed}
         body = {"description": f"{GUARD} {json.dumps(mine)}", "expirationTime": str(int(ctx.now + 60 * 86_400) * 1000)}
         if _call(ctx, "PATCH", guard.path, json=body, headers={"if-match": now["etag"]}, also=(404, 412)).status == 200:
             return mine["job"]
 
 
 def _guard(place):
-    return place._replace(table=f"_racky_turn_{place.table}")
+    return place._replace(table=TURN + place.table)
 
 
 def _noted(guard):
@@ -479,16 +479,40 @@ def _worked(job):
     return "errorResult" not in job["status"] and job["statistics"].get("query", {}).get("statementType") != "SELECT"
 
 
-def _paid(ctx, last, job):
-    """Até que segundo está pago tudo o que já foi gasto, no ritmo do mês. Quem reserva capacidade não paga por byte."""
+def _billed(job):
+    """Quem reserva capacidade não paga por byte."""
     facts = job["statistics"]
-    billed = 0 if "reservation_id" in facts else int((facts.get("query") or {}).get("totalBytesBilled") or 0)
-    return round(max(last["paid"], int(facts["creationTime"]) / 1000) + billed / _rate(ctx))
+    return 0 if "reservation_id" in facts else int((facts.get("query") or {}).get("totalBytesBilled") or 0)
 
 
-def _rate(ctx):
+def _owed(ctx, last, job, rate):
+    """Os bytes lidos adiante do ritmo do mês, que os paga com o passar do tempo."""
+    return max(0, round(last["owed"] + _billed(job) - max(0, ctx.now - int(job["statistics"]["creationTime"]) / 1000) * rate))
+
+
+def _paced(ctx, owed, likely, rate):
+    """Até uma semana adiante, nada muda: é o que deixa a primeira carga andar. Daí em diante, cada gravação espera o que a anterior custou:
+    1% do mês em bytes, 1% do mês em tempo. A próxima deve custar o mesmo (`likely`), e é ela que não pode passar da semana."""
+    wait = round((owed + min(likely, rate * BURST)) / rate - BURST)
+    if wait > 0:
+        ctx.retry("This table already used its share of the month in BigQuery, so the new rows wait. To write sooner, raise \"Monthly budget\".",
+                  after=wait)
+
+
+def _sharing(ctx, place):
+    """Em quantas tabelas deste dataset nós gravamos: a vez de cada uma some sozinha depois de dois meses parada."""
+    found, params = 0, {"maxResults": 1000}
+    while True:
+        page = _call(ctx, "GET", _beside(place), params=params).json()
+        found += sum(one["tableReference"]["tableId"].startswith(TURN) for one in page.get("tables") or ())
+        if not page.get("nextPageToken"):
+            return max(found, 1)
+        params["pageToken"] = page["nextPageToken"]
+
+
+def _rate(ctx, tables=1):
     """Bytes por segundo que cabem no mês, já contando a semana que pode ser gasta de uma vez."""
-    return TIB * (1 + _amount(ctx, "monthly_usd", 0) / PRICE) / (MONTH + BURST)
+    return TIB * (1 / tables + _amount(ctx, "monthly_usd", 0) / PRICE) / (MONTH + BURST)
 
 
 # Trabalhos -----------------------------------------------------------------------------------------------------------------------
@@ -602,7 +626,7 @@ def _project(ctx):
     """O projeto que paga. Um login pode ver vários; com um só, não é preciso dizer."""
     chosen = str(ctx.config.get("project") or ctx.values.get("project") or "").strip()
     found = [chosen] if chosen else _projects(ctx)
-    if len(found) == 1 and re.fullmatch(r"[\w.:-]+", found[0]):
+    if len(found) == 1 and re.fullmatch(PROJECT, found[0], re.ASCII):
         return found[0]
     ctx.stop(f'Fill in "Project". This sign-in can use {", ".join(found[:10])}.' if len(found) > 1 else
              f'"{chosen}" is not the ID of a project. It looks like acme-data.' if chosen else "This sign-in sees no Google Cloud project.")
@@ -610,10 +634,12 @@ def _project(ctx):
 
 def _place(ctx, text, payer=""):
     """`orders`, `shop.orders` ou `acme-data.shop.orders`, como o console do Google copia."""
-    parts = str(text).replace("`", "").strip().split(".")
+    parts = str(text).replace("`", "").strip().rsplit(".", 2)  # o projeto antigo de uma empresa tem ponto: example.com:acme
     payer = payer or _project(ctx)
     parts = [*[payer, str(ctx.config.get("dataset") or "").strip()][:max(0, 3 - len(parts))], *parts]
-    if len(parts) != 3 or not all(re.fullmatch(r"[\w:-][\w: -]*", part) for part in parts):
+    if parts[1] and not re.fullmatch(r"\w+", parts[1], re.ASCII):
+        ctx.stop(f'"{parts[1][:80]}" is not the name of a dataset. It has only letters, numbers and _, like shop.')
+    if not parts[1] or not re.fullmatch(PROJECT, parts[0], re.ASCII) or not re.fullmatch(r"[\w-][\w -]*", parts[2]):
         ctx.stop(f'"{str(text)[:80]}" is not a table. Write it like orders, with the dataset in its own field, or like shop.orders.')
     return Place(payer, *parts)
 
@@ -624,10 +650,10 @@ def _beside(place):
 
 
 def _amount(ctx, name, empty):
-    text = str(ctx.config.get(name) or "").strip().lstrip("$")
-    if text and not re.fullmatch(r"\d{1,9}(\.\d+)?", text):
-        ctx.stop(f'"{name}" must be a number, like 10. It is "{text[:40]}".')
-    return float(text or empty)
+    found = ctx.config.get(name) or empty
+    if not 0 <= found < 10 ** 9:
+        ctx.stop(f'"{name}" must be a number like 10, not {found}.')
+    return found
 
 
 def _most(ctx):
@@ -692,6 +718,8 @@ def _fits(value, plain, type):
         return text[:10] if type == "DATE" else text
     text = _digits(plain if isinstance(plain, (int, str)) else _wrong())
     if type == "INT64" and not -2 ** 63 <= Decimal(text) < 2 ** 63 or "." in text and type == "INT64" or len(text) > 80:
+        _wrong()
+    if abs(Decimal(text)) >= MOST.get(type, math.inf):
         _wrong()
     return text
 

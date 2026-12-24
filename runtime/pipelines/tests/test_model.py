@@ -162,10 +162,21 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(set(self.problems(draft)), {"nodes[2].when[0].rule", "nodes[1].rules[0].rule"})
 
     def test_names_that_are_taken(self):
-        self.assertEqual(list(self.problems(self.draft(name="sessions"))), ["name"])
+        for taken in ("sessions", "runtime", "locks", "tmp"):
+            self.assertEqual(list(self.problems(self.draft(name=taken))), ["name"])
         draft = self.draft()
         draft["nodes"][2]["id"] = "notice"
         self.assertEqual(list(self.problems(draft)), ["nodes[2].id"])
+
+    def test_a_column_that_starts_with_an_underscore_is_ours(self):
+        """O motor tira das linhas tudo que começa com `_`: a coluna sumiria do destino sem ninguém avisar."""
+        self.write("connectors/shop/connector.json", json.dumps({**SHOP, "gives": {"orders": {"key": ["_id"], "fields": {"_id": {"type": "id"}}}}}))
+        self.assertIn("connectors/shop: gives.orders.fields._id", self.problems(self.draft()))
+        self.write("connectors/shop/connector.json", json.dumps(SHOP))
+        draft = self.draft()
+        draft["nodes"][2]["key"] = ["_id"]
+        draft["nodes"][0]["add"] = {"orders": {"_note": {"from": "note", "type": "text"}}}
+        self.assertEqual(set(self.problems(draft)), {"nodes[2].key", "nodes[0].add.orders._note"})
 
     def test_limits(self):
         self.assertEqual(model.parse(self.draft(limits={"events_per_day": 50}), self.folder).limits, {"events_per_day": 50})

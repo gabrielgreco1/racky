@@ -84,7 +84,16 @@
     "country_name": "Brazil", "default": true
    }
   },
-  "discount_applications": [], "fulfillments": [],
+  "discount_applications": [],
+  "fulfillments": [
+   {
+    "id": 5123456789043, "admin_graphql_api_id": "gid://shopify/Fulfillment/5123456789043", "created_at": "2026-12-21T09:30:10-03:00",
+    "location_id": null, "name": "#1042.1", "order_id": 5824360906931, "origin_address": {}, "receipt": {}, "service": "manual",
+    "shipment_status": null, "status": "success", "tracking_company": "Correios", "tracking_number": "AA123456785BR",
+    "tracking_numbers": ["AA123456785BR"], "tracking_url": "https://rastreamento.correios.com.br/app/index.php",
+    "tracking_urls": ["https://rastreamento.correios.com.br/app/index.php"], "updated_at": "2026-12-21T09:30:10-03:00", "line_items": []
+   }
+  ],
   "line_items": [
    {
     "id": 14872360419507, "admin_graphql_api_id": "gid://shopify/LineItem/14872360419507", "attributed_staffs": [], "current_quantity": 1,

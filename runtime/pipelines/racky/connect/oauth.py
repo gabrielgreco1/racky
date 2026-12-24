@@ -6,13 +6,14 @@ descoberta (`mcp.py`). Um login de navegador, inteiro:
     with oauth.Loopback(oauth.entry("google")["redirect"]) as back:
         connection = oauth.sign_in("google", options, back, webbrowser.open, time.time)
 
-`options` é {"client_id", "client_secret", "scopes", "fields"}. Uma conexão serve: a antiga, para entrar de novo, ou a de `auth.typed`.
+`options` é {"client_id", "client_secret", "scopes", "fields"}. Uma conexão serve: a antiga, para entrar de novo, ou a de `auth.filled`.
 Nenhum texto daqui leva token, código ou segredo, nem quando o provedor o repete na mensagem de erro.
 """
 
 from __future__ import annotations
 
 import base64
+import dataclasses
 import errno
 import functools
 import hashlib
@@ -35,11 +36,13 @@ from typing import Any
 from racky import http, ports
 
 WAIT = 300.0  # segundos que a pessoa tem para terminar no navegador
+BACK = "http://localhost:47231/callback"  # a volta de um app que não está na tabela: porta fixa, porque a pessoa a escreve no cadastro dele
 WEB = http.Client(timeout=15, tries=3, max_body=1024 * 1024)
 _TOKEN = re.compile(r"[\x21-\x7e]{1,16384}")
 _IN_ADDRESS = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,200}[A-Za-z0-9])?")
 _ADDRESS = re.compile(r"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{1,2000}")
 _NUMBER = re.compile(r"(?:.*\.)?(?:\d+|0x[0-9a-f]*)|.*:.*")  # o que o sistema entende como número de IP, não como nome
+_INSIDE = re.compile(r"[^.]*|.*\.(?:corp|home|home\.arpa|internal|intranet|lan|local|localdomain|private)")  # nomes que só existem na rede da pessoa
 _HERE = ("127.0.0.1", "::1", "localhost")
 LATER = frozenset({"temporarily_unavailable", "server_error", "internal_error", "fatal_error", "service_unavailable", "request_timeout",
                    "ratelimited"})
@@ -93,13 +96,14 @@ class Server:
     issuer: str = ""
     sends_issuer: bool = False    # promete dizer quem é na volta (RFC 9207): volta sem isso é recusada
     secret: str = "optional"      # segredo do app: never (app público: a Microsoft recusa se ele vier) ou optional
-    client_auth: str = "body"     # onde o app se identifica no pedido de token: body ou basic
+    client_auth: str = "body"     # onde o app se identifica no pedido de token: body, basic ou either (tenta um, depois o outro)
     separator: str = " "          # entre os escopos
     extra: Mapping[str, str] = field(default_factory=dict)
     says: Mapping[str, str] = field(default_factory=dict)  # erro do provedor → o que a pessoa faz
     resource: str = ""            # para quem é o token (RFC 8707)
     partial: bool = False         # a pessoa pode desmarcar um acesso na tela do provedor
     keep: Sequence[str] = ()      # o que guardar da resposta além do token: o endereço da conta na Salesforce
+    rotates: bool = True          # só para quem não está na tabela: o token de renovação morre ao ser usado (`auth.copies`)
 
 
 # A tabela -------------------------------------------------------------------------------------------------------------------------
@@ -130,7 +134,7 @@ def entry(name: str) -> dict[str, Any]:
 
 def server(provider: str, options: Mapping[str, Any]) -> Server:
     """O servidor de login, já com a loja, o domínio ou o tenant de `options["fields"]` no endereço."""
-    if options.get("server"):  # servidor MCP: não está na tabela, a descoberta fica guardada com a conexão
+    if options.get("server"):  # não está na tabela: o que a pessoa aprovou ao entrar fica guardado com a conexão, e só isso vale depois
         return Server(**options["server"])
     table = entry(provider)
     client, known = table.get("client", {}), options.get("fields") or {}
@@ -172,6 +176,8 @@ def begin(provider: str, options: Mapping[str, Any], redirect: str) -> dict[str,
     at = server(provider, options)
     if not options.get("client_id"):
         raise SignInFailed(f"{at.title} needs the client ID of an app. Create the app first.")
+    if not safe(at.authorize, by=redirect) or not safe(at.token, by=redirect):
+        raise SignInFailed(f"The sign-in of {at.title} uses an address that is not safe.")
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
     query = {"response_type": "code", "client_id": options["client_id"], "redirect_uri": redirect, "state": state,
              "scope": at.separator.join(_asked(provider, options)), "code_challenge": challenge(verifier), "code_challenge_method": "S256",
@@ -210,7 +216,9 @@ def finish(
 
 def _from_the_right_place(at: Server, answer: Mapping[str, str]) -> None:
     said = answer.get("iss")
-    if (said and at.issuer and said != at.issuer) or (not said and at.sends_issuer):
+    # Sem saber o nome exato, ao menos o mesmo site: um código de outro provedor não pode ir parar neste.
+    strange = said != at.issuer if at.issuer else _site(said) not in (_site(at.authorize), _site(at.token))
+    if (said and strange) or (not said and at.sends_issuer):
         raise SignInFailed(f"The answer did not come from {at.title}. Start again.")
 
 
@@ -449,6 +457,13 @@ def _ask(
 
     `app` diz quem pede (`client_id` e `client_secret`); None quando o próprio pedido já vai assinado.
     """
+    if at.client_auth == "either":
+        try:
+            return _ask(dataclasses.replace(at, client_auth="body"), form, client, app=app, url=url, repeat=repeat)
+        except _No as no:  # quem só aceita no cabeçalho recusa antes de olhar o código ou o token, que continuam valendo
+            if not (app and app.get("client_secret")) or no.code not in ("invalid_client", "invalid_request", "status 400", "status 401"):
+                raise
+        at = dataclasses.replace(at, client_auth="basic")
     sent = {name: value for name, value in form.items() if value}
     headers = {"accept": "application/json"}  # sem isto o GitHub responde em formulário
     secret = app.get("client_secret") or "" if app and at.secret != "never" else ""
@@ -463,7 +478,7 @@ def _ask(
         raise ports.Unavailable(f"{at.title} answered with status {error.status} instead of the sign-in.", error.retry_after) from None
     except http.Unreachable as error:
         raise ports.Unavailable(f"{at.title} did not answer the sign-in ({error.reason}).") from None
-    return _given(at, answer, [secret, *(sent[name] for name in _PRIVATE if name in sent)])
+    return _given(at, answer, [secret, headers.get("authorization", "").removeprefix("Basic "), *(sent[name] for name in _PRIVATE if name in sent)])
 
 
 def _given(at: Server, answer: http.Response, private: Sequence[str]) -> dict[str, Any]:
@@ -488,7 +503,7 @@ def _connection(provider: str, options: Mapping[str, Any], given: Mapping[str, A
     connection = {"provider": provider, "kind": "oauth", "account": _account(given), "refresh_token": "", "client_id": options["client_id"],
                   "client_secret": options.get("client_secret") or "", "scopes": _asked(provider, options),
                   "fields": {**(options.get("fields") or {}), **kept}, "signed_in_at": now}
-    connection |= {name: options[name] for name in ("webhook_secret", "server") if options.get(name)}  # entrar de novo não apaga estes
+    connection |= {name: options[name] for name in ("webhook_secret", "server", "for", "dial") if options.get(name)}  # entrar de novo não apaga estes
     return _signed(at, connection, given, now)
 
 
@@ -569,11 +584,13 @@ def shown(name: Any) -> str:
 
 def safe(address: Any, by: str = "") -> bool:
     """https e só os caracteres de um endereço: um destes vai para o navegador da pessoa. E ninguém na web manda o Racky para dentro da rede
-    dela. `by` é o endereço de quem mandou: a própria máquina dele sempre pode, e entre programas deste computador nem precisa de https."""
+    dela. `by` é o endereço de quem mandou: a própria máquina dele sempre pode, entre programas deste computador nem precisa de https, e quem já
+    está na rede da pessoa pode citar outro nome de lá."""
     host, other = _host(address), _host(by)
     if host in _HERE and other in _HERE:
         return True
-    return bool(host) and address.startswith("https:") and (host == other or _public(host))
+    near = bool(other and _INSIDE.fullmatch(host.rstrip(".")) and not _public(other))
+    return bool(host) and address.startswith("https:") and (host == other or _public(host) or near and not _here(host))
 
 
 def _host(address: Any) -> str:
@@ -582,16 +599,25 @@ def _host(address: Any) -> str:
         return ""
     try:
         parts = urllib.parse.urlsplit(address)
-        return "" if parts.port == 0 or "@" in parts.netloc else parts.hostname or ""
+        return "" if parts.port == 0 or "@" in parts.netloc or "%" in parts.netloc else parts.hostname or ""
     except ValueError:
         return ""
+
+
+def _here(host: str) -> bool:
+    return host.rstrip(".") == "localhost" or host.rstrip(".").endswith(".localhost")
+
+
+def _site(address: Any) -> str:
+    """As duas últimas partes do nome: `login.acme.com` e `api.acme.com` são do mesmo site."""
+    return ".".join(_host(address).rstrip(".").split(".")[-2:])
 
 
 def _public(host: str) -> bool:
     """Fica na internet aberta, até onde o endereço diz: para onde um nome aponta só se sabe ao conectar."""
     host = host.rstrip(".")
     if not _NUMBER.fullmatch(host):
-        return host != "localhost" and not host.endswith(".localhost")
+        return not _here(host) and not _INSIDE.fullmatch(host)
     try:
         return ipaddress.ip_address(host).is_global
     except ValueError:  # 2130706433 e 0x7f.1 também são 127.0.0.1

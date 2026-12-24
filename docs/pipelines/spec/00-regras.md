@@ -17,6 +17,7 @@ AWS, Google Cloud, Azure ou este Mac. **Um pipeline roda inteiro em UM lugar, nu
 | `racky/library/<app>/` | conectores que vêm com o Racky | `02-conectores.md` |
 | `racky/places/{mac,aws,gcp,azure}/` | os contratos de `ports.py` em cada lugar, criar, pausar, apagar | `04-lugares.md` |
 | `racky/control/` | serviço local: API, telas em JSON, aprovações, conserto | `05-telas.md`, `06-servico.md` |
+| `racky/repair/` | o que é um conserto honesto, e o conserto feito na nuvem com o Mac fechado | `08-conserto-na-nuvem.md` |
 | `agents/` | o que os agentes leem: habilidade, páginas, tipos de subagente | `07-agentes.md` |
 | `web/` | a página local | `05-telas.md` |
 | `Packages/RackyKit/...` | telas nativas | `05-telas.md` |

@@ -85,7 +85,8 @@ def _step(node: model.Node, file: Path) -> list[Problem]:
 
 
 def _added(node: model.Node, connector: Connector) -> list[Problem]:
-    """Uma coluna de `add` tem de existir na linha crua do exemplo, senão ficaria vazia para sempre sem ninguém notar."""
+    """Uma coluna de `add` tem de existir na linha crua do exemplo, senão ficaria vazia para sempre sem ninguém notar. A coluna que é
+    da pessoa (a de um banco, ou a de um arquivo, dentro de `data`) não está no exemplo de um conector da biblioteca: essa não dá para conferir."""
     problems = []
     for table, fields in node.add.items():
         if connector.folder is None or table not in connector.gives:
@@ -94,7 +95,11 @@ def _added(node: model.Node, connector: Connector) -> list[Problem]:
             raws = json.loads((connector.folder / f"samples/{table}.json").read_text("utf-8"))
         except (OSError, ValueError):
             continue
+        known = connector.gives[table].get("fields") or {}
         for column, how in fields.items():
+            root, _, inside = str(how.get("from", column) if isinstance(how, dict) else "").partition(".")
+            if connector.ours and (not known or inside and known.get(root, {}).get("type") == "json"):
+                continue
             if isinstance(how, dict) and all(clean.item(raw, {column: how})[0].get(column) is None for raw in raws if isinstance(raw, dict)):
                 problems.append(Problem(f"add.{table}.{column}", f'"{how.get("from", column)}" is in no example of {connector.title}.', f"Look in samples/{table}.json."))
     return problems
@@ -122,7 +127,7 @@ def _code(connector: Connector, folder: Path) -> list[Problem]:
     if not connector.ours:
         problems += _barred(tree, "connector.py", "Use ctx.http, ctx.dial or ctx.scratch.")
     hosts = list(connector.hosts)
-    if (needs or "rows" in has) and not hosts and connector.app != "sqlite":
+    if (needs or "rows" in has) and not hosts and connector.app not in ("sqlite", "webhook"):  # um lê um arquivo daqui, o outro só escuta
         problems.append(Problem("connector.json: hosts", "is missing.", "List every address this connector talks to."))
     for host in hosts:
         if re.fullmatch(r"\*\.[a-z]+|[\d.]+(:\d+)?|localhost(:\d+)?", host):
@@ -209,9 +214,10 @@ def _sign_in(connector: Connector) -> list[Problem]:
 
 
 def _scopes(scopes: Any, connector: Connector, where: str) -> list[Problem]:
-    """Uma lista, ou uma por tabela, para pedir só o que o pipeline usa: {"orders": [...], "*": [...]}."""
+    """Uma lista, ou uma por tabela, para pedir só o que o pipeline usa: {"orders": [...], "*": [...], "write": [...]}. `write` só um destino pede."""
     groups = scopes if isinstance(scopes, dict) else {"*": scopes or []}
-    problems = [Problem(f"{where}.{table}", "is not one of the tables.") for table in groups if table != "*" and table not in connector.gives]
+    known = {"*", *connector.gives, *(["write"] if connector.writes else [])}
+    problems = [Problem(f"{where}.{table}", "is not one of the tables.") for table in groups if table not in known]
     if not all(isinstance(group, list) and all(isinstance(one, str) for one in group) for group in groups.values()):
         problems.append(Problem(where, "must be a list of names."))
     return problems

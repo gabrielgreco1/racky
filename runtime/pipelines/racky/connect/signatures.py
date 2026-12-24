@@ -33,6 +33,7 @@ _HOLE = re.compile(r"\{(body|time|method|address|header:[A-Za-z0-9_-]+)\}")
 _TIME = re.compile(r"(header|part|body):\S+")
 _GIVEN = re.compile(r"[\x21-\x7e]{8,500}")  # um segredo que vem de fora e vai para a tela
 _LONGEST_ECHO = 4096
+_KNOWN = frozenset({"account", "address", "client_id", "kind", "provider", "scopes"})  # da conexão, o que não é segredo: serviria para qualquer um assinar
 
 
 class Refused(Exception):
@@ -131,7 +132,10 @@ class _Hmac:
             raise Refused("The signature is missing.")
         pieces = enumerate(_HOLE.split(self.signs))  # texto fixo nos lugares pares, o que entra nos ímpares
         message = b"".join([self._piece(text, seen, header) if place % 2 else text.encode() for place, text in pieces])
-        mine = [self._sign(key, message) for key in keys]
+        usable = [key for key in map(self._key, keys) if key]
+        if not usable:  # com a chave vazia, qualquer um faz a assinatura certa
+            raise Refused("The signing secret is not valid base64.", 500)
+        mine = [_written(hmac.new(key, message, self.hash).digest(), self.encoding) for key in usable]
         if not any([_same(one, other) for one in mine for other in given]):
             raise Refused("The signature does not match.")
         if self.time and not _near(self._stamp(seen, header), now, self.window):
@@ -159,16 +163,14 @@ class _Hmac:
             return dict(_pairs(header)).get(name, "")
         return seen.header(name) if place == "header" else str(_dig(_json(seen.body), name))
 
-    def _sign(self, secret: str, message: bytes) -> str:
-        key = secret.encode()
-        if self.key == "base64":
-            try:
-                key = base64.b64decode(secret.removeprefix("whsec_"), validate=True)
-            except ValueError:
-                key = b""
-        if not key:  # com a chave vazia, qualquer um faz a assinatura certa
-            raise Refused("The signing secret is not valid base64.", 500)
-        return _written(hmac.new(key, message, self.hash).digest(), self.encoding)
+    def _key(self, secret: str) -> bytes:
+        """O segredo em bytes, ou vazio quando não presta: durante uma troca há dois, e o outro ainda pode valer."""
+        if self.key != "base64":
+            return secret.encode()
+        try:
+            return base64.b64decode(secret.removeprefix("whsec_"), validate=True)
+        except ValueError:
+            return b""
 
 
 @dataclass(frozen=True)
@@ -289,6 +291,8 @@ def _rule(receives: Mapping[str, Any]) -> _Rule:
     if scheme in _OPEN and not options.get("header"):
         raise Refused(f'The "{scheme}" signature needs a "header".', 500)
     rule = kind(**options) if scheme in _OPEN else dataclasses.replace(_READY[scheme], **options)
+    if public := _KNOWN & set(_names(rule.secret)):
+        raise Refused(f'"{min(public)}" is not a secret, so anyone could sign with it.', 500)
     problem = rule.problem() if isinstance(rule, _Hmac) else None
     if problem:
         raise Refused(problem, 500)

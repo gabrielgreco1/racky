@@ -133,9 +133,12 @@ class GmailTests(EveryMailbox, LibraryCase):
         self.gmail.number += 7  # algo mudou em outra pasta: o número de agora vale, e os de antes não valem mais
         self.gmail.forgotten = self.gmail.number
 
-    def ask(self, cursor: Any = None, now: int = NOW, do: str = "fetch", **config: Any) -> Got:
+    def ask(self, cursor: Any = None, now: int = NOW, do: str = "fetch", job: dict[str, Any] | None = None, **config: Any) -> Got:
         self.server.seen.clear()
-        return self.call(do, config=config, cursor=cursor, now=now)
+        return self.call(do, config=config, cursor=cursor, now=now, **job or {})
+
+    def files_read(self) -> int:
+        return sum("/attachments/" in one.path for one in self.server.seen)
 
     def asked(self) -> list[str]:
         """Os pedidos da última visita: `history`, `messages metadata`, `messages full`, `messages` (um arquivo ou uma lista)."""
@@ -162,7 +165,7 @@ class GmailTests(EveryMailbox, LibraryCase):
                 ("stock@supplier.example", "from:stock@supplier.example"), ("st*@supplier.example", "from:supplier.example"),
                 ("a} OR {b@supplier.example", "from:supplier.example"), ("*@*.example", None), ("x@a} OR {b.example", None)):
             with self.subTest(sender):
-                self.ask(None, now=NOW + 3600, start_from=1, **{"from": [sender]})
+                self.ask(None, now=NOW + 3600, start_from="1d", **{"from": [sender]})
                 self.assertEqual(self.gmail.asked, asked)
 
     def test_a_label_brings_what_enters_it(self):
@@ -187,7 +190,7 @@ class GmailTests(EveryMailbox, LibraryCase):
 
     def test_our_clock_can_be_behind(self):
         self.numbered(2)  # para a Google são 12:02; para nós ainda é meio-dia
-        for before, after in self.from_each_page(self.good(self.ask(None, start_from=1))):
+        for before, after in self.from_each_page(self.good(self.ask(None, start_from="1d"))):
             self.assertEqual(self.subjects(before, after), ["Stock 1", "Stock 2"])
 
     def test_a_position_lost_twice_does_not_start_all_over(self):

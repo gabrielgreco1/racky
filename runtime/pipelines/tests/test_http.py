@@ -6,7 +6,7 @@ import tracemalloc
 import unittest
 from unittest import mock
 
-from racky.http import Client, HTTPError, Unreachable, retry_after, without_query
+from racky.http import Client, HTTPError, Unreachable, dial, retry_after, without_query
 from tests.helpers import FakeServer
 
 
@@ -113,7 +113,7 @@ class HTTPTests(unittest.TestCase):
         with FakeServer(lambda s: (200, "through")) as server, socket.create_server(("127.0.0.1", 0)) as door:
             def carry():
                 side, _ = door.accept()
-                asked.append(side.recv(4096).split(b"\r\n")[0])
+                asked.append(side.recv(4096).partition(b" HTTP/1.")[0])  # o Python 3.11 diz 1.0; os outros, 1.1
                 if b"blocked" in asked[-1]:
                     side.sendall(b"HTTP/1.1 403 Host not approved\r\n\r\n")
                     return side.close()
@@ -130,7 +130,19 @@ class HTTPTests(unittest.TestCase):
                 threading.Thread(target=carry, daemon=True).start()
                 with self.assertRaises(Unreachable):
                     self.client(server, tries=1).get("https://blocked.example.com/x")
-        self.assertEqual(asked, [b"CONNECT api.example.com:80 HTTP/1.1", b"CONNECT blocked.example.com:443 HTTP/1.1"])
+        self.assertEqual(asked, [b"CONNECT api.example.com:80", b"CONNECT blocked.example.com:443"])
+
+    def test_a_server_that_speaks_first(self):
+        """O cumprimento de um servidor de e-mail chega colado na resposta do intermediário, e não se perde."""
+        def carry():
+            with door.accept()[0] as side:
+                side.recv(4096)
+                side.sendall(b"HTTP/1.1 200 Connected\r\n\r\n* OK ready\r\n")
+        with socket.create_server(("127.0.0.1", 0)) as door:
+            threading.Thread(target=carry, daemon=True).start()
+            with mock.patch.dict("os.environ", {"https_proxy": f"http://127.0.0.1:{door.getsockname()[1]}"}):
+                with dial("mail.example.com", 143, 5) as server:
+                    self.assertEqual(server.recv(100), b"* OK ready\r\n")
 
     def test_helpers(self):
         self.assertEqual(without_query("https://user:pw@h.example:8/a?token=1#x"), "https://h.example:8/a")

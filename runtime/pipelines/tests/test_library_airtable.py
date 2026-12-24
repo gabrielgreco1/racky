@@ -178,7 +178,7 @@ class FakeAirtable:
         if seen.method == "DELETE":
             there = [one for one in self.hooks if one["id"] == rest[0]]
             self.hooks = [one for one in self.hooks if one["id"] != rest[0]]
-            return (200, "") if there else (404, {"error": "NOT_FOUND"})
+            return (200, "") if there else refused(403, "INVALID_PERMISSIONS_OR_MODEL_NOT_FOUND", "Invalid permissions, or the model was not found.")
         if rest[1:] == ["payloads"]:
             start, limit = int(seen.query["cursor"]), int(seen.query["limit"])
             assert 0 < limit <= 50
@@ -313,7 +313,10 @@ class AirtableTests(LibraryCase):
 
     def test_first_time_from_the_date_asked(self):
         airtable = self.shop([self.order(1, moved=NOW - 9 * 86400), self.order(2)])
-        self.assertEqual(self.orders(airtable, config={"start_from": "2026-12-20"})[0], ["2"])
+        for asked in ("2026-12-20", "3d"):
+            self.assertEqual(self.orders(airtable, config={"start_from": asked})[0], ["2"])
+        self.good(self.ask(airtable, "fetch", config={"start_from": "3d"}, zone="America/Sao_Paulo"))
+        self.assertIn("2026-12-20 03:00:00", str([seen.json() for seen in self.seen if seen.path.endswith("/listRecords")]))
         self.assertEqual(self.ask(airtable, "fetch", config={"start_from": "yesterday"}).error["kind"], "stop")
 
     def test_empty_table(self):

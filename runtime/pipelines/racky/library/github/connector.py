@@ -5,7 +5,6 @@ misturados, mas volta vazia quando o repositório desligou as issues; por isso e
 julho de 2026 só quem administra ou colabora no repositório pode listar quem deu.
 """
 
-import datetime as dt
 import re
 import secrets
 
@@ -21,7 +20,7 @@ PAGE = 100
 
 def fetch(ctx):
     ctx.cursor = dict(ctx.cursor or {})
-    for table in _bring(ctx):
+    for table in _asked(ctx):
         if not ctx.hurry():
             yield from _commits(ctx) if table == "commits" else _changed(ctx, table)
 
@@ -74,7 +73,7 @@ def _commits(ctx):
 
 
 def rows(ctx, event):
-    table = next((table for table in _bring(ctx) if EVENTS[table] == event.type), None)
+    table = next((table for table in _asked(ctx) if EVENTS[table] == event.type), None)
     if table is None:  # `ping`, que chega quando o webhook nasce
         return {}
     body, repository = event.body, event.body["repository"]["full_name"]
@@ -88,7 +87,7 @@ def rows(ctx, event):
 def register(ctx, address):
     """Um webhook por endereço. Se ele já existe, troca o segredo: o GitHub nunca mostra o antigo de novo."""
     hooks, secret = f"{_address(ctx)}/hooks", secrets.token_hex(32)
-    wanted = {"active": True, "events": [EVENTS[table] for table in _bring(ctx)],
+    wanted = {"active": True, "events": [EVENTS[table] for table in _asked(ctx)],
               "config": {"url": address, "content_type": "json", "secret": secret, "insecure_ssl": "0"}}
     known = _ask(ctx, hooks, params={"per_page": PAGE})
     if known.status == 404:
@@ -156,18 +155,10 @@ def _address(ctx):
     return f"{API}/repos/{found[1]}/{found[2]}"
 
 
-def _bring(ctx):
-    raw = ctx.config.get("bring") or list(PATHS)
-    asked = raw if isinstance(raw, list) else re.split(r"[,\s]+", str(raw).strip())
-    wrong = next((name for name in asked if name not in PATHS), None)
-    if wrong is not None:
-        ctx.stop(f'"bring" takes {", ".join(PATHS)}. "{str(wrong)[:40]}" is not one of them.')
-    return [table for table in PATHS if table in asked]
+def _asked(ctx):
+    return [table for table in PATHS if table in ctx.tables]
 
 
 def _start(ctx):
-    asked = str(ctx.config.get("start_from") or "").strip()
-    try:
-        return f"{dt.date.fromisoformat(asked)}T00:00:00Z" if asked else ""
-    except ValueError:
-        ctx.stop(f'"start_from" must be a date like 2026-01-01, not "{asked[:40]}".')
+    since = ctx.since()
+    return since.strftime("%Y-%m-%dT%H:%M:%SZ") if since else ""

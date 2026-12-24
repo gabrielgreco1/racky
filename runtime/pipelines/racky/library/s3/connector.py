@@ -22,7 +22,6 @@ import re
 import time
 import urllib.parse
 import zlib
-import zoneinfo
 from decimal import Decimal
 from xml.etree import ElementTree
 
@@ -80,7 +79,9 @@ def test(ctx):
 # Ler -----------------------------------------------------------------------------------------------------------------------------
 def fetch(ctx):
     """Do arquivo mais antigo ao mais novo. A posição diz até quando tudo já foi visto, e quais já foram dos últimos dois dias."""
-    cursor = ctx.cursor = {"from": 0, **(ctx.cursor or {})}
+    about = hashlib.sha256(values.dumps([ctx.config, _bucket(ctx)]).encode()).hexdigest()[:16]
+    known = ctx.cursor if isinstance(ctx.cursor, dict) and ctx.cursor.get("about") == about else {"about": about, "from": _since(ctx)}
+    cursor = ctx.cursor = dict(known)  # outra pasta ou outro começo: lê de novo, senão o que há de antigo lá nunca viria
     there, done = _there(ctx, cursor)
     bad, page, left, opened = cursor["bad"], [], [], 0
     for one in there:
@@ -126,9 +127,8 @@ def fetch(ctx):
 
 def _there(ctx, cursor):
     """Os arquivos que ainda contam, do mais antigo ao mais novo, e quais deles já foram. Sai de `bad` o que foi trocado ou apagado."""
-    since, bad, folder = _since(ctx), cursor.get("bad") or {}, str(ctx.config.get("folder") or "").strip().lstrip("/")
-    cursor["from"] = max(cursor["from"], since)
-    there = [one for one in _list(ctx, folder) if one.at >= cursor["from"] or one.key in bad and one.at >= since]
+    bad, folder = cursor.get("bad") or {}, str(ctx.config.get("folder") or "").strip().lstrip("/")
+    there = [one for one in _list(ctx, folder) if one.at >= cursor["from"] or one.key in bad]
     there.sort(key=lambda one: (one.at, one.key))
     if not there and "seen" not in cursor:
         ctx.log(f'No file begins with "{folder}" yet.', "warn")
@@ -178,11 +178,9 @@ def _unpacked(text):
 
 
 def _since(ctx):
-    asked = str(ctx.config.get("start_from") or "").strip()
-    try:
-        return int(dt.datetime.fromisoformat(f"{asked}T00:00:00+00:00").timestamp()) if asked else 0
-    except ValueError:
-        ctx.stop('"start_from" must be a date like 2026-01-01.')
+    """Só na primeira vez: "60d" anda todo dia, e quem ficou uma semana parado perderia os arquivos dela."""
+    since = ctx.since()
+    return int(since.timestamp()) if since else 0
 
 
 def _kind(key):
@@ -248,20 +246,19 @@ def _parsed(text):
 
 # Gravar --------------------------------------------------------------------------------------------------------------------------
 def prepare(ctx):
-    _file(ctx, _path(ctx), ctx.now)
+    _path(ctx)
 
 
 def write(ctx, rows):
-    """`_v` é a hora dos dados: o arquivo é o do dia deles, mesmo quando a corrida atravessa a meia-noite ou é refeita dias depois."""
     path, replace = _path(ctx), ctx.table["how"] == "replace"
     if ctx.run is None and replace:
         ctx.stop('"replace" needs a pipeline that runs on a schedule. In a live one, use "append".')
     if ctx.run is None and "{run}" in path:
         ctx.stop('{run} in "path" needs a pipeline that runs on a schedule. In a live one, use {date} or {hour}.')
-    files = {_file(ctx, path, ctx.now): []} if replace and not rows else {}
+    files = {_file(ctx, path, _moment(ctx, ctx.now)): []} if replace and not rows else {}
     for row, id in zip(rows, ctx.table.get("ids") or map(values.dumps, rows), strict=True):
         if not row.get("_deleted"):  # um arquivo de registro não perde linha
-            files.setdefault(_file(ctx, path, row["_v"] / 1000), []).append((row, hashlib.sha256(id.encode()).hexdigest()[:16]))
+            files.setdefault(_file(ctx, path, _moment(ctx, row["_v"] / 1000)), []).append((row, hashlib.sha256(id.encode()).hexdigest()[:16]))
     for key, lines in files.items():
         _add(ctx, key, lines)
 
@@ -411,17 +408,15 @@ def _end(path):
     return "." + path.rpartition(".")[2]
 
 
-def _file(ctx, path, at):
-    moment = dt.datetime.fromtimestamp(at, _zone(ctx))
+def _moment(ctx, at):
+    """Numa corrida o dia é o dela: atravessando a meia-noite ou refeita na semana seguinte, ela grava no mesmo arquivo. Ao vivo vão juntas
+    linhas de dias diferentes, e cada uma tem o da hora dela, que é o `_v`."""
+    moment = dt.datetime.fromtimestamp(at, ctx.zone)
+    return moment if ctx.run is None else dt.datetime.combine(ctx.day, moment.time())
+
+
+def _file(ctx, path, moment):
     return re.sub(r"\{\w+\}", lambda hole: str(ctx.run) if hole[0] == "{run}" else moment.strftime(HOLES[hole[0]][0]), path)
-
-
-def _zone(ctx):
-    name = str(ctx.config.get("zone") or "UTC").strip()
-    try:
-        return dt.timezone.utc if name == "UTC" else zoneinfo.ZoneInfo(name)  # UTC não depende de haver uma lista de fusos na máquina
-    except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
-        ctx.stop(f'"{name}" is not a time zone. Use a name like America/Sao_Paulo.')
 
 
 def _newest(ctx):
@@ -431,7 +426,7 @@ def _newest(ctx):
     ours = re.compile("".join(HOLES[part][1] if part in HOLES else re.escape(part) for part in parts))
     end = parts.index("{run}") if "{run}" in parts else len(parts)
     for size in [end, *(i for i in range(end - 1, 0, -1) if parts[i] in HOLES)]:
-        found = [one for one in _list(ctx, _file(ctx, "".join(parts[:size]), ctx.now)) if ours.fullmatch(one.key)]
+        found = [one for one in _list(ctx, _file(ctx, "".join(parts[:size]), _moment(ctx, ctx.now))) if ours.fullmatch(one.key)]
         if found:
             return max(found, key=lambda one: (one.at, one.key))
     return None
@@ -443,7 +438,7 @@ class _Archived(Exception):
 
 
 def _bucket(ctx):
-    known = {**ctx.config, **ctx.values}  # a mesma ordem em que o motor preenche `hosts`
+    known = {**ctx.config, **ctx.values}  # com uma conexão eles vêm dela, e o motor já recusou o que não viesse
     bucket, region = (str(known[name]).strip().lower() for name in ("bucket", "region"))
     if not re.fullmatch(r"[a-z]{2,}(-[a-z]+)+-\d+", region):
         ctx.stop('"region" must be the code of a region, like us-east-1.')

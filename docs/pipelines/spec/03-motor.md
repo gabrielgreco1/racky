@@ -30,6 +30,8 @@ Cada fonte com webhook tem o segredo `webhook-<fonte>` = `{"key", "address", "se
 ali e, para o app que assina com o segredo do próprio cadastro (Shopify, HubSpot, Slack, Meta), na conexão. Uma conexão pode servir a duas fontes: uma não apaga o segredo da outra.
 Depois de criar, e quando mudam o endereço ou os eventos pedidos (`tables`), o serviço manda `hook` com `on: true`: o motor chama `register` lá, onde a credencial está, e guarda `id` e
 `secret`. A fonte só fica verde quando chega o primeiro evento. `register: hand`: a tela mostra o endereço e onde colar.
+Cadastro que vence (`expires_at`: Google Calendar e Airtable duram uns 7 dias): um dia antes o relógio cadastra de novo. O segredo novo fica na frente e o antigo ainda vale, e, se o id mudou, o motor chama
+`unregister` com o cadastro ANTIGO. Assim nenhum evento se perde e nenhum chega em dobro para sempre.
 Ao apagar: `hook` com `on: false` para cada fonte ANTES de tirar a função, com prazo de 60 s. O que falhar aparece como sobra, com o link do app.
 
 ## Trabalhar um evento
@@ -107,7 +109,7 @@ No fim de cada `work` e `tick` que mudou alguma coisa, soma 1 em `meta/now`: é 
 ## Avisos (`alerts`)
 Nunca varre a tabela. Ao gravar uma linha no destino de `from`, o motor calcula se o aviso já vale ou QUANDO vai valer se nada mudar (`passed`), e guarda `due:<aviso>/<hora>-<chave>`; a
 versão nova da linha troca a ficha antiga. O relógio lê só o que venceu, confere a linha de novo e avisa. `alert/<aviso>/<chave>` com `put(ABSENT)` antes de mandar: uma vez por linha, e
-volta a poder avisar quando a condição deixar de valer. Mais de 5 no mesmo minuto = um aviso só com a conta. `notice` entra em `notice` (State), que a tela mostra e o app transforma em
+volta a poder avisar quando a condição deixar de valer. Aviso que sai por um destino leva chave própria (`<aviso>:<chave>`), nunca a da linha: senão o `once` o tomaria por repetido. Mais de 5 no mesmo minuto = um aviso só com a conta. `notice` entra em `notice` (State), que a tela mostra e o app transforma em
 notificação do Mac. Pipeline do Mac com o app fechado: avisa ao abrir, dizendo desde quando.
 
 ## Trocar o código com o pipeline no ar

@@ -19,7 +19,7 @@ from racky.http import HTTPError, Unreachable
 
 HOSTS = {"us": ("https://data.mixpanel.com", "https://mixpanel.com"), "eu": ("https://data-eu.mixpanel.com", "https://eu.mixpanel.com"),
          "in": ("https://data-in.mixpanel.com", "https://in.mixpanel.com")}
-FIRST = 7                 # dias na primeira vez, sem `start_from`
+FIRST = "7d"              # na primeira vez, sem `start_from`
 LATE = 5                  # dias em que um evento ainda pode chegar
 AGAIN = 6 * 3600          # de quanto em quanto tempo os dias atrasados são relidos (hoje e ontem, sempre)
 MARGIN = 15 * 60 * 1000   # ms: a hora de chegada não é estritamente crescente entre as máquinas deles
@@ -32,15 +32,12 @@ DAY = dt.timedelta(days=1)
 
 
 def fetch(ctx):
-    bring = _list(ctx.config.get("bring")) or ["events", "people"]
-    if set(bring) - {"events", "people"}:
-        ctx.stop('"bring" takes events, people or both.')
     cursor = ctx.cursor = dict(ctx.cursor or {})
     if ctx.now - cursor.get("round", 0) > HOUR:  # hoje não espera mais que isso por um passado longo
         cursor["round"] = int(ctx.now)
-    if "events" in bring:
+    if "events" in ctx.tables:
         yield from _events(ctx)
-    if "people" in bring and not ctx.hurry():
+    if "people" in ctx.tables and not ctx.hurry():
         yield from _people(ctx)
     if not ctx.hurry():
         del cursor["round"]
@@ -57,7 +54,7 @@ def test(ctx):
 # Eventos -------------------------------------------------------------------------------------------------------------------------
 def _events(ctx):
     cursor, zone, today, began = ctx.cursor, _zone(ctx), _today(ctx), time.monotonic()
-    first = dt.date.fromisoformat(cursor["day"]) if cursor.get("day") else _start(ctx, today)
+    first = dt.date.fromisoformat(cursor["day"]) if cursor.get("day") else min(ctx.since(FIRST).astimezone(zone).date(), today)
     marks, span = dict(cursor.get("marks") or {}), 1  # dia aberto → [maior hora de chegada vista, quando foi lido]
     while days := _due(first, marks, today, cursor["round"], span):
         now = max(int(ctx.now + time.monotonic() - began), cursor["round"])
@@ -132,13 +129,25 @@ def _chosen(ctx):
 def _export(ctx, params):
     """Nada: a resposta não cabe na memória."""
     try:
-        return ctx.http.get(f"{_host(ctx, 0)}/api/2.0/export", params={"project_id": _project(ctx), **params}, timeout=300).body
+        body = ctx.http.get(f"{_host(ctx, 0)}/api/2.0/export", params={"project_id": _project(ctx), **params}, timeout=300).body
+        _whole(ctx, body)
+        return body
     except HTTPError as error:
         _explain(ctx, error)
     except Unreachable as error:
         if "larger than" not in error.reason:
             raise
     return None
+
+
+def _whole(ctx, body):
+    """A Mixpanel responde 200 antes de ler os eventos. Quando para no meio, escreve `terminated early` no lugar do próximo."""
+    end = len(body.rstrip())
+    try:
+        json.loads(body[body.rfind(b"\n", 0, end) + 1:end] or b"{}")
+    except ValueError:
+        ctx.retry("Mixpanel ended the answer before the end." if body.startswith(b"{") else
+                  "Mixpanel sent no events. The project has none yet, or the data region in the connection is another one.")
 
 
 def _lines(body, zone):
@@ -215,6 +224,7 @@ def _project(ctx):
 
 
 def _zone(ctx):
+    """O do projeto, que a Mixpanel usou para gravar a hora e corta os dias por ele. Não é escolha: o do pipeline daria a hora errada."""
     name = _of_connection(ctx, "zone")
     if name in ("", "UTC"):
         return dt.timezone.utc
@@ -226,14 +236,6 @@ def _zone(ctx):
 
 def _today(ctx):
     return dt.datetime.fromtimestamp(ctx.now, _zone(ctx)).date()
-
-
-def _start(ctx, today):
-    asked = str(ctx.config.get("start_from") or "").strip()
-    try:
-        return min(dt.date.fromisoformat(asked), today) if asked else today - DAY * FIRST
-    except ValueError:
-        ctx.stop(f'"start_from" must be a date like 2026-01-01, not "{asked[:40]}".')
 
 
 def _list(raw):

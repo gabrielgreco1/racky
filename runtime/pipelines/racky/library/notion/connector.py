@@ -408,11 +408,8 @@ def _places(source):
 
 
 def _start(ctx):
-    asked = str(ctx.config.get("start_from") or "").strip()
-    try:
-        return f"{dt.date.fromisoformat(asked)}T00:00:00Z" if asked else None
-    except ValueError:
-        ctx.stop(f'"start_from" must be a date like 2026-01-01, not "{asked[:40]}".')
+    since = ctx.since()
+    return since and _minute(since.timestamp())
 
 
 def _minute(seconds):

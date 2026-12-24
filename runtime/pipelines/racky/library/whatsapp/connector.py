@@ -20,10 +20,11 @@ def rows(ctx, event):
     values = [change["value"] for entry in event.body["entry"] for change in entry.get("changes") or () if change["field"] == "messages"]
     for error in [error for value in values for error in value.get("errors") or ()]:
         ctx.log(f"WhatsApp: {error.get('error_data', {}).get('details') or error['title']}", "warn")
-    return {
+    made = {
         "messages": [_message(one, value) for value in values for one in value.get("messages") or ()],
         "statuses": [_status(one, value) for value in values for one in value.get("statuses") or () if one.get("type") != "payment"],
     }
+    return {table: made[table] for table in made if table in ctx.tables}  # as duas chegam no mesmo aviso, e a Meta não deixa pedir uma só
 
 
 def _message(message, value):
@@ -75,7 +76,8 @@ def register(ctx, address):
 
 
 def unregister(ctx, registered):
-    _ask(ctx, "DELETE", f"{registered['id']}/subscribed_apps", ok=(200, 404))
+    """A conta que não existe mais, ou que o token não alcança mais, vem como um 400 de código 100."""
+    _ask(ctx, "DELETE", f"{registered['id']}/subscribed_apps", ok=(200, 404), gone=100)
 
 
 def test(ctx):
@@ -92,12 +94,14 @@ def _account(ctx):
     return id
 
 
-def _ask(ctx, method, path, **more):
+def _ask(ctx, method, path, gone=None, **more):
     """A Meta pede para olhar o código do erro, e não o status: o 400 dela também é login vencido ou pedidos demais."""
     try:
         return ctx.http.request(method, f"{API}/{path}", **more).json()
     except HTTPError as error:
         said = (error.json() or {}).get("error") or {}
+        if gone and said.get("code") == gone:
+            return {}
         if said.get("code") in EXPIRED:
             ctx.sign_in("Meta no longer accepts the token. Make a new one.")
         if said.get("code") in BUSY:

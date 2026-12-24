@@ -297,6 +297,21 @@ class McpTests(LibraryCase):
             self.silent(**more)
             self.assertEqual(len(self.numbers(self.read())), 5)
 
+    def test_a_tool_that_does_not_say_it_writes(self) -> None:
+        """A especificação trata quem não diz nada como quem pode apagar. Muitos servidores não dizem nada nem das que só leem."""
+        for name, hints, reads in (("create_issue", {}, False), ("sendMessage", {}, False), ("issues-delete", {}, False), ("Update Order", {}, False),
+                                   ("sync", {"destructiveHint": True}, False), ("create_report", {"readOnlyHint": True}, True),
+                                   ("list_updates", {}, True), ("get_post", {}, True), ("sync", {"destructiveHint": False}, True)):
+            with self.subTest(name, **hints):
+                self.asked.clear()
+                self.remote.tools = [{"name": name, "inputSchema": {"type": "object"}, "annotations": hints}]
+                got = self.read(tool=name)
+                if reads:
+                    self.assertEqual(len(self.numbers(got)), 5)
+                else:
+                    self.stopped(got, f'"{name}" changes things')
+                    self.assertEqual(self.asked, [])
+
     def test_test_names_the_server(self) -> None:
         self.assertEqual(self.good(self.call("test", config={"host": HOST})).value, {"account": HOST})
         self.assertEqual(self.good(self.call("test", config=CONFIG)).value, {"account": HOST})

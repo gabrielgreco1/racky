@@ -6,11 +6,11 @@
   "kind": "app",
   "about": "Campaigns, and what each one spent and brought every day.",
   "hosts": ["api.linkedin.com"],
-  "auth": {"provider": "linkedin", "scopes": ["r_ads", "r_ads_reporting"]},
+  "auth": {"provider": "linkedin", "scopes": {"campaigns": ["r_ads"], "daily_results": ["r_ads", "r_ads_reporting"]}},
   "settings": [
-    {"name": "account", "title": "Ad account", "hint": "The number in the address of Campaign Manager. Empty brings every account you can see."},
-    {"name": "bring", "title": "What to bring", "hint": "campaigns, daily_results. Empty brings both."},
-    {"name": "start_from", "title": "Since", "hint": "A date like 2026-01-01. Empty brings the last 30 days."}
+    {"name": "account", "title": "Ad accounts", "type": "list",
+     "hint": "The number in the address of Campaign Manager, like 502840441. Empty brings every account you can see."},
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings the last 30 days."}
   ],
   "asks": {"every": "6h", "overlap": "30d", "about": "Conversions of a day still change for weeks, so the last 30 days are read again."},
   "gives": {

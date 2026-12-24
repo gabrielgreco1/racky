@@ -16,13 +16,13 @@ import ssl
 import racky_mail
 from racky import http
 
-SPAN = 50_000                  # UIDs por busca: a resposta vem numa linha só, e o Python lê até 1 MB por linha
+SPAN = 50_000                  # e-mails por busca: a resposta vem numa linha só, e o Python lê até 1 MB por linha
 BATCH = 200                    # cabeçalhos por pedido
 MAX_MAIL = 36 * 1024 * 1024    # um arquivo de 25 MB ocupa isto dentro de um e-mail
 HEAD = "INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (MESSAGE-ID FROM SUBJECT)]<0.16000>"
 LATER = re.compile(r"\[(UNAVAILABLE|INUSE|LIMIT|OVERQUOTA|SERVERBUG|THROTTLED)\]|\* BYE|too many|again later", re.IGNORECASE)
 CODE = re.compile(r"\[[A-Z][^\]]*\] ?|^Tunnel connection failed: \d+ ")  # `[AUTHENTICATIONFAILED]`, `[Errno 61]`: não é para quem lê
-LISTED = re.compile(rb'\([^)]*\) (?:"[^"]*"|NIL) ')  # o que vem antes do nome de cada pasta: `(\HasNoChildren) "/" INBOX`
+LISTED = re.compile(rb'\([^)]*\) (?:"(\\?[^"]|\\")"|NIL) ')  # antes do nome de cada pasta, com o sinal que separa: `(\HasNoChildren) "/" INBOX`
 
 
 def test(ctx):
@@ -59,8 +59,7 @@ def _new(ctx, mail, rules, top):
     last, since, when = ctx.cursor["uid"], ctx.cursor["since"] or 0, ""
     if since:  # o servidor só compara o dia, no fuso dele: pede um a mais, e a hora certa é conferida aqui
         when = " SINCE " + imaplib.Time2Internaldate(dt.datetime.fromtimestamp(since - racky_mail.DAY, dt.timezone.utc))[1:12]
-    for low in range(last + 1, max(last + 1, top) + 1, SPAN):
-        high = low + SPAN - 1 if low + SPAN <= top else "*"
+    for low, high in _spans(mail, last, top):
         uids = sorted(uid for uid in _search(mail, f"UID {low}:{high}{when}") if uid > last)  # "9:*" traz o último, mesmo que ele seja o 5
         for start in range(0, len(uids), BATCH):
             heads = _heads(ctx, mail, uids[start:start + BATCH])
@@ -68,7 +67,24 @@ def _new(ctx, mail, rules, top):
                 size, head = heads.get(last) or (0, None)  # apagado depois da busca
                 fits = head and head["received_at"].timestamp() >= since and rules.head(head)
                 yield {"uid": last}, fits and head["message_id"], functools.partial(_read, ctx, mail, last, size, head)
+        if high != "*":  # mesmo sem achar nada: a visita que parar aqui não recomeça a caixa
+            last = high
+            yield {"uid": last}, None, None
     yield {"uid": max(top, last), "since": None}, None, None
+
+
+def _spans(mail, last, top):
+    """`(do UID, ao UID)`, cada faixa com até SPAN e-mails. Os números têm buracos, às vezes de bilhões: quem diz onde cortar é a posição
+    na pasta, que não tem."""
+    count, ends = _number(mail, "EXISTS") or 0, []
+    if top - last > SPAN and count > SPAN:
+        places = ",".join(map(str, range(SPAN, count, SPAN)))
+        ends = sorted(int(found[1]) for one in _done(mail, mail.fetch(places, "(UID)")) if (found := re.search(rb"\bUID (\d+)", one)))
+    for end in ends:
+        if end > last:
+            yield last + 1, end
+            last = end
+    yield last + 1, "*"
 
 
 def _heads(ctx, mail, uids):
@@ -84,7 +100,9 @@ def _heads(ctx, mail, uids):
         except (TypeError, ValueError):
             at = dt.datetime.fromtimestamp(ctx.now, dt.timezone.utc)
         # O Message-ID é de quem manda: falta, repete e pode copiar o de outro e-mail. Com a hora do servidor junto, um não apaga o outro.
-        id = hashlib.sha256(b"%d " % at.timestamp() + text).hexdigest()[:32]
+        # Sem ele, o tamanho separa os dois relatórios que um robô mandou no mesmo segundo.
+        mine = b"" if (head["message-id"] or "").strip() else b"%d " % int(size[1])
+        id = hashlib.sha256(b"%d " % at.timestamp() + mine + text).hexdigest()[:32]
         found[int(uid[1])] = int(size[1]), racky_mail.mail(id, *racky_mail.sender(head["from"]), head["subject"], at)
     return found
 
@@ -158,17 +176,28 @@ def _sign_in(ctx, mail, host):
 
 
 def _choose(ctx, mail):
+    """O nome como a pessoa o escreve nas outras caixas: sem ligar para maiúscula, com `/`, e com ou sem a INBOX na frente."""
     folder = _folder(ctx)
     how, said = mail.select(_quoted(_coded(folder)), readonly=True)
+    if how != "OK" and not LATER.search(_text(said)):
+        alike = {one.casefold().removeprefix("inbox/"): name for one, name in _folders(mail).items()}
+        if name := alike.get(folder.casefold().removeprefix("inbox/")):
+            how, said = mail.select(_quoted(name), readonly=True)
     if how != "OK":
         if LATER.search(_text(said)):
             ctx.retry(f"The mail server cannot open the folder now: {CODE.sub('', _text(said))}")
-        ctx.stop(f'There is no folder "{folder[:60]}" in this mailbox. It has: {", ".join(_folders(mail)) or "none"}.')
+        ctx.stop(f'There is no folder "{folder[:60]}" in this mailbox. It has: {", ".join(list(_folders(mail))[:30]) or "none"}.')
 
 
 def _folders(mail):
-    names = [one[1] if isinstance(one, tuple) else LISTED.sub(b"", one).strip(b'"') for one in mail.list()[1] if one]
-    return [racky_mail.words(_decoded(name.decode("utf-8", "replace"))) for name in names[:30]]
+    """`{"INBOX/Suppliers": "INBOX.Suppliers"}`: o nome para gente, com o separador trocado por `/`, e o nome no servidor."""
+    found = {}
+    for one in filter(None, mail.list()[1]):
+        head, name = one if isinstance(one, tuple) else (one, LISTED.sub(b"", one).strip(b'"').replace(b'\\"', b'"').replace(b"\\\\", b"\\"))
+        between, name = LISTED.match(head), name.decode("utf-8", "replace")
+        shown = racky_mail.words(_decoded(name))
+        found[shown.replace(between[1].decode()[-1], "/") if between and between[1] else shown] = name
+    return found
 
 
 def _folder(ctx):
@@ -199,7 +228,11 @@ def _fetched(mail, uids, items):
 
 
 def _answer(mail, *asked):
-    how, data = mail.uid(*asked)
+    return _done(mail, mail.uid(*asked))
+
+
+def _done(mail, answer):
+    how, data = answer
     if how != "OK":
         raise mail.abort(_text(data))
     return [one for one in data if one]

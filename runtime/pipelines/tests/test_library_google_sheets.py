@@ -39,6 +39,7 @@ class Sheet:
 
     def __init__(self, id: int, title: str, rows=(), size=(1000, 26)):
         self.id, self.title, self.rows, self.columns, self.hidden = id, title, *size, set()
+        self.merges = []  # (linha, linha depois da última, coluna, coluna depois da última), contando do zero, como na API
         self.cells = [[one if isinstance(one, dict) else cell(one) for one in row] for row in rows]
         self.fit()
 
@@ -74,8 +75,9 @@ class Google:
             assert seen.query["fields"] == "sheets(data(startColumn,rowData(values(effectiveValue,effectiveFormat(numberFormat)))))"
             return 200, {"sheets": [{"data": [self.data(seen.query["ranges"])]}]}
         return 200, {"properties": {"timeZone": self.zone}, "sheets": [{"properties": {
-            "sheetId": one.id, "title": one.title, "sheetType": "GRID", "gridProperties": {"rowCount": one.rows, "columnCount": one.columns}}}
-            for one in self.sheets]}
+            "sheetId": one.id, "title": one.title, "sheetType": "GRID", "gridProperties": {"rowCount": one.rows, "columnCount": one.columns}},
+            **({"merges": [dict(zip(("startRowIndex", "endRowIndex", "startColumnIndex", "endColumnIndex"), merge)) for merge in one.merges]}
+               if one.merges and "merges" in seen.query["fields"] else {})} for one in self.sheets]}
 
     def data(self, area: str) -> dict:
         title, first, top, last, bottom = re.fullmatch(r"'(.+)'!([A-Z]+)(\d+):([A-Z]+)(\d*)", area).groups()
@@ -257,7 +259,7 @@ class Read(Case):
         self.google(*self.people("Ana", "Bia"))
         for run, second in ((7, ["Ana", "Bia"]), (None, [])):
             with self.subTest(run=run):
-                config = {"sheet": ADDRESS, "bring": "all"}
+                config = {"sheet": ADDRESS, "every_row": True}
                 first = self.call("fetch", config=config, run=run)
                 self.assertEqual(self.names(first), ["Ana", "Bia"])
                 self.assertEqual(self.names(self.call("fetch", config=config, run=run, cursor=first.cursor)), second)
@@ -366,7 +368,7 @@ class Read(Case):
         for config, text in (({}, 'Row 1 of "Leads" is empty.'), ({"tab": "Old"}, 'There is no tab "Old" in this spreadsheet.'),
                              ({"sheet": ADDRESS.replace("gid=0", "gid=9")}, "There is no tab at this address."),
                              ({"sheet": "https://docs.google.com/spreadsheets/d/e/2PACX-1vQ8_abcdefghijk/pubhtml"}, "copied from the browser"),
-                             ({"header_row": "first"}, '"header_row" must be the number'), ({"bring": "new"}, "changes or all")):
+                             ({"header_row": "first"}, '"header_row" must be the number')):
             with self.subTest(config):
                 self.assertIn(text, self.ask(**config).error["text"])
         for status, details, message, kind, text in (
@@ -468,6 +470,30 @@ class Mapped(Case):
         fields = {**self.fields, "email": {**self.fields["email"], "from": "E-mail | Contact"}}
         self.assertEqual(self.sent(self.good(self.ask(same.cursor, fields))), [], "a new title for the same values is not news either")
 
+    def test_a_second_column_with_the_same_title_stops_instead_of_guessing(self):
+        fields = {"sku": {"from": "SKU", "type": "id"}, "price": {"from": "Price", "type": "money"}}
+        self.google(["SKU", "Price"], ["A-1", 10])
+        first = self.good(self.ask(fields=fields, key="sku"))
+        for row, value in zip(self.tab.cells, ("Price", 99)):  # alguém pôs a coluna de outro fornecedor antes da nossa
+            row.insert(1, cell(value))
+            row.pop()
+        got = self.ask(first.cursor, fields, "sku")
+        self.assertEqual((got.error["kind"], self.sent(got)), ("stop", []))
+        self.assertIn('two columns called "Price"', got.error["text"])
+        both = {**fields, "last_price": {"from": "Price 2", "type": "money"}}  # quem pede as duas sabe que são duas
+        self.assertEqual([row["last_price"] for row in self.sent(self.good(self.ask(None, both, "sku")))], [Decimal(10)])
+
+    def test_a_merged_cell_counts_for_every_row_it_covers(self):
+        self.google(["Category", "SKU", "Stock"], ["Shoes", "A-1", 1], [None, "A-2", 2], [None, "A-3", 3], ["Bags", "B-1", 4], [None, "B-2", 5], [])
+        self.tab.merges = [(1, 4, 0, 1), (4, 7, 0, 1), (1, 2, 1, 2)]  # a segunda passa do fim da tabela
+        fields = {"sku": {"from": "SKU", "type": "id"}, "category": {"from": "Category", "type": "text"}}
+        for size in (50_000, 6):  # num pedido só, e em pedaços
+            with mock.patch.object(self.module(), "CELLS", size):
+                got = self.good(self.ask(None, fields, "sku"))
+            self.assertEqual([(row["category"], row["sku"]) for row in self.sent(got)],
+                             [("Shoes", "A-1"), ("Shoes", "A-2"), ("Shoes", "A-3"), ("Bags", "B-1"), ("Bags", "B-2")])
+        self.assertEqual(len(self.good(self.ask(None, fields, None)).pages[0]["tables"]["rows"]["rows"]), 5, "the blank row stays blank")
+
     def test_titles_in_other_alphabets_are_not_mixed_up(self):
         self.google(["价格 USD", "成本 USD"], [5, 6])
         fields = {"price": {"from": "价格 USD", "type": "number"}}
@@ -488,8 +514,8 @@ class Mapped(Case):
     def test_in_a_run_the_rows_that_can_be_read_go_on(self):
         """Uma corrida parada não entrega nada: por uma célula errada, as outras linhas também não chegariam ao destino."""
         self.google(self.header, ["Ana", "ana@example.com", "10,00"], ["Bia", "bia@example.com", "ten"])
-        for bring in ("changes", "all"):
-            got = self.good(self.ask(run=7, bring=bring))
+        for every_row in (False, True):
+            got = self.good(self.ask(run=7, every_row=every_row))
             self.assertEqual(self.emails(got), ["ana@example.com"])
             self.assertIn('Cell C3 of "Leads" could not be read', " ".join(got.log))
         self.tab.cells[1][2] = cell("x")

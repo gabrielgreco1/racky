@@ -45,11 +45,12 @@ class Rules:
         self.senders = [_sender_rule(ctx, one) for one in _several(ctx.config.get("from"))]
         self.subject, self.words = _folded(ctx.config.get("subject")), _folded(ctx.config.get("has"))
         self.files = {one.lstrip("*.") for one in _several(ctx.config.get("attachments"))}
-        self.tab, self.header = ctx.config.get("tab") or None, _whole(ctx, "header_row", 1, "the number of a row, like 3")
+        self.tab, self.header = ctx.config.get("tab") or None, _header_row(ctx)
 
     def head(self, mail):
         """O que já dá para saber antes de baixar o e-mail inteiro."""
-        sent = not self.senders or any(fnmatch.fnmatchcase(_folded(mail["from_email"]), one) for one in self.senders)
+        address = _small(mail["from_email"]) if mail["from_email"].count("@") == 1 else ""  # com duas, `*` engoliria a de verdade
+        sent = not self.senders or any(fnmatch.fnmatchcase(address, one) for one in self.senders)
         return sent and self.subject in _folded(mail["subject"])
 
     def whole(self, mail, files):
@@ -63,11 +64,11 @@ def _sender_rule(ctx, one):
     return one if re.match("[^@]+@", one) else "*@" + one.lstrip("@")
 
 
-def _whole(ctx, name, empty, what):
-    value = ctx.config.get(name)
-    text = str(empty if value in (None, "") else value).strip()
+def _header_row(ctx):
+    value = ctx.config.get("header_row")
+    text = str(1 if value in (None, "") else value).strip()
     if not re.fullmatch(r"\d{1,4}", text):
-        ctx.stop(f'"{name}" is {what}.')
+        ctx.stop('"header_row" is the number of a row, like 3.')
     return int(text)
 
 
@@ -79,11 +80,10 @@ def mail(id, name, address, subject, at):
 
 # Posição e entrega ---------------------------------------------------------------------------------------------------------------
 def start(ctx, **position):
-    """A primeira posição. E-mail velho não dispara nada, a não ser que `start_from` peça os últimos dias."""
-    days = _whole(ctx, "start_from", 0, "a number of days, like 7")
-    now = int(ctx.now)  # na posição só número inteiro: o motor guarda número com vírgula como texto
-    first = now - days * DAY
-    return {**position, "first": first, "since": first if days else None, "at": now, "recent": []}
+    """A primeira posição. E-mail velho não dispara nada, a não ser que `start_from` o peça."""
+    asked, now = ctx.since(), int(ctx.now)  # na posição só número inteiro: o motor guarda número com vírgula como texto
+    since = int(asked.timestamp()) if asked else None
+    return {**position, "first": since or now, "since": since, "at": now, "recent": []}
 
 
 def again(ctx):
@@ -122,7 +122,8 @@ def deliver(ctx, rules, found):
                 page, more = _page(lines)
             cursor.pop("part", None)
             cursor.update(position, recent=[*cursor["recent"], mark][-RECENT:])
-            yield {"emails": [mail], "attachments": page}
+            given = {"emails": [mail], "attachments": page}
+            yield {table: given[table] for table in ctx.tables}
         cursor.update(position)
         if ctx.hurry():
             break
@@ -166,8 +167,8 @@ def _lines(ctx, rules, mail, files):
     for name, size, read in files:
         about = {"file": _free(name, taken), "size": size}
         mail["attachments"].append(about)
-        if kind(name) not in SHEETS or (rules.files and kind(name) not in rules.files):
-            continue
+        if "attachments" not in ctx.tables or kind(name) not in SHEETS or (rules.files and kind(name) not in rules.files):
+            continue  # quem só quer os e-mails não baixa os arquivos
         try:
             data = _content(size, read)
             if (opened := _opened(data)) > space:
@@ -348,8 +349,10 @@ def sender(text):
     """`(nome, endereço)`. O endereço é o que está em `<>` no fim. Antes dele o nome é livre: pode ter vírgula, ou o endereço de outro."""
     text = (text or "")[:MAX_HEAD]
     found = re.fullmatch(r"(.*)<([^<>]+)>\s*", text, re.DOTALL)
+    if found and re.search(r"<[^<>]*@[^<>]*>\s*,", found[1]):  # dois remetentes: escolher um seria acreditar em quem escreveu
+        return words(text), ""
     name, address = (email.utils.unquote(found[1].strip()), found[2]) if found else email.utils.parseaddr(text)
-    return (words(name), words(address)) if "@" in address else (words(text), "")
+    return (words(name), " ".join(_safe(address).split())) if "@" in address else (words(text), "")  # cifrado, o endereço não vale: fica como veio
 
 
 # Miudezas ------------------------------------------------------------------------------------------------------------------------
@@ -360,7 +363,12 @@ def _safe(text):
 
 def _several(value):
     """`"a, b"` ou `["a", "b"]`, em minúsculas."""
-    return [one for one in map(_folded, value if isinstance(value, list) else re.split(r"[,;\s]+", str(value or ""))) if one]
+    return [one for one in map(_small, value if isinstance(value, list) else re.split(r"[,;\s]+", str(value or ""))) if one]
+
+
+def _small(value):
+    """Para endereço e nome de arquivo. `casefold` faria de `straße.example` o `strasse.example`, que é de outra pessoa."""
+    return " ".join(str(value or "").split()).lower()
 
 
 def _folded(value):

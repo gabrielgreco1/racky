@@ -27,11 +27,11 @@ def answer(seen: Seen) -> tuple:
 class ExchangeRates(LibraryCase):
     app = "exchange_rates"
 
-    def ask(self, answer=answer, cursor=None, most=10 ** 6, **config):
+    def ask(self, answer=answer, cursor=None, most=10 ** 6, job=None, **config):
         """`most`: quantos pedidos cabem no tempo desta chamada."""
         with FakeServer(answer) as server, self.at({"api.frankfurter.dev": server}), \
                 mock.patch.object(worker.Context, "hurry", lambda ctx: len(server.seen) >= most):
-            got = self.call("fetch", config={"base": "usd", "currencies": "BRL, eur", **config}, cursor=cursor)
+            got = self.call("fetch", config={"base": "usd", "currencies": "BRL, eur", **config}, cursor=cursor, **(job or {}))
         return got, server.seen
 
     def test_the_first_time_brings_the_last_week(self):
@@ -43,6 +43,15 @@ class ExchangeRates(LibraryCase):
         self.assertEqual(len(rows), 16)
         self.assertEqual(rows[-2], {"date": dt.date(2026, 12, 23), "base": "USD", "currency": "BRL", "rate": Decimal("5.661")})
         self.assertEqual(got.cursor, {"last": "2026-12-23"})
+
+    def test_the_last_day_is_the_one_of_the_pipeline(self):
+        """Às 12:00 de 23/12 em UTC já é dia 24 em Auckland. E uma corrida antiga, feita de novo, acaba no dia dela."""
+        got, seen = self.ask(job={"zone": "Pacific/Auckland"}, start_from="1d")
+        self.good(got)
+        self.assertEqual((seen[0].query["from"], seen[0].query["to"]), ("2026-12-23", "2026-12-24"))
+        got, seen = self.ask(cursor={"last": "2026-12-23"}, job={"day": "2026-12-10"})
+        self.good(got)
+        self.assertEqual((seen[0].query["from"], seen[0].query["to"], got.cursor), ("2026-12-05", "2026-12-10", {"last": "2026-12-23"}))
 
     def test_the_next_time_reads_the_last_days_again(self):
         """O banco corrige a taxa de ontem: sem reler, a tabela ficaria com o número velho para sempre."""
@@ -110,7 +119,7 @@ class ExchangeRates(LibraryCase):
 
     def test_a_wrong_setting_is_explained_before_any_request(self):
         for config, text in (({"base": ""}, '"base" needs currency codes'), ({"base": "USD EUR"}, '"base" is one currency'),
-                             ({"currencies": "REAL"}, '"REAL" is not one'), ({"start_from": "23/12/2026"}, "must be a date like 2026-01-01"),
+                             ({"currencies": "REAL"}, '"REAL" is not one'), ({"start_from": "23/12/2026"}, "or a date, like 2026-01-31"),
                              ({"start_from": "2027-01-01"}, "has not come yet"),
                              ({"bank": "../v1"}, "is not the key of a central bank")):
             with self.subTest(config):

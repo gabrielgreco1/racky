@@ -52,7 +52,7 @@ credenciais NUNCA ficam aqui: moram em `$RACKY_HOME/pipelines/<name>/` e no cofr
   {"id": "postgres", "kind": "destination", "after": ["prices-look-right"], "connector": "postgres", "connection": "shop-prod",
    "config": {"table": "hotel_prices"}, "key": ["hotel", "collected_on"]},
   {"id": "archive", "kind": "destination", "after": ["prices-look-right"], "connector": "s3", "connection": "aws", "how": "append",
-   "config": {"bucket": "acme-archive", "path": "hotels/{date}.csv"}}]}
+   "config": {"path": "hotels/{date}.csv"}}]}
 ```
 
 ## Como cada modo funciona
@@ -67,7 +67,9 @@ credenciais NUNCA ficam aqui: moram em `$RACKY_HOME/pipelines/<name>/` e no cofr
 - **`tables`** (fonte): quais tabelas do conector vêm. Só elas são pedidas, limpas e mandadas adiante, e o login pede só os escopos delas. Obrigatório quando o
   conector dá mais de uma: sem isso, reembolsos cairiam na tabela de pedidos.
 - **`add`** (fonte): `{tabela: {coluna: {"from", "type", ...}}}`, coluna a mais tirada da linha crua, com o mesmo formato de `gives`. Vale mais que a de `gives`
-  com o mesmo nome. O `check` recusa um `from` que não existe em `samples/<tabela>.json`, mesmo que exista no exemplo do webhook.
+  com o mesmo nome. O `check` recusa um `from` que não existe em `samples/<tabela>.json`, mesmo que exista no exemplo do webhook. Coluna que é da pessoa
+  (de um banco, ou dentro de `data` de um arquivo) não está no exemplo da biblioteca e não é conferida.
+- **Nome que começa com `_`** é do Racky (`_v`, `_table`, `_deleted`…): o motor tira da linha antes do destino. O `check` recusa em `key`, `match`, `add` e `gives`; num passo, dê outro nome à coluna.
 - **`keep`** (fonte): o motor guarda a linha atual de cada `key` (a do nó; sem ela, a da tabela) e qualquer passo lê todas com `ctx.rows("<fonte>")`, em `live` e
   em `runs`. É assim que um pedido acha o preço da semana passada. O passo procura nos dois sentidos: preço que chega busca os pedidos dele e os manda de novo.
 - **`alerts`**: `from` = um destino. Regras de linha e mais `passed` (dia sem hora só passa no dia seguinte, no `zone`; `"after": "5d"` conta cinco dias depois do

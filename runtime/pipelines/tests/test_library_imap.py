@@ -18,9 +18,10 @@ from unittest import mock
 
 from racky import clean, model
 from racky.connect import standard
+from racky.engine import worker
 from racky.places.mac.proxy import Proxy
 
-from tests.fake_imap import HOST, OPENSSL, FakeImap, letter, xlsx
+from tests.fake_imap import HOST, OPENSSL, FakeImap, Folder, letter, xlsx
 from tests.library_case import Got, LibraryCase
 
 NOW = 1798027200  # 2026-12-23T12:00:00Z
@@ -29,7 +30,12 @@ HURRY = "racky.engine.worker.Context.hurry"
 
 
 class EveryMailbox:
-    """Quem usa dá `arrive(raw, at)`, que põe um e-mail na caixa, `forget()`, em que o app esquece a posição, e `ask(cursor, **config)`."""
+    """Quem usa dá `arrive(raw, at)`, que põe um e-mail na caixa, `forget()`, em que o app esquece a posição, e `ask(cursor, **config)`,
+    com o que é do nó inteiro (tabelas, fuso) em `job`."""
+
+    def files_read(self) -> int:
+        """Quantos arquivos a última visita baixou. No IMAP eles vêm dentro do e-mail."""
+        return 0
 
     def started(self, **config: Any) -> dict[str, Any]:
         """A posição depois da primeira visita, que não traz nada."""
@@ -128,18 +134,39 @@ class EveryMailbox:
                 cursor, seen = got.cursor, seen + self.subjects(got)
         self.assertEqual(seen, ["Stock 1", "Stock 2", "Stock 3"])
 
+    def test_only_the_tables_asked_for(self):
+        cursor = self.started()
+        self.arrive(letter(("stock.csv", CSV)))
+        both = self.good(self.ask(cursor))
+        only = self.good(self.ask(cursor, job={"tables": ["emails"]}))
+        self.assertEqual([set(page["tables"]) for page in only.pages], [{"emails"}, set()])
+        self.assertEqual(self.rows(only)[0]["attachments"], [{"file": "stock.csv", "size": len(CSV)}])  # diz que o arquivo veio, sem abrir
+        self.assertEqual(self.files_read(), 0)
+        only = self.good(self.ask(cursor, job={"tables": ["attachments"]}))
+        self.assertEqual([set(page["tables"]) for page in only.pages], [{"attachments"}, set()])
+        self.assertEqual(only.raw("attachments"), both.raw("attachments"))
+        self.assertEqual(self.good(self.ask(only.cursor, job={"tables": ["attachments"]})).raw("attachments"), [])
+
     def test_starts_some_days_back_when_asked(self):
-        days = ("16T11:59", "16T12:01", "22T10:00", "22T10:05", "22T10:10", "23T10:00")  # sete dias antes é dia 16, ao meio-dia
+        days = ("15T23:59", "16T00:00", "22T10:00", "22T10:05", "22T10:10", "23T10:00")  # sete dias antes é dia 16, desde a meia-noite
         for number, when in enumerate(days, 1):
             self.arrive(letter(Subject=f"Stock {number}", Message_ID=f"<{number}@supplier.example>"), at=f"2026-12-{when}:00+00:00")
-        whole, wanted = self.good(self.ask(None, start_from=7)), [f"Stock {number}" for number in range(2, 7)]
+        whole, wanted = self.good(self.ask(None, start_from="7d")), [f"Stock {number}" for number in range(2, 7)]
         self.assertEqual(self.subjects(whole), wanted)
         with mock.patch.object(self.helper("racky_mail"), "RECENT", 1):  # um dia pode ter mais do que `recent` lembra: a data também anda
-            for before, after in self.from_each_page(self.good(self.ask(None, start_from=7))):
+            for before, after in self.from_each_page(self.good(self.ask(None, start_from="7d"))):
                 self.assertEqual(self.subjects(before, after), wanted)
+        self.assertEqual(self.subjects(self.good(self.ask(None, start_from="2026-12-16"))), wanted)
         self.numbered(1, minute=9)
         self.assertEqual(self.subjects(self.good(self.ask(whole.cursor))), ["Stock 10"])
-        self.assertIn("number of days", self.ask(None, start_from="last week").error["text"])
+        got = self.ask(None, start_from="last week")
+        self.assertEqual((got.error["kind"], got.error["text"]), ("stop", '"start_from" must be days, like 60d, or a date, like 2026-01-31.'))
+
+    def test_the_first_day_starts_at_midnight_in_the_zone_of_the_pipeline(self):
+        for number, when in enumerate(("02:59", "03:00"), 1):  # meia-noite em São Paulo é 03:00 em UTC
+            self.arrive(letter(Subject=f"Stock {number}", Message_ID=f"<{number}@supplier.example>"), at=f"2026-12-22T{when}:00+00:00")
+        got = self.good(self.ask(None, start_from="1d", job={"zone": "America/Sao_Paulo"}))
+        self.assertEqual(self.subjects(got), ["Stock 2"])
 
     def test_when_the_app_forgets_the_position_the_dates_bring_it_back(self):
         self.arrive(letter(Subject="From before", Message_ID="<0@supplier.example>"), at="2026-12-23T11:59:00+00:00")
@@ -174,6 +201,14 @@ class EveryMailbox:
                 self.assertEqual("".join(number[one] for one in self.subjects(got)), wanted)
                 self.assertEqual(self.good(self.ask(got.cursor, **config)).raw("emails"), [])  # o que não passou também não volta
         self.assertIn("is not an address", self.ask(cursor, **{"from": "supplier"}).error["text"])
+
+    def test_a_sender_that_only_looks_like_the_supplier(self):
+        cursor = self.started()
+        for number, address in enumerate(("stock@evil-supplier.example", "stock@supplier.example.evil.example", "stock@straße.example",
+                                          "evil@evil.example, stock@supplier.example")):
+            self.arrive(f"From: Stock <{address}>\r\nMessage-ID: <{number}@x.example>\r\n\r\nHi.".encode())
+        for sender in ("*@supplier.example", "*@strasse.example"):  # `ß` e `ss` são dois domínios, de dois donos
+            self.assertEqual(self.good(self.ask(cursor, **{"from": sender})).raw("emails"), [])
 
     # As planilhas ----------------------------------------------------------------------------------------------------------------
     def test_every_kind_of_file(self):
@@ -294,6 +329,9 @@ class EveryMailbox:
             with self.subTest(app):
                 other = model.connector(json.loads((model.LIBRARY / app / "connector.json").read_text()))
                 self.assertEqual((self.connector().gives, self.connector().says), (other.gives, other.says))
+                settings = [[{**one, "title": "", "hint": ""} if one["name"] == "folder" else one for one in connector.settings if one["name"] != "host"]
+                            for connector in (self.connector(), other)]  # no Gmail a pasta se chama etiqueta
+                self.assertEqual(*settings)
                 self.assertEqual((self.folder / "racky_mail.py").read_bytes(), (model.LIBRARY / app / "racky_mail.py").read_bytes())
 
     def test_follows_the_standard(self):
@@ -315,8 +353,8 @@ class ImapTests(EveryMailbox, LibraryCase):
     def forget(self) -> None:
         self.mail.folders["INBOX"].number_again()
 
-    def ask(self, cursor: Any = None, now: int = NOW, do: str = "fetch", **config: Any) -> Got:
-        return self.call(do, config=config, cursor=cursor, now=now, access={"values": self.values})
+    def ask(self, cursor: Any = None, now: int = NOW, do: str = "fetch", job: dict[str, Any] | None = None, **config: Any) -> Got:
+        return self.call(do, config=config, cursor=cursor, now=now, access={"values": self.values}, **job or {})
 
     def refused(self, **config: Any) -> tuple[str, str]:
         got = self.ask(**config)
@@ -375,9 +413,19 @@ class ImapTests(EveryMailbox, LibraryCase):
                 cursor = self.started(folder=asked)
                 self.arrive(letter(), folder=folder)
                 self.assertEqual(len(self.good(self.ask(cursor, folder=asked)).raw("emails")), 1)
-        for self.mail.flat in (False, True):
+        for self.mail.between in ("/", None):
             self.assertEqual(self.refused(folder="Clients"),
                              ("stop", 'There is no folder "Clients" in this mailbox. It has: INBOX, Suppliers, Relatórios.'))
+
+    def test_a_folder_is_written_as_in_the_other_mailboxes(self):
+        for self.mail.between, name in (("/", "INBOX/Suppliers"), (".", "INBOX.Suppliers"), ("\\", "INBOX\\Suppliers")):
+            self.mail.folders = {"INBOX": Folder(), name: Folder()}
+            for asked in ("Inbox/Suppliers", "suppliers", name):
+                with self.subTest(name=name, asked=asked):
+                    cursor = self.started(folder=asked)
+                    self.arrive(letter(), folder=name)
+                    self.assertEqual(len(self.good(self.ask(cursor, folder=asked)).raw("emails")), 1)
+            self.assertIn("It has: INBOX, INBOX/Suppliers.", self.refused(folder="Clients")[1])
 
     def test_a_line_that_falls_goes_on_later(self):
         cursor = self.started()
@@ -411,7 +459,7 @@ class ImapTests(EveryMailbox, LibraryCase):
 
     def test_on_a_mac_everything_goes_through_the_proxy(self):
         """O código preso só alcança a rede por ele. Quando não dá, é ele que sabe o motivo, e a pessoa precisa ler esse motivo."""
-        proxy = Proxy([HOST], private_ok=("127.0.0.1",))
+        proxy = Proxy([HOST], near=f"{HOST}:993")
         self.addCleanup(proxy.close)
         self.enterContext(mock.patch.dict(os.environ, {"https_proxy": f"http://127.0.0.1:{proxy.port}"}))
         cursor = self.started()
@@ -434,6 +482,50 @@ class ImapTests(EveryMailbox, LibraryCase):
         self.arrive(letter(text="Two."), at="2026-12-23T12:02:00+00:00")  # este é uma cópia de verdade
         rows = self.rows(self.good(self.ask(cursor)))
         self.assertEqual(([row["text"] for row in rows], len({row["message_id"] for row in rows})), (["One.", "Two."], 2))
+
+    def test_a_sender_written_to_deceive_the_filter(self):
+        """O que o servidor confere (SPF, DMARC) é o endereço como ele viaja. Decifrar um domínio, ou escolher entre dois, daria outro."""
+        cursor = self.started()
+        for number, sender in enumerate(("Stock <stock@=?utf-8?q?supplier.example?=>", "<evil@evil.example>, <stock@supplier.example>")):
+            self.arrive(f"From: {sender}\r\nMessage-ID: <{number}@x.example>\r\n\r\nHi.".encode())
+        self.assertEqual([row["from_email"] for row in self.rows(self.good(self.ask(cursor)))], [None, None])
+        self.arrive(b"From: Stock <evil@evil.example@supplier.example>\r\nMessage-ID: <2@x.example>\r\n\r\nHi.")  # `*` engoliria o de verdade
+        self.assertEqual(self.good(self.ask(cursor, **{"from": "*@supplier.example"})).raw("emails"), [])
+
+    def test_two_emails_without_a_name_in_the_same_second(self):
+        cursor = self.started()
+        for text in ("Stock of the north.", "Stock of the south, with more to say."):  # um robô manda os dois juntos, sem Message-ID
+            self.arrive(letter(text=text, Message_ID=None))
+        self.assertEqual(len({row["message_id"] for row in self.rows(self.good(self.ask(cursor)))}), 2)
+
+    def test_the_first_reading_of_a_mailbox_of_years(self):
+        """Os números de uma caixa têm buracos, às vezes de bilhões: perguntar por todos os números levaria horas."""
+        place = self.mail.folders["INBOX"]
+        for number in range(1, 8):
+            place.next = number * 500_000_000
+            self.numbered(1, minute=number)
+        connector = worker._module(str(self.folder), "connector.py")
+        for span, asked in ((3, 3), (7, 1), (50_000, 1)):
+            with self.subTest(span), mock.patch.object(connector, "SPAN", span):
+                self.mail.seen.clear()
+                whole = self.good(self.ask(None, start_from="60d"))
+                self.assertEqual(self.subjects(whole), [f"Stock {number}" for number in range(2, 9)])
+                self.assertEqual(sum(one.startswith("UID SEARCH") for one in self.mail.seen), asked)
+                for before, after in self.from_each_page(whole):
+                    self.assertEqual(len(self.subjects(before, after)), 7)
+                self.mail.seen.clear()
+                self.good(self.ask(whole.cursor))  # no dia a dia, ninguém pergunta onde cortar
+                self.assertEqual([one for one in self.mail.seen if one.startswith("FETCH")], [])
+
+    def test_the_time_ends_before_any_email_is_found(self):
+        for day in range(1, 10):
+            self.arrive(letter(Message_ID=f"<{day}@supplier.example>"), at=f"2026-11-0{day}T12:00:00+00:00")
+        connector, cursor, uids = worker._module(str(self.folder), "connector.py"), None, [mail.uid for mail in self.mail.folders["INBOX"].mails]
+        with mock.patch.object(connector, "SPAN", 3), mock.patch(HURRY, return_value=True):
+            for done in (3, 6, 9):  # nenhum e-mail serve: mesmo assim cada visita pergunta por um pedaço, e guarda onde parou
+                self.mail.seen.clear()
+                cursor = self.good(self.ask(cursor, start_from="2026-12-20")).cursor
+                self.assertEqual((cursor["uid"], sum(one.startswith("UID SEARCH") for one in self.mail.seen)), (uids[done - 1], 1))
 
     def test_letters_of_every_kind(self):
         text = b"Content-Type: text/plain; charset=%s\r\nContent-Transfer-Encoding: 8bit\r\n\r\n%s"

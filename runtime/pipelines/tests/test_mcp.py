@@ -526,8 +526,9 @@ class SigningIn(McpCase):
         connection = self.enter(remote)
         server = {
             "title": "Acme", "authorize": f"{door.url}/authorize", "token": f"{door.url}/token", "device": "", "issuer": door.url,
-            "sends_issuer": False, "secret": "optional", "client_auth": "body", "separator": " ", "extra": {}, "says": {},
-            "resource": remote.url, "partial": False, "keep": ()}
+            "sends_issuer": False, "secret": "optional", "client_auth": "body", "separator": " ", "extra": {},
+            "says": {"invalid_client": "{title} does not remember Racky anymore. Sign in again."},  # o registro na hora não dura para sempre
+            "resource": remote.url, "partial": False, "keep": (), "rotates": True}
         self.assertEqual(connection, {
             "provider": "mcp", "kind": "oauth", "account": "", "client_id": "client-1-of-acme", "client_secret": "", "signed_in_at": NOW,
             "renewed_at": NOW, "access_token": "access-3-of-acme", "refresh_token": "refresh-4-of-acme", "expires_at": NOW + 3600,
@@ -542,6 +543,19 @@ class SigningIn(McpCase):
         self.assertNotEqual(later["access_token"], connection["access_token"])
         self.assertEqual((door.asked[-1]["grant_type"], door.asked[-1]["resource"]), ("refresh_token", remote.url))
         self.assertEqual(self.signed(later).tools(), [TOOL])
+
+    def test_a_server_that_forgot_racky_says_so(self) -> None:
+        remote, door = self.closed()
+        connection = self.enter(remote)
+        door.app = "another"
+        error = self.refused(auth.SignInAgain, lambda: oauth.renew(connection, NOW, client=self.web))
+        self.assertEqual(error.reason, "Acme does not remember Racky anymore. Sign in again.")
+
+    def test_signing_in_again_keeps_what_the_person_allowed(self) -> None:
+        remote, _ = self.closed()
+        held = auth.allow(self.enter(remote), "orders", APP)
+        self.assertEqual(self.enter(remote, old=held)["for"], held["for"])
+        self.assertFalse(auth.copies(held))
 
     def test_an_older_server_that_is_closed(self) -> None:
         remote, _ = self.closed("2025-06-18")
@@ -726,6 +740,18 @@ class Discovery(McpCase):
                 web = Recorded(f"{site}/mcp", challenge, {site + path: document for path, document in documents.items()})
                 self.assertIn(words, self.refused(auth.SignInFailed, lambda: mcp.discover(f"{site}/mcp", client=web)).reason)
                 self.assertEqual([url for url in web.asked if not url.startswith(site)], [])
+
+    def test_a_server_on_the_web_cannot_send_racky_into_the_network_of_the_person(self) -> None:
+        here, inside = "http://127.0.0.1:47231/callback", "https://mcp.corp.internal/mcp"
+        for page in ("https://router/x", "https://printer.local/x", "https://metadata.google.internal/x", "https://nas.lan./x",
+                     "https://127.0.0.%31/x", "https://10.0.0.5/x"):
+            with self.subTest(page):
+                self.assertFalse(oauth.safe(page, by="https://mcp.example.com/mcp"))
+                self.assertFalse(oauth.safe(page))
+        self.assertTrue(oauth.safe("https://sso.corp.internal/authorize", by=inside))  # quem já está na rede dela pode
+        self.assertTrue(oauth.safe("https://sso.corp.internal/authorize", by=here))
+        for page in ("https://10.0.0.5/x", "https://localhost/x", "https://x.localhost/x"):
+            self.assertFalse(oauth.safe(page, by=inside))
 
     def test_descriptions_that_are_refused(self) -> None:
         remote, door = self.closed()

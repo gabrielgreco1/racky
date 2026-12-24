@@ -82,9 +82,9 @@ class GitHubTests(LibraryCase):
         """Uma issue por dia de dezembro, com o número igual ao dia."""
         return [{**self.issue, "number": day, "updated_at": f"2026-12-{day:02}T10:00:00Z"} for day in days]
 
-    def ask(self, github, bring="repo_issues", **job):
+    def ask(self, github, *tables, **job):
         with FakeServer(github) as server, self.at({"api.github.com": server}):
-            got = self.call("fetch", config={"repository": "acme/shop", "bring": bring, **job.pop("config", {})}, **job)
+            got = self.call("fetch", config={"repository": "acme/shop", **job.pop("config", {})}, tables=tables or ("repo_issues",), **job)
         self.seen = server.seen
         return got
 
@@ -125,11 +125,12 @@ class GitHubTests(LibraryCase):
     def test_start_from(self):
         got = self.ask(GitHub(issues=self.issues(1, 2, 3, 4, 5)), config={"start_from": "2026-12-03"})
         self.assertEqual(self.numbers(got), ["5", "4", "3"])
-        self.assertIn('"start_from" must be a date', self.ask(GitHub(issues=[]), config={"start_from": "12/03/2026"}).error["text"])
+        self.assertEqual(self.numbers(self.ask(GitHub(issues=self.issues(1, 2, 3, 4, 5)), config={"start_from": "20d"})), ["5", "4", "3"])
+        self.assertIn('"start_from" must be days', self.ask(GitHub(issues=[]), config={"start_from": "12/03/2026"}).error["text"])
 
     def test_pull_requests_come_only_from_their_own_list(self):
         mixed = GitHub(issues=[self.issue, {**self.issue, "number": 1350, "pull_request": {"merged_at": None}}], pulls=[self.pull])
-        got = self.good(self.ask(mixed, bring="repo_issues, pull_requests"))
+        got = self.good(self.ask(mixed, "repo_issues", "pull_requests"))
         self.assertEqual((self.numbers(got), self.numbers(got, "pull_requests")), (["1347"], ["1350"]))
         row = got.rows("pull_requests")[0]
         self.assertEqual((row["repository"], row["base_branch"], row["head_branch"]), ("acme/shop", "main", "fix/coupons"))
@@ -137,7 +138,7 @@ class GitHubTests(LibraryCase):
                          ("2026-12-23T11:40:02+00:00", False, ["checkout"], ["bruno-example"]))
 
     def test_a_repository_without_pull_requests_or_commits_is_empty_not_wrong(self):
-        got = self.good(self.ask(GitHub(issues=[], commits=[]), bring=""))
+        got = self.good(self.ask(GitHub(issues=[], commits=[]), "repo_issues", "pull_requests", "commits"))
         self.assertEqual([got.raw(table) for table in ("repo_issues", "pull_requests", "commits")], [[], [], []])
 
     def test_missing_fields(self):
@@ -149,17 +150,17 @@ class GitHubTests(LibraryCase):
     def test_commits_of_an_old_branch_merged_today(self):
         new, old = [{name: value for name, value in commit.items() if name != "repository"} for commit in self.sample("commits.json")]
         github = GitHub(commits=[old])
-        first = self.ask(github, bring="commits")
+        first = self.ask(github, "commits")
         self.assertEqual([(row["repository"], row["sha"]) for row in first.rows("commits")], [("acme/shop", old["sha"])])
-        self.good(self.ask(github, bring="commits", config={"start_from": "2026-12-20"}))
+        self.good(self.ask(github, "commits", config={"start_from": "2026-12-20"}))
         self.assertEqual(self.seen[-1].query["since"], "2026-12-20T00:00:00Z")
         late = {**old, "sha": "0" * 40, "late": True}
         github.items["commits"] = [new, old, late]  # a data de `late` é de antes do último que lemos
-        second = self.good(self.ask(github, bring="commits", cursor=first.cursor))
+        second = self.good(self.ask(github, "commits", cursor=first.cursor))
         self.assertEqual({row["sha"] for row in second.rows("commits")}, {new["sha"], "0" * 40})
-        self.assertEqual(self.good(self.ask(github, bring="commits", cursor=second.cursor)).pages, [])
+        self.assertEqual(self.good(self.ask(github, "commits", cursor=second.cursor)).pages, [])
         github.items["commits"] = [{**new, "sha": "f" * 40}]  # a história foi reescrita: a ponta que conhecíamos sumiu
-        self.assertEqual([row["sha"] for row in self.ask(github, bring="commits", cursor=second.cursor).rows("commits")], ["f" * 40])
+        self.assertEqual([row["sha"] for row in self.ask(github, "commits", cursor=second.cursor).rows("commits")], ["f" * 40])
         self.assertEqual(self.seen[-1].query["sha"], "f" * 40)
 
     def test_waits_as_long_as_github_asks(self):
@@ -181,7 +182,6 @@ class GitHubTests(LibraryCase):
         got = self.ask(lambda seen: (404, {"message": "Not Found"}))
         self.assertEqual((got.error["kind"], got.error["text"][:41]), ("stop", 'GitHub has no repository "acme/shop", or '))
         self.assertEqual(self.ask(lambda seen: (401, {"message": "Bad credentials"})).error["kind"], "sign_in")
-        self.assertIn('"bring" takes', self.ask(GitHub(), bring="stars").error["text"])
 
     def test_a_public_repository_needs_no_sign_in(self):
         self.good(self.ask(GitHub(issues=[self.issue]), config={"repository": "https://github.com/acme/shop.git"}))
@@ -189,11 +189,11 @@ class GitHubTests(LibraryCase):
         self.assertEqual(self.seen[0].headers["x-github-api-version"], "2026-03-10")
 
     # Webhook -----------------------------------------------------------------------------------------------------------------------
-    def event(self, name, change=None, config=None):
+    def event(self, name, change=None, **job):
         sample = self.sample(name)
         body = {**sample["body"], **(change or {})}
         event = {"type": sample["headers"]["X-GitHub-Event"], "headers": sample["headers"], "body": body}
-        return self.good(self.call("rows", config={"repository": "acme/shop", **(config or {})}, event=event))
+        return self.good(self.call("rows", config={"repository": "acme/shop"}, event=event, **job))
 
     def test_each_event_becomes_clean_rows(self):
         issue = self.event("issues.json").rows("repo_issues")[0]
@@ -208,12 +208,12 @@ class GitHubTests(LibraryCase):
 
     def test_the_webhook_and_the_question_give_the_same_row(self):
         for name, table in (("issues.json", "repo_issues"), ("pull-request.json", "pull_requests")):
-            asked = self.good(self.ask(GitHub(issues=[self.issue], pulls=[self.pull]), bring=table))
+            asked = self.good(self.ask(GitHub(issues=[self.issue], pulls=[self.pull]), table))
             self.assertEqual(self.event(name).rows(table), asked.rows(table))
 
     def test_events_that_are_not_rows(self):
         self.assertEqual(self.event("push.json", {"ref": "refs/heads/try/search"}).value, {})
-        self.assertEqual(self.event("issues.json", config={"bring": "commits"}).value, {})
+        self.assertEqual(self.event("issues.json", tables=["commits"]).value, {})
         ping = {"type": "ping", "body": {"zen": "Keep it logically awesome.", "hook_id": 1}}
         self.assertEqual(self.good(self.call("rows", config={"repository": "acme/shop"}, event=ping)).value, {})
 
@@ -246,6 +246,8 @@ class GitHubTests(LibraryCase):
             ours = github.hooks[1]
             self.assertEqual(ours["config"], {"url": ADDRESS, "content_type": "json", "secret": again["secret"], "insecure_ssl": "0"})
             self.assertEqual((ours["events"], ours["active"]), (["issues", "pull_request", "push"], True))
+            self.good(self.call("register", config=config, address=ADDRESS, tables=["repo_issues"]))
+            self.assertEqual(github.hooks[1]["events"], ["issues"])  # só o que o nó traz
             for _ in range(2):  # apagar o que já foi apagado não é erro
                 self.good(self.call("unregister", config=config, registered=again))
             self.assertEqual(github.hooks, [other])

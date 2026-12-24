@@ -61,11 +61,12 @@ class LinkedInAds(LibraryCase):
         self.server = self.enterContext(FakeServer(self.app_.answer))
         self.enterContext(self.at({"api.linkedin.com": self.server}))
 
-    def ask(self, cursor=None, now=NOW, attempt=1, run=None, most=10 ** 6, **config):
+    def ask(self, cursor=None, now=NOW, attempt=1, run=None, most=10 ** 6, tables=("campaigns", "daily_results"), zone="UTC", **config):
         """`most`: quantos pedidos cabem no tempo desta chamada."""
         before = len(self.server.seen)
         with mock.patch.object(worker.Context, "hurry", lambda ctx: len(self.server.seen) - before >= most):
-            got = self.call("fetch", config=config, access={"headers": {"Authorization": "Bearer t"}}, cursor=cursor, now=now, attempt=attempt, run=run)
+            got = self.call("fetch", config=config, access={"headers": {"Authorization": "Bearer t"}}, cursor=cursor, now=now,
+                            attempt=attempt, run=run, tables=list(tables), zone=zone)
         self.seen = self.server.seen[before:]
         return got
 
@@ -112,26 +113,39 @@ class LinkedInAds(LibraryCase):
         self.assertEqual(got.cursor, {"days": {"501": "2026-12-23", "502": "2026-12-23"}})
 
     def test_the_last_month_is_read_again_and_the_far_past_only_once(self):
-        got = self.good(self.ask(account="501", bring="daily_results"))
+        got = self.good(self.ask(account="501", tables=["daily_results"]))
         self.assertEqual(self.ranges(), ["2026-11-23 2026-12-23"])
-        self.good(self.ask(got.cursor, NOW + DAY, account="501", bring="daily_results"))
+        self.good(self.ask(got.cursor, NOW + DAY, account="501", tables=["daily_results"]))
         self.assertEqual(self.ranges(), ["2026-11-23 2026-12-24"])
-        got = self.good(self.ask(account="501", bring="daily_results", start_from="2026-01-01", most=2))
+        got = self.good(self.ask(account="501", tables=["daily_results"], start_from="2026-01-01", most=2))
         self.assertEqual(self.ranges(), ["2026-01-01 2026-03-31"])
-        got = self.good(self.ask(got.cursor, NOW + DAY, account="501", bring="daily_results", start_from="2026-01-01"))
+        got = self.good(self.ask(got.cursor, NOW + DAY, account="501", tables=["daily_results"], start_from="2026-01-01"))
         self.assertEqual(self.ranges(), ["2026-04-01 2026-06-29", "2026-06-30 2026-09-27", "2026-09-28 2026-12-24"])
         self.assertEqual(got.cursor, {"days": {"501": "2026-12-23"}}, "what still changed when this reading began is read again")
+
+    def test_only_the_chosen_tables_are_asked(self):
+        for table, path in (("campaigns", "/rest/adAccounts/501/adCampaigns"), ("daily_results", "/rest/adAnalytics")):
+            with self.subTest(table):
+                got = self.good(self.ask(account="501", tables=[table]))
+                self.assertEqual([one.path for one in self.seen], ["/rest/adAccounts/501", path])
+                self.assertEqual({name for page in got.pages for name in page["tables"]}, {table})
+
+    def test_it_starts_on_the_day_the_person_asked(self):
+        for zone in ("America/Sao_Paulo", "Asia/Tokyo"):
+            for asked in ("5d", "2026-12-18"):
+                self.good(self.ask(account="501", tables=["daily_results"], start_from=asked, zone=zone))
+                self.assertEqual(self.ranges(), ["2026-12-18 2026-12-23"])
 
     def test_a_full_answer_is_split_until_nothing_is_missing(self):
         """A resposta para em 15 mil linhas sem dizer nada. Aceitar essa resposta perderia os últimos dias do período."""
         self.app_.most = 10
         with mock.patch.object(worker._module(str(self.folder), "connector.py"), "MOST", 10):
-            got = self.good(self.ask(account="502", bring="daily_results", start_from="2026-12-14"))
+            got = self.good(self.ask(account="502", tables=["daily_results"], start_from="2026-12-14"))
         found = {(row["day"], row["campaign_id"]) for row in got.rows("daily_results")}
         self.assertEqual(found, {(dt.date(2026, 12, day), n) for day in range(14, 24) for n in ("21", "22", "23")})
         self.assertEqual(self.ranges()[0], "2026-12-14 2026-12-23")
         with mock.patch.object(worker._module(str(self.folder), "connector.py"), "MOST", 3):
-            got = self.ask(account="502", bring="daily_results", start_from="2026-12-23")
+            got = self.ask(account="502", tables=["daily_results"], start_from="2026-12-23")
         self.assertIn("more than 15,000 campaigns", got.error["text"])
 
     def test_a_round_cut_anywhere_ends_and_brings_each_row_once(self):
@@ -180,7 +194,7 @@ class LinkedInAds(LibraryCase):
     def test_the_account_can_be_pasted_from_the_browser(self):
         for account in ("https://www.linkedin.com/campaignmanager/accounts/502/campaigns", "urn:li:sponsoredAccount:502", ["502"], "502"):
             with self.subTest(account):
-                self.assertEqual({row["account_id"] for row in self.good(self.ask(account=account, bring="campaigns")).rows("campaigns")}, {"502"})
+                self.assertEqual({row["account_id"] for row in self.good(self.ask(account=account, tables=["campaigns"])).rows("campaigns")}, {"502"})
         self.assertIn("must be the number", self.ask(account="Acme").error["text"])
 
     def test_every_refusal_says_what_to_do(self):
