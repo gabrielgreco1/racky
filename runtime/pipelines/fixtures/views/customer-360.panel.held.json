@@ -1,0 +1,107 @@
+{
+ "rev": 1,
+ "node": "shopify",
+ "mark": {
+  "logo": "shopify"
+ },
+ "title": "Shopify",
+ "tabs": [
+  {
+   "id": "held",
+   "label": "Waiting"
+  },
+  {
+   "id": "arrives",
+   "label": "What arrives"
+  },
+  {
+   "id": "live",
+   "label": "Live"
+  },
+  {
+   "id": "data",
+   "label": "Customers"
+  },
+  {
+   "id": "code",
+   "label": "Code"
+  },
+  {
+   "id": "settings",
+   "label": "Settings"
+  }
+ ],
+ "tab": "held",
+ "caption": "5 of 12",
+ "actions": [
+  {
+   "id": "discard",
+   "label": "Discard",
+   "style": "plain",
+   "args": {
+    "incident": "i-9"
+   },
+   "ask": "Discard 12 orders? They will not be saved."
+  },
+  {
+   "id": "release",
+   "label": "Send them again",
+   "style": "outline",
+   "args": {
+    "incident": "i-9"
+   }
+  }
+ ],
+ "newer": null,
+ "body": {
+  "kind": "held",
+  "more": null,
+  "rows": [
+   {
+    "id": "h0",
+    "mark": {
+     "logo": "shopify"
+    },
+    "title": "Order 5821",
+    "text": "total_price is missing",
+    "at": "14:00:12"
+   },
+   {
+    "id": "h1",
+    "mark": {
+     "logo": "shopify"
+    },
+    "title": "Order 5822",
+    "text": "total_price is missing",
+    "at": "14:01:12"
+   },
+   {
+    "id": "h2",
+    "mark": {
+     "logo": "shopify"
+    },
+    "title": "Order 5823",
+    "text": "total_price is missing",
+    "at": "14:02:12"
+   },
+   {
+    "id": "h3",
+    "mark": {
+     "logo": "shopify"
+    },
+    "title": "Order 5824",
+    "text": "total_price is missing",
+    "at": "14:03:12"
+   },
+   {
+    "id": "h4",
+    "mark": {
+     "logo": "shopify"
+    },
+    "title": "Order 5825",
+    "text": "total_price is missing",
+    "at": "14:04:12"
+   }
+  ]
+ }
+}

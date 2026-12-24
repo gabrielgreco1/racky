@@ -2,6 +2,7 @@ import contextlib
 import gzip
 import socket
 import threading
+import tracemalloc
 import unittest
 from unittest import mock
 
@@ -41,6 +42,13 @@ class HTTPTests(unittest.TestCase):
             with self.assertRaises(HTTPError):
                 self.client(server, tries=3).post("/again", json={}, repeat=True)
             self.assertEqual(len(server.seen), 3)
+
+    def test_what_stands_in_front_of_the_server_also_passes(self):
+        """A Cloudflare responde 520 a 524 e 530 quando não alcança o servidor do app: é tão passageiro quanto um 502."""
+        for status in (520, 521, 522, 523, 524, 530):
+            answers = [(status, "<html>"), (200, "ok")]
+            with self.subTest(status), FakeServer(lambda s, answers=answers: answers.pop(0)) as server:
+                self.assertEqual(self.client(server).get("/").text, "ok")
 
     def test_gives_up_when_asked_to_wait_too_long(self):
         with FakeServer(lambda s: (429, "", {"retry-after": "3600"})) as server:
@@ -83,6 +91,22 @@ class HTTPTests(unittest.TestCase):
         with FakeServer(lambda s: (404, gzip.compress(b'{"a":1}'), {"content-encoding": "gzip"})) as server:
             got = self.client(server).get("/", ok=(200, 404))
         self.assertEqual((got.status, got.json()), (404, {"a": 1}))
+
+    def test_a_small_answer_that_opens_huge_and_one_that_is_damaged(self):
+        whole = gzip.compress(b"a" * 1000)
+        huge = gzip.compress(b"\0" * 50_000_000)
+        for packed, words in ((huge, "larger than 1 MB"), (gzip.compress(b"\0" * 900_000) * 2, "larger than 1 MB"),
+                              (whole[:14] + b"\xff" * 4 + whole[18:], "damaged"), (whole[:-4], "damaged"), (whole + b"rubbish", "damaged")):
+            with self.subTest(words), FakeServer(lambda s: (200, packed, {"content-encoding": "gzip"})) as server:
+                tracemalloc.start()
+                with self.assertRaises(Unreachable) as caught:
+                    self.client(server, max_body=1024 * 1024, tries=1).get("/")
+                peak = tracemalloc.get_traced_memory()[1]
+                tracemalloc.stop()
+                self.assertIn(words, caught.exception.reason)
+                self.assertLess(peak, 8_000_000)
+        with FakeServer(lambda s: (200, whole + whole + b"\0\0", {"content-encoding": "gzip"})) as server:
+            self.assertEqual(self.client(server).get("/").body, b"a" * 2000)
 
     def test_everything_goes_through_the_proxy(self):
         asked = []

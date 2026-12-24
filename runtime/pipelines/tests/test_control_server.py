@@ -11,8 +11,9 @@ from pathlib import Path
 
 from fixtures.serve import Examples
 from racky.control.gate import CODE_SECONDS, Gate, Refused
-from racky.control.server import Server
-from racky.control.stream import Hub, Listener
+from racky.control import server as server_module
+from racky.control.server import READ, SEND, Server
+from racky.control.stream import Hub, Listener, line
 
 
 class ServerCase(unittest.TestCase):
@@ -124,6 +125,158 @@ class KeysTests(ServerCase):
         self.assertEqual(self.ask("GET", "/api/home", key=key)[0], 401)
 
 
+class WhoTests(ServerCase):
+    def test_an_agent_sees_nothing_that_is_only_of_the_person(self):
+        agent, person = self.gate.agent_token, self.web_key()
+        for path in ("/api/new", "/api/connections", "/api/sign-in/done", "/api/sessions", "/api/chat/s-1", "/api/computers", "/api/data", "/api/stream?topic=chat/s-1", "/api/stream?topic=home&topic=connections"):
+            with self.subTest(path):
+                self.assertEqual(self.ask("GET", path, key=agent)[0], 403)
+                if "stream" not in path:
+                    self.assertEqual(self.ask("GET", path, key=person)[0], 200)
+        self.assertEqual(self.ask("GET", "/api/computers/c-1/picture", key=agent)[0], 403)
+        for path in ("/api/pipelines", "/api/connections/actions", "/api/sign-ins/si-1", "/api/chat/s-1", "/api/chat/s-1/stop"):
+            self.assertEqual(self.ask("POST", path, {}, key=agent)[0], 403, path)
+
+    def test_only_the_app_is_at_the_other_end_of_the_bridge(self):
+        for key in (self.gate.agent_token, self.web_key()):
+            self.assertEqual(self.ask("GET", "/api/bridge", key=key)[0], 403)
+            self.assertEqual(self.ask("POST", "/api/bridge/push", {"topic": "sessions", "doc": {}}, key=key)[0], 403)
+            self.assertEqual(self.ask("POST", "/api/bridge/b-1", {"ok": True, "value": "secret"}, key=key)[0], 403)
+        self.assertEqual(self.ask("POST", "/api/bridge/push", {"topic": "sessions", "doc": {}}, key=self.gate.app_key)[0], 200)
+
+    def test_the_web_page_is_not_the_command(self):
+        self.assertEqual(self.ask("POST", "/api/cli", {"args": ["show"]}, key=self.web_key())[0], 403)
+
+    def test_what_is_not_in_the_tables_does_not_exist(self):
+        for path in ("/api/nothing", "/api/home/x", "/api/pipeline/hotel-prices", "/api/vault/stripe", "/api/pulse/customer-360"):
+            self.assertEqual(self.ask("GET", path, key=self.gate.app_key)[0], 404, path)
+        for path in ("/api/home", "/api/approve", "/api/pipelines/a/b/c", "/hotel-prices"):
+            self.assertEqual(self.ask("POST", path, {}, key=self.gate.app_key)[0], 404, path)
+        self.assertEqual({levels for levels in (*READ.values(), *SEND.values()) if "nobody" in levels}, set())
+
+
+class OfferedTests(ServerCase):
+    """O sim só vale para o que a pessoa recebeu: o servidor conta ao serviço cada `hash` que entregou, e a quem."""
+
+    def test_the_service_knows_which_plan_reached_which_person(self):
+        path, key = "/api/panel/hotel-prices/where/hotels/plan", self.web_key()
+        hash = self.ask("GET", path, key=key)[1]["body"]["hash"]
+        self.assertEqual(self.examples.shown, [("web", hash)])
+        self.ask("GET", path, key=self.gate.agent_token)
+        self.ask("GET", "/api/home", key=key)
+        self.assertEqual(self.examples.shown, [("web", hash)], "an agent never offers a plan to itself")
+
+    def test_also_when_it_comes_by_the_stream(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+        self.addCleanup(connection.close)
+        connection.request("GET", "/api/stream?topic=panel/hotel-prices/where/hotels/plan", headers={"Host": f"localhost:{self.server.port}", "Authorization": f"Bearer {self.gate.app_key}"})
+        doc = json.loads(connection.getresponse().readline())["doc"]
+        until = time.monotonic() + 3
+        while not self.examples.shown and time.monotonic() < until:
+            time.sleep(0.01)
+        self.assertEqual(self.examples.shown, [("app", doc["body"]["hash"])])
+
+
+class PageTests(ServerCase):
+    def test_every_address_of_the_page_is_the_same_file(self):
+        page = self.ask("GET", "/")[1]
+        for path in ("/hotel-prices", "/hotel-prices/where", "/connections", "/sessions", "/sessions/s-1", "/computers", "/data", "/library"):
+            status, body, headers = self.ask("GET", path)
+            self.assertEqual((status, body), (200, page), path)
+            self.assertIn("default-src 'none'", headers["content-security-policy"])
+
+    def test_what_is_not_an_address_of_the_page(self):
+        for path in ("/api", "/assets", "/api/where", "/assets/where", "/Hotel", "/a", "/hotel-prices/steps", "/hotel-prices/where/x", "/sessions/", "/sessions/a/b", "/hotel_prices", "/hotel-prices%00"):
+            self.assertIn(self.ask("GET", path)[0], (401, 404), path)
+
+    def test_brand_logos_are_public_and_the_ones_of_a_pipeline_are_not(self):
+        self.assertEqual(self.ask("GET", "/api/logos/shopify.svg")[0], 200)
+        for path in ("/api/logos/@customer-360/carrier_portal.svg", "/api/logos/%40customer-360/carrier_portal.svg"):
+            self.assertEqual(self.ask("GET", path)[0], 401, path)
+        status, _, headers = self.ask("GET", "/api/logos/@customer-360/carrier_portal.svg", key=self.web_key())
+        self.assertEqual((status, headers["content-type"]), (200, "image/svg+xml"))
+        self.assertIn("sandbox", headers["content-security-policy"])
+
+    def test_a_brand_racky_does_not_know_gets_the_neutral_drawing(self):
+        self.assertEqual(self.ask("GET", "/api/logos/no-such-brand.svg")[1], self.ask("GET", "/api/logos/app.svg")[1])
+        self.examples.logo = lambda name, dark: None
+        self.assertEqual(self.ask("GET", "/api/logos/shopify.svg")[0], 404)
+
+
+class PortTests(unittest.TestCase):
+    def test_both_addresses_have_the_same_number(self):
+        server = Server(Examples(), Path("/nowhere"))
+        self.addCleanup(lambda: [one.server_close() for one in server._servers])
+        self.assertEqual({one.server_address[1] for one in server._servers}, {server.port})
+
+    def test_half_a_port_is_not_ours(self):
+        """Outro programa em ::1 receberia o navegador da pessoa: sorteia outro número."""
+        with socket.socket(socket.AF_INET6) as other:
+            try:
+                other.bind(("::1", 0))
+            except OSError:
+                self.skipTest("this machine has no IPv6")
+            other.listen()
+            taken = other.getsockname()[1]
+            server = Server(Examples(), Path("/nowhere"), port=taken)
+            self.addCleanup(lambda: [one.server_close() for one in server._servers])
+            self.assertNotEqual(server.port, taken)
+            self.assertEqual(len(server._servers), 2)
+
+    def test_yesterdays_port_is_used_again(self):
+        first = Server(Examples(), Path("/nowhere"))
+        port = first.port
+        for one in first._servers:
+            one.server_close()
+        again = Server(Examples(), Path("/nowhere"), port=port)
+        self.addCleanup(lambda: [one.server_close() for one in again._servers])
+        self.assertEqual(again.port, port)
+
+    def test_a_mac_without_ipv6(self):
+        with unittest.mock.patch.object(server_module, "_Listen6", side_effect=OSError("no ::1")):
+            server = Server(Examples(), Path("/nowhere"))
+        self.addCleanup(lambda: [one.server_close() for one in server._servers])
+        self.assertEqual(len(server._servers), 1)
+
+
+class BridgeTests(ServerCase):
+    class Bridge:
+        def __init__(self):
+            self.said, self.ended = [], threading.Event()
+
+        def attach(self):
+            try:
+                yield {"id": "b-1", "op": "open", "args": {"url": "https://a.example/\u2028"}}
+                while True:
+                    time.sleep(0.02)
+                    yield {"ping": 1}
+            finally:
+                self.ended.set()
+
+        def answer(self, id, body):
+            self.said.append((id, body))
+
+        def push(self, topic, doc):
+            self.said.append((topic, doc))
+
+    def test_the_app_is_asked_and_answers(self):
+        bridge = self.examples.bridge = self.Bridge()
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+        connection.request("GET", "/api/bridge", headers={"Host": f"localhost:{self.server.port}", "Authorization": f"Bearer {self.gate.app_key}"})
+        asked = json.loads(connection.getresponse().readline())
+        self.assertEqual((asked["id"], asked["op"]), ("b-1", "open"))
+        self.assertEqual(self.ask("POST", "/api/bridge/b-1", {"ok": True, "value": 1}, key=self.gate.app_key)[0], 200)
+        self.assertEqual(self.ask("POST", "/api/bridge/push", {"topic": "sessions", "doc": {"rows": []}}, key=self.gate.app_key)[0], 200)
+        self.assertEqual(bridge.said, [("b-1", {"ok": True, "value": 1}), ("sessions", {"rows": []})])
+        connection.close()
+        self.assertTrue(bridge.ended.wait(3), "who waits for the app must know that it left")
+
+    def test_a_line_is_one_line_for_every_reader(self):
+        sent = line({"text": "a\u2028b\u0085c\u2029d\ne\r"})
+        self.assertEqual((sent.count(b"\n"), sent.isascii()), (1, True))
+        self.assertEqual(len(sent.decode().splitlines()), 1)
+
+
 class BadRequestTests(ServerCase):
     def test_bodies(self):
         path, key = "/api/pipelines/hotel-prices/actions", self.gate.app_key
@@ -159,10 +312,10 @@ class StreamTests(ServerCase):
     def test_first_the_document_then_each_change_and_pulse(self):
         connection = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
         self.addCleanup(connection.close)
-        connection.request("GET", "/api/stream?topic=home&topic=nothing&topic=pulse/customer-360", headers={"Host": f"localhost:{self.server.port}", "Authorization": f"Bearer {self.gate.app_key}"})
+        connection.request("GET", "/api/stream?topic=home&topic=agent/nothing&topic=pulse/customer-360", headers={"Host": f"localhost:{self.server.port}", "Authorization": f"Bearer {self.gate.app_key}"})
         answer = connection.getresponse()
         first = [json.loads(answer.readline()) for _ in range(2)]
-        self.assertEqual(sorted(m["topic"] for m in first), ["home", "nothing"])
+        self.assertEqual(sorted(m["topic"] for m in first), ["agent/nothing", "home"])
         self.examples.show("home")
         self.assertEqual(json.loads(answer.readline())["doc"]["rev"], 2)
         self.examples.hub.pulse("pulse/customer-360", {"source": "shopify"})

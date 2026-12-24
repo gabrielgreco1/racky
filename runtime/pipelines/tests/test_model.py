@@ -78,6 +78,11 @@ class ModelTests(unittest.TestCase):
         self.assertIn("connectors/shop: receives.signature", found)
         self.assertIn("connectors/shop: app", found)
 
+    def test_a_webhook_put_by_hand_says_where(self):
+        by_hand = {**SHOP["receives"], "register": "hand", "where": "https://shop.example.com/settings/webhooks"}
+        self.write("connectors/shop/connector.json", json.dumps({**SHOP, "receives": by_hand}))
+        self.assertEqual(model.parse(self.draft(), self.folder).connectors["shop"].receives["where"], by_hand["where"])
+
     def test_only_the_settings_the_connector_has(self):
         settings = [{"name": "shop", "title": "Store", "needed": True, "on": "connection"}, {"name": "start_from", "title": "Since"},
                     {"name": "size", "title": "Size", "type": "number"}, {"name": "kind", "title": "Kind", "type": "choice", "options": ["a", "b"]}]

@@ -1,0 +1,159 @@
+"""A foto de um pipeline num instante: tudo que uma tela dele precisa, já lido. As telas (`views/`) são contas puras sobre ela.
+
+Tirar uma foto lê só o disco daqui: o que a nuvem disse já está em `Seen`, que a vigia (`watch.py`) mantém. O que um painel mostra e não cabe aqui
+(linhas de uma tabela, log, rastro) ele pede ao `Reader`, fora da foto.
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from racky import model
+from racky.control.store import Change, Link, Planned, Repair, Version
+from racky.model import Node, Pipeline
+from racky.places.base import Deployment
+
+if TYPE_CHECKING:
+    from racky.control.parts import Missing, Parts, Stage
+
+SIGN_IN, NO_ANSWER = "sign_in", "no_answer"
+_IGNORED = {".git", "__pycache__", "packages", ".venv", "node_modules"}
+
+
+@dataclass(frozen=True, slots=True)
+class Seen:
+    """O que o lugar disse por último. Os documentos são os do `State` do motor, sem mexer (`03-motor.md`, "Mapa do estado")."""
+
+    at: float                                                       # quando ele respondeu pela última vez
+    problem: str = ""                                               # "", SIGN_IN (o login daqui venceu) ou NO_ANSWER; o resto é da última vez
+    count: int = 0                                                  # meta/now: só cresce
+    code: Mapping[str, Any] = field(default_factory=dict)           # meta/code: a versão que vale
+    paused: Mapping[str, Any] | None = None                         # meta/paused: {"why", "at", "until"}
+    auto_fix: Mapping[str, Any] | None = None                       # meta/auto_fix: {"on", "by", "at"}
+    nodes: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)     # node/<id>
+    today: Mapping[str, Any] = field(default_factory=dict)          # count/day:<hoje>
+    total: Mapping[str, Any] = field(default_factory=dict)
+    into: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)      # count/dest:<id>
+    feed: tuple[Mapping[str, Any], ...] = ()                        # os 50 últimos, o mais novo primeiro; "key" = a chave dele
+    runs: tuple[Mapping[str, Any], ...] = ()                        # as 30 últimas, a mais nova primeiro
+    incidents: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # os abertos e os fechados na última semana
+    sign_ins: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # conexão que parou de valer → {"node", "at"}
+    fixes: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)     # fix/<incidente>: conserto feito na nuvem
+    notices: tuple[Mapping[str, Any], ...] = ()                     # avisos de `alerts`, o mais novo primeiro; "key" = a chave dele
+    waiting: int = 0                                                # mensagens na fila
+
+    @property
+    def open(self) -> dict[str, Mapping[str, Any]]:
+        """Os incidentes abertos, o que segura mais primeiro."""
+        found = {id: one for id, one in self.incidents.items() if one.get("state") == "open"}
+        return dict(sorted(found.items(), key=lambda pair: (-pair[1].get("waiting", 0), -pair[1].get("last", 0))))
+
+
+@dataclass(frozen=True, slots=True)
+class Look:
+    name: str
+    now: float
+    link: Link
+    draft: Pipeline                                                 # a pasta agora, mesmo pela metade
+    problems: tuple[model.Problem, ...] = ()                        # o que falta ou está errado nela
+    live: Pipeline | None = None                                    # o que está no ar, do pacote aprovado; None = nunca foi ligado
+    deployment: Deployment | None = None
+    seen: Seen | None = None                                        # None = ainda não deu para ler nada
+    versions: tuple[Version, ...] = ()
+    plans: tuple[Planned, ...] = ()                                 # os mais novos primeiro
+    changes: tuple[Change, ...] = ()
+    repairs: tuple[Repair, ...] = ()
+    lines: tuple[Mapping[str, Any], ...] = ()                       # build.jsonl
+    stages: Mapping[str, Stage] = field(default_factory=dict)       # o que está sendo construído ou já ficou pronto, por nó
+    missing: tuple[Missing, ...] = ()                               # logins que faltam
+    choice: Mapping[str, Any] = field(default_factory=dict)         # onde cada passo roda: {"claude": {nó: {"runs", "why"}}, "mine", "account"}
+    positions: Mapping[str, list[int]] = field(default_factory=dict)
+    session: Mapping[str, Any] | None = None                        # {"state", "text", "said"}; None = sem sessão
+    talk: tuple[Mapping[str, Any], ...] = ()                        # a conversa: {"id", "who": "user"|"agent", "text", "at"}
+
+    @property
+    def pipeline(self) -> Pipeline:
+        """O que a tela desenha por baixo: o que roda, ou o rascunho enquanto nada roda."""
+        return self.live or self.draft
+
+    @property
+    def nodes(self) -> list[Node]:
+        """Todas as caixas: as que rodam e as que só existem no rascunho, na ordem do dado."""
+        if self.live is None:
+            return self.draft.order()
+        known = {node.id for node in self.live.nodes}
+        return [*self.live.order(), *(node for node in self.draft.order() if node.id not in known)]
+
+    @property
+    def place(self) -> str:
+        return self.deployment.place if self.deployment else self.draft.place
+
+    @property
+    def plan(self) -> Planned | None:
+        """O plano que a pessoa tem que ver: aberto, andando ou parado no meio."""
+        return next((plan for plan in self.plans[:1] if plan.state in ("open", "creating", "failed")), None)
+
+    @property
+    def ready(self) -> list[Change]:
+        """Código esperando um sim, o mais antigo primeiro."""
+        return [change for change in reversed(self.changes) if change.state == "ready"]
+
+    @property
+    def repair(self) -> Repair | None:
+        """O conserto que está andando agora."""
+        return next((repair for repair in self.repairs if repair.state in ("working", "testing")), None)
+
+
+def take(parts: Parts, name: str) -> Look:
+    """`Problem` 404 quando o pipeline não existe."""
+    shelf = parts.store.of(name)
+    link, deployment = shelf.link, shelf.deployment
+    draft, problems = folder(Path(link.folder), name)
+    return Look(name, parts.now(), link, draft, problems, parts.changes.live(name) if deployment else None, deployment, parts.watch.seen(name),
+                tuple(shelf.versions), tuple(shelf.plans), tuple(shelf.changes), tuple(shelf.repairs), tuple(shelf.lines("build.jsonl")), parts.agents.stages(name),
+                tuple(parts.signin.missing(name)), shelf.choice, shelf.positions, parts.agents.state(name), tuple(parts.chat.talk(link.session)) if link.session else ())
+
+
+_known: dict[Path, tuple[str, tuple[Pipeline, tuple[model.Problem, ...]]]] = {}
+_lock = threading.Lock()
+
+
+def folder(path: Path, name: str) -> tuple[Pipeline, tuple[model.Problem, ...]]:
+    """O rascunho, relido só quando algum arquivo da pasta mudou: uma tela aberta pergunta quatro vezes por segundo."""
+    print_ = fingerprint(path)
+    with _lock:
+        known = _known.get(path)
+    if known and known[0] == print_:
+        return known[1]
+    draft, problems = model.draft(path)
+    if known and not draft.nodes and any(problem.path == "file" for problem in problems):
+        draft = known[1][0]  # o agente está no meio da gravação: a tela não pisca vazia
+    found = (draft, tuple(problems))
+    with _lock:
+        _known[path] = (print_, found)
+    return found
+
+
+def fingerprint(path: Path) -> str:
+    """Muda quando qualquer arquivo da pasta muda. Barato: só nome, hora e tamanho."""
+    found: list[str] = []
+    waiting = [os.fspath(path)]
+    while waiting:
+        try:
+            entries = sorted(os.scandir(waiting.pop()), key=lambda entry: entry.name)
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.name in _IGNORED:
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                waiting.append(entry.path)
+            else:
+                about = entry.stat(follow_symlinks=False)
+                found.append(f"{entry.path}\0{about.st_mtime_ns}\0{about.st_size}")
+    return "\n".join(found)

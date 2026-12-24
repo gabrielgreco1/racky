@@ -18,7 +18,8 @@ MAX_PULSES = 6          # por fluxo e por segundo; o resto só aparece na contag
 
 
 def line(message: dict[str, Any]) -> bytes:
-    return json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
+    """Só ASCII: há leitor que parte a linha em U+2028 e U+0085, e um deles vem dentro de um texto de fora."""
+    return json.dumps(message, separators=(",", ":")).encode() + b"\n"
 
 
 class Listener:

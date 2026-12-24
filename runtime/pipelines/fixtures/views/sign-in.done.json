@@ -12,6 +12,10 @@
  "code": null,
  "fields": [],
  "account": "Acme workspace, as Ana",
+ "goes_to": {
+  "text": "Goes only to slack.com.",
+  "by": null
+ },
  "actions": [
   {
    "id": "sign_in.close",

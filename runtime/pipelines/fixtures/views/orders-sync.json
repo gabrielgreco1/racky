@@ -1,0 +1,1053 @@
+{
+ "rev": 1,
+ "name": "orders-sync",
+ "client": null,
+ "mode": "live",
+ "place": "mac",
+ "badge": {
+  "text": "Live",
+  "tone": "good"
+ },
+ "views": [
+  {
+   "id": "steps",
+   "label": "Steps"
+  },
+  {
+   "id": "where",
+   "label": "Where it runs"
+  }
+ ],
+ "view": "steps",
+ "places": null,
+ "actions": [],
+ "menu": [
+  {
+   "id": "pause",
+   "label": "Pause",
+   "style": "plain",
+   "icon": "pause",
+   "ask": "Pause orders-sync? Nothing is lost. What arrives waits until you resume."
+  },
+  {
+   "id": "ui.select",
+   "label": "Versions",
+   "style": "plain",
+   "icon": "replay",
+   "args": {
+    "node": "pipeline",
+    "tab": "versions"
+   }
+  },
+  {
+   "id": "ui.select",
+   "label": "Settings",
+   "style": "plain",
+   "icon": "gear",
+   "args": {
+    "node": "pipeline",
+    "tab": "settings"
+   }
+  },
+  {
+   "id": "ui.open_web",
+   "label": "Open in browser",
+   "style": "plain",
+   "icon": "arrow"
+  },
+  {
+   "id": "remove",
+   "label": "Remove from this Mac",
+   "style": "danger",
+   "icon": "cross"
+  }
+ ],
+ "notice": null,
+ "select": {
+  "node": "shop",
+  "tab": "arrives"
+ },
+ "strip": {
+  "kind": "live",
+  "on": true,
+  "mark": {
+   "logo": "email"
+  },
+  "title": "Supplier e-mail",
+  "text": "New price list, 412 rows",
+  "count": "96 events today",
+  "action": {
+   "id": "ui.hold_view",
+   "label": "Pause",
+   "style": "plain",
+   "icon": "pause"
+  }
+ },
+ "canvas": {
+  "kind": "live",
+  "size": [
+   776,
+   420
+  ],
+  "fit": [
+   0.7,
+   1.25
+  ],
+  "dots": true,
+  "titles": [
+   {
+    "x": 18,
+    "y": 9,
+    "mark": {
+     "icon": "clock"
+    },
+    "text": "APIs and databases"
+   },
+   {
+    "x": 18,
+    "y": 153,
+    "mark": {
+     "icon": "mail"
+    },
+    "text": "E-mail"
+   },
+   {
+    "x": 18,
+    "y": 297,
+    "mark": {
+     "icon": "monitor"
+    },
+    "text": "No API"
+   }
+  ],
+  "lanes": [],
+  "nodes": [
+   {
+    "id": "shop",
+    "shape": "tile",
+    "mark": {
+     "logo": "shopify"
+    },
+    "title": "Shopify",
+    "label": "Shopify",
+    "state": "ok",
+    "progress": null,
+    "by": null,
+    "drag": false,
+    "x": 19,
+    "y": 46,
+    "w": 48,
+    "h": 48
+   },
+   {
+    "id": "service:asked",
+    "shape": "service",
+    "state": "ok",
+    "drag": false,
+    "rows": [
+     {
+      "mark": {
+       "logo": "mac"
+      },
+      "title": "This Mac",
+      "text": "asks every 5 minutes",
+      "tone": "neutral"
+     }
+    ],
+    "x": 320,
+    "y": 24,
+    "w": 178,
+    "h": 50
+   },
+   {
+    "id": "prices",
+    "shape": "tile",
+    "mark": {
+     "logo": "email"
+    },
+    "title": "Supplier e-mail",
+    "label": "E-mail",
+    "state": "ok",
+    "progress": null,
+    "by": null,
+    "drag": false,
+    "x": 19,
+    "y": 190,
+    "w": 48,
+    "h": 48
+   },
+   {
+    "id": "service:mail",
+    "shape": "service",
+    "state": "ok",
+    "drag": false,
+    "rows": [
+     {
+      "mark": {
+       "logo": "mac"
+      },
+      "title": "This Mac",
+      "text": "looks every minute",
+      "tone": "neutral"
+     }
+    ],
+    "x": 320,
+    "y": 168,
+    "w": 178,
+    "h": 50
+   },
+   {
+    "id": "carrier",
+    "shape": "tile",
+    "mark": {
+     "logo": "@orders-sync/carrier_portal"
+    },
+    "title": "Carrier",
+    "label": "Carrier",
+    "state": "ok",
+    "progress": null,
+    "by": null,
+    "drag": false,
+    "x": 19,
+    "y": 334,
+    "w": 48,
+    "h": 48
+   },
+   {
+    "id": "service:sites",
+    "shape": "service",
+    "state": "ok",
+    "drag": false,
+    "rows": [
+     {
+      "mark": {
+       "logo": "mac"
+      },
+      "title": "This Mac",
+      "text": "opens the site",
+      "tone": "neutral"
+     }
+    ],
+    "x": 320,
+    "y": 312,
+    "w": 178,
+    "h": 50
+   },
+   {
+    "id": "add",
+    "shape": "ghost",
+    "title": "Add an app",
+    "state": "idle",
+    "drag": false,
+    "action": {
+     "id": "ui.add",
+     "label": "Add an app",
+     "style": "plain",
+     "icon": "plus"
+    },
+    "x": 80,
+    "y": 334,
+    "w": 203,
+    "h": 48
+   },
+   {
+    "id": "one-table",
+    "shape": "card",
+    "mark": {
+     "logo": "python"
+    },
+    "title": "One table",
+    "text": "price and shipment of each order",
+    "mono": false,
+    "state": "ok",
+    "drag": false,
+    "body": [
+     {
+      "type": "join",
+      "to": "Order 5821",
+      "marks": [
+       {
+        "logo": "shopify"
+       },
+       {
+        "logo": "email"
+       },
+       {
+        "logo": "@orders-sync/carrier_portal"
+       }
+      ]
+     }
+    ],
+    "foot": null,
+    "x": 548,
+    "y": 24,
+    "w": 212,
+    "h": 85
+   },
+   {
+    "id": "orders",
+    "shape": "card",
+    "mark": {
+     "logo": "postgres"
+    },
+    "title": "Postgres",
+    "text": "updated just now",
+    "mono": false,
+    "state": "ok",
+    "drag": false,
+    "body": [
+     {
+      "type": "count",
+      "value": "3,418",
+      "label": "orders"
+     }
+    ],
+    "foot": null,
+    "text_tone": "good",
+    "x": 548,
+    "y": 130,
+    "w": 212,
+    "h": 83
+   },
+   {
+    "id": "late",
+    "shape": "card",
+    "mark": {
+     "icon": "alert"
+    },
+    "title": "Late orders",
+    "text": "tells you once",
+    "mono": false,
+    "state": "ok",
+    "drag": false,
+    "body": [],
+    "foot": null,
+    "x": 548,
+    "y": 234,
+    "w": 212,
+    "h": 50
+   }
+  ],
+  "wires": [
+   {
+    "id": "asked:38",
+    "from": null,
+    "to": null,
+    "path": [
+     [
+      "M",
+      43,
+      38
+     ],
+     [
+      "L",
+      280,
+      38
+     ],
+     [
+      "C",
+      300,
+      38,
+      288,
+      49,
+      306,
+      49
+     ],
+     [
+      "L",
+      318,
+      49
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "dim",
+    "arrow": true,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "asked:38:up",
+    "from": null,
+    "to": null,
+    "path": [
+     [
+      "M",
+      43,
+      38
+     ],
+     [
+      "L",
+      43,
+      46
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "dim",
+    "arrow": false,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "asked:feeds",
+    "from": "service:asked",
+    "to": "one-table",
+    "path": [
+     [
+      "M",
+      498,
+      49
+     ],
+     [
+      "L",
+      512,
+      49
+     ],
+     [
+      "Q",
+      522,
+      49,
+      522,
+      59
+     ],
+     [
+      "L",
+      522,
+      56
+     ],
+     [
+      "Q",
+      522,
+      66,
+      532,
+      66
+     ],
+     [
+      "L",
+      546,
+      66
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "normal",
+    "arrow": true,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "mail:182",
+    "from": null,
+    "to": null,
+    "path": [
+     [
+      "M",
+      43,
+      182
+     ],
+     [
+      "L",
+      280,
+      182
+     ],
+     [
+      "C",
+      300,
+      182,
+      288,
+      193,
+      306,
+      193
+     ],
+     [
+      "L",
+      318,
+      193
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "dim",
+    "arrow": true,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "mail:182:up",
+    "from": null,
+    "to": null,
+    "path": [
+     [
+      "M",
+      43,
+      182
+     ],
+     [
+      "L",
+      43,
+      190
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "dim",
+    "arrow": false,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "mail:feeds",
+    "from": "service:mail",
+    "to": "one-table",
+    "path": [
+     [
+      "M",
+      498,
+      193
+     ],
+     [
+      "L",
+      512,
+      193
+     ],
+     [
+      "Q",
+      522,
+      193,
+      522,
+      183
+     ],
+     [
+      "L",
+      522,
+      76
+     ],
+     [
+      "Q",
+      522,
+      66,
+      532,
+      66
+     ],
+     [
+      "L",
+      546,
+      66
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "normal",
+    "arrow": true,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "sites:326",
+    "from": null,
+    "to": null,
+    "path": [
+     [
+      "M",
+      43,
+      326
+     ],
+     [
+      "L",
+      280,
+      326
+     ],
+     [
+      "C",
+      300,
+      326,
+      288,
+      337,
+      306,
+      337
+     ],
+     [
+      "L",
+      318,
+      337
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "dim",
+    "arrow": true,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "sites:326:up",
+    "from": null,
+    "to": null,
+    "path": [
+     [
+      "M",
+      43,
+      326
+     ],
+     [
+      "L",
+      43,
+      334
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "dim",
+    "arrow": false,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "sites:feeds",
+    "from": "service:sites",
+    "to": "one-table",
+    "path": [
+     [
+      "M",
+      498,
+      337
+     ],
+     [
+      "L",
+      512,
+      337
+     ],
+     [
+      "Q",
+      522,
+      337,
+      522,
+      327
+     ],
+     [
+      "L",
+      522,
+      76
+     ],
+     [
+      "Q",
+      522,
+      66,
+      532,
+      66
+     ],
+     [
+      "L",
+      546,
+      66
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "normal",
+    "arrow": true,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "one-table:orders",
+    "from": "one-table",
+    "to": "orders",
+    "path": [
+     [
+      "M",
+      654,
+      109
+     ],
+     [
+      "L",
+      654,
+      127
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "normal",
+    "arrow": true,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "orders:late",
+    "from": "orders",
+    "to": "late",
+    "path": [
+     [
+      "M",
+      654,
+      213
+     ],
+     [
+      "L",
+      654,
+      231
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "normal",
+    "arrow": true,
+    "ports": false,
+    "flow": false
+   }
+  ],
+  "pulses": {
+   "shop": {
+    "color": "#ecedef",
+    "ms": 751,
+    "path": [
+     [
+      "M",
+      43,
+      46
+     ],
+     [
+      "L",
+      43,
+      44
+     ],
+     [
+      "Q",
+      43,
+      38,
+      49,
+      38
+     ],
+     [
+      "L",
+      280,
+      38
+     ],
+     [
+      "C",
+      300,
+      38,
+      288,
+      49,
+      306,
+      49
+     ],
+     [
+      "L",
+      318,
+      49
+     ]
+    ]
+   },
+   "prices": {
+    "color": "#ecedef",
+    "ms": 751,
+    "path": [
+     [
+      "M",
+      43,
+      190
+     ],
+     [
+      "L",
+      43,
+      188
+     ],
+     [
+      "Q",
+      43,
+      182,
+      49,
+      182
+     ],
+     [
+      "L",
+      280,
+      182
+     ],
+     [
+      "C",
+      300,
+      182,
+      288,
+      193,
+      306,
+      193
+     ],
+     [
+      "L",
+      318,
+      193
+     ]
+    ]
+   },
+   "carrier": {
+    "color": "#ecedef",
+    "ms": 751,
+    "path": [
+     [
+      "M",
+      43,
+      334
+     ],
+     [
+      "L",
+      43,
+      332
+     ],
+     [
+      "Q",
+      43,
+      326,
+      49,
+      326
+     ],
+     [
+      "L",
+      280,
+      326
+     ],
+     [
+      "C",
+      300,
+      326,
+      288,
+      337,
+      306,
+      337
+     ],
+     [
+      "L",
+      318,
+      337
+     ]
+    ]
+   }
+  },
+  "flow": {
+   "service:asked": [
+    {
+     "path": [
+      [
+       "M",
+       498,
+       49
+      ],
+      [
+       "L",
+       512,
+       49
+      ],
+      [
+       "Q",
+       522,
+       49,
+       522,
+       59
+      ],
+      [
+       "L",
+       522,
+       56
+      ],
+      [
+       "Q",
+       522,
+       66,
+       532,
+       66
+      ],
+      [
+       "L",
+       546,
+       66
+      ]
+     ],
+     "ms": 620,
+     "flash": "one-table"
+    },
+    {
+     "path": [
+      [
+       "M",
+       654,
+       109
+      ],
+      [
+       "L",
+       654,
+       127
+      ]
+     ],
+     "ms": 420,
+     "flash": "orders"
+    },
+    {
+     "path": [
+      [
+       "M",
+       654,
+       213
+      ],
+      [
+       "L",
+       654,
+       231
+      ]
+     ],
+     "ms": 420,
+     "flash": "late"
+    }
+   ],
+   "service:mail": [
+    {
+     "path": [
+      [
+       "M",
+       498,
+       193
+      ],
+      [
+       "L",
+       512,
+       193
+      ],
+      [
+       "Q",
+       522,
+       193,
+       522,
+       183
+      ],
+      [
+       "L",
+       522,
+       76
+      ],
+      [
+       "Q",
+       522,
+       66,
+       532,
+       66
+      ],
+      [
+       "L",
+       546,
+       66
+      ]
+     ],
+     "ms": 620,
+     "flash": "one-table"
+    },
+    {
+     "path": [
+      [
+       "M",
+       654,
+       109
+      ],
+      [
+       "L",
+       654,
+       127
+      ]
+     ],
+     "ms": 420,
+     "flash": "orders"
+    },
+    {
+     "path": [
+      [
+       "M",
+       654,
+       213
+      ],
+      [
+       "L",
+       654,
+       231
+      ]
+     ],
+     "ms": 420,
+     "flash": "late"
+    }
+   ],
+   "service:sites": [
+    {
+     "path": [
+      [
+       "M",
+       498,
+       337
+      ],
+      [
+       "L",
+       512,
+       337
+      ],
+      [
+       "Q",
+       522,
+       337,
+       522,
+       327
+      ],
+      [
+       "L",
+       522,
+       76
+      ],
+      [
+       "Q",
+       522,
+       66,
+       532,
+       66
+      ],
+      [
+       "L",
+       546,
+       66
+      ]
+     ],
+     "ms": 620,
+     "flash": "one-table"
+    },
+    {
+     "path": [
+      [
+       "M",
+       654,
+       109
+      ],
+      [
+       "L",
+       654,
+       127
+      ]
+     ],
+     "ms": 420,
+     "flash": "orders"
+    },
+    {
+     "path": [
+      [
+       "M",
+       654,
+       213
+      ],
+      [
+       "L",
+       654,
+       231
+      ]
+     ],
+     "ms": 420,
+     "flash": "late"
+    }
+   ]
+  }
+ }
+}

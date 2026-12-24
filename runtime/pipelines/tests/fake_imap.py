@@ -147,7 +147,7 @@ class FakeImap:
         self.cut_after: int | None = None  # derruba a conexão depois de N e-mails lidos inteiros
         self.uid_last = False             # alguns servidores põem o UID depois do texto
         self.next_known = True            # servidores muito velhos não dizem UIDNEXT
-        self.flat = False                 # caixa sem pasta dentro de pasta: NIL no lugar da barra, e nomes sem aspas
+        self.between: str | None = "/"    # o sinal entre uma pasta e a de dentro. None é caixa sem isso: NIL no lugar, e nomes sem aspas
         self.then: dict[str, Callable[[], object]] = {}  # comando → o que acontece na caixa logo depois dele, uma vez
 
     def arrive(self, raw: bytes, at: str = "2026-12-23T12:05:00+00:00", folder: str = "INBOX") -> int:
@@ -259,7 +259,8 @@ class _Session:
     # Pastas ----------------------------------------------------------------------------------------------------------------------
     def do_list(self, tag: str, _: str) -> None:
         for name in self.server.folders:
-            self.say(f"* LIST (\\HasNoChildren) NIL {name}" if self.server.flat else f'* LIST (\\HasNoChildren) "/" "{name}"')
+            between, quoted = (one.replace("\\", "\\\\") for one in (self.server.between or "", name))
+            self.say(f'* LIST (\\HasNoChildren) "{between}" "{quoted}"' if between else f"* LIST (\\HasNoChildren) NIL {name}")
         self.say(f"{tag} OK done")
 
     def do_examine(self, tag: str, rest: str, quiet: bool = True) -> None:
@@ -291,6 +292,14 @@ class _Session:
                 return self.say(f"{tag} BAD unknown search key {key}")
         self.say(" ".join(["* SEARCH", *(str(one.uid) for one in found)]))
         return self.say(f"{tag} OK done")
+
+    def do_fetch(self, tag: str, rest: str) -> None:
+        """`FETCH 3,6 (UID)`: pela posição na pasta, que não tem buracos."""
+        asked, _, items = rest.partition(" ")
+        assert items == "(UID)", items
+        for number in map(int, asked.split(",")):
+            self.say(f"* {number} FETCH (UID {self.folder.mails[number - 1].uid})")
+        self.say(f"{tag} OK done")
 
     def do_uid_fetch(self, tag: str, rest: str) -> str | None:
         asked, _, items = rest.partition(" ")

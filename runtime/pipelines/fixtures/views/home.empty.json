@@ -1,6 +1,13 @@
 {
  "rev": 1,
  "status": null,
+ "here": 0,
+ "new": {
+  "id": "ui.new",
+  "label": "New pipeline",
+  "style": "primary",
+  "icon": "plus"
+ },
  "needs": [],
  "pipelines": [],
  "agents": [],

@@ -30,6 +30,7 @@
  "tab": "live",
  "caption": null,
  "actions": [],
+ "newer": null,
  "body": {
   "kind": "live",
   "more": null,

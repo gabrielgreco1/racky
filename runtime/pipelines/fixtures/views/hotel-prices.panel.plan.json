@@ -20,7 +20,7 @@
   }
  ],
  "tab": "plan",
- "caption": null,
+ "caption": "acme-data, us-east-1. Under US$ 1 a month",
  "actions": [
   {
    "id": "plan.approve",
@@ -32,6 +32,7 @@
    }
   }
  ],
+ "newer": null,
  "body": {
   "kind": "plan",
   "question": {
@@ -67,6 +68,7 @@
     }
    ]
   },
+  "does": "create",
   "columns": [
    "Will create",
    "Name",
@@ -80,7 +82,11 @@
     "kind": "EventBridge",
     "name": "daily",
     "detail": "Every day at 06:00",
-    "state": "new"
+    "change": "create",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
    },
    {
     "mark": {
@@ -89,7 +95,11 @@
     "kind": "Lambda",
     "name": "run",
     "detail": "Runs the 4 steps, tries 3 times",
-    "state": "new"
+    "change": "create",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
    },
    {
     "mark": {
@@ -98,7 +108,11 @@
     "kind": "SQS",
     "name": "work",
     "detail": "Queue, none lost",
-    "state": "new"
+    "change": "create",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
    },
    {
     "mark": {
@@ -107,7 +121,11 @@
     "kind": "DynamoDB",
     "name": "state",
     "detail": "What already ran",
-    "state": "new"
+    "change": "create",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
    },
    {
     "mark": {
@@ -116,7 +134,11 @@
     "kind": "S3",
     "name": "files",
     "detail": "The rows of each run",
-    "state": "new"
+    "change": "create",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
    },
    {
     "mark": {
@@ -125,11 +147,40 @@
     "kind": "IAM role",
     "name": "run",
     "detail": "1 table and 1 bucket",
-    "state": "new"
+    "change": "create",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
+   }
+  ],
+  "warnings": [],
+  "keep_data": null,
+  "accounts": [
+   {
+    "id": "acme-data",
+    "label": "acme-data",
+    "text": "Ana, us-east-1",
+    "selected": true
+   },
+   {
+    "id": "acme-dev",
+    "label": "acme-dev",
+    "text": "Ana, us-east-1",
+    "selected": false
+   }
+  ],
+  "files": [
+   {
+    "path": "pipeline.yaml",
+    "label": "CloudFormation"
+   },
+   {
+    "path": "base.yaml",
+    "label": "CloudFormation, files"
    }
   ],
   "cost": "Under US$ 1 a month",
-  "account": "acme-data, us-east-1",
   "hash": "5f0c"
  }
 }

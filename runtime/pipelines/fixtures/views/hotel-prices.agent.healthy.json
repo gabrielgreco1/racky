@@ -37,11 +37,13 @@
    "mark": null
   }
  ],
- "needs": null,
+ "questions": [],
+ "needs": [],
  "auto_fix": {
   "on": false,
   "title": "Apply fixes without asking",
-  "text": "Only when every check passes"
+  "text": "Only when every check passes",
+  "ask": "Claude's code will go live before you see it."
  },
  "suggestion": {
   "mark": null,

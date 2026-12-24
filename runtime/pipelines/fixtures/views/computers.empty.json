@@ -1,0 +1,12 @@
+{
+ "rev": 1,
+ "title": "Computers",
+ "text": "",
+ "off": null,
+ "empty": {
+  "title": "No computers yet",
+  "text": "One appears when an agent needs to open a website.",
+  "action": null
+ },
+ "items": []
+}

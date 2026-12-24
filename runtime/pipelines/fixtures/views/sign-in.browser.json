@@ -12,6 +12,10 @@
  "code": null,
  "fields": [],
  "account": null,
+ "goes_to": {
+  "text": "Goes only to slack.com.",
+  "by": null
+ },
  "actions": [
   {
    "id": "sign_in.cancel",

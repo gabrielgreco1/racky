@@ -1,0 +1,91 @@
+{
+ "rev": 1,
+ "node": "pipeline",
+ "mark": {
+  "logo": "python"
+ },
+ "title": "customer-360",
+ "tabs": [
+  {
+   "id": "versions",
+   "label": "Versions"
+  },
+  {
+   "id": "settings",
+   "label": "Settings"
+  }
+ ],
+ "tab": "settings",
+ "caption": null,
+ "actions": [
+  {
+   "id": "settings.save",
+   "label": "Save",
+   "style": "primary",
+   "args": {
+    "node": "pipeline"
+   }
+  }
+ ],
+ "newer": null,
+ "body": {
+  "kind": "settings",
+  "groups": [
+   {
+    "title": "This pipeline",
+    "fields": [
+     {
+      "id": "zone",
+      "label": "Time zone",
+      "help": null,
+      "type": "text",
+      "value": "America/Sao_Paulo",
+      "options": null,
+      "error": null
+     },
+     {
+      "id": "limits.events_per_day",
+      "label": "Events a day",
+      "help": "Racky pauses when it gets there. Nothing is lost.",
+      "type": "number",
+      "value": 20000,
+      "options": null,
+      "error": null
+     }
+    ]
+   },
+   {
+    "title": "When something breaks",
+    "fields": [
+     {
+      "id": "repair.agent",
+      "label": "Who fixes it",
+      "help": null,
+      "type": "choice",
+      "value": "claude",
+      "options": [
+       {
+        "id": "claude",
+        "label": "Claude Code"
+       },
+       {
+        "id": "codex",
+        "label": "Codex"
+       }
+      ],
+      "error": null
+     },
+     {
+      "id": "limits.repair_usd_per_day",
+      "label": "Fix with this Mac closed",
+      "help": "Up to this many dollars a day, in your AWS account. 0 waits for your Mac.",
+      "type": "number",
+      "value": 0,
+      "options": null,
+      "error": null
+     }
+    ]
+   }
+  ]
+ }
+}

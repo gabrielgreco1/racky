@@ -1,0 +1,311 @@
+{
+ "rev": 1,
+ "name": "orders-sync",
+ "client": null,
+ "mode": "live",
+ "place": "mac",
+ "badge": {
+  "text": "Live",
+  "tone": "good"
+ },
+ "views": [
+  {
+   "id": "steps",
+   "label": "Steps"
+  },
+  {
+   "id": "where",
+   "label": "Where it runs"
+  }
+ ],
+ "view": "where",
+ "places": [
+  {
+   "id": "aws",
+   "label": "AWS",
+   "logo": "aws",
+   "selected": false,
+   "off": null
+  },
+  {
+   "id": "gcp",
+   "label": "Google Cloud",
+   "logo": "gcp",
+   "selected": false,
+   "off": null
+  },
+  {
+   "id": "azure",
+   "label": "Azure",
+   "logo": "azure",
+   "selected": false,
+   "off": null
+  },
+  {
+   "id": "mac",
+   "label": "This Mac",
+   "logo": "mac",
+   "selected": true,
+   "off": null
+  }
+ ],
+ "actions": [],
+ "menu": [
+  {
+   "id": "pause",
+   "label": "Pause",
+   "style": "plain",
+   "icon": "pause",
+   "ask": "Pause orders-sync? Nothing is lost. What arrives waits until you resume."
+  },
+  {
+   "id": "ui.select",
+   "label": "Versions",
+   "style": "plain",
+   "icon": "replay",
+   "args": {
+    "node": "pipeline",
+    "tab": "versions"
+   }
+  },
+  {
+   "id": "ui.select",
+   "label": "Settings",
+   "style": "plain",
+   "icon": "gear",
+   "args": {
+    "node": "pipeline",
+    "tab": "settings"
+   }
+  },
+  {
+   "id": "ui.open_web",
+   "label": "Open in browser",
+   "style": "plain",
+   "icon": "arrow"
+  },
+  {
+   "id": "remove",
+   "label": "Remove from this Mac",
+   "style": "danger",
+   "icon": "cross"
+  }
+ ],
+ "notice": null,
+ "select": {
+  "node": "shop",
+  "tab": "plan"
+ },
+ "strip": {
+  "kind": "where",
+  "selected": "today",
+  "text": "Works while this Mac is on and Racky is open. Free.",
+  "options": [
+   {
+    "id": "today",
+    "label": "Today"
+   }
+  ]
+ },
+ "canvas": {
+  "kind": "where",
+  "size": [
+   906,
+   456
+  ],
+  "fit": [
+   0.7,
+   1.2
+  ],
+  "dots": false,
+  "titles": [],
+  "lanes": [
+   {
+    "id": "mac",
+    "y": 0,
+    "h": 456,
+    "mark": {
+     "logo": "mac"
+    },
+    "title": "This Mac",
+    "text": "everything runs here",
+    "empty": null,
+    "drop": null
+   }
+  ],
+  "nodes": [
+   {
+    "id": "shop",
+    "shape": "card",
+    "mark": {
+     "logo": "shopify"
+    },
+    "title": "Shopify",
+    "text": "orders, every 5 minutes",
+    "mono": false,
+    "state": "ok",
+    "drag": false,
+    "body": [],
+    "foot": null,
+    "x": 150,
+    "y": 109,
+    "w": 160,
+    "h": 62
+   },
+   {
+    "id": "prices",
+    "shape": "card",
+    "mark": {
+     "logo": "email"
+    },
+    "title": "Supplier e-mail",
+    "text": "a list by e-mail",
+    "mono": false,
+    "state": "ok",
+    "drag": false,
+    "body": [],
+    "foot": null,
+    "x": 150,
+    "y": 197,
+    "w": 160,
+    "h": 62
+   },
+   {
+    "id": "carrier",
+    "shape": "card",
+    "mark": {
+     "logo": "@orders-sync/carrier_portal"
+    },
+    "title": "Carrier",
+    "text": "every 30 minutes",
+    "mono": false,
+    "state": "ok",
+    "drag": false,
+    "body": [],
+    "foot": null,
+    "x": 150,
+    "y": 285,
+    "w": 160,
+    "h": 62
+   },
+   {
+    "id": "one-table",
+    "shape": "card",
+    "mark": {
+     "logo": "python"
+    },
+    "title": "One table",
+    "text": "price and shipment",
+    "mono": false,
+    "state": "ok",
+    "drag": false,
+    "body": [],
+    "foot": null,
+    "x": 344,
+    "y": 197,
+    "w": 160,
+    "h": 62
+   },
+   {
+    "id": "orders",
+    "shape": "card",
+    "mark": {
+     "logo": "postgres"
+    },
+    "title": "orders",
+    "text": "Postgres table",
+    "mono": false,
+    "state": "ok",
+    "drag": false,
+    "body": [],
+    "foot": null,
+    "x": 538,
+    "y": 197,
+    "w": 160,
+    "h": 62
+   },
+   {
+    "id": "late",
+    "shape": "card",
+    "mark": {
+     "icon": "alert"
+    },
+    "title": "Late orders",
+    "text": "tells you once",
+    "mono": false,
+    "state": "ok",
+    "drag": false,
+    "body": [],
+    "foot": null,
+    "x": 732,
+    "y": 197,
+    "w": 160,
+    "h": 62
+   }
+  ],
+  "wires": [
+   {
+    "id": "shop:one-table",
+    "from": "shop",
+    "to": "one-table",
+    "path": null,
+    "curve": "side",
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "prices:one-table",
+    "from": "prices",
+    "to": "one-table",
+    "path": null,
+    "curve": "side",
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "carrier:one-table",
+    "from": "carrier",
+    "to": "one-table",
+    "path": null,
+    "curve": "side",
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "one-table:orders",
+    "from": "one-table",
+    "to": "orders",
+    "path": null,
+    "curve": "side",
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "orders:late",
+    "from": "orders",
+    "to": "late",
+    "path": null,
+    "curve": "side",
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   }
+  ],
+  "pulses": {},
+  "flow": {}
+ }
+}

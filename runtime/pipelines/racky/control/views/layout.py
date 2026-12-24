@@ -304,6 +304,25 @@ def where(lanes: list[dict[str, Any]], start: Node | None, steps_: list[Node], d
             "nodes": list(boxes.values()), "wires": wires, "pulses": {}, "flow": {}}
 
 
+def here(lane: dict[str, Any], nodes: list[Node], links: list[tuple[str, str]]) -> dict[str, Any]:
+    """Tudo num lugar só (este Mac): uma faixa, colunas da esquerda para a direita na ordem em que o dado anda."""
+    parents = {n["id"]: [a for a, b in links if b == n["id"]] for n in nodes}
+    column: dict[str, int] = {}
+    for node in nodes:
+        column[node["id"]] = 1 + max((column[p] for p in parents[node["id"]] if p in column), default=-1)
+    stacks = [[n for n in nodes if column[n["id"]] == c] for c in range(max(column.values(), default=-1) + 1)]
+    height = max(456, *(len(s) * (BOX_H + 26) + 44 for s in stacks)) if stacks else 456
+    boxes: dict[str, Node] = {}
+    for c, stack in enumerate(stacks):
+        top = (height - len(stack) * (BOX_H + 26) + 26) // 2
+        for i, node in enumerate(stack):
+            boxes[node["id"]] = {**node, "x": LANE_LABEL + c * 194, "y": top + i * (BOX_H + 26), "w": BOX_W, "h": BOX_H, "drag": False}
+    wires = [wire(f"{a}:{b}", a, b, curve="side", tone="strong", ports=True) for a, b in links if a in boxes and b in boxes]
+    drawn = {"id": lane["id"], "y": 0, "h": height, "mark": lane["mark"], "title": lane["title"], "text": lane["text"], "empty": None, "drop": None}
+    return {"kind": "where", "size": [max(860, LANE_LABEL + len(stacks) * 194 - 20), height], "fit": [0.7, 1.2], "dots": False, "titles": [], "lanes": [drawn],
+            "nodes": list(boxes.values()), "wires": wires, "pulses": {}, "flow": {}}
+
+
 def _quiet_column(lane: dict[str, Any], columns: list[int], wires: list[dict[str, Any]]) -> int:
     """A primeira coluna da faixa por onde nenhum fio passa: o texto não fica riscado."""
     busy = set()

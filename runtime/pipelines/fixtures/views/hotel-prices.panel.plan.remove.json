@@ -1,0 +1,180 @@
+{
+ "rev": 1,
+ "node": "hotels",
+ "mark": {
+  "logo": "@hotel-prices/hotels_example"
+ },
+ "title": "hotels.example",
+ "tabs": [
+  {
+   "id": "plan",
+   "label": "Plan"
+  },
+  {
+   "id": "code",
+   "label": "Code"
+  },
+  {
+   "id": "terminal",
+   "label": "Terminal"
+  }
+ ],
+ "tab": "plan",
+ "caption": "acme-data, us-east-1",
+ "actions": [
+  {
+   "id": "plan.discard",
+   "label": "Cancel",
+   "style": "plain",
+   "args": {
+    "plan": "p-3"
+   }
+  },
+  {
+   "id": "plan.approve",
+   "label": "Delete from AWS",
+   "style": "danger",
+   "args": {
+    "plan": "p-3",
+    "hash": "c4d1"
+   }
+  }
+ ],
+ "newer": null,
+ "body": {
+  "kind": "plan",
+  "question": null,
+  "does": "remove",
+  "columns": [
+   "Will delete",
+   "Name",
+   "Detail"
+  ],
+  "rows": [
+   {
+    "mark": {
+     "logo": "aws_eventbridge"
+    },
+    "kind": "EventBridge",
+    "name": "daily",
+    "detail": "Every day at 06:00",
+    "change": "delete",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
+   },
+   {
+    "mark": {
+     "logo": "aws_lambda"
+    },
+    "kind": "Lambda",
+    "name": "run",
+    "detail": "Runs the 4 steps, tries 3 times",
+    "change": "delete",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
+   },
+   {
+    "mark": {
+     "logo": "aws_sqs"
+    },
+    "kind": "SQS",
+    "name": "work",
+    "detail": "Queue, none lost",
+    "change": "delete",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
+   },
+   {
+    "mark": {
+     "logo": "aws_dynamodb"
+    },
+    "kind": "DynamoDB",
+    "name": "state",
+    "detail": "What already ran",
+    "change": "delete",
+    "state": "todo",
+    "public": false,
+    "keeps": true,
+    "error": null
+   },
+   {
+    "mark": {
+     "logo": "aws_s3"
+    },
+    "kind": "S3",
+    "name": "files",
+    "detail": "The rows of each run",
+    "change": "delete",
+    "state": "todo",
+    "public": false,
+    "keeps": true,
+    "error": null
+   },
+   {
+    "mark": {
+     "logo": "aws_iam"
+    },
+    "kind": "IAM role",
+    "name": "run",
+    "detail": "1 table and 1 bucket",
+    "change": "delete",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
+   },
+   {
+    "mark": {
+     "logo": "aws_lambda"
+    },
+    "kind": "Lambda",
+    "name": "racky-hotel-prices-old",
+    "detail": "Found, made by Racky",
+    "change": "delete",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
+   }
+  ],
+  "warnings": [
+   "What the runs saved is deleted for good. Your Postgres table stays."
+  ],
+  "keep_data": {
+   "on": true,
+   "label": "Keep my tables and files"
+  },
+  "accounts": [
+   {
+    "id": "acme-data",
+    "label": "acme-data",
+    "text": "Ana, us-east-1",
+    "selected": true
+   },
+   {
+    "id": "acme-dev",
+    "label": "acme-dev",
+    "text": "Ana, us-east-1",
+    "selected": false
+   }
+  ],
+  "files": [
+   {
+    "path": "pipeline.yaml",
+    "label": "CloudFormation"
+   },
+   {
+    "path": "base.yaml",
+    "label": "CloudFormation, files"
+   }
+  ],
+  "cost": "Under US$ 1 a month",
+  "hash": "c4d1"
+ }
+}

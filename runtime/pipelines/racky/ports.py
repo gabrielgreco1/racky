@@ -148,7 +148,11 @@ class Queue(Protocol):
 
 @runtime_checkable
 class Secrets(Protocol):
-    """Credenciais do pipeline: Parameter Store, Secret Manager, Key Vault ou o cofre do Racky. Um documento por conexão, de até 64 KB."""
+    """Credenciais do pipeline: Parameter Store, Secret Manager, Key Vault ou o cofre do Racky. Um documento por conexão, de até 64 KB.
+
+    Onde vários pipelines dividem as mesmas credenciais (o Mac), há também `turn(name)`: um `with` que dá True a quem pode renovar aquela conexão
+    agora e False a quem chegou depois, seja de outro pipeline ou de outro processo.
+    """
 
     def get(self, name: str) -> dict[str, Any] | None: ...
 

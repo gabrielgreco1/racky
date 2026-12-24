@@ -1,0 +1,32 @@
+{
+ "rev": 1,
+ "agent": {
+  "id": "claude",
+  "title": "Claude Code",
+  "text": "On your Claude plan",
+  "session": "s-1"
+ },
+ "state": {
+  "text": "Reading your request",
+  "tone": "ai"
+ },
+ "building": [],
+ "messages": [
+  {
+   "id": "m1",
+   "kind": "user",
+   "title": null,
+   "text": "Every order from the shop, in one clean table.",
+   "tone": "neutral",
+   "mark": null
+  }
+ ],
+ "questions": [],
+ "needs": [],
+ "auto_fix": null,
+ "suggestion": null,
+ "ask": {
+  "placeholder": "Ask for a change",
+  "off": null
+ }
+}

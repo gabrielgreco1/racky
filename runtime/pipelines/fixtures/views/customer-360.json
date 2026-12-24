@@ -32,6 +32,47 @@
    "icon": "replay"
   }
  ],
+ "menu": [
+  {
+   "id": "pause",
+   "label": "Pause",
+   "style": "plain",
+   "icon": "pause",
+   "ask": "Pause customer-360? Nothing is lost. What arrives waits until you resume."
+  },
+  {
+   "id": "ui.select",
+   "label": "Versions",
+   "style": "plain",
+   "icon": "replay",
+   "args": {
+    "node": "pipeline",
+    "tab": "versions"
+   }
+  },
+  {
+   "id": "ui.select",
+   "label": "Settings",
+   "style": "plain",
+   "icon": "gear",
+   "args": {
+    "node": "pipeline",
+    "tab": "settings"
+   }
+  },
+  {
+   "id": "ui.open_web",
+   "label": "Open in browser",
+   "style": "plain",
+   "icon": "arrow"
+  },
+  {
+   "id": "remove",
+   "label": "Remove from AWS",
+   "style": "danger",
+   "icon": "cross"
+  }
+ ],
  "strip": {
   "kind": "live",
   "on": true,
@@ -42,7 +83,7 @@
   "text": "Order of R$ 249.90",
   "count": "1,285 events today",
   "action": {
-   "id": "pause",
+   "id": "ui.hold_view",
    "label": "Pause",
    "style": "plain",
    "icon": "pause"

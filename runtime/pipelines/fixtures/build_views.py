@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from racky.control.views import layout
+from racky.control.views import layout, shapes
 from racky.control.views.layout import Group
 
 OUT = Path(__file__).parent / "views"
@@ -64,13 +64,26 @@ PIPES = [
 ]
 
 
+def menu(name: str, *, place: str = "AWS", paused: bool = False, running: bool = False) -> list[dict[str, Any]]:
+    """O nome do pipeline é um botão. O clique direito na lateral abre o mesmo."""
+    return [act("unpause", "Resume", "plain", icon="play") if paused else act("pause", "Pause", "plain", icon="pause", ask=f"Pause {name}? Nothing is lost. What arrives waits until you resume."),
+            *([act("stop", "Stop this run", "plain", icon="cross", args={"run": 214}, ask="Stop run 214? The steps that finished are kept.")] if running else []),
+            act("ui.select", "Versions", "plain", icon="replay", args={"node": "pipeline", "tab": "versions"}), act("ui.select", "Settings", "plain", icon="gear", args={"node": "pipeline", "tab": "settings"}),
+            act("ui.open_web", "Open in browser", "plain", icon="arrow"), act("remove", f"Remove from {place}", "danger", icon="cross")]
+
+
+NEW = act("ui.new", "New pipeline", "primary", icon="plus")
+
+
 def home(customer: str, hotel_tone: str, needs: bool) -> dict[str, Any]:
     heights = [11, 12, 10, 13, 11, 12, 17 if hotel_tone != "neutral" else 13]
-    return {"rev": 1, "status": {"text": "1 cloud computer running"},
+    places = {"ads-spend": "this Mac", "orders-sync": "this Mac"}
+    rows = [{"name": "customer-360", "text": customer, "marks": [logo("shopify"), logo("stripe"), logo("whatsapp")], "bars": None},
+            {"name": "hotel-prices", "text": "Every day, 06:00", "marks": None, "bars": bars(heights, {6: hotel_tone})}, *PIPES]
+    return {"rev": 1, "status": {"text": "1 cloud computer running"}, "here": 2, "new": NEW,
             "needs": [{"id": "hotel-prices:fix", "pipeline": "hotel-prices", "title": "hotel-prices", "text": "Fix ready", "tone": "info",
                        "action": act("ui.select", "Review", args={"node": "hotels", "tab": "fix"})}] if needs else [],
-            "pipelines": [{"name": "customer-360", "text": customer, "marks": [logo("shopify"), logo("stripe"), logo("whatsapp")], "bars": None},
-                          {"name": "hotel-prices", "text": "Every day, 06:00", "marks": None, "bars": bars(heights, {6: hotel_tone})}, *PIPES],
+            "pipelines": [{**row, "dot": None, "menu": menu(row["name"], place=places.get(row["name"], "AWS"))} for row in rows],
             "agents": [{"id": "price-watcher", "mark": logo("claude"), "title": "price-watcher"}, {"id": "schema-keeper", "mark": logo("codex"), "title": "schema-keeper"}], "empty": None}
 
 
@@ -102,15 +115,15 @@ def customer_canvas() -> dict[str, Any]:
 def customer() -> dict[str, Any]:
     return {"rev": 1, "name": "customer-360", "client": {"name": "Acme", "letter": "A", "color": "#5b5fd6"}, "mode": "live", "place": "aws",
             "badge": {"text": "7 of 10 connected", "tone": "ai"}, "views": VIEWS, "view": "steps", "places": None,
-            "actions": [act("ui.replay_build", "Watch it being built", icon="replay")],
+            "actions": [act("ui.replay_build", "Watch it being built", icon="replay")], "menu": menu("customer-360"),
             "strip": {"kind": "live", "on": True, "mark": logo("shopify"), "title": "Shopify", "text": "Order of R$ 249.90", "count": "1,285 events today",
-                      "action": act("pause", "Pause", "plain", icon="pause")},
+                      "action": act("ui.hold_view", "Pause", "plain", icon="pause")},
             "notice": None, "canvas": customer_canvas(), "select": {"node": "shopify", "tab": "arrives"}}
 
 
 def panel(node: str, mark: dict[str, str], title: str, tabs: list[tuple[str, str]], tab: str, body: dict[str, Any], *, caption: str | None = None, actions: list[Any] | None = None) -> dict[str, Any]:
     return {"rev": 1, "node": node, "mark": mark, "title": title, "tabs": [{"id": i, "label": l} for i, l in tabs], "tab": tab, "caption": caption,
-            "actions": actions or [], "body": body}
+            "actions": actions or [], "newer": None, "body": body}
 
 
 SOURCE_TABS = [("arrives", "What arrives"), ("live", "Live"), ("data", "Customers"), ("code", "Code"), ("settings", "Settings")]
@@ -161,10 +174,11 @@ def customer_agent() -> dict[str, Any]:
                          step("m2", "Found 10 apps", "5 webhooks, 4 APIs and databases, 1 site without an API."),
                          step("m3", "Split the work between 3 agents", "Two on Claude Code and one on Codex."),
                          step("m4", "7 apps connected", "Each one was tested with real data.", "good")],
-            "needs": {"mark": logo("linkedin"), "text": "LinkedIn Ads needs you", "action": act("sign_in", "Sign in", "primary", args={"provider": "linkedin", "node": "linkedin"})},
+            "questions": [], "needs": [{"id": "sign-in:linkedin", "mark": logo("linkedin"), "text": "LinkedIn Ads needs you", "action": act("sign_in", "Sign in", "primary", args={"provider": "linkedin", "node": "linkedin"})}],
             "auto_fix": None, "suggestion": {"mark": logo("shopify"), "text": "What if Shopify renames a field?"}, "ask": {"placeholder": "Ask for a change", "off": None}}
 
 
+AUTO_FIX = {"on": False, "title": "Apply fixes without asking", "text": "Only when every check passes", "ask": "Claude's code will go live before you see it."}
 HEIGHTS = [13, 15, 12, 14, 13, 16, 14, 12, 13, 15, 14, 21, 13, 12, 15, 14, 13, 14, 16, 13, 12, 14, 15, 13, 14, 12, 13, 15, 14, 22]
 
 
@@ -190,7 +204,7 @@ def hotel(state: str) -> dict[str, Any]:
     last = {"text": "28 clean, 2 fixed by Claude", "tone": "ai"} if ok else {"text": "28 clean, 1 fixed by Claude, 1 waiting", "tone": "info"}
     runs = [{"h": h, "tone": "ai" if i == 11 else last["tone"] if i == 29 else "neutral", "run": 184 + i, "title": f"Run {184 + i}"} for i, h in enumerate(HEIGHTS)]
     return {"rev": 1, "name": "hotel-prices", "client": None, "mode": "runs", "place": "aws", "badge": {"text": "Healthy", "tone": "good"} if ok else {"text": "Waiting for you", "tone": "info"},
-            "views": VIEWS, "view": "steps", "places": None, "actions": [act("run", "Run now", icon="play")],
+            "views": VIEWS, "view": "steps", "places": None, "actions": [act("run", "Run now", icon="play")], "menu": menu("hotel-prices"),
             "strip": {"kind": "runs", "label": "Last 30 runs", "bars": runs, "text": last["text"], "action": act("replay", "Replay run 213", "plain", icon="replay", args={"run": 213})},
             "notice": None, "canvas": layout.steps(nodes, links, moved=placed, ghost=ghost("Add a step")), "select": {"node": "postgres", "tab": "data"} if ok else {"node": "hotels", "tab": "fix"}}
 
@@ -203,7 +217,7 @@ def fix() -> dict[str, Any]:
              ("+", '    rates = page.wait_for_json("/api/v2/rates")'), ("+", '    for h in rates["hotels"]:'), ("+", '        yield {"hotel": h["name"], "price": h["price"]}')]
     return panel("hotels", logo("@hotel-prices/hotels_example"), "hotels.example", FIX_TABS, "fix", {
         "kind": "fix", "tested": [{"text": t, "state": "ok"} for t in ("1,291 rows on today's page", "Same 1,284 hotels as yesterday", "3 of 3 checks pass")],
-        "mark": logo("python"), "file": "hotel_prices.py", "note": "3 lines changed", "held": None, "lines": [{"op": o, "text": t} for o, t in lines]},
+        "files": [{"mark": logo("python"), "file": "hotel_prices.py", "note": "3 lines changed", "lines": [{"op": o, "text": t} for o, t in lines]}], "hosts": None, "held": None, "hash": "9d1c"},
         actions=[act("fix.discard", "Discard", "plain", args={"fix": "f-1"}), act("fix.approve", "Approve and resume", "primary", args={"fix": "f-1", "hash": "9d1c"})])
 
 
@@ -238,8 +252,7 @@ def hotel_agent(state: str) -> dict[str, Any]:
              said("m5", "say", "This is where I would run each step. Drag a step to another row if you disagree. I create nothing until you approve.")]
     waiting = {"text": "Waiting for you", "tone": "info"}
     return {"rev": 1, "agent": {"id": "claude", "title": "Claude Code", "text": "On your Claude plan", "session": "s-2"}, "state": {"text": "Watching", "tone": "neutral"} if state == "healthy" else waiting,
-            "building": [], "messages": {"review": review, "healthy": healthy, "where": where}[state], "needs": None,
-            "auto_fix": None if state == "where" else {"on": False, "title": "Apply fixes without asking", "text": "Only when every check passes"},
+            "building": [], "messages": {"review": review, "healthy": healthy, "where": where}[state], "questions": [], "needs": [], "auto_fix": None if state == "where" else AUTO_FIX,
             "suggestion": {"mark": None, "text": "What if it grows 100 times?" if state == "where" else "Alert me if a price drops 20%"}, "ask": {"placeholder": "Ask for a change", "off": None}}
 
 
@@ -258,6 +271,10 @@ def hotel_where() -> dict[str, Any]:
             "canvas": layout.where(lanes, card("start", icon("clock"), "Daily", "06:00"), steps_, data_, links), "select": {"node": "hotels", "tab": "plan"}}
 
 
+def thing(mark: str, kind: str, name: str, detail: str, change: str = "create", state: str = "todo", **more: Any) -> dict[str, Any]:
+    return {"mark": logo(mark), "kind": kind, "name": name, "detail": detail, "change": change, "state": state, "public": False, "keeps": False, "error": None, **more}
+
+
 def plan() -> dict[str, Any]:
     made = [("aws_eventbridge", "EventBridge", "daily", "Every day at 06:00"), ("aws_lambda", "Lambda", "run", "Runs the 4 steps, tries 3 times"), ("aws_sqs", "SQS", "work", "Queue, none lost"), ("aws_dynamodb", "DynamoDB", "state", "What already ran"),
             ("aws_s3", "S3", "files", "The rows of each run"), ("aws_iam", "IAM role", "run", "1 table and 1 bucket")]
@@ -265,8 +282,10 @@ def plan() -> dict[str, Any]:
         "kind": "plan", "question": {"title": "Where hotels.example runs", "text": "Good. The API answers without a browser, so nothing has to stay on.", "options": [
             {"id": "browser", "mark": logo("aws_fargate"), "title": "Fargate browser", "text": None, "selected": False}, {"id": "function", "mark": logo("aws_lambda"), "title": "Lambda", "text": "Claude's choice", "selected": True},
             {"id": "job", "mark": logo("aws_fargate"), "title": "Fargate", "text": None, "selected": False}]},
-        "columns": ["Will create", "Name", "Detail"], "rows": [{"mark": logo(m), "kind": k, "name": n, "detail": d, "state": "new"} for m, k, n, d in made],
-        "cost": "Under US$ 1 a month", "account": "acme-data, us-east-1", "hash": "5f0c"}, actions=[act("plan.approve", "Create in AWS", "primary", args={"plan": "p-1", "hash": "5f0c"})])
+        "does": "create", "columns": ["Will create", "Name", "Detail"], "rows": [thing(*one) for one in made], "warnings": [], "keep_data": None,
+        "accounts": [{"id": "acme-data", "label": "acme-data", "text": "Ana, us-east-1", "selected": True}, {"id": "acme-dev", "label": "acme-dev", "text": "Ana, us-east-1", "selected": False}],
+        "files": [{"path": "pipeline.yaml", "label": "CloudFormation"}, {"path": "base.yaml", "label": "CloudFormation, files"}], "cost": "Under US$ 1 a month", "hash": "5f0c"},
+        caption="acme-data, us-east-1. Under US$ 1 a month", actions=[act("plan.approve", "Create in AWS", "primary", args={"plan": "p-1", "hash": "5f0c"})])
 
 
 def terminal() -> dict[str, Any]:
@@ -279,7 +298,9 @@ def terminal() -> dict[str, Any]:
 def connections() -> dict[str, Any]:
     def entry(id: str, mark: str, title: str, text: str, state: str | None = None, action: str | None = None, **more: Any) -> dict[str, Any]:
         return {"id": id, "mark": logo(mark), "title": title, "text": text, "mono": False, "state": {"text": state, "tone": "good"} if state else None,
-                "action": act("connect" if action == "Add" else "sign_in", action, args={"id": id}) if action else None, "note": None, "selected": False, **more}
+                "action": act("connection.use" if action == "Add" else "sign_in", action, args={"id": id}) if action else None, "note": None, "selected": False,
+                "menu": [act("connection.show", text.replace("Sign in with ", "") + ", as Ana", "plain", off="Used by customer-360 and hotel-prices"), act("sign_in", "Add another account", "plain", icon="plus", args={"id": id}),
+                         act("connection.remove", "Sign out", "danger", args={"connection": id}, ask="Sign out? customer-360 and hotel-prices stop asking for new data until you sign in again.")] if state == "Connected" else [], **more}
     both = ["This Mac", "Your cloud machine"]
     google, others = "Sign in with Google", [("shopify", "Shopify", True), ("hubspot", "HubSpot", True), ("salesforce", "Salesforce", False)]
     return {"rev": 1, "title": "Connections", "text": "Sign in once. Every pipeline can use it, on this Mac and in the cloud.",
@@ -291,20 +312,27 @@ def connections() -> dict[str, Any]:
                 entry("rds:shop-prod", "aws_rds", "shop-prod", "Postgres on RDS", "Connected"), entry("s3:acme-archive", "aws_s3", "acme-archive", "S3 bucket", "Connected"), entry("redshift:analytics", "aws_redshift", "analytics", "Redshift", action="Add"),
                 entry("sqs:orders-events", "aws_sqs", "orders-events", "SQS queue", action="Add"), entry("s3:site-logs", "aws_s3", "site-logs", "S3 bucket", action="Add"), {**entry("secrets", "aws_secrets", "4 passwords", "Secrets Manager"), "note": "Never copied"}]},
             "found_note": "Only the agent that builds uses this login. Agents that browse the web never get it.",
+            "databases": [], "databases_add": act("sign_in", "Add a database", icon="plus", args={"provider": "postgres"}), "pages": None,
             "others": [entry("google/bigquery", "bigquery", "BigQuery", google, "Connected"), entry("google/calendar", "google_calendar", "Google Calendar", google, "Connected"), entry("google/sheets", "google_sheets", "Google Sheets", google, action="Sign in"),
                        *(entry(i, i, t, f"Sign in with {t}", "Connected") if on else entry(i, i, t, f"Sign in with {t}", action="Sign in") for i, t, on in others)]}
 
 
 def sign_in(state: str) -> dict[str, Any]:
-    base = {"rev": 1, "id": "si-1", "mark": logo("slack"), "title": "Sign in to Slack", "state": state, "text": None, "steps": [], "url": None, "code": None, "fields": [], "account": None, "actions": []}
+    base = {"rev": 1, "id": "si-1", "mark": logo("slack"), "title": "Sign in to Slack", "state": state, "text": None, "steps": [], "url": None, "code": None, "fields": [], "account": None, "goes_to": {"text": "Goes only to slack.com.", "by": None}, "actions": []}
     cancel = act("sign_in.cancel", "Cancel", "plain", args={"id": "si-1"})
     return base | {
         "app": {"text": "Slack asks for an app of your own. You do this once.", "steps": [{"text": "Create the app from this ready form", "url": "https://api.slack.com/apps?new_app=1"}, {"text": "Copy the two values it shows", "url": None}],
                 "fields": [{"id": "client_id", "label": "Client ID", "secret": False, "help": None}, {"id": "client_secret", "label": "Client secret", "secret": True, "help": "Goes straight to the vault on this Mac."}],
                 "actions": [cancel, act("sign_in.next", "Continue", "primary", args={"id": "si-1"})]},
         "browser": {"text": "Continue in your browser. This closes by itself.", "url": "https://slack.com/oauth/v2/authorize", "actions": [cancel, act("ui.open", "Open again", args={"url": "https://slack.com/oauth/v2/authorize"})]},
-        "code": {"mark": logo("github"), "title": "Sign in to GitHub", "text": "Type this code on the page that opened.", "code": "WDJB-MJHT", "url": "https://github.com/login/device", "actions": [cancel]},
-        "key": {"mark": logo("stripe"), "title": "Connect Stripe", "text": "Stripe gives a key that can only read.", "steps": [{"text": "Create a restricted key", "url": "https://dashboard.stripe.com/apikeys/create"}],
+        "install": {"mark": logo("aws"), "title": "Sign in to AWS", "text": "The AWS tool is not on this Mac yet.", "goes_to": None, "steps": [{"text": "Install it from the official page", "url": "https://aws.amazon.com/cli/"}],
+                    "actions": [cancel, act("sign_in.again", "Check again", "primary", args={"id": "si-1"})]},
+        "window": {"mark": logo("site"), "title": "Sign in to portal.example", "text": "Sign in on the window that opened. Racky never sees the password.", "goes_to": {"text": "Goes only to portal.example.", "by": "Connector written by Claude."},
+                   "actions": [cancel]},
+        "checking": {"text": "Checking with Slack", "actions": [cancel]},
+        "confirm": {"text": "Confirm on this Mac.", "actions": [cancel]},
+        "code": {"mark": logo("github"), "title": "Sign in to GitHub", "text": "Type this code on the page that opened.", "goes_to": {"text": "Goes only to github.com and api.github.com.", "by": None}, "code": "WDJB-MJHT", "url": "https://github.com/login/device", "actions": [cancel]},
+        "key": {"mark": logo("stripe"), "title": "Connect Stripe", "text": "Stripe gives a key that can only read.", "goes_to": {"text": "Goes only to api.stripe.com.", "by": None}, "steps": [{"text": "Create a restricted key", "url": "https://dashboard.stripe.com/apikeys/create"}],
                 "fields": [{"id": "key", "label": "Restricted key", "secret": True, "help": "Starts with rk_"}], "actions": [cancel, act("sign_in.next", "Connect", "primary", args={"id": "si-1"})]},
         "done": {"text": "Signed in", "account": "Acme workspace, as Ana", "actions": [act("sign_in.close", "Done", "primary", args={"id": "si-1"})]},
         "failed": {"text": "Slack said no: you chose Cancel on its page.", "actions": [cancel, act("sign_in.again", "Try again", "primary", args={"id": "si-1"})]},
@@ -315,19 +343,19 @@ def many() -> dict[str, Any]:
     """35 apps de um cliente só: a tela tem que continuar clara."""
     hooks = "shopify stripe whatsapp hubspot google_calendar slack notion jira zendesk intercom typeform twilio github mailchimp".split()
     asked = "postgres google_sheets mixpanel linkedin salesforce airtable quickbooks asana mysql mongodb trello monday clickup dropbox google_drive google_ads meta linear snowflake".split()
-    group = lambda i, m, t, ids, s: Group(i, m, t, [tile(x, x, x.replace("_", " ").title(), x) for x in ids], s)
+    group = lambda i, m, t, ids, s: Group(i, m, t, [tile(x, "site" if i == "sites" else x, x.replace("_", " ").title(), x) for x in ids], s)
     groups = [group("webhooks", logo("webhook"), "Webhooks", hooks, service("service:webhooks", ("gcp_run", "Cloud Run", "receives webhooks"), ("gcp_pubsub", "Pub/Sub", "queue, none lost"))),
               group("asked", icon("clock"), "APIs and databases", asked, service("service:asked", ("gcp_scheduler", "Cloud Scheduler", "every 15 minutes"), ("gcp_run", "Cloud Run", "asks for new data"))),
               group("sites", icon("monitor"), "No API", ["supplier", "carrier"], service("service:sites", ("gcp_run", "Cloud Run job", "every morning"), ("chromium", "Browser", "opens the site")))]
     cards = [card("clean", logo("python"), "Clean", "dates, money, repeats"), card("join", logo("python"), "Join", "same person, one row"), card("bigquery", logo("bigquery"), "BigQuery", "updated just now", body=[{"type": "count", "value": "1,204,118", "label": "customers"}]),
              card("postgres-out", logo("postgres"), "Postgres", "waiting for the server", "failed"), card("slack-out", logo("slack"), "Slack", "alerts on big orders")]
-    return customer() | {"name": "acme-everything", "place": "gcp", "badge": {"text": "35 of 35 connected", "tone": "good"},
+    return customer() | {"name": "acme-everything", "place": "gcp", "badge": {"text": "35 of 35 connected", "tone": "good"}, "menu": menu("acme-everything", place="Google Cloud"),
                          "notice": {"tone": "warn", "text": "Postgres is not answering. 214 rows are waiting and nothing was lost.", "action": act("ui.select", "See", args={"node": "postgres-out", "tab": "logs"})},
                          "canvas": layout.live(groups, cards, [("clean", "join"), ("join", "bigquery"), ("join", "postgres-out"), ("bigquery", "slack-out")], ghost("Add an app"))}
 
 
 def new() -> dict[str, Any]:
-    return customer() | {"name": "new-pipeline", "client": None, "place": "mac", "badge": {"text": "Empty", "tone": "neutral"}, "views": [VIEWS[0]], "actions": [],
+    return customer() | {"name": "new-pipeline", "client": None, "place": "mac", "badge": {"text": "Empty", "tone": "neutral"}, "actions": [], "menu": menu("new-pipeline", place="this Mac"),
                          "strip": {"kind": "live", "on": True, "mark": None, "title": None, "text": "Nothing has arrived yet", "count": "0 events today", "action": None}, "canvas": layout.live([], [], [], ghost("Add an app")), "select": None}
 
 
@@ -345,7 +373,7 @@ def build_doc() -> dict[str, Any]:
 
 def add() -> dict[str, Any]:
     items = [("shopify", "Shopify", "webhook"), ("stripe", "Stripe", "webhook"), ("gmail", "Gmail", "mailbox"), ("google_sheets", "Google Sheets", "API"), ("postgres", "PostgreSQL", "database"), ("webhook", "Any app", "webhook")]
-    return {"items": [{"id": i, "mark": logo(i), "title": t, "text": k} for i, t, k in items], "ask": {"text": 'Build a connector for "Acme ERP"', "action": act("connector.build", "Build", args={"name": "Acme ERP"})}}
+    return {"title": "Add an app", "items": [{"id": i, "mark": logo(i), "title": t, "text": k, "action": act("add", "Add", args={"app": i, "after": None})} for i, t, k in items], "more": None, "ask": {"text": 'Build a connector for "Acme ERP"', "action": act("connector.build", "Build", args={"name": "Acme ERP"})}}
 
 
 def message(id: str, role: str, text: str | None = None, tool: dict[str, Any] | None = None, at: str = "14:02") -> dict[str, Any]:
@@ -403,23 +431,47 @@ PULSE = {"source": "shopify", "at": "12:04:31", "text": "Order of R$ 249.90", "c
 
 DOCS = {
     "home": lambda: home("10 apps, live", "info", True), "home.apps": lambda: home("7 apps, live", "neutral", False), "home.web": lambda: home("10 apps, live", "ai", False),
-    "home.empty": lambda: {"rev": 1, "status": None, "needs": [], "pipelines": [], "agents": [], "empty": {"title": "No pipelines yet", "text": "Tell Claude what data you need and where it should end up.", "action": act("ui.new", "New pipeline", "primary", icon="plus")}},
+    "home.empty": lambda: {"rev": 1, "status": None, "here": 0, "new": NEW, "needs": [], "pipelines": [], "agents": [], "empty": {"title": "No pipelines yet", "text": "Tell Claude what data you need and where it should end up.", "action": act("ui.new", "New pipeline", "primary", icon="plus")}},
     "customer-360": customer, "customer-360.panel.arrives": arrives, "customer-360.panel.live": happening, "customer-360.panel.code": code, "customer-360.panel.settings": settings, "customer-360.agent": customer_agent,
     "customer-360.build": build_doc, "customer-360.pulse": lambda: PULSE, "hotel-prices.review": lambda: hotel("review"), "hotel-prices.healthy": lambda: hotel("healthy"), "hotel-prices.where": hotel_where,
     "hotel-prices.panel.fix": fix, "hotel-prices.panel.data": data, "hotel-prices.panel.logs": logs, "hotel-prices.panel.plan": plan, "hotel-prices.panel.terminal": terminal,
     "hotel-prices.agent.review": lambda: hotel_agent("review"), "hotel-prices.agent.healthy": lambda: hotel_agent("healthy"), "hotel-prices.agent.where": lambda: hotel_agent("where"),
     "sessions": sessions, "chat": lambda: chat("working"), "chat.asks": lambda: chat("asks"), "chat.closed": lambda: chat("closed"), "computers": computers, "data": tables, "library": library,
     "acme-everything": many, "new-pipeline": new, "connections": connections, "add": add,
-    **{f"sign-in.{s}": (lambda s=s: sign_in(s)) for s in ("app", "browser", "code", "key", "done", "failed")},
+    **{f"sign-in.{s}": (lambda s=s: sign_in(s)) for s in ("app", "browser", "code", "key", "done", "failed", "install", "window", "checking", "confirm")},
 }
 
 
+KINDS = {"customer-360": "pipeline", "hotel-prices.review": "pipeline", "hotel-prices.healthy": "pipeline", "hotel-prices.where": "pipeline", "acme-everything": "pipeline", "new-pipeline": "pipeline"}
+
+
+def kind(name: str) -> str:
+    """De qual documento este arquivo é exemplo: `hotel-prices.panel.fix` → `panel`."""
+    parts = name.split(".")
+    return KINDS.get(name) or next((part for part in parts if part in shapes.DOCUMENTS), "pipeline")
+
+
 def text(name: str) -> str:
-    return json.dumps(DOCS[name](), ensure_ascii=False, indent=1) + "\n"
+    doc = DOCS[name]()
+    problems = shapes.wrong(kind(name), doc)
+    if problems:
+        raise SystemExit(f"{name} is not what 05-telas.md says:\n  " + "\n  ".join(problems[:20]))
+    return json.dumps(doc, ensure_ascii=False, indent=1) + "\n"
+
+
+def main() -> None:
+    from fixtures import build_views, more_views  # este arquivo rodado direto é `__main__`: o dicionário tem que ser um só
+
+    build_views.DOCS.update(more_views.MORE)
+    OUT.mkdir(exist_ok=True)
+    texts = {name: build_views.text(name) for name in build_views.DOCS}
+    for old in OUT.glob("*.json"):
+        if old.stem not in texts:
+            old.unlink()
+    for name, said_ in texts.items():
+        (OUT / f"{name}.json").write_text(said_, "utf-8")
+    print(f"{len(texts)} documents in {OUT}")
 
 
 if __name__ == "__main__":
-    OUT.mkdir(exist_ok=True)
-    for name in DOCS:
-        (OUT / f"{name}.json").write_text(text(name), "utf-8")
-    print(f"{len(DOCS)} documents in {OUT}")
+    main()

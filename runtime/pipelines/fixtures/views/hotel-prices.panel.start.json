@@ -1,0 +1,101 @@
+{
+ "rev": 1,
+ "node": "start",
+ "mark": {
+  "icon": "clock"
+ },
+ "title": "Daily",
+ "tabs": [
+  {
+   "id": "settings",
+   "label": "Settings"
+  }
+ ],
+ "tab": "settings",
+ "caption": null,
+ "actions": [
+  {
+   "id": "settings.save",
+   "label": "Save",
+   "style": "primary",
+   "args": {
+    "node": "start"
+   }
+  }
+ ],
+ "newer": null,
+ "body": {
+  "kind": "settings",
+  "groups": [
+   {
+    "title": "When it runs",
+    "fields": [
+     {
+      "id": "at",
+      "label": "Time",
+      "help": null,
+      "type": "time",
+      "value": "06:00",
+      "options": null,
+      "error": null
+     },
+     {
+      "id": "days",
+      "label": "Days",
+      "help": null,
+      "type": "list",
+      "value": [
+       "0",
+       "1",
+       "2",
+       "3",
+       "4",
+       "5",
+       "6"
+      ],
+      "options": [
+       {
+        "id": "0",
+        "label": "Monday"
+       },
+       {
+        "id": "1",
+        "label": "Tuesday"
+       },
+       {
+        "id": "2",
+        "label": "Wednesday"
+       },
+       {
+        "id": "3",
+        "label": "Thursday"
+       },
+       {
+        "id": "4",
+        "label": "Friday"
+       },
+       {
+        "id": "5",
+        "label": "Saturday"
+       },
+       {
+        "id": "6",
+        "label": "Sunday"
+       }
+      ],
+      "error": null
+     },
+     {
+      "id": "zone",
+      "label": "Time zone",
+      "help": "Next: tomorrow, 06:00",
+      "type": "text",
+      "value": "America/Sao_Paulo",
+      "options": null,
+      "error": null
+     }
+    ]
+   }
+  ]
+ }
+}

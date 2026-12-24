@@ -1,0 +1,36 @@
+{
+ "rev": 1,
+ "node": "postgres",
+ "mark": {
+  "logo": "postgres"
+ },
+ "title": "Postgres",
+ "tabs": [
+  {
+   "id": "fix",
+   "label": "Fix"
+  },
+  {
+   "id": "data",
+   "label": "Data"
+  },
+  {
+   "id": "code",
+   "label": "Code"
+  },
+  {
+   "id": "logs",
+   "label": "Logs"
+  }
+ ],
+ "tab": "fix",
+ "caption": null,
+ "actions": [],
+ "newer": null,
+ "body": {
+  "kind": "empty",
+  "title": "Nothing to fix",
+  "text": "When a run breaks, the change shows up here for you to approve.",
+  "action": null
+ }
+}

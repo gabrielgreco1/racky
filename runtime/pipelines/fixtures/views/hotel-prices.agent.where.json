@@ -57,7 +57,8 @@
    "mark": null
   }
  ],
- "needs": null,
+ "questions": [],
+ "needs": [],
  "auto_fix": null,
  "suggestion": {
   "mark": null,

@@ -44,6 +44,7 @@
    }
   }
  ],
+ "newer": null,
  "body": {
   "kind": "fix",
   "tested": [
@@ -60,45 +61,51 @@
     "state": "ok"
    }
   ],
-  "mark": {
-   "logo": "python"
-  },
-  "file": "hotel_prices.py",
-  "note": "3 lines changed",
-  "held": null,
-  "lines": [
+  "files": [
    {
-    "op": " ",
-    "text": "@source(runs_on=\"computer\", retries=3)"
-   },
-   {
-    "op": " ",
-    "text": "def hotels(page):"
-   },
-   {
-    "op": "-",
-    "text": "    for card in page.select(\".rate-card\"):"
-   },
-   {
-    "op": "-",
-    "text": "        yield {\"hotel\": card.text(\".name\"),"
-   },
-   {
-    "op": "-",
-    "text": "               \"price\": card.text(\".price\")}"
-   },
-   {
-    "op": "+",
-    "text": "    rates = page.wait_for_json(\"/api/v2/rates\")"
-   },
-   {
-    "op": "+",
-    "text": "    for h in rates[\"hotels\"]:"
-   },
-   {
-    "op": "+",
-    "text": "        yield {\"hotel\": h[\"name\"], \"price\": h[\"price\"]}"
+    "mark": {
+     "logo": "python"
+    },
+    "file": "hotel_prices.py",
+    "note": "3 lines changed",
+    "lines": [
+     {
+      "op": " ",
+      "text": "@source(runs_on=\"computer\", retries=3)"
+     },
+     {
+      "op": " ",
+      "text": "def hotels(page):"
+     },
+     {
+      "op": "-",
+      "text": "    for card in page.select(\".rate-card\"):"
+     },
+     {
+      "op": "-",
+      "text": "        yield {\"hotel\": card.text(\".name\"),"
+     },
+     {
+      "op": "-",
+      "text": "               \"price\": card.text(\".price\")}"
+     },
+     {
+      "op": "+",
+      "text": "    rates = page.wait_for_json(\"/api/v2/rates\")"
+     },
+     {
+      "op": "+",
+      "text": "    for h in rates[\"hotels\"]:"
+     },
+     {
+      "op": "+",
+      "text": "        yield {\"hotel\": h[\"name\"], \"price\": h[\"price\"]}"
+     }
+    ]
    }
-  ]
+  ],
+  "hosts": null,
+  "held": null,
+  "hash": "9d1c"
  }
 }

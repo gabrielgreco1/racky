@@ -22,6 +22,7 @@
  "tab": "terminal",
  "caption": null,
  "actions": [],
+ "newer": null,
  "body": {
   "kind": "terminal",
   "lines": [

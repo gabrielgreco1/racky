@@ -18,6 +18,7 @@
    "action": null,
    "note": null,
    "selected": false,
+   "menu": [],
    "places": [
     "This Mac",
     "Your cloud machine"
@@ -38,6 +39,7 @@
    "action": null,
    "note": null,
    "selected": false,
+   "menu": [],
    "places": [
     "This Mac",
     "Your cloud machine"
@@ -60,7 +62,8 @@
    },
    "action": null,
    "note": null,
-   "selected": true
+   "selected": true,
+   "menu": []
   },
   {
    "id": "gcp",
@@ -80,7 +83,8 @@
     }
    },
    "note": null,
-   "selected": false
+   "selected": false,
+   "menu": []
   },
   {
    "id": "azure",
@@ -100,7 +104,8 @@
     }
    },
    "note": null,
-   "selected": false
+   "selected": false,
+   "menu": []
   }
  ],
  "clouds_text": "Pick one when you set up Racky. Claude builds there with the official command line tool, on your login.",
@@ -129,7 +134,33 @@
     },
     "action": null,
     "note": null,
-    "selected": false
+    "selected": false,
+    "menu": [
+     {
+      "id": "connection.show",
+      "label": "Postgres on RDS, as Ana",
+      "style": "plain",
+      "off": "Used by customer-360 and hotel-prices"
+     },
+     {
+      "id": "sign_in",
+      "label": "Add another account",
+      "style": "plain",
+      "icon": "plus",
+      "args": {
+       "id": "rds:shop-prod"
+      }
+     },
+     {
+      "id": "connection.remove",
+      "label": "Sign out",
+      "style": "danger",
+      "args": {
+       "connection": "rds:shop-prod"
+      },
+      "ask": "Sign out? customer-360 and hotel-prices stop asking for new data until you sign in again."
+     }
+    ]
    },
    {
     "id": "s3:acme-archive",
@@ -145,7 +176,33 @@
     },
     "action": null,
     "note": null,
-    "selected": false
+    "selected": false,
+    "menu": [
+     {
+      "id": "connection.show",
+      "label": "S3 bucket, as Ana",
+      "style": "plain",
+      "off": "Used by customer-360 and hotel-prices"
+     },
+     {
+      "id": "sign_in",
+      "label": "Add another account",
+      "style": "plain",
+      "icon": "plus",
+      "args": {
+       "id": "s3:acme-archive"
+      }
+     },
+     {
+      "id": "connection.remove",
+      "label": "Sign out",
+      "style": "danger",
+      "args": {
+       "connection": "s3:acme-archive"
+      },
+      "ask": "Sign out? customer-360 and hotel-prices stop asking for new data until you sign in again."
+     }
+    ]
    },
    {
     "id": "redshift:analytics",
@@ -157,7 +214,7 @@
     "mono": false,
     "state": null,
     "action": {
-     "id": "connect",
+     "id": "connection.use",
      "label": "Add",
      "style": "outline",
      "args": {
@@ -165,7 +222,8 @@
      }
     },
     "note": null,
-    "selected": false
+    "selected": false,
+    "menu": []
    },
    {
     "id": "sqs:orders-events",
@@ -177,7 +235,7 @@
     "mono": false,
     "state": null,
     "action": {
-     "id": "connect",
+     "id": "connection.use",
      "label": "Add",
      "style": "outline",
      "args": {
@@ -185,7 +243,8 @@
      }
     },
     "note": null,
-    "selected": false
+    "selected": false,
+    "menu": []
    },
    {
     "id": "s3:site-logs",
@@ -197,7 +256,7 @@
     "mono": false,
     "state": null,
     "action": {
-     "id": "connect",
+     "id": "connection.use",
      "label": "Add",
      "style": "outline",
      "args": {
@@ -205,7 +264,8 @@
      }
     },
     "note": null,
-    "selected": false
+    "selected": false,
+    "menu": []
    },
    {
     "id": "secrets",
@@ -218,11 +278,23 @@
     "state": null,
     "action": null,
     "note": "Never copied",
-    "selected": false
+    "selected": false,
+    "menu": []
    }
   ]
  },
  "found_note": "Only the agent that builds uses this login. Agents that browse the web never get it.",
+ "databases": [],
+ "databases_add": {
+  "id": "sign_in",
+  "label": "Add a database",
+  "style": "outline",
+  "icon": "plus",
+  "args": {
+   "provider": "postgres"
+  }
+ },
+ "pages": null,
  "others": [
   {
    "id": "google/bigquery",
@@ -238,7 +310,33 @@
    },
    "action": null,
    "note": null,
-   "selected": false
+   "selected": false,
+   "menu": [
+    {
+     "id": "connection.show",
+     "label": "Google, as Ana",
+     "style": "plain",
+     "off": "Used by customer-360 and hotel-prices"
+    },
+    {
+     "id": "sign_in",
+     "label": "Add another account",
+     "style": "plain",
+     "icon": "plus",
+     "args": {
+      "id": "google/bigquery"
+     }
+    },
+    {
+     "id": "connection.remove",
+     "label": "Sign out",
+     "style": "danger",
+     "args": {
+      "connection": "google/bigquery"
+     },
+     "ask": "Sign out? customer-360 and hotel-prices stop asking for new data until you sign in again."
+    }
+   ]
   },
   {
    "id": "google/calendar",
@@ -254,7 +352,33 @@
    },
    "action": null,
    "note": null,
-   "selected": false
+   "selected": false,
+   "menu": [
+    {
+     "id": "connection.show",
+     "label": "Google, as Ana",
+     "style": "plain",
+     "off": "Used by customer-360 and hotel-prices"
+    },
+    {
+     "id": "sign_in",
+     "label": "Add another account",
+     "style": "plain",
+     "icon": "plus",
+     "args": {
+      "id": "google/calendar"
+     }
+    },
+    {
+     "id": "connection.remove",
+     "label": "Sign out",
+     "style": "danger",
+     "args": {
+      "connection": "google/calendar"
+     },
+     "ask": "Sign out? customer-360 and hotel-prices stop asking for new data until you sign in again."
+    }
+   ]
   },
   {
    "id": "google/sheets",
@@ -274,7 +398,8 @@
     }
    },
    "note": null,
-   "selected": false
+   "selected": false,
+   "menu": []
   },
   {
    "id": "shopify",
@@ -290,7 +415,33 @@
    },
    "action": null,
    "note": null,
-   "selected": false
+   "selected": false,
+   "menu": [
+    {
+     "id": "connection.show",
+     "label": "Shopify, as Ana",
+     "style": "plain",
+     "off": "Used by customer-360 and hotel-prices"
+    },
+    {
+     "id": "sign_in",
+     "label": "Add another account",
+     "style": "plain",
+     "icon": "plus",
+     "args": {
+      "id": "shopify"
+     }
+    },
+    {
+     "id": "connection.remove",
+     "label": "Sign out",
+     "style": "danger",
+     "args": {
+      "connection": "shopify"
+     },
+     "ask": "Sign out? customer-360 and hotel-prices stop asking for new data until you sign in again."
+    }
+   ]
   },
   {
    "id": "hubspot",
@@ -306,7 +457,33 @@
    },
    "action": null,
    "note": null,
-   "selected": false
+   "selected": false,
+   "menu": [
+    {
+     "id": "connection.show",
+     "label": "HubSpot, as Ana",
+     "style": "plain",
+     "off": "Used by customer-360 and hotel-prices"
+    },
+    {
+     "id": "sign_in",
+     "label": "Add another account",
+     "style": "plain",
+     "icon": "plus",
+     "args": {
+      "id": "hubspot"
+     }
+    },
+    {
+     "id": "connection.remove",
+     "label": "Sign out",
+     "style": "danger",
+     "args": {
+      "connection": "hubspot"
+     },
+     "ask": "Sign out? customer-360 and hotel-prices stop asking for new data until you sign in again."
+    }
+   ]
   },
   {
    "id": "salesforce",
@@ -326,7 +503,8 @@
     }
    },
    "note": null,
-   "selected": false
+   "selected": false,
+   "menu": []
   }
  ]
 }

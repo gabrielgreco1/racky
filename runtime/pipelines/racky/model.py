@@ -428,7 +428,7 @@ def connector(data: Any, folder: Path | None = None) -> Connector:
                 inner.bad("key", f'"{column}" is not one of the fields.')
     receives, asks, writes = read.data.get("receives"), read.data.get("asks"), read.data.get("writes")
     if receives is not None:
-        inner = _Reader(receives, "receives", problems, ("signature", "hello", "id", "type", "time", "events", "register", "limit", "answer_in"))
+        inner = _Reader(receives, "receives", problems, ("signature", "hello", "id", "type", "time", "events", "register", "where", "limit", "answer_in"))
         if not isinstance(inner.data.get("signature"), dict):
             inner.bad("signature", "is missing.", "Every webhook must prove who sent it. See docs/pipelines/spec/02-conectores.md.")
     if asks is not None:

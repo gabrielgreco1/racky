@@ -17,6 +17,7 @@ AWS, Google Cloud, Azure ou este Mac. **Um pipeline roda inteiro em UM lugar, nu
 | `racky/library/<app>/` | conectores que vêm com o Racky | `02-conectores.md` |
 | `racky/places/{mac,aws,gcp,azure}/` | os contratos de `ports.py` em cada lugar, criar, pausar, apagar | `04-lugares.md` |
 | `racky/control/` | serviço local: API, telas em JSON, aprovações, conserto | `05-telas.md`, `06-servico.md` |
+| `agents/` | o que os agentes leem: habilidade, páginas, tipos de subagente | `07-agentes.md` |
 | `web/` | a página local | `05-telas.md` |
 | `Packages/RackyKit/...` | telas nativas | `05-telas.md` |
 
@@ -32,13 +33,13 @@ AWS, Google Cloud, Azure ou este Mac. **Um pipeline roda inteiro em UM lugar, nu
 - Ao gravar em disco: arquivo temporário na mesma pasta e `os.replace`. Pasta de dados 0700, arquivo com credencial 0600.
 
 ## Testes
-- `cd runtime/pipelines && PYTHONDONTWRITEBYTECODE=1 python3.12 -m unittest discover -s tests -t .` tem que passar inteiro e em menos de 60 s.
+- `cd runtime/pipelines && PYTHONDONTWRITEBYTECODE=1 python3.12 -m tests.run` tem que passar inteiro e em menos de 60 s. Um pedaço só: `python3.12 -m tests.run engine auth`.
 - Um arquivo por assunto: `tests/test_<assunto>.py`. Servidor de mentira: `tests/helpers.py` (`FakeServer`). Sem rede, sem conta, sem dormir de verdade.
 - Teste que precisa de ferramenta de fora (Azurite, moto, Postgres) fica em `tests/live/`, pula com `skipUnless` quando ela falta e nunca toca numa conta.
 - Teste mostra comportamento e falha se o código estiver errado. Quebre o código de propósito para conferir os mais importantes.
 
 ## O que ninguém faz
-- Não cria, muda nem apaga nada em conta de nuvem, nem lê a conta que está logada neste Mac. Comando de nuvem em teste é um programa falso no `PATH`.
+- Não cria, muda nem apaga nada em conta de nuvem, nem lê a conta que está logada neste Mac. Comando de nuvem em teste é um programa falso no `PATH`; no serviço, `RACKY_CONTROL_DEV=1` com `RACKY_CONTROL_PROGRAMS`.
 - Não usa caixa de e-mail, Drive, Slack nem nenhuma conta da pessoa.
 - Não faz `git commit`, `git push`, `git stash`, `git checkout` nem apaga arquivo que não criou. Quem coordena é que faz commit.
 - Não mexe em arquivo de outro dono. Precisa de mudança em contrato: escreve no relatório o que falta e por quê.

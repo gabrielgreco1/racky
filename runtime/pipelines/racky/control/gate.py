@@ -7,6 +7,7 @@ propõe, mas nunca aprova. Sem cookie: um site aberto no navegador não tem como
 from __future__ import annotations
 
 import hmac
+import re
 import secrets
 import threading
 import time
@@ -16,7 +17,14 @@ from dataclasses import dataclass, field
 CODE_SECONDS = 60
 SESSION_SECONDS = 12 * 3600
 MAX_SESSIONS = 20
-PUBLIC = ("GET /", "GET /api/health", "POST /api/session")  # e `/assets/` e `/api/logos/`: nada ali é da pessoa
+PUBLIC = ("GET /api/health", "POST /api/session")  # e a página, `/assets/` e os logos de marca: nada ali é da pessoa
+_PAGE = re.compile(r"/(?:|(?!api$|assets$)[a-z][a-z0-9-]{1,38}[a-z0-9]|(?!api/|assets/)[a-z][a-z0-9-]{1,38}[a-z0-9]/where|sessions/[A-Za-z0-9][A-Za-z0-9._:-]{0,119})")
+_BRAND = re.compile(r"/api/logos/[a-z0-9][a-z0-9_-]*\.svg")  # o logo salvo num pipeline (`@nome/app`) diz quais apps o cliente usa: pede chave
+
+
+def is_page(path: str) -> bool:
+    """Um endereço da página: `/`, `/<pipeline>`, `/<pipeline>/where`, `/connections`, `/sessions/<id>`... Todos devolvem o mesmo arquivo."""
+    return _PAGE.fullmatch(path) is not None
 
 
 class Refused(Exception):
@@ -39,6 +47,10 @@ class Who:
     def must_be_person(self) -> None:
         if not self.person:
             raise Refused(403, "Only you can do this, in Racky.", "an agent tried something only the person can do")
+
+    def must_be_app(self) -> None:
+        if self.level != "app":
+            raise Refused(403, "Open the page from Racky.", f"{self.level} tried something only the app does")
 
 
 NOBODY = Who("nobody")
@@ -69,7 +81,7 @@ class Gate:
     def admit(self, method: str, path: str, headers: Mapping[str, str]) -> Who:
         """`headers` com nomes em minúsculas. Devolve quem é ou lança `Refused`."""
         self._from_here(method, headers)
-        public = f"{method} {path}" in PUBLIC or (method == "GET" and path.startswith(("/assets/", "/api/logos/")))
+        public = f"{method} {path}" in PUBLIC or (method == "GET" and (path.startswith("/assets/") or is_page(path) or _BRAND.fullmatch(path) is not None))
         who = self._who(headers.get("authorization", ""))
         if who is NOBODY and not public:
             raise Refused(401, "Open this page from Racky.", "no valid key")

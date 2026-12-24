@@ -1,6 +1,7 @@
 """O servidor HTTP do serviço local. Só traduz: confere na `Gate`, acha quem responde no `Service`, escreve JSON.
 
-Quem sabe das coisas é o `Service` (`control/service.py`; nos exemplos, `fixtures/serve.py`). Nada aqui conhece pipeline.
+Quem sabe das coisas é o `Service` (`control/service.py`; nos exemplos, `fixtures/serve.py`). Nada aqui conhece pipeline. Quem pode pedir o quê está em
+`READ` e `SEND`, e vale para todo `Service`: o que não está ali não existe.
 """
 
 from __future__ import annotations
@@ -12,16 +13,21 @@ import secrets
 import socket
 import threading
 import urllib.parse
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
-from racky.control.gate import Gate, Refused, Who
+from racky.control.gate import Gate, Refused, Who, is_page
 from racky.control.stream import Hub, line
 
 MAX_BODY = 2 * 1024 * 1024
 MAX_STREAMS = 32
 MAX_TOPICS = 12
+ANYONE, PERSON, APP = ("app", "web", "agent"), ("app", "web"), ("app",)
+# Nome do pedido e quantas partes ele tem → quem pode. `06-servico.md`, "Pedidos"
+READ = {("home", 1): ANYONE, ("pipeline", 3): ANYONE, ("agent", 2): ANYONE, ("panel", 5): ANYONE, ("pulse", 2): ANYONE, ("pipelines", 3): ANYONE, ("library", 1): ANYONE,
+        ("new", 1): PERSON, ("connections", 1): PERSON, ("sign-in", 2): PERSON, ("sessions", 1): PERSON, ("chat", 2): PERSON, ("computers", 1): PERSON, ("data", 1): PERSON}
+SEND = {("pipelines", 1): PERSON, ("pipelines", 3): ANYONE, ("connections", 2): PERSON, ("sign-ins", 2): PERSON, ("chat", 2): PERSON, ("chat", 3): PERSON, ("cli", 1): ("app", "agent")}
 _PART = re.compile(r"@?[A-Za-z0-9][A-Za-z0-9._:-]{0,119}")
 _TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml",
           ".png": "image/png", ".woff2": "font/woff2", ".json": "application/json", ".txt": "text/plain; charset=utf-8"}
@@ -38,14 +44,24 @@ class Problem(Exception):
         self.text, self.status, self.action = text, status, action
 
 
+class Bridge(Protocol):
+    """O lado do servidor na ponte com o app (`control/bridge.py`)."""
+
+    def attach(self) -> Iterator[dict[str, Any]]: ...                       # o que o app tem que fazer, um por linha; a ponte antiga cai
+    def answer(self, id: str, body: dict[str, Any]) -> None: ...
+    def push(self, topic: str, doc: dict[str, Any]) -> None: ...
+
+
 class Service(Protocol):
     hub: Hub
     version: str
+    bridge: Bridge
 
     def document(self, topic: str, query: Mapping[str, str], who: Who) -> dict[str, Any] | None: ...  # None = não existe
     def post(self, path: list[str], body: dict[str, Any], who: Who) -> dict[str, Any]: ...            # caminho depois de /api/
     def logo(self, name: str, dark: bool) -> bytes | None: ...
-    def picture(self, path: list[str]) -> tuple[str, bytes] | None: ...                              # foto de computador: (tipo, bytes)
+    def picture(self, computer: str) -> tuple[str, bytes] | None: ...                                # foto de computador: (tipo, bytes)
+    def offered(self, who: Who, hash: str) -> None: ...                                              # a pessoa recebeu o documento com este `hash`: só agora o sim dela vale
 
 
 class Server:
@@ -58,12 +74,8 @@ class Server:
         self.files = {"/" if f.name == "index.html" else "/assets/" + f.relative_to(web).as_posix(): f for f in sorted(web.rglob("*")) if f.is_file()} if web.is_dir() else {}
         self.streams = threading.BoundedSemaphore(MAX_STREAMS)
         handler = type("Handler", (_Handler,), {"server_": self})
-        self._servers = [_Listen(("127.0.0.1", port), handler)]
+        self._servers = _both(port, handler)
         self.port = self._servers[0].server_address[1]
-        try:
-            self._servers.append(_Listen6(("::1", self.port), handler))
-        except OSError:
-            log("::1 is not available, using 127.0.0.1 only")
         self.gate = Gate(self.port, app_key or secrets.token_urlsafe(32), agent_token or secrets.token_urlsafe(32))
 
     def start(self) -> Server:
@@ -89,6 +101,28 @@ class _Listen(http.server.ThreadingHTTPServer):
 
 class _Listen6(_Listen):
     address_family = socket.AF_INET6
+
+
+def _both(port: int, handler: type[http.server.BaseHTTPRequestHandler]) -> list[_Listen]:
+    """O MESMO número em 127.0.0.1 e ::1, ou outro número. Meio número livre quer dizer que outro programa está na outra metade, e o navegador pode
+    cair nele. `port` é a de ontem: ocupada, sorteia. Mac sem IPv6 fica só com 127.0.0.1."""
+    try:
+        _Listen6(("::1", 0), handler).server_close()
+        six = True
+    except OSError:
+        six = False
+    for wanted in [port] * bool(port) + [0] * 30:
+        try:
+            four = _Listen(("127.0.0.1", wanted), handler)
+        except OSError:
+            continue
+        if not six:
+            return [four]
+        try:
+            return [four, _Listen6(("::1", four.server_address[1]), handler)]
+        except OSError:
+            four.server_close()
+    raise OSError("there is no free port on this Mac")
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -121,6 +155,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 self._json(200, self._post(url.path, self._body(), who))
             elif url.path == "/api/stream":
                 self._stream([v for k, v in urllib.parse.parse_qsl(url.query) if k == "topic"], who)
+            elif url.path == "/api/bridge":
+                who.must_be_app()
+                self._bridge()
             else:
                 self._get(url.path, query, who)
         except Refused as no:
@@ -157,24 +194,28 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _get(self, path: str, query: Mapping[str, str], who: Who) -> None:
         service = self.server_.service
-        if path in self.server_.files:
-            file = self.server_.files[path]
+        file = self.server_.files.get("/" if is_page(path) else path)
+        if file:
             return self._bytes(200, _TYPES.get(file.suffix, "application/octet-stream"), file.read_bytes(), {"content-security-policy": _PAGE_POLICY, "cross-origin-opener-policy": "same-origin"})
         if path == "/api/health":
             return self._json(200, {"ok": True, "version": service.version})
         if path.startswith("/api/logos/") and path.endswith(".svg"):
             logo = service.logo("/".join(_parts(path[len("/api/logos/"):-4], 2)), query.get("dark") == "1")
+            if logo is None and "@" not in path:
+                logo = service.logo("app", query.get("dark") == "1")  # marca que o Racky não tem: o desenho neutro, igual no app
             if logo is None:
                 raise Problem("There is no logo with this name.", 404)
             return self._bytes(200, "image/svg+xml", logo, {"content-security-policy": _LOGO_POLICY, "cache-control": "max-age=3600"})
         if path.startswith("/api/"):
             parts = _parts(path[5:], 6)
-            if parts[-1] == "picture":
-                found = service.picture(parts[:-1])
+            if parts[0] == "computers" and len(parts) == 3 and parts[2] == "picture":
+                who.must_be_person()
+                found = service.picture(parts[1])
                 if found:
                     return self._bytes(200, found[0] if found[0] in ("image/png", "image/jpeg") else "application/octet-stream", found[1])
-            elif (doc := service.document("/".join(parts), query, who)) is not None:
-                return self._json(200, doc)
+            elif (doc := service.document(_allowed(READ, parts, who), query, who)) is not None and parts[0] != "pulse":
+                self._json(200, doc)
+                return self._offered(doc, who)
         raise Problem("There is nothing here.", 404)
 
     def _post(self, path: str, body: dict[str, Any], who: Who) -> dict[str, Any]:
@@ -182,8 +223,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/session":
             return {"key": gate.open(str(body.get("code", "")))}
         if path == "/api/session/code":
-            if who.level != "app":
-                raise Refused(403, "Open the page from Racky.", "only the app opens a page")
+            who.must_be_app()
             return {"code": gate.code()}
         if path == "/api/session/close":
             who.must_be_person()
@@ -191,14 +231,21 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return {"ok": True}
         if not path.startswith("/api/"):
             raise Problem("There is nothing here.", 404)
-        return self.server_.service.post(_parts(path[5:], 6), body, who)
+        parts = _parts(path[5:], 6)
+        if parts[0] == "bridge" and len(parts) == 2:
+            who.must_be_app()
+            bridge = self.server_.service.bridge
+            bridge.push(str(body.get("topic", "")), body.get("doc") or {}) if parts[1] == "push" else bridge.answer(parts[1], body)
+            return {"ok": True}
+        _allowed(SEND, parts, who)
+        return self.server_.service.post(parts, body, who)
 
     # Escrever ----------------------------------------------------------------------------------------------------------------------
     def _stream(self, topics: list[str], who: Who) -> None:
-        for topic in topics:
-            _parts(topic, 6)
         if not 0 < len(topics) <= MAX_TOPICS:
             raise Problem(f"Ask for 1 to {MAX_TOPICS} topics.")
+        for topic in topics:
+            _allowed(READ, _parts(topic, 6), who)
         service = self.server_.service
         if not self.server_.streams.acquire(blocking=False):
             raise Problem("Too many Racky pages are open. Close one and reload.", 503)
@@ -213,11 +260,29 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     self._chunk(line({"topic": topic, "gone": True}))
             for message in listener.messages(lambda: self.server_.gate.alive(who)):
                 self._chunk(line(message))
+                self._offered(message.get("doc") or {}, who)
             self._chunk(b"")
         finally:
             service.hub.leave(listener)
             self.server_.streams.release()
             self.close_connection = True
+
+    def _bridge(self) -> None:
+        """A ponte: o app fica ligado aqui e recebe o que tem que fazer. Quando ele some, `close` avisa quem estava esperando."""
+        asked = self.server_.service.bridge.attach()
+        try:
+            self._head(200, "application/x-ndjson", {"transfer-encoding": "chunked"})
+            for message in asked:
+                self._chunk(line(message))
+            self._chunk(b"")
+        finally:
+            asked.close()  # type: ignore[attr-defined]
+            self.close_connection = True
+
+    def _offered(self, doc: Mapping[str, Any], who: Who) -> None:
+        hash = (doc.get("body") or {}).get("hash")
+        if hash and who.person:
+            self.server_.service.offered(who, hash)
 
     def _chunk(self, data: bytes) -> None:
         self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")
@@ -244,6 +309,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                             "cross-origin-resource-policy": "same-origin", **headers, **({"connection": "close"} if self.close_connection else {})}.items():
             self.send_header(name, value)
         self.end_headers()
+
+
+def _allowed(table: Mapping[tuple[str, int], tuple[str, ...]], parts: list[str], who: Who) -> str:
+    """O pedido inteiro, se existe e se esta chave pode. Página pede o mesmo que o app; agente, só o que não é da pessoa."""
+    levels = table.get((parts[0], len(parts)))
+    if levels is None:
+        raise Problem("There is nothing here.", 404)
+    if who.level not in levels:
+        raise Refused(403, "Only you can do this, in Racky.", f"{who.level} asked for {parts[0]}")
+    return "/".join(parts)
 
 
 def _parts(path: str, most: int) -> list[str]:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
 import zipfile
 from pathlib import Path
 
@@ -16,6 +17,8 @@ from racky.model import Pipeline
 ENGINE = Path(__file__).parent.parent
 _SKIP = {"__pycache__", ".git", ".claude", ".codex", ".DS_Store", ".venv", "node_modules", "tests", "infra"}
 _LEAVE = ("control", "library")  # o serviço local e os conectores que ninguém usa ficam no Mac
+_KEY = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----|\"private_key\"\s*:\s*\"-----BEGIN")
+_KEY_FILE = re.compile(r"(id_(rsa|dsa|ecdsa|ed25519)|.*\.(p12|pfx|p8|jks|keystore)|(client_secret|credentials|service[-_]account).*\.json|\.(npmrc|netrc|pypirc|pgpass))", re.IGNORECASE)
 MAX = 200 * 1024 * 1024
 
 
@@ -30,7 +33,10 @@ def files(pipeline: Pipeline, place: str) -> dict[str, bytes]:
             continue
         found[f"racky/{relative.as_posix()}"] = path.read_bytes()
     for path in _walk(pipeline.folder):
-        found[f"pipeline/{path.relative_to(pipeline.folder).as_posix()}"] = path.read_bytes()
+        name, data = path.relative_to(pipeline.folder).as_posix(), path.read_bytes()
+        if _KEY_FILE.fullmatch(path.name) or _KEY.search(data):
+            raise ValueError(f"{name} looks like a key. Take it out of the folder: Racky keeps sign-ins in its own vault, never in the code.")
+        found[f"pipeline/{name}"] = data
     for connector in pipeline.connectors.values():
         if connector.ours and connector.folder:
             for path in _walk(connector.folder):

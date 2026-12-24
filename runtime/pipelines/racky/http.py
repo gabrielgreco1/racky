@@ -7,7 +7,6 @@ moram tokens). Seguro entre threads: cada thread tem as próprias conexões.
 from __future__ import annotations
 
 import email.utils
-import gzip
 import http.client
 import json as jsonlib
 import os
@@ -18,11 +17,12 @@ import ssl
 import threading
 import time
 import urllib.parse
+import zlib
 from collections.abc import Callable, Container, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-RETRY = frozenset({408, 425, 429, 500, 502, 503, 504})
+RETRY = frozenset({408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 530})  # de 520 em diante quem responde é a Cloudflare
 _IDEMPOTENT = frozenset({"GET", "HEAD", "PUT", "DELETE", "OPTIONS"})
 MAX_WAIT = 60.0
 
@@ -75,6 +75,7 @@ class Response:
     body: bytes
     url: str = ""
     seconds: float = 0.0
+    cookies: list[str] = field(default_factory=list)  # cada `Set-Cookie` como veio: juntos numa linha só não dá para separar
 
     def json(self) -> Any:
         return jsonlib.loads(self.body) if self.body else None
@@ -321,15 +322,16 @@ class Client:
                 if answer.will_close:
                     connection.close()
                 if headers.get("content-encoding", "").lower() == "gzip" and body:
-                    body = gzip.decompress(body)
+                    body = _opened(body, self.max_body)
                     headers.pop("content-encoding")
-                return Response(answer.status, headers, body, request.url, time.monotonic() - started)
+                cookies = [value for name, value in answer.getheaders() if name.lower() == "set-cookie"]
+                return Response(answer.status, headers, body, request.url, time.monotonic() - started, cookies)
             except (http.client.RemoteDisconnected, BrokenPipeError, ConnectionResetError) as error:
                 connection.close()
                 if reused:  # o servidor fechou a conexão guardada enquanto ela estava parada: abre outra
                     continue
                 raise _Lost("the connection was closed") from error
-            except (http.client.HTTPException, OSError, EOFError, gzip.BadGzipFile) as error:
+            except (http.client.HTTPException, OSError) as error:
                 connection.close()
                 raise _Lost(_reason(error)) from error
 
@@ -340,6 +342,23 @@ class _NotSent(Exception):
 
 class _Lost(Exception):
     """O pedido saiu e a resposta se perdeu."""
+
+
+def _opened(packed: bytes, most: int) -> bytes:
+    """O que veio em gzip. O limite vale também para o que sai: 1 MB fechado vira 1 GB aberto, e quem responde pode ser um estranho."""
+    opened = b""
+    while packed:
+        part = zlib.decompressobj(31)  # 31: com o cabeçalho e a conferência do gzip
+        try:
+            opened += part.decompress(packed, most + 1 - len(opened))
+        except zlib.error as error:
+            raise _Lost("the answer is damaged") from error
+        if len(opened) > most:
+            raise _Lost(f"the answer is larger than {most // 1_048_576} MB")
+        if not part.eof:
+            raise _Lost("the answer is damaged")
+        packed = part.unused_data.lstrip(b"\0")  # pode haver outro pedaço colado, ou zeros para completar o bloco
+    return opened
 
 
 def _origin(url: str) -> tuple[str, str]:

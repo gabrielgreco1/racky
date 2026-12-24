@@ -3,6 +3,13 @@
  "status": {
   "text": "1 cloud computer running"
  },
+ "here": 2,
+ "new": {
+  "id": "ui.new",
+  "label": "New pipeline",
+  "style": "primary",
+  "icon": "plus"
+ },
  "needs": [],
  "pipelines": [
   {
@@ -19,7 +26,49 @@
      "logo": "whatsapp"
     }
    ],
-   "bars": null
+   "bars": null,
+   "dot": null,
+   "menu": [
+    {
+     "id": "pause",
+     "label": "Pause",
+     "style": "plain",
+     "icon": "pause",
+     "ask": "Pause customer-360? Nothing is lost. What arrives waits until you resume."
+    },
+    {
+     "id": "ui.select",
+     "label": "Versions",
+     "style": "plain",
+     "icon": "replay",
+     "args": {
+      "node": "pipeline",
+      "tab": "versions"
+     }
+    },
+    {
+     "id": "ui.select",
+     "label": "Settings",
+     "style": "plain",
+     "icon": "gear",
+     "args": {
+      "node": "pipeline",
+      "tab": "settings"
+     }
+    },
+    {
+     "id": "ui.open_web",
+     "label": "Open in browser",
+     "style": "plain",
+     "icon": "arrow"
+    },
+    {
+     "id": "remove",
+     "label": "Remove from AWS",
+     "style": "danger",
+     "icon": "cross"
+    }
+   ]
   },
   {
    "name": "hotel-prices",
@@ -53,6 +102,48 @@
     {
      "h": 17,
      "tone": "ai"
+    }
+   ],
+   "dot": null,
+   "menu": [
+    {
+     "id": "pause",
+     "label": "Pause",
+     "style": "plain",
+     "icon": "pause",
+     "ask": "Pause hotel-prices? Nothing is lost. What arrives waits until you resume."
+    },
+    {
+     "id": "ui.select",
+     "label": "Versions",
+     "style": "plain",
+     "icon": "replay",
+     "args": {
+      "node": "pipeline",
+      "tab": "versions"
+     }
+    },
+    {
+     "id": "ui.select",
+     "label": "Settings",
+     "style": "plain",
+     "icon": "gear",
+     "args": {
+      "node": "pipeline",
+      "tab": "settings"
+     }
+    },
+    {
+     "id": "ui.open_web",
+     "label": "Open in browser",
+     "style": "plain",
+     "icon": "arrow"
+    },
+    {
+     "id": "remove",
+     "label": "Remove from AWS",
+     "style": "danger",
+     "icon": "cross"
     }
    ]
   },
@@ -89,6 +180,48 @@
      "h": 10,
      "tone": "neutral"
     }
+   ],
+   "dot": null,
+   "menu": [
+    {
+     "id": "pause",
+     "label": "Pause",
+     "style": "plain",
+     "icon": "pause",
+     "ask": "Pause orders-sync? Nothing is lost. What arrives waits until you resume."
+    },
+    {
+     "id": "ui.select",
+     "label": "Versions",
+     "style": "plain",
+     "icon": "replay",
+     "args": {
+      "node": "pipeline",
+      "tab": "versions"
+     }
+    },
+    {
+     "id": "ui.select",
+     "label": "Settings",
+     "style": "plain",
+     "icon": "gear",
+     "args": {
+      "node": "pipeline",
+      "tab": "settings"
+     }
+    },
+    {
+     "id": "ui.open_web",
+     "label": "Open in browser",
+     "style": "plain",
+     "icon": "arrow"
+    },
+    {
+     "id": "remove",
+     "label": "Remove from this Mac",
+     "style": "danger",
+     "icon": "cross"
+    }
    ]
   },
   {
@@ -124,6 +257,48 @@
      "h": 14,
      "tone": "neutral"
     }
+   ],
+   "dot": null,
+   "menu": [
+    {
+     "id": "pause",
+     "label": "Pause",
+     "style": "plain",
+     "icon": "pause",
+     "ask": "Pause supplier-catalog? Nothing is lost. What arrives waits until you resume."
+    },
+    {
+     "id": "ui.select",
+     "label": "Versions",
+     "style": "plain",
+     "icon": "replay",
+     "args": {
+      "node": "pipeline",
+      "tab": "versions"
+     }
+    },
+    {
+     "id": "ui.select",
+     "label": "Settings",
+     "style": "plain",
+     "icon": "gear",
+     "args": {
+      "node": "pipeline",
+      "tab": "settings"
+     }
+    },
+    {
+     "id": "ui.open_web",
+     "label": "Open in browser",
+     "style": "plain",
+     "icon": "arrow"
+    },
+    {
+     "id": "remove",
+     "label": "Remove from AWS",
+     "style": "danger",
+     "icon": "cross"
+    }
    ]
   },
   {
@@ -158,6 +333,48 @@
     {
      "h": 9,
      "tone": "neutral"
+    }
+   ],
+   "dot": null,
+   "menu": [
+    {
+     "id": "pause",
+     "label": "Pause",
+     "style": "plain",
+     "icon": "pause",
+     "ask": "Pause ads-spend? Nothing is lost. What arrives waits until you resume."
+    },
+    {
+     "id": "ui.select",
+     "label": "Versions",
+     "style": "plain",
+     "icon": "replay",
+     "args": {
+      "node": "pipeline",
+      "tab": "versions"
+     }
+    },
+    {
+     "id": "ui.select",
+     "label": "Settings",
+     "style": "plain",
+     "icon": "gear",
+     "args": {
+      "node": "pipeline",
+      "tab": "settings"
+     }
+    },
+    {
+     "id": "ui.open_web",
+     "label": "Open in browser",
+     "style": "plain",
+     "icon": "arrow"
+    },
+    {
+     "id": "remove",
+     "label": "Remove from this Mac",
+     "style": "danger",
+     "icon": "cross"
     }
    ]
   }

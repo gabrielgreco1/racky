@@ -1,0 +1,19 @@
+{
+ "rev": 1,
+ "title": "Tables",
+ "text": "",
+ "off": null,
+ "empty": {
+  "title": "No tables yet",
+  "text": "The first one appears when a pipeline saves something.",
+  "action": {
+   "id": "ui.new",
+   "label": "New pipeline",
+   "style": "primary",
+   "icon": "plus"
+  }
+ },
+ "items": [],
+ "selected": null,
+ "table": null
+}

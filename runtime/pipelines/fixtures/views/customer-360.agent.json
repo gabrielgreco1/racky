@@ -66,21 +66,25 @@
    "mark": null
   }
  ],
- "needs": {
-  "mark": {
-   "logo": "linkedin"
-  },
-  "text": "LinkedIn Ads needs you",
-  "action": {
-   "id": "sign_in",
-   "label": "Sign in",
-   "style": "primary",
-   "args": {
-    "provider": "linkedin",
-    "node": "linkedin"
+ "questions": [],
+ "needs": [
+  {
+   "id": "sign-in:linkedin",
+   "mark": {
+    "logo": "linkedin"
+   },
+   "text": "LinkedIn Ads needs you",
+   "action": {
+    "id": "sign_in",
+    "label": "Sign in",
+    "style": "primary",
+    "args": {
+     "provider": "linkedin",
+     "node": "linkedin"
+    }
    }
   }
- },
+ ],
  "auto_fix": null,
  "suggestion": {
   "mark": {
