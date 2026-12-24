@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -69,6 +70,23 @@ class WorkerTests(unittest.TestCase):
                 return [{"usd": sum(r["brl"] for r in rows) / rate}]
             """, do="step", function="convert", batch=batch, inputs={"rates": rates})
         self.assertEqual(got[0]["value"]["rows"], [{"usd": "6", "_trace": ["a", "b"]}])
+
+    def test_a_file_next_to_the_code_is_always_the_one_of_that_folder(self):
+        """Dois conectores, cada um com o seu `helpers.py`, um deles aberto só na hora da chamada."""
+        for name in ("one", "two"):
+            (self.folder / name / "deep").mkdir(parents=True)
+            (self.folder / name / "helpers.py").write_text(f"NAME = '{name}'\n")
+            (self.folder / name / "deep/more.py").write_text(f"import helpers\nNAME = helpers.NAME + '!'\n")
+            (self.folder / name / "code.py").write_text("import helpers\n\ndef test(ctx):\n    import deep.more, helpers as again\n"
+                                                        "    return [helpers.NAME, again.NAME, deep.more.NAME]\n")
+
+        def said(name: str) -> list[str]:
+            return next(m["value"] for m in InProcess().run({"folder": str(self.folder / name), "file": "code.py", "do": "test"}) if "value" in m)
+        self.assertEqual([said(name) for name in ("one", "two", "one")], [[name, name, f"{name}!"] for name in ("one", "two", "one")])
+        self.assertEqual({"helpers", "deep", "deep.more"} & set(sys.modules), set())
+        (self.folder / "one/helpers.py").write_text("NAME = 'changed'\n")
+        os.utime(self.folder / "one/helpers.py", (9, 9))
+        self.assertEqual(said("one"), ["changed", "changed", "changed!"])  # o agente está escrevendo: vale o que está no arquivo
 
     def test_every_kind_of_error(self):
         for line, kind in (("ctx.stop('no such sheet')", "stop"), ("ctx.retry('busy', 30)", "retry"), ("ctx.sign_in()", "sign_in"), ("1/0", "bug"),

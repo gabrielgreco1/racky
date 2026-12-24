@@ -43,6 +43,7 @@ class Task:
     # Preenchido pelo trabalho
     then: dict[str, Any] = field(default_factory=lambda: {"state": "done"})
     wait: float | None = None       # volta para a fila daqui a tantos segundos
+    failed: bool = False            # e volta porque deu errado, não porque ainda não era a hora
     feed: dict[str, Any] | None = None
     # Quando o lote valer, e só então:
     put: list[dict[str, Any]] = field(default_factory=list)    # {"part", "key", "doc"}: fichas que passam a existir
@@ -52,7 +53,7 @@ class Task:
     def again_in(self, seconds: float, *, tries: int, left: list[int] | None = None) -> None:
         """Ainda não acabou: volta depois, só com o que falta."""
         self.then = {"state": "open", "tries": tries, "left": left, "again": self.again}
-        self.wait = seconds
+        self.wait, self.failed = seconds, tries > self.tries
 
 
 class Batch:
@@ -92,7 +93,8 @@ class Desk:
                 state.put(task.part, task.id, mine, expect=doc.version if doc else ABSENT, ttl=KEEP)
             except Conflict:
                 continue
-            task.again, task.first, task.tries, task.deaths, task.left = mine["again"], mine["first"], mine["tries"], mine["deaths"], mine["left"]
+            task.again, task.first, task.deaths, task.left = mine["again"], mine["first"], mine["deaths"], mine["left"]
+            task.tries = max(mine["tries"], task.message.deliveries - 1)  # quem desiste é o motor, bem antes de a fila desistir por ele
             return MINE
 
     def close(self, batch: Batch, tasks: Iterable[Task], tally: dict[str, Any]) -> bool:
@@ -116,8 +118,10 @@ class Desk:
             return
         if task.wait is None:
             self._kit.queue.ack(task.message)
-        else:
+        elif task.failed:
             self._kit.queue.retry(task.message, max(0, round(task.wait)))
+        else:
+            self._kit.later(task.message, task.wait)
 
     @contextlib.contextmanager
     def care(self, batch: Batch, tasks: Iterable[Task]) -> Iterator[None]:

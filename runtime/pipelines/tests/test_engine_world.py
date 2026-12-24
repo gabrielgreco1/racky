@@ -21,10 +21,11 @@ from pathlib import Path
 from typing import Any
 
 from racky import model, values
+from racky.connect import auth
 from racky.engine.core import STOPPED, Engine, WebRequest, WebResponse
 from racky.engine.worker import InProcess
 from racky.ports import Unavailable
-from tests.memory_place import Crash, Faults, memory_place
+from tests.memory_place import Faults, memory_place
 
 AT = 2_000_001_600  # 18 de maio de 2033, 04:00 UTC: sempre depois do relógio de verdade, que é o que `ctx.hurry` olha
 KEY, TOKEN = "k" * 32, "a shared secret"
@@ -59,8 +60,8 @@ def rows(ctx, event):
         "phone": {"type": "phone", "needed": True}, "name": _TEXT, "last_message": {"from": "text", "type": "text"}}}}),
     "connectors/chat/connector.py": "",
     # Uma planilha: a cada pergunta traz tudo de novo. `pages` no arquivo = uma lista de páginas, e o cursor é quantas já foram.
-    "connectors/sheet/connector.json": _app("sheet", asks={"every": "5m"}, gives={"rows": {"key": ["email"], "fields": {
-        "email": {"type": "email", "needed": True}, "phone": {"type": "phone"}, "plan": _TEXT}}}),
+    "connectors/sheet/connector.json": _app("sheet", settings=[{"name": "sheet", "title": "File"}], asks={"every": "5m"}, gives={"rows": {
+        "key": ["email"], "fields": {"email": {"type": "email", "needed": True}, "phone": {"type": "phone"}, "plan": _TEXT}}}),
     "connectors/sheet/connector.py": '''
 import json
 from pathlib import Path
@@ -75,7 +76,7 @@ def fetch(ctx):
         yield {"rows": page}
 ''',
     # O destino. Como um banco: grava tudo ou nada, só troca a linha por uma versão maior, não toca coluna que não veio, e esquece o que apagou.
-    "connectors/box/connector.json": _app("box", writes={"how": ["merge", "append", "replace"]}),
+    "connectors/box/connector.json": _app("box", settings=[{"name": "box", "title": "File"}], writes={"how": ["merge", "append", "replace"]}),
     "connectors/box/connector.py": '''
 import contextlib
 import json
@@ -130,7 +131,8 @@ def clean(row):
 
 
 def source(id: str, app: str | None = None, **more: Any) -> dict[str, Any]:
-    return {"id": id, "kind": "source", "connector": app or id, "start": {"webhook": True}, **more}
+    tables = {"tables": ["customers", "orders"]} if (app or id) == "shop" else {}  # quem dá mais de uma tabela diz quais vêm
+    return {"id": id, "kind": "source", "connector": app or id, "start": {"webhook": True}, **tables, **more}
 
 
 def step(id: str, *after: str, **more: Any) -> dict[str, Any]:
@@ -227,17 +229,21 @@ class World:
             if node["kind"] == "source":
                 self.place.secrets.all[f"webhook-{node['id']}"] = json.dumps({"key": KEY, "address": f"https://x.test/in/{node['id']}/{KEY}", "secret": [TOKEN]})
         for connection, doc in self._secrets.items():
-            self.place.secrets.all[connection] = json.dumps(doc)
+            self.sign_in(connection, doc)
         self.code = Outside(self.faults)
         self.engine = self.restart()
 
     def pipeline(self) -> model.Pipeline:
         """A pasta como está agora."""
-        config = {"box": str(self.box.path), "sheet": str(self.sheet)}
-        nodes = [{**node, "config": {**config, **node.get("config", {})}} if "connector" in node else node for node in self.nodes]
+        nodes = [{**node, "config": {**self._config(node["connector"]), **node.get("config", {})}} if "connector" in node else node for node in self.nodes]
         about = {"racky": 1, "name": "test-pipeline", "place": "aws", "region": "us-east-1", **self._more, "nodes": nodes}
         (self.folder / "pipeline.json").write_text(json.dumps(about))
         return model.load(self.folder)
+
+    def _config(self, app: str) -> dict[str, str]:
+        """Onde estão os arquivos deste teste, só para o conector que pede."""
+        known, places = json.loads((self.folder / f"connectors/{app}/connector.json").read_text()), {"box": str(self.box.path), "sheet": str(self.sheet)}
+        return {one["name"]: places[one["name"]] for one in known.get("settings", ()) if one["name"] in places}
 
     def restart(self) -> Engine:
         """Outro processo, com o mesmo estado guardado. O de antes some sem se despedir."""
@@ -256,6 +262,14 @@ class World:
         shutil.rmtree(self.folder, ignore_errors=True)  # um teste que faz muitos mundos fecha cada um antes do fim
 
     # O que acontece do lado de fora --------------------------------------------------------------------------------------------------
+    def sign_in(self, connection: str, doc: dict[str, Any]) -> None:
+        """A pessoa entra, e diz sim a cada app deste pipeline que usa a conexão."""
+        pipeline = self.pipeline()
+        for node in pipeline.nodes:
+            if node.connection == connection:
+                doc = auth.allow(doc, pipeline.name, pipeline.connectors[node.connector])
+        self.place.secrets.all[connection] = json.dumps(doc)
+
     def fill(self, rows: Any) -> None:
         """A planilha inteira passa a ser esta."""
         self.sheet.write_text(json.dumps(rows))

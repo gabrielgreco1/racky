@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import unittest
 
 from racky.engine.core import WebRequest
 from racky.engine.kit import digest
-from tests.test_engine_world import AT, KEY, ORDERS, TOKEN, World, box, source
+from tests.test_engine_world import AT, FILES, KEY, ORDERS, TOKEN, World, box, source
 
 ORDER = {"id": 1, "status": "paid"}
 
@@ -115,7 +116,8 @@ def unregister(ctx, registered):
 '''
 
     def world_with(self, how: str) -> World:
-        app = {"racky": 1, "app": "store", "title": "Store", "logo": "x", "gives": {"orders": {"key": ["id"], "fields": {"id": {"type": "id"}}}},
+        app = {"racky": 1, "app": "store", "title": "Store", "logo": "x", "settings": [{"name": "secret", "title": "Secret"}],
+               "gives": {"orders": {"key": ["id"], "fields": {"id": {"type": "id"}}}},
                "receives": {"signature": {"scheme": "token", "header": "x-token"}, "register": how}}
         return World(self, [source("store", config={"secret": "from the app"}), box("orders", "store", key=["id"])], files={
             "connectors/store/connector.json": json.dumps(app), "connectors/store/connector.py": self.CODE})
@@ -137,6 +139,26 @@ def unregister(ctx, registered):
         world.engine.unregister("store")
         self.assertEqual(json.loads(world.place.secrets.all["webhook-store"]), {"key": path.split("/")[-1], "address": address})
         self.assertEqual([job["do"] for job in world.code.jobs], ["register", "register", "register", "unregister"])
+
+    def test_an_app_that_tells_its_secret_in_the_first_request(self):
+        app = json.dumps({**json.loads(FILES["connectors/chat/connector.json"]), "receives": {"signature": {"scheme": "notion"}, "register": "hand"}})
+        world = World(self, [source("chat"), box("contacts", "chat", key=["phone"])], files={"connectors/chat/connector.json": app})
+        world.place.secrets.all["webhook-chat"] = json.dumps({"key": KEY, "address": f"https://x.test/in/chat/{KEY}"})
+
+        def ask(body: dict, sign: str = "") -> int:
+            data = json.dumps(body).encode()
+            headers = {"x-notion-signature": "sha256=" + hmac.new(sign.encode(), data, "sha256").hexdigest()} if sign else {}
+            return world.engine.receive(WebRequest("POST", f"/in/chat/{KEY}", {}, headers, data)).status
+        other = world.another()
+        self.assertEqual(other.receive(WebRequest("HEAD", f"/in/chat/{KEY}", {}, {}, b"")).status, 200)  # leu o cofre antes de haver segredo
+        self.assertEqual(ask({"verification_token": "the-first-secret"}), 200)
+        other.receive(WebRequest("POST", f"/in/chat/{KEY}", {}, {}, b'{"verification_token": "of-a-late-stranger"}'))
+        self.assertEqual(ask({"phone": "+5511987654321", "text": "hi"}, "the-first-secret"), 200)
+        ask({"verification_token": "of-a-stranger"})  # quem descobre o endereço não troca o segredo
+        self.assertEqual(json.loads(world.place.secrets.all["webhook-chat"])["secret"], ["the-first-secret"])
+        self.assertEqual(ask({"phone": "+5511987654321", "text": "bad"}, "of-a-stranger"), 401)
+        world.settle()
+        self.assertEqual([row["last_message"] for row in world.box.rows("contacts")], ["hi"])
 
     def test_registered_by_hand(self):
         world = self.world_with("hand")

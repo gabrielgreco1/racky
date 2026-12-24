@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from racky import checks, model, values
 from racky.engine.books import Tally
 from racky.engine.hands import Trouble, isolate
-from racky.engine.intake import Row
+from racky.engine.intake import Row, passes
 from racky.engine.kit import digest
 from racky.engine.match import Match, people
 
@@ -81,7 +81,7 @@ class Walk:
     def _code(self, node: model.Node, rows: list[Row]) -> list[Row]:
         whole = self._engine.hands.takes(node) != "row"
         done: list[Row] = []
-        for some in _by(rows, lambda row: id(row.units[0].task)) if whole else _chunks(_by(rows, lambda row: row.data.get("_table"))):
+        for some in _by(rows, lambda row: id(row.units[0].task)) if whole else _chunks(_by(rows, lambda row: (row.data.get("_table"), self._day(row)))):
             if self._engine.now() > self._late:
                 for row in some:
                     for unit in row.units:
@@ -95,9 +95,12 @@ class Walk:
                     row.fail(node, trouble)
         return done
 
+    def _day(self, row: Row) -> str:
+        return self._kit.day(row.units[0].at)
+
     def _each(self, node: model.Node, rows: list[Row]) -> list[Row]:
         made, many = [], collections.Counter[int]()
-        for data, at in self._engine.hands.step(node, [row.data for row in rows], self._deadline):
+        for data, at in self._engine.hands.step(node, [row.data for row in rows], self._deadline, day=self._day(rows[0])):
             made.append(replace(rows[at], data=data, name=f"{rows[at].name}.{many[at]}" if many[at] else rows[at].name))
             many[at] += 1
         return made
@@ -108,7 +111,7 @@ class Walk:
         if len(node.after) > 1:
             inputs = {before: values.encode(row.data for row in rows if row.name.startswith(f"{before}:")) for before in node.after}
         try:
-            made = self._engine.hands.step(node, [row.data for row in rows], self._deadline, inputs=inputs)
+            made = self._engine.hands.step(node, [row.data for row in rows], self._deadline, inputs=inputs, day=self._day(rows[0]))
         except Trouble as trouble:
             for row in rows:
                 row.fail(node, trouble)
@@ -146,11 +149,6 @@ class Walk:
             elif person:
                 done.append(replace(row, data={**row.data, into: person}))
         return done
-
-
-def passes(node: model.Node, row: dict[str, Any]) -> bool:
-    """A linha cumpre o `when` deste nó? O que foi apagado passa sempre: só a chave vem, e quem vem depois precisa saber."""
-    return not node.when or bool(row.get("_deleted")) or not checks.row(node.when, row)
 
 
 def nobody(node: model.Node) -> Trouble:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import unittest
 
-from racky.engine.clock import DEAD_LETTERS
+from racky.engine.clock import DEAD, DEAD_LETTERS
 from racky.ports import Unavailable
 from tests.test_engine_world import AT, ORDERS, World, box, source
 
@@ -73,7 +73,7 @@ class Asking(unittest.TestCase):
         world = self.world(every="5m")
         world.code.wrong = lambda job: {"kind": "retry"} if job["do"] == "fetch" else None
         world.minutes(31)
-        self.assertEqual({key: doc["state"] for key, doc in world.state.dump("slot").items()}, {f"sheet@{AT}": "open"})
+        self.assertEqual([key for key in world.state.dump("slot") if key.startswith("sheet")], [f"sheet@{AT}"])
         world.code.wrong = lambda job: None
         world.minutes(20)
         self.assertEqual(len(world.box.rows("plans")), 1)
@@ -89,6 +89,90 @@ class Asking(unittest.TestCase):
         self.assertEqual((self.asked(world), len(world.box.rows("plans"))), (1, 1))
 
 
+class Nothing(unittest.TestCase):
+    """Um relógio de minuto em minuto que lê e lista a cada batida vira uma conta no fim do mês."""
+
+    def test_nothing_to_do_is_three_reads(self):
+        live = [source("shop"), source("sheet", start={"every": "15m"}), box("orders", "shop", key=["order_id"]), box("plans", "sheet", key=["email"])]
+        runs = [source("sheet", start={}), box("plans", "sheet", key=["email"])]
+        for place in ("aws", "gcp", "azure", "mac"):
+            for mode, nodes, more in (("live", live, {}), ("runs", runs, {"schedule": {"every": "15m"}})):
+                world = World(self, nodes, mode=mode, name=place, **more)
+                world.fill(ROWS)
+                if mode == "live":
+                    world.send("shop", {"id": 1}, type="orders/create")
+                world.minutes(5)
+                for _ in range(4):
+                    world.clock.pass_time(60)
+                    world.faults.restart()
+                    asked = len(world.code.jobs)
+                    self.assertEqual(world.engine.tick(), {"idle": True})
+                    self.assertEqual((dict(world.faults.names), len(world.code.jobs) - asked), ({"state.get": 3}, 0), (place, mode))
+                world.minutes(7)
+                self.assertEqual(len(world.code.did("fetch", "sheet")), 2, (place, mode))  # e na hora marcada ele está lá
+
+    def test_a_whole_quiet_day(self):
+        world = World(self, ORDERS)
+        world.minutes(5)
+        world.faults.restart()
+        for _ in range(24 * 60):
+            world.clock.pass_time(60)
+            world.engine.tick()
+        reads = sum(many for name, many in world.faults.names.items() if name in ("state.get", "state.list"))
+        self.assertLess(reads, 24 * 60 * 3 + 24 * 6 * 15)  # uma olhada inteira a cada dez minutos, para o que ninguém avisa
+        self.assertEqual(world.faults.names["files.list"], 1)  # a faxina do dia
+
+    def test_what_changes_is_seen_in_the_next_minute(self):
+        world = World(self, ORDERS)
+        world.minutes(5)
+        self.assertEqual(world.engine.tick(), {"idle": True})
+        world.send("shop", {"id": 1}, type="orders/create")
+        world.settle()
+        self.assertEqual(world.engine.tick(), {"paused": False})
+        self.assertEqual(world.count(), {"events": 1, "rows": 1})
+
+
+class Changed(unittest.TestCase):
+    """`meta/now` é a única ficha que as telas olham: anda quando alguma coisa mudou, e só então."""
+
+    def now(self, world: World) -> int:
+        return world.state.dump("meta").get("now", {}).get("n", 0)
+
+    def test_one_more_for_each_work_and_each_tick_that_changed_something(self):
+        world = World(self, [*ORDERS, *asking(every="15m")])
+        world.fill(ROWS)
+        world.minutes(5)
+        before = self.now(world)
+        for _ in range(5):
+            world.clock.pass_time(60)
+            world.engine.tick()
+        self.assertEqual(self.now(world), before)
+        for id in range(3):
+            world.send("shop", {"id": id}, type="orders/create")
+        world.work(10)
+        self.assertEqual(self.now(world), before + 1)  # três avisos num trabalho só
+        for _ in range(3):
+            world.clock.pass_time(60)
+            world.engine.tick()
+        self.assertEqual(self.now(world), before + 1)
+        world.settle(5 * 60)
+        world.engine.tick()
+        self.assertEqual(self.now(world), before + 2)  # mandou perguntar à planilha
+        for do in (lambda: world.engine.pause(True), lambda: world.engine.pause(False)):
+            before = self.now(world)
+            do()
+            self.assertEqual(self.now(world), before + 1)
+
+    def test_the_whole_look_every_ten_minutes_is_not_a_change(self):
+        world = World(self, ORDERS)
+        world.minutes(5)
+        before = self.now(world)
+        for _ in range(60):
+            world.clock.pass_time(60)
+            world.engine.tick()
+        self.assertEqual(self.now(world), before)
+
+
 class GivenUp(unittest.TestCase):
     def test_messages_the_place_gave_up_come_back_after_the_repair(self):
         world = World(self, ORDERS)
@@ -98,7 +182,8 @@ class GivenUp(unittest.TestCase):
         queue.lost, queue.waiting = queue.waiting, []
         world.minutes(11)
         [incident] = world.incidents().values()
-        self.assertEqual((incident["id"], incident["waiting"], incident["title"], len(incident["examples"])), (DEAD_LETTERS, 2, "Some messages were given up", 2))
+        self.assertEqual((incident["id"], incident["waiting"], incident["title"], len(incident["examples"])),
+                         (DEAD_LETTERS, 2, "Some messages were given up", 2))
         self.assertEqual(world.engine.release(DEAD_LETTERS), 2)
         world.minutes(11)
         self.assertEqual((len(world.box.rows("orders")), world.incidents()), (2, {}))
@@ -125,7 +210,9 @@ class Parts(unittest.TestCase):
         world.place.info["version"] = "abc"
         world.restart()
         world.minutes(3)
-        self.assertEqual({**world.state.dump("meta")["health"], "looked": 0}, {"at": AT + 180, "version": "abc", "looked": 0})
+        self.assertEqual(world.state.dump("meta")["health"]["version"], "abc")
+        world.minutes(60)  # nada para fazer: a batida não se repete a cada minuto, mas nunca fica velha
+        self.assertLessEqual(world.clock.at - world.state.dump("meta")["health"]["at"], DEAD)
 
 
 class Tidy(unittest.TestCase):

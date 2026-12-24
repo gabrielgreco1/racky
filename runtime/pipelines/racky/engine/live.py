@@ -18,15 +18,15 @@ from racky.engine.books import Tally
 from racky.engine.desk import Batch, Task
 from racky.engine.door import WebRequest
 from racky.engine.hands import Trouble
-from racky.engine.intake import Came, Intake, Unit
-from racky.engine.kit import DAY, day, digest
-from racky.engine.walk import Walk, passes
+from racky.engine.intake import Came, Intake, Unit, passes
+from racky.engine.kit import DAY, digest
+from racky.engine.walk import Walk
 from racky.ports import Message, newest_first_key, safe_key
 
 if TYPE_CHECKING:
     from racky.engine.core import Engine
 
-WAITS = (30, 60, 120, 240, 480, 900, 900, 900)  # segundos entre uma tentativa e outra; depois da última, segura
+WAITS = (30, 60, 120, 240, 480, 900, 900)  # segundos entre uma tentativa e outra; a oitava que falha segura
 _HOLE = re.compile(r"\{([a-z_][a-z0-9_]*)(?::([a-z]+))?\}")
 
 
@@ -52,15 +52,19 @@ class Live:
 
     def _work(self, source: model.Node, mine: list[Task], batch: Batch, deadline: float) -> set[str]:
         engine, started = self._engine, time.monotonic()
-        tally = Tally(day(engine.now()))
+        tally = Tally(engine.kit.day())
         there = [task for task in mine if not task.repeat]
         intake = Intake(engine, source, tally, deadline)
         opened = intake.open(there)
         if source.kind == "source":
             opened = intake.unseen(opened)
         units = {id(task): some for task, (some, _) in zip(there, opened)}
-        rows = [row for _, some in opened for row in some if passes(source, row.data)]
-        if source.kind == "source" and engine.pipeline.mode == "runs":
+        rows = [row for _, some in opened for row in some]
+        waits = source.kind == "source" and engine.pipeline.mode == "runs"
+        if source.keep and not waits:
+            intake.keep(rows)
+        rows = [row for row in rows if not row.units[0].trouble and passes(source, row.data)]
+        if waits:
             engine.runs.expect(source, rows)
         else:
             walk = Walk(engine, source, rows, tally, deadline)
@@ -76,7 +80,7 @@ class Live:
         if source.kind == "source" and fine:
             more["real"] = engine.now()
         if any(task.message.body["t"] == "event" for task in there):
-            more["door"] = ""  # aviso aceito e trabalhado: a prova de onde ele veio está funcionando
+            more |= {"door": "", "heard": engine.now()}  # aviso aceito e trabalhado: o app conhece o endereço, e a prova de onde ele veio funciona
         tally.node(source.id, engine.now(), rows=sum(len(unit.came) for unit in fine), seconds=time.monotonic() - started, calls=len(there), **more)
         return set(tally.data["staged"]) if engine.desk.close(batch, mine, tally.data) else set()
 
@@ -163,7 +167,7 @@ class Live:
         engine, started = self._engine, time.monotonic()
         asked = WebRequest("POST", f"/in/{source.id}", sample.get("query") or {}, sample.get("headers") or {}, values.dumps(sample.get("body")).encode())
         event = {**engine.door.event(source, asked), "test": True, **({} if "body" in sample else {"tables": dict(sample)})}
-        task, tally, deadline = Task(Message("", event), f"seen:{source.id}", safe_key(event["id"])), Tally(day(engine.now())), engine.now() + source.timeout
+        task, tally, deadline = Task(Message("", event), f"seen:{source.id}", safe_key(event["id"])), Tally(engine.kit.day()), engine.now() + source.timeout
         intake = Intake(engine, source, tally, deadline)
         units, rows = intake.open([task])[0]
         walk = Walk(engine, source, [row for row in rows if passes(source, row.data)], tally, deadline, dry=True)

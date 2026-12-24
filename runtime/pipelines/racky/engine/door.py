@@ -1,7 +1,9 @@
 """A porta da rua: recebe os avisos dos apps e só diz "recebi" depois que a fila guardou.
 
-O endereço é `<base>/in/<fonte>/<chave>`. O que só a porta sabe mora no cofre, em `webhook-<fonte>`: {"key", "address", "secret", "registered"}.
+O endereço é `<base>/in/<fonte>/<chave>`. O que só a porta sabe mora no cofre, em `webhook-<fonte>`:
+{"key", "address", "secret", "registered", "events"}. É da fonte, e não da conexão: duas fontes com o mesmo login têm cada uma o seu.
 `secret` é o que o app deu ao cadastrar o endereço; quando ele muda, o anterior continua valendo ao lado do novo, porque há aviso no caminho.
+`registered` é o que o app respondeu, e só existe enquanto o endereço está lá. `old` são os cadastros já trocados que ainda falta tirar.
 """
 
 from __future__ import annotations
@@ -82,6 +84,8 @@ class Door:
                 try:
                     hello = signatures.hello(receives, request, known, self._kit.now())
                     if hello:
+                        if hello.secret and not (hook := self.hook(node)).get("secret"):  # há app que só o diz no aperto de mão, e vale o primeiro
+                            self._save(node, {**hook, "secret": [hello.secret]})
                         return WebResponse(hello.status, hello.headers, hello.body)
                     signatures.verify(receives, request, known, self._kit.now())
                 except signatures.Refused as error:
@@ -125,7 +129,7 @@ class Door:
         now = self._kit.now()
         at, key, known = self._known.get(node.id, (float("-inf"), "", {}))
         if now - at >= (AGAIN if again else TRUST):
-            hook = self._kit.secrets.get(_vault(node)) or {}
+            hook = self.hook(node)
             connection = self._kit.secrets.get(node.connection) if node.connection else None
             known = {**(connection or {}), "address": hook.get("address")}
             if hook.get("secret"):
@@ -137,16 +141,18 @@ class Door:
     def _refuse(self, node: model.Node, refused: signatures.Refused) -> None:
         """Conta. Quando o que falta é do nosso lado, o cartão da fonte diz o quê; o próximo aviso aceito limpa."""
         now = self._kit.now()
-        tally = Tally(day(now))
+        tally = Tally(self._kit.day())
         tally.count("refused")
-        if refused.status >= 500:
-            tally.node(node.id, now, calls=0, door=refused.reason)
-        self._engine.desk.note(tally.data)
+        if refused.status < 500:
+            return self._engine.desk.note(tally.data)
+        tally.node(node.id, now, calls=0, door=refused.reason)
+        with self._kit.telling():  # para o relógio somar já no próximo minuto
+            self._engine.desk.note(tally.data)
 
     # Cadastrar ---------------------------------------------------------------------------------------------------------------------
     def address(self, node: model.Node, base: str) -> str:
         """O endereço para dar ao app. A chave nasce aqui, uma vez só: publicar de novo não muda o endereço."""
-        hook = self._kit.secrets.get(_vault(node)) or {}
+        hook = self.hook(node)
         key = hook.get("key") or secrets.token_urlsafe(24)
         address = f"{base.rstrip('/')}/in/{node.id}/{key}"
         if hook.get("address") != address:
@@ -154,27 +160,52 @@ class Door:
         return address
 
     def register(self, node: model.Node, base: str, deadline: float) -> str:
-        """Põe o endereço no app, quando o conector sabe fazer isso sozinho. Repetir não cria dois."""
+        """Põe o endereço no app, quando o conector sabe fazer isso sozinho, para os eventos das tabelas pedidas. Repetir não cria dois, e o que um
+        cadastro novo deixou para trás é tirado."""
         address = self.address(node, base)
-        if (self._engine.pipeline.connectors[node.connector or ""].receives or {}).get("register") == "api":
+        connector = self._engine.pipeline.connectors[node.connector or ""]
+        if (connector.receives or {}).get("register") == "api":
             made = dict(self._engine.hands.call(node, "register", deadline, address=address) or {})
-            hook = self._kit.secrets.get(_vault(node)) or {}
-            new, old = made.pop("secret", None), hook.get("secret") or []
-            self._kit.secrets.put(_vault(node), {**hook, "registered": made, "secret": [new, *(one for one in old if one != new)][:2] if new else old})
-            self._known.pop(node.id, None)
+            hook = self.hook(node)
+            new, old, before = made.pop("secret", None), hook.get("secret") or [], hook.get("registered")
+            hook |= {"registered": made, "events": events(connector, node), "secret": [new, *(one for one in old if one != new)][:2] if new else old,
+                     "old": [*hook.get("old", ()), *([before] if before and not _ids(before) & _ids(made) else [])]}
+            self._save(node, hook)
+            for left in hook.pop("old"):
+                self._engine.hands.call(node, "unregister", deadline, registered=left, address=hook["address"])
+            self._save(node, hook)
         return address
 
     def unregister(self, node: model.Node, deadline: float) -> None:
         """Tira o endereço do app. O endereço em si continua o mesmo, para o caso de a fonte voltar."""
-        hook = self._kit.secrets.get(_vault(node)) or {}
+        hook = self.hook(node)
         if hook.get("registered"):
-            self._engine.hands.call(node, "unregister", deadline, registered=hook["registered"])
-            self._kit.secrets.put(_vault(node), {name: hook[name] for name in ("key", "address")})
-            self._known.pop(node.id, None)
+            for left in (*hook.get("old", ()), hook["registered"]):
+                self._engine.hands.call(node, "unregister", deadline, registered=left, address=hook["address"])
+            self._save(node, {name: hook[name] for name in ("key", "address")})
+
+    def hook(self, node: model.Node) -> dict[str, Any]:
+        """O que o cofre tem deste cadastro."""
+        return self._kit.secrets.get(_vault(node)) or {}
+
+    def _save(self, node: model.Node, hook: dict[str, Any]) -> None:
+        self._kit.secrets.put(_vault(node), hook)
+        self._known.pop(node.id, None)
+
+
+def events(connector: model.Connector, node: model.Node) -> list[str]:
+    """O que se pede ao app: os eventos das tabelas que este pipeline quer. Mudou, cadastra de novo."""
+    return sorted({event for table in node.tables for event in connector.gives[table].get("events") or (table,)})
 
 
 def _vault(node: model.Node) -> str:
     return f"webhook-{node.id}"
+
+
+def _ids(registered: Mapping[str, Any]) -> set[str]:
+    """Um app dá um número por cadastro; a Shopify, um por evento, e quem ficou aparece nos dois."""
+    id = registered.get("id")
+    return set(map(str, id if isinstance(id, list) else [id]))
 
 
 def _file(id: str) -> str:

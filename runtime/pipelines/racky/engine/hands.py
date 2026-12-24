@@ -16,7 +16,9 @@ from typing import Any, Protocol
 
 from racky import model, values
 from racky.connect import auth
+from racky.engine.keep import Keep
 from racky.engine.kit import Kit, day, digest
+from racky.engine.worker import PACKAGES
 from racky.ports import Unavailable, newest_first_key
 
 LOG_LINES = 2000  # por lote
@@ -42,10 +44,10 @@ def crashed(title: str = "") -> Trouble:
 
 
 class Hands:
-    def __init__(self, kit: Kit, code: Code, pipeline: Callable[[], model.Pipeline]):
-        self._kit, self._code, self._pipeline = kit, code, pipeline
+    def __init__(self, kit: Kit, code: Code, pipeline: Callable[[], model.Pipeline], keep: Keep):
+        self._kit, self._code, self._pipeline, self._keep = kit, code, pipeline, keep
         self._functions: dict[tuple[str, int], dict[str, str]] = {}
-        self._access: dict[tuple[str, str], tuple[float, dict[str, Any], str]] = {}  # (conexão, app) → (até quando vale, acesso, token)
+        self._access: dict[tuple[str, str], tuple[float, dict[str, Any], str]] = {}  # (conexão, pasta do conector) → (até quando vale, acesso, token)
         self._refused: dict[str, str] = {}                                           # conexão → o token que o app recusou
         self._log: collections.deque[dict[str, Any]] = collections.deque()  # no Mac várias threads escrevem ao mesmo tempo
 
@@ -57,10 +59,11 @@ class Hands:
         return value
 
     def pages(self, node: model.Node, deadline: float, **job: Any) -> Iterator[dict[str, Any]]:
-        """As páginas de um `fetch`, na hora em que saem."""
+        """As páginas de um `fetch`, na hora em que saem, só com as tabelas que este pipeline quer."""
         for message in self._run(node, "fetch", deadline, job):
             if "page" in message:
-                yield message["page"]
+                page = message["page"]
+                yield {**page, "tables": {table: rows for table, rows in page["tables"].items() if table in node.tables}}
 
     def step(self, node: model.Node, rows: list[dict[str, Any]], deadline: float, **job: Any) -> list[tuple[dict[str, Any], int]]:
         """Cada linha que saiu, com o lugar da linha que entrou. Num passo que pede `rows` o que sai é de todas, e o lugar é sempre 0."""
@@ -104,7 +107,7 @@ class Hands:
                     yield message
                 return
             except Trouble as trouble:
-                _, _, token = self._access.pop((node.connection or "", node.connector or ""), (0.0, {}, ""))
+                _, _, token = self._access.pop(self._held(node), (0.0, {}, ""))
                 if trouble.kind != "sign_in" or refused or not token:
                     raise
                 self._refused[node.connection or ""] = token
@@ -115,9 +118,11 @@ class Hands:
     def _once(self, node: model.Node, do: str, deadline: float, more: dict[str, Any]) -> Iterator[dict[str, Any]]:
         now = self._kit.now()
         with tempfile.TemporaryDirectory(prefix="racky-") as scratch:
-            job = {"do": do, "node": {"id": node.id, "config": dict(node.config)}, "now": now, "zone": self._pipeline().zone,
+            job = {"do": do, "node": {"id": node.id, "config": dict(node.config)}, "now": now, "zone": self._pipeline().zone, "day": self._kit.day(),
                    "deadline": min(deadline, now + node.timeout), "scratch": scratch,
                    **self._where(node), **{name: value for name, value in more.items() if value is not None}}
+            if "address" in job:  # quem tem a chave manda avisos falsos, e o app pode repetir o endereço inteiro na mensagem de erro
+                job["access"] = {**job["access"], "hide": [*job["access"].get("hide", ()), job["address"].rpartition("/")[2]]}
             for message in self._code.run(job):
                 if "log" in message:
                     self.log(node.id, message["log"], message.get("level", "info"), **({"run": job["run"]} if job.get("run") else {}))
@@ -128,18 +133,25 @@ class Hands:
 
     def _where(self, node: model.Node) -> dict[str, Any]:
         pipeline = self._pipeline()
+        packages = Path(pipeline.folder or ".") / PACKAGES
+        here = {"packages": str(packages)} if packages.is_dir() else {}
         if node.connector is None:
-            return {"folder": str(pipeline.folder), "file": node.code, "function": _function(node)}
+            return {**here, "folder": str(pipeline.folder), "file": node.code, "function": _function(node), "keep": self._keep.files(pipeline)}
         connector = pipeline.connectors[node.connector]
-        return {"folder": str(connector.folder), "file": "connector.py", "app": connector.app, "hosts": list(connector.hosts), "gives": dict(connector.gives),
-                "tables": list(node.tables), "connection": node.connection, "access": self._allow(connector, node.connection)}
+        return {**here, "folder": str(connector.folder), "file": "connector.py", "app": connector.app, "hosts": list(connector.hosts),
+                "gives": dict(connector.gives), "tables": list(node.tables), "connection": node.connection, "access": self._allow(node, connector)}
 
-    def _allow(self, connector: model.Connector, connection: str | None) -> dict[str, Any]:
+    def _held(self, node: model.Node) -> tuple[str, str]:
+        """Pela pasta, e não pelo nome do app: a versão nova de um conector pode mandar para outro endereço, e aí o sim da pessoa é conferido de novo."""
+        return node.connection or "", str(self._pipeline().connectors[node.connector].folder) if node.connector else ""
+
+    def _allow(self, node: model.Node, connector: model.Connector) -> dict[str, Any]:
         """O acesso pronto daquele app, sem o token de renovação. Vale por alguns minutos na memória."""
+        connection = node.connection
         if connection is None:
             return {}
         now = self._kit.now()
-        until, access, _ = self._access.get((connection, connector.app), (0.0, {}, ""))
+        until, access, _ = self._access.get(self._held(node), (0.0, {}, ""))
         if until <= now:
             try:
                 doc = auth.fresh(connection, self._kit.secrets, self._kit.state, now, refused=self._refused.get(connection, ""))
@@ -149,7 +161,7 @@ class Hands:
             except Unavailable as error:
                 raise Trouble("retry", str(error), after=error.retry_after) from None
             until = min(now + 300, (access["expires_at"] or now + 600) - 300)
-            self._access[connection, connector.app] = until, access, doc.get("access_token") or ""
+            self._access[self._held(node)] = until, access, doc.get("access_token") or ""
         return {name: access[name] for name in ("headers", "params", "values", "hide")}
 
     def _read(self, file: Path) -> dict[str, str]:

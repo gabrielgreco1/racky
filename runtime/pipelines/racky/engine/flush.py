@@ -50,13 +50,15 @@ class Flush:
                 if not self._turn(node, turn, deadline):
                     return
 
-    def waiting(self, node: model.Node) -> bool:
-        """Há linhas esperando e já é hora de tentar?"""
+    def due(self, node: model.Node) -> float | None:
+        """Quando se pode tentar descarregar este destino, ou None quando nada espera por ele."""
         doc = self._kit.state.get("lock", _lock(node))
         kept = doc.data if doc else {}
         if kept.get("items"):  # quem estava nesta volta morreu, ou ela esperava o destino
-            return max(kept["until"], kept.get("wait", 0)) <= self._kit.now()
-        return self._time(node, kept) and (self._stale(kept) or self._kit.state.get("lock", LATER + node.id) is not None)
+            return max(kept["until"], kept.get("wait", 0))
+        if self._kit.state.get("lock", LATER + node.id):
+            return self._rhythm(node, kept)
+        return max(self._rhythm(node, kept), kept["ask"]) if kept.get("stale") else None
 
     def wake(self, node: model.Node) -> None:
         """O que impedia já passou (a pessoa entrou de novo, o código mudou): tenta sem esperar a hora marcada."""
@@ -72,26 +74,26 @@ class Flush:
         with self._engine.desk.care(batch, [task]):
             self._engine.landing.restage(node, batch.id, body["line"])
             incident, key = body["held"]
-            tally = Tally(day(self._kit.now()))
+            tally = Tally(self._kit.day())
             tally.staged(node.id)
             tally.freed(incident, body["rows"])
             tally.count("held", -body["rows"])
             task.drop.append({"part": f"held:{incident}", "key": key})
             return self._engine.desk.close(batch, [task], tally.data)
 
-    def _time(self, node: model.Node, kept: dict[str, Any]) -> bool:
-        """Já é hora? Um destino que cobra por gravação tem um ritmo, e ele fica mais lento quanto maior a tabela."""
-        now, every = self._kit.now(), (self._engine.pipeline.connectors[node.connector or ""].writes or {}).get("every")
+    def _rhythm(self, node: model.Node, kept: dict[str, Any]) -> float:
+        """A partir de quando. Um destino que cobra por gravação tem um ritmo, e ele fica mais lento quanto maior a tabela."""
+        every = (self._engine.pipeline.connectors[node.connector or ""].writes or {}).get("every")
         rhythm = model.timing({"every": every}, "writes", []) if every else None
         slow = 1 + (kept.get("size") or 0) // SLOWER
-        return rhythm is None or now >= kept.get("last", 0) + min(rhythm.every * slow, 3600)
+        return kept.get("last", 0) + min(rhythm.every * slow, 3600) if rhythm else 0
 
     def _stale(self, kept: dict[str, Any]) -> bool:
         return bool(kept.get("stale")) and self._kit.now() >= kept["ask"]
 
     def _due(self, node: model.Node, kept: dict[str, Any]) -> list[str]:
         """Os arquivos da próxima volta; nenhum quando ainda não é hora."""
-        if not self._time(node, kept):
+        if self._kit.now() < self._rhythm(node, kept):
             return []
         mark = self._kit.state.get("lock", LATER + node.id)  # antes de listar: o que chegar depois da lista deixa outra marca
         files = [file.key for file in self._kit.files.list(f"stage/{node.id}/", limit=FILES)]
@@ -122,7 +124,7 @@ class Flush:
         except Trouble as trouble:
             self._wait(target, turn, trouble)
             return False
-        tally = Tally(day(now))
+        tally = Tally(self._kit.day())
         self._hold(node, turn, bad, tally)
         notes = target.size(kept)
         if turn.again and "ask" in notes:  # quem começou esta volta pode já ter dito outro tamanho, e vale o que foi dito primeiro: conta de novo depois
@@ -178,7 +180,7 @@ class Flush:
     def _wait(self, target: Target, turn: Turn, trouble: Trouble) -> None:
         """O destino não aceitou. As linhas ficam onde estão, e a espera cresce."""
         node, title = target.node, target.connector.title
-        now, tries, tally, notes = self._kit.now(), turn.kept.get("tries", 0) + 1, Tally(day(self._kit.now())), {}
+        now, tries, tally, notes = self._kit.now(), turn.kept.get("tries", 0) + 1, Tally(self._kit.day()), {}
         said = {"retry": ("waiting", f"Waiting for {title}"), "sign_in": ("needs_sign_in", f"Sign in to {title}")}
         state, text = said.get(trouble.kind, ("problem", trouble.text[:200]))
         if trouble.kind != "retry" or tries >= len(WAITS):

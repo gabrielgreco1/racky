@@ -4,12 +4,13 @@ Um `incident` por nó e jeito de errar (arquivo e linha, ou a regra, ou a coluna
 `held:<incidente>/<chave>`, com o endereço do que foi guardado cru:
   {"source", "file", "only", ...}    um evento, ou linhas de uma página
   {"to", "line", ...}                uma linha que o destino recusou
-  {"message"}                        em `held:paused`: o que chegou com o pipeline pausado
+  {"message"}                        a mensagem inteira: o que chegou com o pipeline pausado (`held:paused`), ou um cadastro de webhook
 `release` põe tudo de volta na fila. A ficha só some quando a tarefa de volta termina, então soltar duas vezes não faz nada duas vezes.
 """
 
 from __future__ import annotations
 
+import contextlib
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -17,10 +18,11 @@ from typing import Any
 from racky import model, values
 from racky.engine import trace
 from racky.engine.hands import Hands, Trouble
-from racky.engine.kit import Kit, digest
-from racky.ports import Doc, Message
+from racky.engine.kit import DAY, USED, Kit, day, digest, midnight
+from racky.ports import ABSENT, Conflict, Doc, Message
 
 PAUSED = "paused"
+LIMIT = "Daily limit reached"  # `why` em `meta/paused`, quando foi o teto do dia
 _VARIES = re.compile(r"\d+|\"[^\"]*\"|'[^']*'|https?://\S+")
 
 
@@ -58,24 +60,44 @@ def release(kit: Kit, incident: str) -> int:
         if not docs:
             return total
         kit.queue.send([_message(incident, doc) for doc in docs])
-        if incident == PAUSED:  # isto nunca foi contado como erro: já está na fila, a ficha pode ir
-            kit.each(lambda doc: kit.state.delete(part, doc.key), docs)
+        kit.each(lambda doc: kit.state.delete(part, doc.key), [doc for doc in docs if "message" in doc.data])  # ela inteira já está na fila
         after = docs[-1].key
         total += sum(doc.data["rows"] for doc in docs)
 
 
 # Pausa -------------------------------------------------------------------------------------------------------------------------------
 def pause(kit: Kit, why: str, until: float | None = None) -> None:
-    kit.state.put("meta", "paused", {"why": why, "at": kit.now(), "until": until})
+    with kit.telling():
+        kit.state.put("meta", "paused", {"why": why, "at": kit.now(), "until": until})
+
+
+def reached(kit: Kit, limit: int, zone: str) -> None:
+    """O teto do dia. Tudo volta sozinho à meia-noite daquele fuso. Quem já estava parado por outro motivo continua por ele."""
+    now, doc = kit.now(), kit.state.get("meta", "paused")
+    if doc is None or over(doc.data, now):
+        with contextlib.suppress(Conflict):
+            kit.state.put("meta", "paused", {"why": LIMIT, "at": now, "until": midnight(now, zone), "day": day(now, zone), "limit": limit},
+                          expect=doc.version if doc else ABSENT)
 
 
 def unpause(kit: Kit) -> int:
-    kit.state.delete("meta", "paused")
-    return release(kit, PAUSED)
+    """Liga de novo e devolve à fila o que esperava. Se quem parou foi o teto, a pessoa está deixando passar mais um teto inteiro neste dia."""
+    with kit.telling():
+        doc = kit.state.get("meta", "paused")
+        if doc and doc.data["why"] == LIMIT and doc.data["until"] > kit.now():
+            kit.state.add("count", f"{USED}{doc.data['day']}", {"more": doc.data["limit"]}, ttl=3 * DAY)
+        kit.state.delete("meta", "paused")
+        return release(kit, PAUSED)
 
 
 def paused(kit: Kit) -> bool:
-    return kit.state.get("meta", "paused") is not None
+    doc = kit.state.get("meta", "paused")
+    return doc is not None and not over(doc.data, kit.now())
+
+
+def over(paused: Mapping[str, Any], now: float) -> bool:
+    """Era só até uma hora, e ela passou."""
+    return bool(paused.get("until")) and paused["until"] <= now
 
 
 def park(kit: Kit, message: Message) -> None:
@@ -115,14 +137,16 @@ def waiting_sign_in(kit: Kit, node: model.Node) -> bool:
     return node.connection is not None and kit.state.get("sign-in", node.connection) is not None
 
 
-def signed_in(kit: Kit, hands: Hands) -> list[str]:
-    """As conexões em que a pessoa entrou de novo desde que pararam: o documento no cofre mudou. O que esperava por elas volta sozinho."""
-    back = [doc.key for doc in kit.state.list("sign-in") if doc.data["print"] != _print(kit, doc.key)]
+def signed_in(kit: Kit, hands: Hands) -> tuple[list[str], bool]:
+    """As conexões em que a pessoa entrou de novo desde que pararam: o documento no cofre mudou. O que esperava por elas volta sozinho. E se ainda
+    falta entrar em alguma."""
+    waiting = kit.state.list("sign-in")
+    back = [doc.key for doc in waiting if doc.data["print"] != _print(kit, doc.key)]
     for connection in back:
         hands.forget_access()
         release(kit, sign_in_incident(connection))
         kit.state.delete("sign-in", connection)
-    return back
+    return back, len(back) < len(waiting)
 
 
 def _print(kit: Kit, connection: str) -> str:

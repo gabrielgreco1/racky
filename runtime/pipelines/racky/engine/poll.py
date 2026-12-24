@@ -41,7 +41,7 @@ class Poll:
         if task is None:
             return
         with engine.desk.care(batch, [task]):
-            tally = Tally(day(self._kit.now()))
+            tally = Tally(self._kit.day())
             if not hold.waiting_sign_in(self._kit, node):  # sem login não adianta: quando a pessoa entrar, o relógio pergunta de novo
                 turn = engine.turns.begin(f"poll:{node.id}", lambda _: [message.body["slot"]], deadline + GRACE)
                 if turn is None:

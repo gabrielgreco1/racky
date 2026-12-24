@@ -10,11 +10,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from racky import clean, model, values
+from racky import checks, clean, model, values
 from racky.engine import shape, trace
 from racky.engine.books import Tally
 from racky.engine.desk import Task
 from racky.engine.hands import DEATHS, Trouble, crashed
+from racky.engine.keep import ROWS, TooMany
 from racky.engine.kit import digest, stamp
 from racky.engine.rows import row_key
 from racky.ports import ABSENT, Conflict, safe_key
@@ -67,11 +68,14 @@ Opened = tuple[list[Unit], list[Row]]
 class Intake:
     """As linhas de algumas tarefas de uma fonte. Numa linha de `flush/` a "fonte" é o destino que a gravou, e ela já vem limpa."""
 
-    def __init__(self, engine: Engine, source: model.Node, tally: Tally, deadline: float, *, hold: bool = True):
-        """`hold` falso: numa corrida nada fica segurado."""
+    def __init__(self, engine: Engine, source: model.Node, tally: Tally, deadline: float, *, hold: bool = True, day: str = ""):
+        """`hold` falso: numa corrida nada fica segurado. `day`: o dela; sem ele, o de cada evento."""
         self._engine, self._kit, self._source, self._tally, self._deadline, self._hold = engine, engine.kit, source, tally, deadline, hold
+        self._day = day
         self._connector = engine.pipeline.connectors[source.connector or ""]
-        self._gives = self._connector.gives if source.kind == "source" else {}
+        # {tabela: o que `gives` diz dela, com as colunas de `add` por cima}, só das tabelas que este pipeline quer
+        self._gives = {name: {**what, "fields": {**(what.get("fields") or {}), **source.add.get(name, {})}}
+                       for name, what in self._connector.gives.items() if name in source.tables}
         self.changes: list[dict[str, Any]] = []  # os últimos antes e depois da limpeza, para a tela
 
     def open(self, tasks: list[Task]) -> list[Opened]:
@@ -87,6 +91,20 @@ class Intake:
         rows += [Row(unit.data, [unit]) for units, _ in opened for unit in units if unit.trouble and unit.data]
         old = {id(row.units[0]) for row, new in zip(rows, self._kit.each(self._new, rows)) if not new}
         return [([unit for unit in units if id(unit) not in old], [row for row in some if id(row.units[0]) not in old]) for units, some in opened]
+
+    def keep(self, rows: list[Row]) -> None:
+        """Atualiza as linhas guardadas de uma fonte com `keep`."""
+        source, whole = self._source, []
+        for row in rows:
+            key = self._engine.keep.key(source, row.data["_table"])
+            lost = [column for column in key if row.data.get(column) in (None, "")]
+            row.fail(source, keyless(source, lost)) if lost else whole.append(row)
+        try:
+            self._engine.keep.take(source, [(row.data, row.units[0].at, passes(source, row.data)) for row in whole])
+        except TooMany:
+            for row in whole:
+                row.fail(source, Trouble("stop", f'Racky keeps up to {ROWS:,} rows, or 100 MB, of one source. Join them in the database instead, and take '
+                                                 '"keep" out of this source.', mark="keep", title=f"{source.title} has too many rows to keep"))
 
     def _load(self, task: Task) -> dict[str, Any] | bytes | None:
         """O aviso inteiro, ou a página. Um aviso novo vem na mensagem, e é guardado cru antes de qualquer conta."""
@@ -114,7 +132,7 @@ class Intake:
 
     def _event(self, task: Task, event: dict[str, Any]) -> Opened:
         unit = Unit(task, None, event["at"], trace.key(task.message.body["file"]))
-        given = [(table, raw) for table, batch in self._tables(event).items() for raw in values.decode(batch)]
+        given = [(table, raw) for table, batch in self._tables(event).items() if table in self._gives for raw in values.decode(batch)]
         rows = [self._row(table, raw, unit, f"{self._source.id}/{event['id']}/{place}") for place, (table, raw) in enumerate(given)]
         return ([unit], rows) if rows else ([], [])
 
@@ -122,12 +140,13 @@ class Intake:
         if "tables" in event:  # um exemplo do que uma busca traz (`Live.rehearse`)
             return {table: {"rows": rows} for table, rows in event["tables"].items()}
         if self._engine.hands.has(self._connector, "rows"):
-            return self._engine.hands.call(self._source, "rows", self._deadline, event=event) or {}
+            return self._engine.hands.call(self._source, "rows", self._deadline, event=event, day=self._day or self._kit.day(event["at"])) or {}
         items = event["body"] if isinstance(event["body"], list) else [event["body"]]
         if not all(isinstance(item, Mapping) for item in items):
             raise Trouble("stop", "This event is not an object with fields.")
-        named = [table for table, what in self._gives.items() if event["type"] in (what.get("events") or ())]
-        alone = [table for table, what in self._gives.items() if len(self._gives) == 1 and not what.get("events")]
+        gives = self._connector.gives
+        named = [table for table, what in gives.items() if event["type"] in (what.get("events") or ())]
+        alone = [table for table, what in gives.items() if len(gives) == 1 and not what.get("events")]
         return {table: {"rows": items} for table in named or alone}
 
     def _page(self, task: Task, data: bytes) -> Opened:
@@ -154,7 +173,8 @@ class Intake:
         row, record, gone = {name: value for name, value in raw.items() if name not in values.MARKS}, "", bool(raw.get("_deleted"))
         odd: dict[str, str] = {}
         if fields := what.get("fields"):
-            row, missing, changes, unread = clean.item(raw, fields)
+            found, missing, changes, unread = clean.item(raw, fields)
+            row = found if self._connector.gives[table].get("fields") else {**row, **found}  # sem `fields` vem tudo, e `add` só acrescenta
             key, odd = what.get("key") or (), dict(unread)
             lost = [column for column in missing if not gone or column in key]
             if lost:
@@ -206,3 +226,13 @@ class Intake:
                 return True
             except Conflict:
                 continue
+
+
+def passes(node: model.Node, row: dict[str, Any]) -> bool:
+    """A linha cumpre o `when` deste nó? O que foi apagado passa sempre: só a chave vem, e quem vem depois precisa saber."""
+    return not node.when or bool(row.get("_deleted")) or not checks.row(node.when, row)
+
+
+def keyless(node: model.Node, lost: list[str]) -> Trouble:
+    return Trouble("needed", f"{', '.join(lost)} is empty, and it is what tells one row from another.", mark=f"key:{lost}",
+                   title=f"{node.title}: {lost[0]} is empty")

@@ -6,7 +6,6 @@ o contêiner (`Engine.job`), com as mesmas fichas de qualquer trabalho: dois ao 
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -45,7 +44,5 @@ class Away:
                 kit.jobs.stop(job)
                 kit.queue.ack(message)
                 return True
-        # Sempre uma mensagem nova: a fila conta as vezes que a mesma volta, e um trabalho de horas acabaria na fila morta.
-        kit.queue.send([message.body], delay=LOOK if alive else max(LOOK, math.ceil(at - now)))
-        kit.queue.ack(message)
+        kit.later(message, LOOK if alive else max(LOOK, at - now))
         return True

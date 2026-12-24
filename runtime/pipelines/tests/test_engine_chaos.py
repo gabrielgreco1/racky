@@ -174,9 +174,10 @@ class Chaos(unittest.TestCase):
     maxDiff = None
 
     def setUp(self):
-        # Um evento que está na mão de três processos que morrem é separado dos outros, e tem um teste só dele. Aqui se morre muito mais que isso.
-        for place in ("intake", "poll"):
-            patch = mock.patch(f"racky.engine.{place}.DEATHS", 10 ** 6)
+        # Um evento que está na mão de três processos que morrem é separado dos outros, e quem é entregue oito vezes fica segurado: cada um tem um teste
+        # só dele. Aqui se morre muito mais que isso.
+        for place, limit in (("intake.DEATHS", 10 ** 6), ("poll.DEATHS", 10 ** 6), ("live.WAITS", (30, 60, 120, 240, 480, *[900] * 1000))):
+            patch = mock.patch(f"racky.engine.{place}", limit)
             patch.start()
             self.addCleanup(patch.stop)
 

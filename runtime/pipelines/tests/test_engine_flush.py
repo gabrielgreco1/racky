@@ -54,16 +54,6 @@ class Down(unittest.TestCase):
         world.settle()
         self.assertEqual((world.box.rows("first"), len(world.box.rows("second"))), ([], 1))
 
-    def test_nothing_to_do_costs_nothing(self):
-        """Um relógio que lista a pasta de cada destino a cada minuto vira uma conta no fim do mês."""
-        world = World(self, ORDERS)
-        world.send("shop", {"id": 1}, type="orders/create")
-        world.minutes(2)
-        world.faults.restart()
-        world.engine.tick()
-        self.assertEqual(world.faults.names["files.list"], 0)
-        self.assertLess(world.faults.calls, 20, world.faults.names)
-
 
 class Refused(unittest.TestCase):
     def refusing(self, *words: str) -> World:
@@ -133,7 +123,7 @@ class Rhythm(unittest.TestCase):
         self.assertEqual(len(world.box.rows("orders")), 12)
         self.assertLessEqual(len(world.code.did("write", "orders")), 8)
         flush = world.engine.flush
-        times = [flush._time(world.engine.pipeline.node("orders"), {"last": world.clock.at - ago, "size": size}) for ago, size in (
+        times = [flush._rhythm(world.engine.pipeline.node("orders"), {"last": world.clock.at - ago, "size": size}) <= world.clock.at for ago, size in (
             (119, 0), (121, 0), (121, 100_000), (241, 100_000), (3599, 10 ** 9), (3601, 10 ** 9))]
         self.assertEqual(times, [False, True, False, True, False, True])
 

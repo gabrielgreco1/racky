@@ -250,7 +250,7 @@ class _Sent:
 class MemoryQueue:
     """`repeat()`: verdadeiro = entrega esta mensagem e deixa outra entrega igual pronta. `mix`: tira a fila da ordem."""
 
-    def __init__(self, clock: Clock, faults: Faults, limit: int | None = None):
+    def __init__(self, clock: Clock, faults: Faults, limit: int | None = 20):
         self.waiting: list[_Sent] = []
         self.lost: list[_Sent] = []
         self.limit = limit  # entregas antes de desistir, como a fila morta das nuvens

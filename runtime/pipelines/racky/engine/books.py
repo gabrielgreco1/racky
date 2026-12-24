@@ -6,10 +6,11 @@ soma nada duas vezes. De quebra, o contador do dia é gravado uma vez a cada pou
 cerca de uma gravação por segundo no mesmo documento.
 
 O que fica gravado, para quem lê:
-- `count/day:<dia UTC>` e `count/total`: events, repeated, ignored, refused, rows e held (o total tem quantos estão segurados AGORA).
+- `count/day:<dia no fuso do pipeline>` e `count/total`: events, repeated, ignored, refused, rows e held (o total tem quantos estão segurados AGORA).
 - `count/dest:<id>`: rows (linhas na tabela, perguntado ao destino quando ele sabe contar), written (gravadas desde o começo), at.
 - `node/<id>`: rows, calls, seconds (média de uma chamada), at, state (ok, waiting, needs_sign_in, problem), text, changes, real, e `incident`: o
-  que o mantém parado agora. Quando o nó volta a funcionar, ou para por outro motivo, esse incidente fecha sozinho.
+  que o mantém parado agora. Quando o nó volta a funcionar, ou para por outro motivo, esse incidente fecha sozinho. Numa fonte com webhook também `hook` e
+  `heard`: quando o endereço entrou no app e quando chegou o primeiro aviso de verdade. Entre um e outro ela espera, não está "ok".
 - `incident/<id>`: node, kind, title, text, file, line, code, trace, first, last, count, waiting, state (open ou closed), examples.
 """
 
@@ -28,6 +29,7 @@ ROUNDS = 10     # voltas seguidas de quem quer tudo somado
 MOST = 200      # lotes por volta
 EXAMPLES = 5
 LATER = "later:"  # `lock/later:<destino>`
+QUIET = "Waiting for the first event"
 
 
 class Tally:
@@ -94,6 +96,10 @@ class Books:
         kit.each(lambda key: kit.state.delete("batch", key), turn.items)
         self._turns.end(turn, last=started)
         return days[max(days)] if days else {}
+
+    def waiting(self) -> bool:
+        """Ainda há lote por somar? O de quem está trabalhando fica pronto daqui a pouco."""
+        return any(not doc.data.get("void") for doc in self._kit.state.list("batch", limit=MOST))
 
     def _mend(self, total: dict[str, Any]) -> None:
         """Um nó para por um motivo de cada vez: vale o que foi dito dele por último, e o que o parava antes fecha."""
@@ -185,8 +191,11 @@ def _noded(old: dict[str, Any], new: Mapping[str, Any]) -> dict[str, Any]:
     if new["calls"]:
         took = new["seconds"] / new["calls"]
         done["seconds"] = round(took if "seconds" not in old else old["seconds"] * 0.8 + took * 0.2, 4)
-    if old.get("real"):
-        done["real"] = old["real"]  # a primeira vez que chegou dado de verdade
+    done |= {name: old[name] for name in ("real", "heard") if old.get(name)}  # a primeira vez que chegou dado de verdade
+    if done.get("hook") and not done.get("heard") and done.get("state", "ok") == "ok":
+        done |= {"state": "waiting", "text": QUIET}
+    elif done.get("text") == QUIET:
+        done |= {"state": "ok", "text": ""}
     return done
 
 

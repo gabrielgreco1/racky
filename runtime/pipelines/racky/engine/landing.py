@@ -1,7 +1,7 @@
 """A porta dos destinos: junta cada linha com a que já estava guardada e deixa em `stage/<destino>/` o que há para gravar.
 
 `stage/<destino>/<lote>.<n>.jsonl`, uma linha por arquivo-linha: {"k": chave, "v": versão, "row": {...}, "deleted"?}. Quem só acrescenta tem em
-`k` um id que é sempre o mesmo para a mesma linha do mesmo evento, então refazer o lote não manda o aviso de novo.
+`k` um id que é sempre o mesmo para a mesma linha do mesmo evento, então refazer o lote não manda o aviso de novo, e em `day` o dia do evento.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from racky import model, values
 from racky.engine.desk import Batch
 from racky.engine.hands import Trouble
-from racky.engine.intake import Row
+from racky.engine.intake import Row, keyless
 from racky.engine.kit import digest, pieces
 from racky.engine.rows import Rows, Table, TooBig, Word, line, row_key, tell
 from racky.engine.walk import Walk
@@ -75,8 +75,7 @@ class Landing:
         for row in rows:
             lost = [column for column in node.key if row.data.get(column) in (None, "")]
             if lost:
-                row.fail(node, Trouble("needed", f"{', '.join(lost)} is empty, and it is what tells one row from another.", mark=f"key:{lost}",
-                                       title=f"{node.title}: {lost[0]} is empty"))
+                row.fail(node, keyless(node, lost))
                 continue
             said, record = _plain(row), row.record.partition(":")[2]
             key = row_key(said[column] for column in node.key)
@@ -97,8 +96,8 @@ class Landing:
         return [made for made in self._kit.each(one, groups) if made]
 
     def _append(self, node: model.Node, rows: list[Row]) -> list[dict[str, Any]]:
-        return [{"k": digest(node.id, row.name, size=32), "v": int(max(unit.at for unit in row.units) * 1000) + (row.units[0].line or 0), "row": _plain(row)}
-                for row in rows if not row.data.get("_deleted")]
+        return [{"k": digest(node.id, row.name, size=32), "v": int(max(unit.at for unit in row.units) * 1000) + (row.units[0].line or 0), "row": _plain(row),
+                 "day": self._kit.day(row.units[0].at)} for row in rows if not row.data.get("_deleted")]
 
 
 def merges(node: model.Node) -> bool:

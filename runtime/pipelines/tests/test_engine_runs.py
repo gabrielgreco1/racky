@@ -8,11 +8,13 @@ import unittest
 from typing import Any
 
 from racky.connect import auth
+from racky.engine import swap
 from racky.engine.books import Tally
 from racky.engine.kit import day
 from racky.engine.runs import _key
+from racky.places import package
 from tests.memory_place import Crash
-from tests.test_engine_world import AT, FILES, World, box, check, source, step, without
+from tests.test_engine_world import AT, World, box, check, source, step, without
 
 STEPS = '''
 def clean(row):
@@ -280,6 +282,15 @@ class Failing(Base):
         self.assertEqual((died, self.run_of(world, number)["state"]), (3, "failed"))
         self.assertEqual(self.run_of(world, number)["nodes"]["clean"]["error"]["text"], "The program stopped in the middle of this, more than once.")
 
+    def test_a_run_whose_message_was_lost_goes_on_after_ten_minutes(self):
+        world = self.world(line())
+        number = world.engine.start_run("person")
+        world.place.queue.waiting.clear()
+        world.minutes(9)
+        self.assertEqual(self.run_of(world, number)["state"], "running")
+        world.minutes(3)
+        self.assertEqual(self.run_of(world, number)["state"], "done")
+
 
 class Continuing(Base):
     PAGES = [[{"email": f"p{page}.{n}@x.com", "plan": "free"} for n in range(3)] for page in range(4)]
@@ -448,6 +459,7 @@ class Arriving(Base):
 
     def test_an_older_one_in_the_same_second_does_not_win(self):
         world = self.world([source("shop"), step("match", "shop", match={"by": ["email"], "into": "customer_id"}), box("people", "match", key=["customer_id"])])
+        world.clock.pass_time(1)  # a porta não aceita uma hora que ainda não chegou
         for late, total in ((0.9, "2.00"), (0.1, "1.00")):
             world.send("shop", {"id": 1, "email": "ana@x.com", "total_spent": total}, at=AT + late)
             world.settle(120)
@@ -605,9 +617,12 @@ class SigningIn(Base):
         world.minutes(60)
         self.assertEqual((self.run_of(world, number)["state"], len(world.code.did("fetch", "sheet"))), ("waiting", 1))
         self.assertEqual([one["kind"] for one in world.incidents().values()], ["sign_in"])
-        world.place.secrets.put("google-1", key("new"))
+        last = swap.publish(world.place, {**package.files(world.pipeline(), "aws"), "pipeline/more.py": b""}, by="Ana", why="fix", now=world.clock.at)
+        world.sign_in("google-1", key("new"))
         world.minutes(2)
-        self.assertEqual((self.run_of(world, number)["state"], world.incidents()), ("done", {}))
+        run = self.run_of(world, number)
+        self.assertEqual((run["state"], world.incidents()), ("done", {}))
+        self.assertEqual((run["code"], world.engine.swap.version), ("", last["version"]))  # entrar de novo não troca o código dela no meio
 
 
 if __name__ == "__main__":

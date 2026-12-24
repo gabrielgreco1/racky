@@ -4,7 +4,9 @@
 vale se ninguém mexeu no documento desde a leitura; é isso que impede dois processos de fazerem o mesmo nó, e que tira a vez de quem morreu ou
 demorou demais. O que foi feito nunca se refaz: `resume` continua do nó que parou, `replay` é outra corrida com os mesmos arquivos crus.
 
-O documento: id, why, by, note, state (running, waiting, done, failed, stopped), started, ended, code e
+O documento: id, why, by, note, state (running, waiting, done, failed, stopped), started, ended e
+  code, sha256  a versão com que ela anda do primeiro nó ao último, mesmo que outra passe a valer no meio; só `resume` troca
+  day         o dia do horário, ou da chegada, que a abriu, no fuso do pipeline; num `replay`, o da original. É o `ctx.day` de todos os nós
   origin, at  a corrida e a hora de quem são os dados: num `replay`, as da original. Daqui sai a versão que vai para o destino
   inputs      {fonte: entradas} quando os dados já estavam guardados; None quando se pergunta aos apps
   nodes       {nó: {state, tries, turn, by, until, next, started, seconds, rows, files, note, error, checks, raw, keep, incident, tally}}
@@ -29,6 +31,7 @@ from racky.engine.hands import Trouble, crashed
 from racky.engine.intake import Row
 from racky.engine.kit import GRACE, KEEP, day
 from racky.engine.nodes import Later, Nodes, Shift, raw_files
+from racky.engine.swap import Gone
 from racky.ports import ABSENT, Conflict, Message, PlaceError
 
 if TYPE_CHECKING:
@@ -49,12 +52,16 @@ class Runs:
 
     # Começar -------------------------------------------------------------------------------------------------------------------------
     def start(self, why: str, *, by: str | None = None, inputs: Mapping[str, Any] | None = None, code: str | None = None, note: str = "",
-              once: str = "", like: Mapping[str, Any] | None = None) -> int:
-        """Devolve o número. `once` é o nome do que a fez começar: começar de novo pelo mesmo motivo é a mesma corrida."""
-        self._engine.swap.look(now=True)
+              once: str = "", like: Mapping[str, Any] | None = None, day: str = "") -> int:
+        """Devolve o número. `once` é o nome do que a fez começar: começar de novo pelo mesmo motivo é a mesma corrida. `day`: o de hoje, sem dizer."""
+        swap = self._engine.swap
+        swap.look(now=True)
+        code = swap.version if code is None else code
+        with swap.under(code):
+            nodes = {node.id: _fresh("wait" if node.after else "ready") for node in self._engine.pipeline.order()}
         (number, at), now = self._number(once), self._kit.now()
-        nodes = {node.id: _fresh("wait" if node.after else "ready") for node in self._engine.pipeline.order()}
-        run = {"id": number, "why": why, "by": by, "note": note, "state": "running", "started": now, "ended": None, "code": code or self._engine.swap.version,
+        run = {"id": number, "why": why, "by": by, "note": note, "state": "running", "started": now, "ended": None, "code": code,
+               "sha256": swap.sha256 if code == swap.version else "", "day": self._day(like) if like else day or self._kit.day(),
                "origin": like["origin"] if like else number, "at": like["at"] if like else at, "inputs": inputs, "touched": now, "nodes": nodes}
         self._kit.state.put("active", _key(number), {"at": now})
         try:
@@ -84,13 +91,17 @@ class Runs:
         if run["state"] == "done":
             raise ValueError(f"Run {number} already finished.")
 
+        swap = self._engine.swap
+        with swap.under():
+            order = self._engine.pipeline.order()
+
         def edit(run: dict[str, Any]) -> dict[str, Any]:
             nodes: dict[str, Any] = {}
-            for node in self._engine.pipeline.order():
+            for node in order:
                 old, free = run["nodes"].get(node.id), all(nodes[one]["state"] == "done" for one in node.after)
                 keep = old and free and (old["state"] == "done" or old["state"] == "running" and old["until"] > now)
                 nodes[node.id] = old if keep else {**_fresh("ready" if free else "wait"), "turn": old["turn"] if old else 0}
-            return {**run, "nodes": nodes, "state": "running", "ended": None, "touched": now, "code": self._engine.swap.version}
+            return {**run, "nodes": nodes, "state": "running", "ended": None, "touched": now, "code": swap.version, "sha256": swap.sha256}
         self._kit.state.put("active", _key(number), {"at": now})
         run = self._kit.change("run", _key(number), edit)
         self._push(run, run["nodes"])
@@ -137,16 +148,17 @@ class Runs:
         """Abre uma corrida com o que chegou no minuto que acabou."""
         kit, turns, part, now = self._kit, self._engine.turns, f"inbox:{source.id}", self._kit.now()
         if now < message.body["at"]:
-            return kit.queue.retry(message, math.ceil(message.body["at"] - now))
+            return kit.later(message, message.body["at"] - now)
         while turn := turns.begin(f"arrive:{source.id}", lambda _: self._inbox(part), now + 60 + GRACE):
             with turns.care(turn):
                 entries = [entry for entry in kit.each(lambda key: self._entry(part, key, turn.number), turn.items) if entry]
                 if entries:
-                    self.start("arrival", by=source.title, inputs={source.id: entries}, once=f"arrive-{source.id}@{turn.number}")
+                    self.start("arrival", by=source.title, inputs={source.id: entries}, once=f"arrive-{source.id}@{turn.number}",
+                               day=kit.day(message.body["at"] - 60))
                 kit.each(lambda key: kit.state.delete(part, key), turn.items)
             turns.end(turn)
         busy = turns.busy(f"arrive:{source.id}")
-        kit.queue.retry(message, math.ceil(busy)) if busy else kit.queue.ack(message)
+        kit.later(message, busy) if busy else kit.queue.ack(message)
 
     def _entry(self, part: str, key: str, turn: int) -> dict[str, Any] | None:
         """O que está nesta ficha, se ela ainda não entrou numa corrida: um lote que morreu no meio de terminar pode tê-la posto de volta."""
@@ -165,21 +177,38 @@ class Runs:
         return keys
 
     # Fazer um nó ---------------------------------------------------------------------------------------------------------------------
-    def work(self, node: model.Node, message: Message, deadline: float) -> None:
-        kit, number = self._kit, message.body["run"]
+    def work(self, message: Message, deadline: float) -> None:
+        """Um nó de uma corrida, com o código dela."""
+        number, id = message.body["run"], message.body["node"]
+        doc = self._kit.state.get("run", _key(number))
+        if doc is None:
+            return self._kit.queue.ack(message) if message.id else None
+        run = doc.data
+        try:
+            with self._engine.swap.under(run["code"], run.get("sha256", "")):
+                self._work(number, self._engine.pipeline.node(id), message, deadline)
+        except Gone as gone:
+            stopped = Trouble("stop", f"This run started with code that is not kept any more. Resume it to go on with the code of now. {gone}", mark="gone")
+            self._work(number, model.Node(id, "step", id), message, deadline, stopped)
+
+    def _work(self, number: int, node: model.Node, message: Message, deadline: float, stopped: Trouble | None = None) -> None:
+        kit = self._kit
         if self._engine.away.sent(node, message, _job(number, node.id), lambda dead: self._due(number, node.id, dead)):
             return
-        if hold.waiting_sign_in(kit, node):  # nas nuvens o relógio pode só passar amanhã
+        if hold.waiting_sign_in(kit, node):  # nas nuvens o relógio pode só passar daqui a um minuto
             self._engine.clock.signed_in()
         shift = self._claim(number, node, min(deadline, kit.now() + node.timeout))
         if shift is None:
             due = self._due(number, node.id, False)
             if message.id:
-                kit.queue.ack(message) if due is None else kit.queue.retry(message, max(1, math.ceil(due - kit.now()) + 1))
+                kit.queue.ack(message) if due is None else kit.later(message, max(1, due - kit.now() + 1))
             return
-        self._told(self._do(shift), node.id, again=bool(message.id))
+        self._told(self._do(shift, stopped), node.id, again=bool(message.id))
         if message.id:
             kit.queue.ack(message)
+
+    def _day(self, run: Mapping[str, Any]) -> str:
+        return run.get("day") or self._kit.day(run["at"])
 
     def _claim(self, number: int, node: model.Node, deadline: float) -> Shift | None:
         """Pega este nó, se for a vez dele e ninguém estiver com ele. Quem estava e passou do prazo morreu, e isso conta como tentativa."""
@@ -194,12 +223,14 @@ class Runs:
             return {**run, "state": "running", "touched": now}
         run = self._kit.change("run", _key(number), edit)
         mine = run["nodes"].get(node.id, {}) if run else {}
-        return Shift(_key(number), run, node, now, deadline, Tally(day(now))) if mine.get("by") == token else None
+        return Shift(_key(number), run, node, now, deadline, Tally(self._kit.day()), self._day(run)) if mine.get("by") == token else None
 
-    def _do(self, shift: Shift) -> dict[str, Any]:
+    def _do(self, shift: Shift, stopped: Trouble | None) -> dict[str, Any]:
         """Faz e anota como terminou. Devolve a corrida como ficou."""
         node, tries, now = shift.node, shift.mine["tries"], self._kit.now
         try:
+            if stopped:
+                raise stopped
             if tries >= self._limit(node):
                 raise crashed()
             if hold.waiting_sign_in(self._kit, node):
@@ -229,7 +260,7 @@ class Runs:
             if (before["error"] or {}).get("kind") != "sign_in":  # avisar uma vez basta
                 self._report(shift, incident, about, trouble, "needs_sign_in")
                 hold.needs_sign_in(self._kit, node)
-            return self._end(shift, state="ready", next=now + SIGN_IN, error=error, **shift.notes)
+            return self._end(shift, state="ready", next=now + SIGN_IN, error={**error, "connection": node.connection}, **shift.notes)
         tries = before["tries"] + (trouble.kind != "crash")
         waited = f" after a {before['waited']} s wait" if before.get("waited") else ""
         self._engine.hands.log(node.id, f"{node.id} try {tries} failed{waited}: {trouble.text}", "error", run=shift.number)
@@ -302,7 +333,8 @@ class Runs:
         self._kit.change("run", _key(number), lambda old: {**old, "state": "done", "ended": now} if old["state"] == "running" else None)
         self._kit.state.delete("active", _key(number))
         self._engine.hands.log("", f"run {number} finished", run=number)
-        self._engine.clock.runs_due()  # um horário que esperava esta terminar
+        with self._engine.swap.under():  # o próximo horário já é do código de agora
+            self._engine.clock.runs_due()
 
     def _due(self, number: int, id: str, dead: bool) -> float | None:
         """Quando este nó pode começar, ou None quando não há mais o que fazer nele; aí conta e chama os próximos, porque quem fez pode ter morrido
@@ -318,19 +350,27 @@ class Runs:
             self._told(run, id)
         return due
 
-    def mind(self, back: Iterable[str] = ()) -> None:
-        """O relógio olha as que não terminaram: as que pararam no meio andam de novo, e as que esperavam por um login que voltou (`back`) também."""
-        now, back = self._kit.now(), set(back)
-        connections = {node.id: node.connection for node in self._engine.pipeline.nodes}
+    def mind(self, back: Iterable[str] = ()) -> float | None:
+        """O relógio olha as que não terminaram: as que pararam no meio andam de novo, e as que esperavam por um login que voltou (`back`) também.
+        Devolve quando olhar outra vez, se há alguma andando."""
+        now, back, soon = self._kit.now(), set(back), []
+
+        def signed(run: dict[str, Any]) -> dict[str, Any] | None:
+            waiting = [node for node in run["nodes"].values() if node["state"] == "ready" and (node["error"] or {}).get("connection") in back]
+            for node in waiting:
+                node |= {"next": 0, "error": None}
+            return {**run, "state": "running", "touched": now} if waiting and run["state"] in OPEN else None
         for doc in self._kit.state.list("active", limit=1000):
             found = self._kit.state.get("run", doc.key)
             run = found.data if found else {"state": "done", "touched": doc.data["at"]}
+            soon.append((now if run["touched"] < now - STUCK else run["touched"] + 1) + STUCK)
             if run["state"] not in OPEN and run["touched"] < now - STUCK:
                 self._kit.state.delete("active", doc.key)
-            elif run["state"] == "waiting" and any(connections.get(id) in back for id, node in run["nodes"].items() if node["state"] == "ready"):
-                self.resume(run["id"])
+            elif run["state"] == "waiting" and back:
+                self._push(self._kit.change("run", doc.key, signed), run["nodes"])
             elif run["state"] in OPEN and run["touched"] < now - STUCK and any(_overdue(node, now) for node in run["nodes"].values()):
                 self._push(self._kit.change("run", doc.key, lambda old: _again(old, now)), run["nodes"])
+        return min(soon, default=None)
 
     def _number(self, once: str) -> tuple[int, float]:
         """O número e a hora dos dados. É da hora que sai a versão do que a corrida grava, então nunca há duas iguais: entre uma e a seguinte fica ao

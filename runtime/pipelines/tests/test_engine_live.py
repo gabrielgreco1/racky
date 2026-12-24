@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import unittest
 
 from racky.connect import auth
-from racky.engine import poll
+from racky.engine.desk import MINE
+from racky.ports import Unavailable
 from tests.test_engine_world import AT, ORDERS, PEOPLE, World, box, check, source, step, without
 
 SHEET = [source("sheet", start={"every": "5m"}), box("plans", "sheet", key=["email"])]
@@ -168,7 +170,7 @@ def price(row):
             if due is None:
                 break
             world.clock.at = due
-        self.assertEqual([round(b - a) for a, b in zip(tried, tried[1:])], [30, 60, 120, 240, 480, 900, 900, 900])
+        self.assertEqual([round(b - a) for a, b in zip(tried, tried[1:])], [30, 60, 120, 240, 480, 900, 900])
         world.minutes()
         self.assertEqual((world.held(), world.count()["events"]), (1, 1))
         self.assertEqual(world.incidents()["Price is not answering"]["kind"], "retry")
@@ -391,7 +393,7 @@ class SigningIn(unittest.TestCase):
         self.assertEqual(len(world.incidents()), 1)  # uma conta, um pedido, mesmo com três nós parados
         self.assertLess(len(world.code.jobs) - asked, 12)
         self.assertEqual(world.box.rows("orders"), [])
-        world.place.secrets.put("google-1", self.key("new"))
+        world.sign_in("google-1", self.key("new"))
         world.minutes(2)
         self.assertEqual((len(world.box.rows("orders")), len(world.box.rows("plans")), world.incidents(), world.held()), (4, 1, {}, 0))
 
@@ -401,6 +403,107 @@ class SigningIn(unittest.TestCase):
         world.send("shop", {"id": 1, "status": "paid"}, type="orders/create")
         world.minutes(2)
         self.assertEqual((world.held(), world.count()["rows"]), (0, 1))  # a linha está pronta, só não foi gravada
+
+
+class Asked(unittest.TestCase):
+    """Só vem o que este pipeline pediu, com as colunas que ele acrescentou, e o código recebe tudo que precisa para isso."""
+
+    MANY = json.dumps({"racky": 1, "app": "many", "title": "Many", "logo": "many", "asks": {"every": "5m"}, "hosts": ["api.many.test"], "gives": {
+        name: {"key": ["id"], "fields": {"id": {"type": "id", "needed": True}, "note": {"type": "text"}}} for name in ("one", "two", "three")}})
+    CODE = "def fetch(ctx):\n    for name in ('one', 'two', 'three'):\n        yield {name: [{'id': name, 'note': ','.join(ctx.tables), 'deep': {'sku': 7}}]}\n"
+
+    def test_only_the_tables_of_the_node(self):
+        world = World(self, [source("many", start={"every": "5m"}, tables=["one", "three"]), box("things", "many", key=["id"])],
+                      files={"connectors/many/connector.json": self.MANY, "connectors/many/connector.py": self.CODE})
+        world.minutes()
+        self.assertEqual([(row["id"], row["note"]) for row in world.box.rows("things")], [("one", "one,three"), ("three", "one,three")])
+        self.assertEqual(world.count(), {"events": 2, "rows": 2})  # a outra não conta, não fica guardada e não custa
+
+    def test_an_event_of_a_table_nobody_asked_for(self):
+        world = World(self, [source("shop", tables=["orders"]), box("orders", "shop", key=["order_id"])])
+        world.send("shop", {"id": 1, "email": "not an email"}, type="customers/update")
+        world.send("shop", {"id": 2}, type="orders/create")
+        world.minutes()
+        self.assertEqual((len(world.box.rows("orders")), world.count()), (1, {"events": 2, "rows": 1, "ignored": 1}))
+        self.assertEqual(world.incidents(), {})
+
+    def test_the_columns_of_the_pipeline_win_over_those_of_the_connector(self):
+        add = {"orders": {"sku": {"from": "extra.sku", "type": "id"}, "status": {"from": "state.name", "type": "text"}}}
+        world = World(self, [source("shop", tables=["orders"], add=add), box("orders", "shop", key=["order_id"])])
+        world.send("shop", {"id": 1, "status": "1", "state": {"name": "paid"}, "extra": {"sku": 7}, "note": "x"}, type="orders/create")
+        world.minutes()
+        self.assertEqual(world.box.rows("orders"), [{"order_id": "1", "status": "paid", "sku": "7", "note": "x"}])
+
+    def test_what_the_code_receives(self):
+        """Uma chave que o conector imprime também não chega ao log."""
+        many = json.dumps({**json.loads(self.MANY), "auth": {"type": "key", "fields": [{"name": "api_key", "title": "API key", "secret": True}],
+                                                             "headers": {"Authorization": "Bearer {api_key}"}}})
+        world = World(self, [source("many", start={"every": "5m"}, tables=["one"], connection="many-1"),
+                             source("kept", "sheet", start={"every": "5m"}, keep=True),
+                             step("clean", "many"), box("things", "clean", key=["id"])], zone="America/Sao_Paulo",
+                      files={"connectors/many/connector.json": many,
+                             "connectors/many/connector.py": self.CODE.replace("    for", "    print(ctx.values, ctx._headers)\n    for")},
+                      secrets={"many-1": auth.typed("key", "test", {"api_key": "a-very-secret-key"}, AT)})
+        world.minutes()
+        [fetch], [clean] = world.code.did("fetch", "many"), world.code.did("step", "clean")
+        self.assertEqual((fetch["connection"], fetch["tables"], fetch["zone"], fetch["day"]), ("many-1", ["one"], "America/Sao_Paulo", "2033-05-18"))
+        self.assertIn("a-very-secret-key", fetch["access"]["hide"])
+        self.assertEqual((clean["zone"], clean["day"], list(clean["keep"])), ("America/Sao_Paulo", "2033-05-18", ["kept"]))
+        self.assertEqual(len(world.box.rows("things")), 1)
+        said = json.dumps(world.log(), ensure_ascii=False)
+        self.assertIn("\u2022\u2022\u2022\u2022", said)
+        self.assertNotIn("a-very-secret-key", said)
+
+
+class Deliveries(unittest.TestCase):
+    """Quem desiste é o motor, na oitava entrega; a fila só desiste na vigésima."""
+
+    def world(self) -> World:
+        world = World(self, ORDERS)
+        world.rough = True
+        world.send("shop", {"id": 1}, type="orders/create")
+        return world
+
+    def test_a_message_that_the_place_delivered_many_times_is_held_at_the_eighth(self):
+        world = self.world()
+        world.code.wrong = lambda job: {"kind": "retry"} if job["do"] == "rows" else None
+        for _ in range(6):  # ninguém respondeu por ela: a função foi cortada antes de fazer qualquer coisa
+            world.place.queue.receive(1, 1)
+            world.clock.pass_time(2)
+        world.settle()
+        self.assertEqual((world.held(), len(world.place.queue.waiting)), (0, 1))  # a sétima
+        world.clock.pass_time(3600)
+        world.work()
+        self.assertEqual((world.held(), world.place.queue.waiting, world.place.queue.lost), (1, [], []))
+        world.code.wrong = lambda job: None
+        world.minutes()
+        world.engine.release(world.incidents()["Shop is not answering"]["id"])
+        world.minutes()
+        self.assertEqual((len(world.box.rows("orders")), world.incidents()), (1, {}))
+
+    def test_a_place_that_is_down_for_a_day_does_not_lose_the_message(self):
+        """O erro é do lugar, não dela: ela espera, e nem por isso acaba na fila morta."""
+        world = self.world()
+        real = world.state.put
+
+        def down(part, key, data, **more):
+            if part.startswith("seen:"):
+                raise Unavailable("no answer")
+            return real(part, key, data, **more)
+        world.state.put = down
+        world.settle(86400)
+        self.assertEqual((len(world.place.queue.waiting), world.place.queue.lost), (1, []))
+        world.state.put = real
+        world.minutes(20)
+        self.assertEqual(len(world.box.rows("orders")), 1)
+
+    def test_waiting_for_another_one_is_not_a_failure(self):
+        world = self.world()
+        [message] = world.place.queue.receive(1, 60)
+        engine = world.another()
+        self.assertEqual(engine.desk.claim(engine.live.task(message), engine.desk.open(world.clock.at + 7200)), MINE)
+        world.engine.work([message], world.clock.at + 60)
+        self.assertEqual([one.deliveries for one in world.place.queue.waiting], [0])  # uma cópia nova, que não gastou nenhuma entrega
 
 
 class Paused(unittest.TestCase):

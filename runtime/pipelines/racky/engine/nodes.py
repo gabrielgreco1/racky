@@ -17,13 +17,13 @@ from racky.engine import hold, trace
 from racky.engine.books import Tally
 from racky.engine.desk import Task
 from racky.engine.hands import Trouble, hurried
-from racky.engine.intake import Intake, Row, Unit
+from racky.engine.intake import Intake, Row, Unit, passes
 from racky.engine.kit import GRACE, KEEP, PIECE, Kit, day, digest
 from racky.engine.landing import joined
 from racky.engine.match import Match, people
 from racky.engine.rows import row_key
 from racky.engine.target import ROWS, Target
-from racky.engine.walk import nobody, passes
+from racky.engine.walk import nobody
 from racky.ports import ABSENT, Message
 
 if TYPE_CHECKING:
@@ -54,6 +54,7 @@ class Shift:
     begun: float
     deadline: float
     tally: Tally
+    day: str
     notes: dict[str, Any] = field(default_factory=dict)  # o que anotar no nó, dê certo ou errado
 
     @property
@@ -63,6 +64,11 @@ class Shift:
     @property
     def mine(self) -> dict[str, Any]:
         return self.run["nodes"][self.node.id]
+
+    @property
+    def job(self) -> dict[str, Any]:
+        """O que vai em todo pedido ao código de fora."""
+        return {"run": self.number, "attempt": self.mine["tries"] + 1, "day": self.day}
 
 
 class Nodes:
@@ -81,12 +87,16 @@ class Nodes:
         node = shift.node
         shift.notes["raw"] = self._raw(shift)
         files = [(file, entry.get("only")) for entry in shift.notes["raw"] for file in raw_files(entry)]
-        intake, bad = Intake(self._engine, node, shift.tally, shift.deadline, hold=False), []
+        intake, bad, kept = Intake(self._engine, node, shift.tally, shift.deadline, hold=False, day=shift.day), [], []
         for at in range(0, len(files), SIDE):
             tasks = [Task(Message("", {"t": "rows", "source": node.id, "file": file, "only": only}), "", "") for file, only in files[at: at + SIDE]]
             for units, rows in intake.open(tasks):
                 bad += [(unit.trouble, unit.data) for unit in units if unit.trouble]
+                kept += rows if node.keep else ()
                 out.add(values.encode({**row.data, "_trace": [row.units[0].trace]} for row in rows if passes(node, row.data)))
+        if kept:  # de uma vez: cada gravação refaz o arquivo inteiro
+            intake.keep(kept)
+            bad += [(row.units[0].trouble, row.data) for row in kept if row.units[0].trouble]
         self._leave_out(shift, bad, out.rows)
         if intake.changes:
             shift.notes["changes"] = intake.changes
@@ -110,7 +120,7 @@ class Nodes:
             prefix = f"raw/{node.id}/{day(shift.run['started'])}/run-{shift.number}.{shift.mine['turn']}."
             names, pages = (_page(prefix, number) for number in itertools.count(1)), 0
             done, first, before = kept["raw"], kept["cursor"], self._kit.now()
-            for page in self._engine.hands.pages(node, shift.deadline, cursor=first, attempt=shift.mine["tries"] + 1, run=shift.number):
+            for page in self._engine.hands.pages(node, shift.deadline, cursor=first, **shift.job):
                 pages += len(trace.page(self._kit, node, names, before, page))
                 if page["cursor"] != kept["cursor"]:
                     kept = {"raw": [*done, {"prefix": prefix, "pages": pages}], "cursor": page["cursor"], "whole": False}
@@ -181,7 +191,7 @@ class Nodes:
         node = shift.node
         if self._kit.now() > shift.deadline:
             raise Trouble("stop", f'This did not finish in {node.timeout} seconds. Give it a longer "timeout", or "runs": "job".', mark="timeout")
-        made = self._engine.hands.call(node, node.kind, shift.deadline, batch=batch, run=shift.number, attempt=shift.mine["tries"] + 1, **more)
+        made = self._engine.hands.call(node, node.kind, shift.deadline, batch=batch, **shift.job, **more)
         return made or {"types": {}, "rows": []}
 
     def _match(self, shift: Shift, out: Output) -> None:
@@ -219,7 +229,7 @@ class Nodes:
         if turn is None:
             raise Later(BUSY)
         with self._engine.turns.care(turn):
-            target, at, kept = Target(self._engine, node, shift.deadline), run["at"], turn.kept
+            target, at, kept = Target(self._engine, node, shift.deadline, shift.job), run["at"], turn.kept
             if node.how == "replace" and kept.get("at", 0) > at:
                 shift.notes["note"] = "A newer run already filled this table."
             else:
@@ -251,7 +261,7 @@ class Nodes:
         if lines or node.how == "replace" and target.columns:
             target.prepare(kept)
             for at in range(0 if left else shift.mine.get("sent", 0), max(1, len(lines)), ROWS):
-                target.write(lines[at: at + ROWS], run=shift.number)
+                target.write(lines[at: at + ROWS])
                 shift.notes["sent"] = at + ROWS
                 if at + ROWS < len(lines) and hurried(shift.begun, shift.deadline, self._kit.now()):
                     raise Later(0)

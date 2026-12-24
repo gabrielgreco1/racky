@@ -10,6 +10,7 @@ Pedido (`job`):
   node      {"id", "config"};  access  {"headers", "params", "values", "hide"};  hosts  endereços permitidos
   connection  o nome dela, quando há: aí os buracos de `hosts` só se enchem com o que a PESSOA digitou nela, nunca com `config`
   cursor, event, batch, inputs, table, tables, limit  conforme o `do`;  keep  {fonte: arquivo com as linhas atuais dela}
+  packages  a pasta com o que `requirements.txt` pede, já instalado
   attempt, run, now, day, zone, deadline, scratch
 Mensagens:
   {"log": texto, "level": "info|warn|error", "at": s}
@@ -95,6 +96,7 @@ class Context:
         self._keep = job.get("keep") or {}
         self._log: list[dict[str, Any]] = []
         self._dropped = 0
+        self._job = job
 
     def log(self, text: str, level: str = "info") -> None:
         if len(self._log) < MAX_LOG:
@@ -145,6 +147,11 @@ class Context:
         """Conexão crua para um banco."""
         self._allowed(host, port)
         return http.dial(host, port, timeout)
+
+    def browser(self) -> contextlib.AbstractContextManager[Any]:
+        """`with ctx.browser() as page:` abre um site sem API com o login da pessoa. Só num nó com `"runs": "browser"`. Veja `browser.py`."""
+        from racky.engine import browser
+        return browser.opened(self, self._job)
 
     # Por dentro ------------------------------------------------------------------------------------------------------------------
     def _allowed(self, host: str, port: int | None) -> None:
@@ -219,6 +226,7 @@ def kept(file: str) -> list[dict[str, Any]]:
 
 
 # Código de fora ------------------------------------------------------------------------------------------------------------------
+_CODE = "racky_code_"
 _modules: dict[tuple[str, int, int], types.ModuleType] = {}
 _loading = threading.Lock()
 
@@ -233,34 +241,61 @@ def _module(folder: str, file: str) -> types.ModuleType:
     with _loading:
         found = _modules.get(key)
         if found is None:
-            name = "racky_code_" + re.sub(r"\W", "_", str(path))
+            name = _CODE + re.sub(r"\W", "_", str(path))
             spec = importlib.util.spec_from_file_location(name, path)
             if spec is None or spec.loader is None:
                 raise Stop(f"{file} is not a Python file.")
             found = importlib.util.module_from_spec(spec)
             sys.modules[name] = found
-            before, known = list(sys.path), set(sys.modules)
-            sys.path[:0] = [str(path.parent), str(root)]  # um passo pode importar outro arquivo da pasta
             try:
                 spec.loader.exec_module(found)
             except BaseException:
                 sys.modules.pop(name, None)
                 raise
-            finally:
-                sys.path[:] = before
-                _forget(root, set(sys.modules) - known)
             _modules[key] = found
     return found
 
 
-def _forget(root: Path, new: set[str]) -> None:
-    """Os arquivos auxiliares desta pasta ficam só com quem os importou. Dois conectores podem ter um `helpers.py`, e o de uma versão nova não
-    pode ser o da antiga: o Python guarda por nome e entregaria o primeiro a todos. Os pacotes de fora ficam: muitos não aceitam abrir duas vezes."""
-    for name in new:
-        file = getattr(sys.modules.get(name), "__file__", None)
-        parents = Path(file).resolve().parents if file else ()
-        if root in parents and root / PACKAGES not in parents:
-            sys.modules.pop(name, None)
+_helpers: dict[Path, dict[str, tuple[types.ModuleType, float]]] = {}  # pasta → nome → (arquivo auxiliar já aberto, quando ele mudou por último)
+
+
+@contextlib.contextmanager
+def _home(job: Mapping[str, Any]) -> Iterator[None]:
+    """Enquanto o código desta pasta roda, `import helpers` acha o arquivo auxiliar DELA. Dois conectores podem ter um `helpers.py`, e o de uma versão
+    nova não pode ser o da antiga: o Python guarda por nome e entregaria o primeiro a todos. Vale também para um `import` dentro da função, que só
+    acontece na chamada. Os pacotes de fora ficam abertos: muitos não aceitam abrir duas vezes."""
+    if not job.get("folder"):
+        yield
+        return
+    root = Path(job["folder"]).resolve()
+    mine = _helpers.setdefault(root, {})
+    if any(_changed(module) != at for module, at in mine.values()):  # alguém está escrevendo este código agora: quem o importou também abre de novo
+        mine.clear()
+        for key in [key for key in _modules if root in Path(key[0]).parents]:
+            del _modules[key]
+    paths = [str((root / str(job.get("file") or "")).parent), str(root), *([str(Path(job["packages"]).resolve())] if job.get("packages") else [])]
+    sys.path[:0] = paths
+    known = set(sys.modules)
+    sys.modules.update({name: module for name, (module, _) in mine.items()})
+    try:
+        yield
+    finally:
+        for path in paths:
+            with contextlib.suppress(ValueError):
+                sys.path.remove(path)
+        for name in set(sys.modules) - known:
+            module = sys.modules[name]
+            where = getattr(module, "__file__", None) or next(iter(getattr(module, "__path__", ())), None)
+            parents = Path(where).resolve().parents if where and not name.startswith(_CODE) else ()
+            if root in parents and root / PACKAGES not in parents:
+                mine[name] = sys.modules.pop(name), _changed(module)
+
+
+def _changed(module: types.ModuleType) -> float:
+    try:
+        return Path(getattr(module, "__file__", None) or "").stat().st_mtime
+    except OSError:
+        return 0.0
 
 
 def _function(job: Mapping[str, Any], name: str, *, needed: bool = True):
@@ -372,7 +407,7 @@ def _execute(job: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
     try:
         ctx = Context(job)
         what = job["do"]
-        with contextlib.redirect_stdout(said):
+        with contextlib.redirect_stdout(said), _home(job):
             if what == "fetch":
                 for message in _fetch(job, ctx):
                     yield from said.take()

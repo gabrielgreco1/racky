@@ -22,8 +22,9 @@ _REST = 7 * DAY   # um destino que não sabe contar não é perguntado de novo t
 
 
 class Target:
-    def __init__(self, engine: Engine, node: model.Node, deadline: float):
-        self._engine, self.node, self._deadline = engine, node, deadline
+    def __init__(self, engine: Engine, node: model.Node, deadline: float, job: Mapping[str, Any] | None = None):
+        """`job`: numa corrida, o que vai em todo pedido dela."""
+        self._engine, self.node, self._deadline, self._job = engine, node, deadline, job or {}
         self.connector = engine.pipeline.connectors[node.connector or ""]
         self.columns = engine.landing.columns(node.id)
         self.table = {"name": node.config.get("table") or (self.connector.writes or {}).get("table") or node.id, "key": list(node.key), "how": node.how,
@@ -32,19 +33,23 @@ class Target:
     def prepare(self, kept: Mapping[str, Any]) -> None:
         """Cria o que falta, só quando surgiu coluna. `kept`: as anotações da trava deste destino, onde `ready` diz o que já foi preparado."""
         if kept.get("ready") != self.columns and self._engine.hands.has(self.connector, "prepare"):
-            self._engine.hands.call(self.node, "prepare", self._deadline, table=self.table)
+            self._engine.hands.call(self.node, "prepare", self._deadline, table=self.table, **self._job)
 
-    def write(self, lines: list[dict[str, Any]], **job: Any) -> None:
-        """Grava estas linhas ({"k", "v", "row", "deleted"?}) ou lança `Trouble`."""
+    def write(self, lines: list[dict[str, Any]]) -> None:
+        """Grava estas linhas ({"k", "v", "row", "deleted"?, "day"?}) ou lança `Trouble`."""
         for some, columns in self._alike(lines):
             table = {**self.table, "columns": columns, "ids": [line["k"] for line in some]}
+            job = {"day": some[0].get("day") if some else None, **self._job}
             self._engine.hands.call(self.node, "write", self._deadline, table=table, batch=_batch(some, columns), **job)
 
     def _alike(self, lines: list[dict[str, Any]]) -> list[tuple[list[dict[str, Any]], dict[str, str]]]:
         """Numa tabela com chave, vão juntas só as linhas com as mesmas colunas. O conector trata como vazia a coluna que falta, e apagaria o
         telefone que já estava no banco da pessoa quando chega uma linha de um app que não tem telefone."""
-        if self.node.how != "merge":
-            return [(lines, self.columns)]
+        if self.node.how != "merge":  # e as de um dia só: um arquivo com {date} no nome é o do dia do evento
+            days: dict[str, list[dict[str, Any]]] = {}
+            for line in lines:
+                days.setdefault(line.get("day", ""), []).append(line)
+            return [(some, self.columns) for some in days.values()] or [(lines, self.columns)]
         groups: dict[frozenset[str] | None, list[dict[str, Any]]] = {}
         for line in lines:
             groups.setdefault(None if line.get("deleted") else frozenset(self.columns.keys() & line["row"]), []).append(line)
@@ -64,7 +69,7 @@ class Target:
             return {"size": size, "ask": kept["ask"], "stale": True}
         started = time.monotonic()
         try:
-            size = int(hands.call(self.node, "count", self._deadline, table=self.table))
+            size = int(hands.call(self.node, "count", self._deadline, table=self.table, **self._job))
         except Trouble as trouble:
             hands.log(self.node.id, f"Could not count the rows: {trouble.text}", "warn")
             return {"size": size, "ask": now + (_REST if trouble.kind == "stop" else 600), "stale": True}
