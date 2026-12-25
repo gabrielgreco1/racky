@@ -8,11 +8,13 @@
 
 const SVG = "http://www.w3.org/2000/svg";
 
-/** props: `key`, `class`, `style` {nome: valor}, `on` {evento: função}, `ref` (elemento, quem tinha o foco) => limpeza, `value`, `checked`; o resto é atributo. null e false não desenham. */
+/** props: `key`, `class`, `style` {nome: valor}, `on` {evento: função}, `ref` (elemento, quem tinha o foco) => limpeza, `value`, `checked`; o resto é
+ *  atributo. null e false não desenham. */
 export function h(tag, props, ...children) {
   const [name, ...classes] = tag.split(".");
   const given = props ?? {};
-  return {name, key: given.key, props: given, class: [...classes, given.class].filter(Boolean).join(" "), children: children.flat(Infinity).filter((c) => c != null && c !== false && c !== true)};
+  return {name, key: given.key, props: given, class: [...classes, given.class].filter(Boolean).join(" "),
+    children: children.flat(Infinity).filter((c) => c != null && c !== false && c !== true)};
 }
 
 /** O que uma parte lê vem nos argumentos: o que ela buscar por fora fica velho na tela. */
@@ -106,7 +108,8 @@ function attribute(el, name, was, is) {
     for (const one of Object.keys(was ?? {})) if (is?.[one] == null) el.style.removeProperty(one);
     for (const one of Object.keys(is ?? {})) if (is[one] != null && is[one] !== was?.[one]) el.style.setProperty(one, is[one]);
   } else if (name === "on") listen(el, is ?? {});
-  else if (was !== is && !["key", "class", "ref", "value", "checked"].includes(name)) is == null || is === false ? el.removeAttribute(name) : el.setAttribute(name, is === true ? "" : is);
+  else if (was !== is && !["key", "class", "ref", "value", "checked"].includes(name))
+    is == null || is === false ? el.removeAttribute(name) : el.setAttribute(name, is === true ? "" : is);
 }
 
 /** Um ouvinte por evento, para sempre; a função de agora fica em `does`. Trocar a função não mexe no elemento. */

@@ -15,7 +15,7 @@ export class Refusal extends Error {
   }
 }
 
-let hear = {doc() {}, pulse() {}, gone() {}, down() {}, locked() {}};
+let hear = {doc() {}, pulse() {}, gone() {}, refused() {}, down() {}, locked() {}};
 const streams = new Map();          // lugar → {topics, stop, fell}
 
 /** Tira o código do endereço antes de qualquer outra coisa e troca por uma sessão. Devolve falso quando não há sessão. */
@@ -125,10 +125,11 @@ async function read(one, alive) {
   }
 }
 
-function take({topic, doc, pulse, gone}) {
+function take({topic, doc, pulse, gone, error}) {
   if (doc) hear.doc(topic, doc);
   else if (pulse) hear.pulse(topic.slice("pulse/".length), pulse);
   else if (gone) hear.gone(topic);
+  else if (error) hear.refused(topic, error);
 }
 
 const tell = () => hear.down([...streams.values()].map((one) => one.fell).find(Boolean) ?? "");

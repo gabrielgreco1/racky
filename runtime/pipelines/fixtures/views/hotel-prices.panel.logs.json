@@ -21,6 +21,10 @@
   {
    "id": "logs",
    "label": "Logs"
+  },
+  {
+   "id": "settings",
+   "label": "Settings"
   }
  ],
  "tab": "logs",

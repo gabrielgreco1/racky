@@ -28,10 +28,12 @@ export function Wires(wires, boxes, kind) {
   const drawn = wires.map((wire) => {
     const path = route(wire, boxes.get(wire.from), boxes.get(wire.to));
     if (wire.arrow && path.length > 1) heads.push(Head(wire.id, path));
-    return h("path", {key: wire.id, d: line(path), class: wire.flow ? "flow" : "", stroke: COLORS[wire.tone] ?? COLORS.normal, "stroke-width": width, "stroke-dasharray": wire.flow ? null : DASH[wire.style], ...(wire.ports ? PORTS : {})});
+    return h("path", {key: wire.id, d: line(path), class: wire.flow ? "flow" : "", stroke: COLORS[wire.tone] ?? COLORS.normal, "stroke-width": width,
+      "stroke-dasharray": wire.flow ? null : DASH[wire.style], ...(wire.ports ? PORTS : {})});
   });
   return [h("defs", null, h("marker", {id: "port", markerWidth: 8, markerHeight: 8, refX: 4, refY: 4, markerUnits: "userSpaceOnUse", overflow: "visible"},
-    h("circle", {cx: 4, cy: 4, r: kind === "where" ? 3 : 3.5, fill: "#0e0f11", stroke: "#6b6f78", "stroke-width": 1.5}))), h("g.wires", null, drawn), h("g.heads", null, heads)];
+    h("circle", {cx: 4, cy: 4, r: kind === "where" ? 3 : 3.5, fill: "#0e0f11", stroke: "#6b6f78", "stroke-width": 1.5}))), h("g.wires", null, drawn),
+      h("g.heads", null, heads)];
 }
 const PORTS = {"marker-start": "url(#port)", "marker-end": "url(#port)"};
 

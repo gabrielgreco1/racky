@@ -65,8 +65,8 @@ class Clock:
         if doc:
             hold.unpause(self._kit)
         # Cada parte devolve quando precisa ser olhada de novo; None quando só uma mudança traz algo para ela
-        parts = (self._leftovers, self.signed_in, self._ask, self.runs_due, self._settle, self._flush, lambda: self._engine.hooks.mind(health),
-                 lambda: self._dead(health), self._tidy)
+        parts = (self._leftovers, self.signed_in, self._ask, self.runs_due, lambda: self._engine.alerts.mind(health), self._settle, self._flush,
+                 lambda: self._engine.hooks.mind(health), lambda: self._dead(health), self._tidy)
         soon: list[float | None] = []
         wrong = [error for part in parts if (error := self._engine.guard(lambda: soon.append(part())))]
         return False, min((at for at in soon if at is not None), default=math.inf), wrong

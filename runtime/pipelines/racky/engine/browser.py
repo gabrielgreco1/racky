@@ -29,9 +29,11 @@ import importlib
 import json
 import os
 import re
+import signal
 import socket
 import socketserver
 import struct
+import sys
 import threading
 import time
 import urllib.parse
@@ -41,7 +43,7 @@ from typing import Any
 
 from racky import http, values
 from racky.connect import cookies
-from racky.engine.worker import HIDE, Context, Retry, SignIn, Stop
+from racky.engine.worker import ANSWERS, HIDE, PRIVATE_NAME, Context, Retry, SignIn, Stop, execute, unsigned
 
 NO_BROWSER = 'This step needs a browser. Set "runs": "browser" on this node.'
 NO_HOSTS = 'A browser only opens the "hosts" of a connector, and this node has none.'
@@ -52,10 +54,6 @@ PIECE = 1500                     # letras de cada JSON que o agente lê em `site
 _FROM_OUTSIDE = ("script", "stylesheet", "document")
 _DATA = ("document", "xhr", "fetch")
 _SIGN_IN = re.compile(r"log[-_]?in|log[-_]?on|sign[-_]?in|auth|sso|entrar|acess[oa]r?|iniciar", re.IGNORECASE)
-_NAMED = r"[\w.-]*(?:token|secret|passw|senha|csrf|xsrf|api[-_]?key|authorization|session)[\w.-]*"
-_PRIVATE = (re.compile(r"()eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*"), re.compile(r"((?i:bearer|basic) )[\w.~+/=-]{12,}"),
-            re.compile(rf"""((?i:["']?{_NAMED}["']?)\s*[:=]\s*["'])[^"']{{6,}}"""))
-_PRIVATE_NAME = re.compile(rf"(?i:{_NAMED}|sig(nature)?|key|code|sid|jwt|state|nonce)")
 # O que a página mostra agora, numa pergunta só. Campos escondidos e de senha saem sem valor: é onde moram os segredos de um formulário.
 _LOOK = """() => {
   const shown = one => one.checkVisibility() && one.getClientRects().length > 0 && one.getBoundingClientRect().height > 1;
@@ -117,10 +115,13 @@ def _visit(ctx: Context, job: Mapping[str, Any]) -> Iterator[_Visit]:
                     if why is error:
                         raise
                     raise why from error
-                visit.look()
-                if why := visit.closed():  # o código não reclamou, mas leu a tela de login: zero linhas passaria por "não há nada novo"
-                    visit.keep()
-                    raise why
+                else:
+                    visit.look()
+                    if why := visit.closed():  # o código não reclamou, mas leu a tela de login: zero linhas passaria por "não há nada novo"
+                        visit.keep()
+                        raise why
+                finally:
+                    visit.leave()
 
 
 class _Visit:
@@ -136,6 +137,7 @@ class _Visit:
         self._page_sent: Any = None                           # a resposta que trouxe a página de agora
         self._written: str | None = None                      # o que está escrito nela
         self._outside: dict[str, http.Response | None] = {}
+        self._going = ""                                      # o último endereço do site que a página pediu
         self._away = ""                                       # para onde o site mandou o navegador, fora dos `hosts`
         self._trouble: tuple[str, int, float | None] | None = None
         self._seen: dict[str, Any] = {}
@@ -197,8 +199,11 @@ class _Visit:
 
     # O que aconteceu ----------------------------------------------------------------------------------------------------------------------
     def _asked(self, request: Any) -> None:
-        if self._moves(request) and request.url.startswith("http") and not self._inside(request.url):
-            self._away = request.url
+        if self._moves(request) and request.url.startswith("http"):
+            if self._inside(request.url):
+                self._going = request.url
+            else:
+                self._away = request.url
 
     def _answered(self, response: Any) -> None:
         request, status = response.request, response.status
@@ -280,13 +285,14 @@ class _Visit:
                 return SignIn(f"{self._host()} asked to sign in again.")
         sent = self._page_sent
         if sent and (sent.headers.get("cf-mitigated") == "challenge" or self._seen.get("captcha") and (failed or sent.status >= 400)):
-            return Stop(f"{self._host()} asked for a captcha, and Racky never answers one. Open the site yourself, or ask them for another way to get this data.")
+            return Stop(f"{self._host()} asked for a captcha, and Racky never answers one. "
+                        "Open the site yourself, or ask them for another way to get this data.")
         return None
 
     def _host(self) -> str:
-        for url in (self._now().url, self._page_sent and self._page_sent.url, self.start):
-            if url and (host := urllib.parse.urlsplit(url).hostname):
-                return host
+        for url in (self._now().url, self._going, self.start):
+            if url and url.startswith("http"):  # a página de erro do Chromium também tem endereço
+                return urllib.parse.urlsplit(url).hostname or ""
         return "The site"
 
     def keep(self) -> None:
@@ -302,6 +308,14 @@ class _Visit:
         asked = [{**one, "url": self.address(one["url"])} for one in self.requests]
         (folder / "requests.json").write_text(json.dumps(asked, ensure_ascii=False, indent=1), "utf-8", "replace")
 
+    def leave(self) -> None:
+        """O que o motor guarda de qualquer visita: as últimas respostas com dado e os cookies como o site os deixou."""
+        for response in self.answers[-ANSWERS:]:
+            with contextlib.suppress(self.kit.Error):  # o navegador já esqueceu o corpo desta
+                self.ctx._answered(response.request.method, response.url, response.status, response.body(), response.request.post_data_buffer)
+        with contextlib.suppress(self.kit.Error):
+            self.ctx._window(self.window.cookies())
+
     # Sem credencial --------------------------------------------------------------------------------------------------------------------------
     def covered(self, text: str) -> str:
         mine: list[str] = []
@@ -309,14 +323,12 @@ class _Visit:
             mine = [one["value"] for one in self.window.cookies() if one["httpOnly"] or len(one["value"]) >= 16]
         for secret in sorted({one for one in (*self._hide, *mine) if len(one) >= HIDE}, key=len, reverse=True):
             text = text.replace(secret, "••••")
-        for private in _PRIVATE:
-            text = private.sub(r"\1••••", text)
-        return text
+        return unsigned(text)
 
     def address(self, url: str) -> str:
         """O endereço com a pergunta, que diz como pedir a página 2, e sem o que nela parece credencial."""
         asked = urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query, keep_blank_values=True)
-        kept = [(name, "••••" if value and (_PRIVATE_NAME.fullmatch(name) or len(value) > 80) else value) for name, value in asked]
+        kept = [(name, "••••" if value and (PRIVATE_NAME.fullmatch(name) or len(value) > 80) else value) for name, value in asked]
         return self.covered(http.without_query(url) + ("?" + "&".join(f"{name}={value}" for name, value in kept) if kept else ""))
 
 
@@ -438,6 +450,45 @@ class _Knock(socketserver.StreamRequestHandler):
 
     def _say(self, code: int) -> None:
         self.wfile.write(bytes((5, code, 0, 1)) + bytes(6))
+
+
+# Num computador do Racky ------------------------------------------------------------------------------------------------------------------
+SECRET = "RACKY_JOB_"  # o que é segredo do pedido vem no ambiente, em pedaços: um valor do Linux não passa de 128 KB
+QUIET = 60.0           # segundos sem sinal do serviço até este processo sair sozinho
+
+
+def main() -> None:
+    """Um pedido só, dentro de um computador: quem o prepara e lê o que sai é `control/computers.py`. A pasta dele é o primeiro argumento, e tem
+    `job.json` (com as pastas escritas a partir dela), `alive` (o serviço muda o que está nele enquanto espera) e `messages.jsonl`."""
+    work = Path(sys.argv[1])
+    job = json.loads((work / "job.json").read_text("utf-8"))
+    job |= json.loads("".join(os.environ.pop(name) for name in sorted(os.environ) if name.startswith(SECRET)) or "{}")
+    for name in ("folder", "scratch", "packages"):
+        if job.get(name):
+            job[name] = str(work / job[name])
+    job["keep"] = {source: str(work / file) for source, file in (job.get("keep") or {}).items()}
+    threading.Thread(target=_leave_with, args=(work / "alive",), daemon=True).start()
+    signal.alarm(max(1, int(job["deadline"] - time.time())) + 15)  # quem mata no prazo é o serviço: isto é para quando ele já morreu
+    with (work / "messages.jsonl").open("a", encoding="utf-8", errors="surrogatepass") as out:
+        for message in execute(job):
+            out.write(values.dumps(message) + "\n")
+            out.flush()
+
+
+def _leave_with(alive: Path) -> None:
+    """Sem o serviço ninguém lê a resposta. A hora do computador e a do Mac podem não ser a mesma: o que conta é o arquivo mudar."""
+    last, since = None, time.monotonic()
+    while True:
+        try:
+            now = alive.read_text()
+        except OSError:  # ele já apagou a pasta
+            break
+        if now != last:
+            last, since = now, time.monotonic()
+        elif time.monotonic() - since > QUIET:
+            break
+        time.sleep(1)
+    os._exit(1)  # o Playwright percebe e fecha o Chromium
 
 
 def _pour(source: socket.socket, target: socket.socket) -> None:

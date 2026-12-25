@@ -104,6 +104,11 @@ def inside() -> Login:
     return Login(lambda: _of_task(path)) if path else Login(_of_function)
 
 
+def role() -> Keys | None:
+    """Para um conector: a credencial do papel que o pipeline recebeu. None fora da AWS: a conta aberta neste Mac nunca é usada sem a pessoa escolher."""
+    return inside().keys() if os.environ.get("RACKY_PLACE") == "aws" else None
+
+
 def on_this_mac(command: Command, profile: str) -> Login:
     """A credencial curta que a ferramenta oficial `aws` dá para o perfil. A resposta não fica em `command.ran`."""
     return Login(lambda: _of_profile(command, profile))

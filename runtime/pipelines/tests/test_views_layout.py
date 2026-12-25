@@ -47,6 +47,7 @@ class ApprovedTests(CanvasCase):
         links = [(w["from"], w["to"]) for w in document["canvas"]["wires"] if w["to"] != "add"]
         free = layout.steps(nodes, links, ghost=build_views.ghost("Add a step"))
         self.sound(free)
+        self.assertFalse(next(w for w in free["wires"] if w["to"] == "add")["ports"])       # na imagem, nada na ponta de "Add a step"
         for before, after in zip(document["canvas"]["nodes"], free["nodes"]):
             self.assertEqual((before["x"], before["w"], before["h"]), (after["x"], after["w"], after["h"]), before["id"])
             self.assertLessEqual(abs(before["y"] - after["y"]), 24, before["id"])
@@ -79,6 +80,18 @@ class AnySizeTests(CanvasCase):
         rails = {w["id"]: w["path"][1][3] for w in canvas["wires"] if len(w["path"]) > 2}
         self.assertEqual(len({rails["a:c"], rails["b:d"]}), 2)
         self.sound(canvas)
+
+    def test_a_line_to_a_column_a_little_higher_never_turns_back(self):
+        for port in range(80, 121):
+            path = layout._to_column(100, port)
+            heights = [part[-1] for part in path]
+            self.assertEqual(heights, sorted(heights, reverse=port < 100), port)
+
+    def test_nothing_runs_into_a_step_being_fixed(self):
+        for state, flows in (("running", True), ("fixing", False), ("failed", False)):
+            a, b = (build_views.card(id, {"icon": "clock"}, "C", "c", state=one, role=role) for id, one, role in (("a", "ok", "source"), ("b", state, "step")))
+            wires = layout.steps([a, b], [("a", "b")])["wires"]
+            self.assertEqual(next(one for one in wires if one["to"] == "b")["flow"], flows, state)
 
     def test_steps_with_any_graph(self):
         for seed in range(200):

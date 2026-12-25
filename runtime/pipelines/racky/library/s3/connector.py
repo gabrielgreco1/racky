@@ -17,7 +17,6 @@ import html
 import io
 import itertools
 import json
-import os
 import re
 import time
 import urllib.parse
@@ -446,12 +445,11 @@ def _bucket(ctx):
 
 
 def _keys(ctx):
-    """A chave da conexão. Sem ela, só dentro da AWS, com o papel que o pipeline recebeu: a conta aberta neste Mac nunca é usada sem a
-    pessoa escolher."""
+    """A chave da conexão. Sem ela, só dentro da AWS, com o papel que o pipeline recebeu."""
     if ctx.values.get("secret_access_key"):
         return sign.Keys(ctx.values.get("access_key_id", ""), ctx.values["secret_access_key"])
-    if os.environ.get("RACKY_PLACE") == "aws":
-        return sign.inside().keys()
+    if keys := sign.role():
+        return keys
     ctx.stop("This needs a connection with an AWS key. Only a pipeline that runs in AWS can go without one.")
 
 

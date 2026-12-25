@@ -440,3 +440,5 @@ class ThreadsTest(Case):
             one.join()
         self.assertEqual(len(set(made)), 6)
         self.assertEqual(sorted(made), self.parts.store.names())
+        for name in made:
+            self.assertTrue(self.parts.jobs.get(f"session:{name}").wait(5))

@@ -68,6 +68,7 @@ class Report:
     text: str                                                   # o que o agente lê, com a dica do que consertar
     rows: Mapping[str, list[dict[str, Any]]] = field(default_factory=dict)   # nó → as linhas que ele entregou
     says: Mapping[str, list[str]] = field(default_factory=dict)              # destino que fala com gente → os textos que mandaria
+    waits: str = ""                                             # `judge`: por que este conserto, mesmo certo, não entra sozinho; "" = pode
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +181,9 @@ class Watch(Protocol):
 
     def stopped(self, name: str) -> None: ...
 
+    def watching(self, names: frozenset[str]) -> None:
+        """De que pipelines há uma tela aberta agora: estes são lidos a cada 2 s. Quem diz é `service.py`."""
+
     def saw(self, name: str, notice: str) -> None:
         """A pessoa abriu este aviso (`Seen.notices`, pela "key"): ele sai de Needs You."""
 
@@ -201,15 +205,20 @@ class Approvals(Protocol):
 class Plans(Protocol):
     """`plans.py`. Planejar, criar, atualizar, apagar, mudar de lugar."""
 
+    def open(self) -> None:
+        """O serviço abriu, e nenhum plano anda mais: o que ficou pela metade passa a dizer isso. Antes do primeiro documento."""
+
     def accounts(self, place: str, *, fresh: bool = False) -> list[Account]:
-        """Guardadas por um minuto. `SignInNeeded` ou `PlaceError` ("not installed")."""
+        """Guardadas por um minuto; depois devolve as de antes na hora e pergunta por fora. Só a primeira vez, e `fresh`, esperam a ferramenta da nuvem.
+        `SignInNeeded` ou `PlaceError` ("not installed")."""
 
     def found(self, place: str) -> list[Thing]: ...
 
     def make(self, name: str, by: str) -> Planned | Change:
         """O plano do rascunho de agora; quando só mudou código, a mudança. Demora: chame dentro de um `Job`."""
 
-    def removal(self, name: str, by: str, *, keep_data: bool = True) -> Planned: ...
+    def removal(self, name: str, by: str, *, keep_data: bool = True, place: str = "") -> Planned:
+        """O plano de apagar. `place`: um dos `Look.others` (o de antes de uma mudança, ou dados guardados); vazio = o que vale. Demora."""
 
     def approve(self, name: str, id: str, approval: Approval) -> None:
         """Cria, atualiza ou apaga exatamente o que está congelado. Volta já: o andamento aparece em `Planned.rows` e em `terminal`."""
@@ -220,6 +229,12 @@ class Plans(Protocol):
         """Muda o rascunho. Um pipeline que já roda só muda de lugar pelo plano."""
 
     def step(self, name: str, node: str, runs: str, why: str, who: Who) -> None: ...
+
+    def use(self, name: str, choice: str) -> None:
+        """Os botões de "Where it runs": "today" = lugar e passos como rodam agora, "claude" = como o agente escolheu, "mine" = como a pessoa escolheu."""
+
+    def late(self, name: str) -> int:
+        """Traz os avisos que ainda chegaram ao endereço de antes de uma mudança de lugar. Quem chama é a vigia, de minuto em minuto."""
 
     def terminal(self, name: str) -> list[Doc]:
         """Os comandos de verdade do último plano: [{"who", "logo", "text", "tone"}], sem segredo."""
@@ -254,6 +269,9 @@ class Changes(Protocol):
     def undoes(self, name: str, content: Files) -> tuple[str, ...]:
         """"Undoes the fix of Dec 23 to shopify", para cada arquivo que voltaria a um conteúdo antigo."""
 
+    def keep(self, name: str) -> None:
+        """"Keep the fix": os arquivos que voltariam a um conteúdo antigo ficam, na pasta, como no que roda. Depois, `plans.make`."""
+
     def absorb(self, name: str, code: Mapping[str, Any]) -> None:
         """`meta/code` mudou sem a gente: conserto feito na nuvem. Baixa, registra a versão e junta na pasta."""
 
@@ -268,7 +286,9 @@ class Harness(Protocol):
         """A história inteira pelo motor de verdade, três vezes (`07`, "O que check, try e test provam")."""
 
     def connector(self, folder: Path, app: str, *, live: Mapping[str, Any] | None = None) -> Report:
-        """`connector try`: com as amostras, ou de verdade com a conexão `live` (só ela)."""
+        """`connector try`: com as amostras, ou de verdade com a conexão `live` (só ela): a linha dela em `connections.saved()`, sem segredo, ou `{}` para
+        um app que não pede login. O que o nó pede (`config`, `tables`) é o do primeiro nó que usa o app. Sem `id`, `live` é o documento inteiro de um
+        login que a pessoa acabou de digitar e ainda não está no cofre (`signin.py`): usa ele mesmo, e não o guarda nem o repete em `Report`."""
 
     def first_page(self, name: str, node: str) -> Report:
         """Depois do login: uma página de verdade, comparada com `gives`. É a etapa `real test`."""
@@ -280,11 +300,16 @@ class Harness(Protocol):
 class Computers(Protocol):
     """`computers.py`. O navegador deste Mac: um computador do Racky, que o app liga pela ponte (`computers.start`, `poll`, `stop`)."""
 
-    def run(self, job: Mapping[str, Any]) -> Iterable[Doc]:
-        """Para o `Keeper` e o `Harness`: um nó com `runs: browser`. Recebe o pedido do motor e devolve as mensagens dele, igual a `Code.run`."""
+    def run(self, job: Mapping[str, Any], wanted: Callable[[], bool] = lambda: True) -> Iterable[Doc]:
+        """Para o `Keeper` e o `Harness`: um nó com `runs: browser`. Recebe o pedido do motor e devolve as mensagens dele, igual a `Sandboxed.run`:
+        `PlaceError` quando a culpa é deste Mac, e `wanted` False interrompe com um erro `stop`."""
 
     def site(self, name: str, node: str, address: str) -> Report:
         """`racky pipeline site`: abre a página com o login guardado e conta que pedidos trouxeram dado. Demora."""
+
+    def page(self, name: str, node: Node, connector: Connector, zone: str, address: str, kept: Path) -> Report:
+        """A mesma visita, para a pasta de um conserto, com o conector que está rodando. O que a página mostrou fica em `kept/evidence/`. Nunca lança:
+        o motivo de não ter aberto vem no texto."""
 
 
 class Fix(Protocol):
@@ -293,7 +318,10 @@ class Fix(Protocol):
     def notice(self, name: str, seen: Seen) -> None:
         """A vigia viu o lugar mudar: começa um conserto se for o caso. Volta já."""
 
-    def start(self, name: str, incident: str, by: str) -> Repair: ...
+    def start(self, name: str, incident: str, by: str) -> Repair:
+        """`by` = "person": um clique, e o conserto ganha uma sessão só dele. "claude" ou "codex": `racky pipeline fix start`, no terminal da pessoa. Aí
+        só prepara a pasta: quem conserta é quem chamou."""
+
     def attempt(self, name: str, id: str) -> Report:
         """`fix try`. Demora."""
 
@@ -333,6 +361,21 @@ class Agents(Protocol):
         """A ponte trouxe um `session/<id>` novo."""
 
     def worker(self, name: str, app: str, *, agent: str, brief: str) -> None: ...
+    def claim(self, name: str, node: str, stage: str, text: str) -> None:
+        """O que só o agente sabe: `docs` (lendo a documentação) ou `failed`."""
+
+    def made(self, name: str, app: str) -> None:
+        """O Racky acabou de criar `connectors/<app>/`."""
+
+    def news(self, name: str, *, all: bool = False) -> list[str]:
+        """O que a pessoa fez na tela desde o último comando, uma frase cada: chamar é o sinal de vida do agente. `all`: desde o começo, sem marcar nada e
+        sem as respostas, que `show` põe ao lado das perguntas."""
+
+    def digest(self, name: str) -> str:
+        """O resumo da pasta como está agora, sem `tests/`: um teste e um plano valem para ele."""
+
+    def commit(self, name: str, why: str) -> None:
+        """Guarda a pasta no repositório do Racky. Fora dele, não faz nada."""
 
 
 class SignIns(Protocol):
@@ -399,6 +442,13 @@ class Apps(Protocol):
     def about(self, words: str, name: str) -> str:
         """`racky pipeline apps`."""
 
+    def make(self, name: str, app: str, site: str) -> str:
+        """`racky pipeline connector new`: cria a pasta e diz o que fazer com ela."""
+
+    def drop(self, name: str, app: str) -> str: ...
+    def bring(self, name: str, app: str, address: str) -> Doc:
+        """`racky pipeline logo`. Demora: chame dentro de um `Job`."""
+
 
 class Actions(Protocol):
     """`actions.py`. A tabela de `06`, "Ações": confere quem pode e chama a peça certa."""
@@ -427,6 +477,7 @@ class Parts:
     log: logging.Logger = field(default_factory=lambda: logging.getLogger("racky.control"))
     version: str = ""
     gate: Gate | None = None                                    # para a tela Connections contar e fechar as páginas abertas
+    screens: Callable[[str], None] = lambda name: None          # `service.py`: refaz as telas abertas deste pipeline ("" = todas). Só a vigia chama
 
     bridge: Bridge = field(init=False)
     vault: Vault = field(init=False)

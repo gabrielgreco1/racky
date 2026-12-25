@@ -143,15 +143,6 @@
       "off": "Used by customer-360 and hotel-prices"
      },
      {
-      "id": "sign_in",
-      "label": "Add another account",
-      "style": "plain",
-      "icon": "plus",
-      "args": {
-       "id": "rds:shop-prod"
-      }
-     },
-     {
       "id": "connection.remove",
       "label": "Sign out",
       "style": "danger",
@@ -183,15 +174,6 @@
       "label": "S3 bucket, as Ana",
       "style": "plain",
       "off": "Used by customer-360 and hotel-prices"
-     },
-     {
-      "id": "sign_in",
-      "label": "Add another account",
-      "style": "plain",
-      "icon": "plus",
-      "args": {
-       "id": "s3:acme-archive"
-      }
      },
      {
       "id": "connection.remove",
@@ -303,25 +285,16 @@
    "menu": [
     {
      "id": "connection.show",
-     "label": "Google, as Ana",
+     "label": "Postgres, as racky",
      "style": "plain",
      "off": "Used by customer-360 and hotel-prices"
-    },
-    {
-     "id": "sign_in",
-     "label": "Add another account",
-     "style": "plain",
-     "icon": "plus",
-     "args": {
-      "id": "google/bigquery"
-     }
     },
     {
      "id": "connection.remove",
      "label": "Sign out",
      "style": "danger",
      "args": {
-      "connection": "google/bigquery"
+      "connection": "shop-prod"
      },
      "ask": "Sign out? customer-360 and hotel-prices stop asking for new data until you sign in again."
     }
@@ -374,7 +347,7 @@
      "style": "plain",
      "icon": "plus",
      "args": {
-      "id": "google/bigquery"
+      "id": "bigquery"
      }
     },
     {
@@ -416,7 +389,7 @@
      "style": "plain",
      "icon": "plus",
      "args": {
-      "id": "google/calendar"
+      "id": "calendar"
      }
     },
     {

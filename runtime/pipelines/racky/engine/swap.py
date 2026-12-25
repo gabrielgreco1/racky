@@ -50,6 +50,8 @@ def publish(place: Place, content: dict[str, bytes], *, by: str, why: str, now: 
     if instead_of is not None and (doc.data.get("sha256") if doc else None) != instead_of:
         raise Conflict("The code changed after this was approved.")
     if doc and doc.data.get("sha256") == sha256:
+        if place.state.get("meta", "health"):  # quem publicou espera ver o relógio bater; o que já olhou uma vez ficaria até 10 minutos quieto
+            place.state.add("meta", "now", {"n": 1})
         return doc.data
     new = {"version": sha256[:12], "sha256": sha256, "commit": commit, "at": now, "by": by, "why": why}
     place.files.put(f"code/{new['version']}.zip", package.pack(content), type="application/zip")

@@ -70,7 +70,7 @@ class Door:
         node, key = self._which(request.path)
         if node is None:
             return WebResponse(404)
-        receives = self._engine.pipeline.connectors[node.connector or ""].receives or {}
+        receives = self._receives(node)
         refused = None
         try:
             for again in (False, True):  # o segredo pode ter mudado depois da última leitura
@@ -102,7 +102,7 @@ class Door:
 
     def event(self, node: model.Node, request: Asked) -> dict[str, Any]:
         """A mensagem da fila: o aviso inteiro, sem nada que sirva de credencial."""
-        now, receives = self._kit.now(), self._engine.pipeline.connectors[node.connector or ""].receives or {}
+        now, receives = self._kit.now(), self._receives(node)
         headers = {str(name).lower(): str(value) for name, value in request.headers.items()}
         body = _content(request.body, headers.get("content-type", ""))
 
@@ -117,6 +117,11 @@ class Door:
         return {"t": "event", "source": node.id, "id": id, "n": secrets.token_hex(6), "type": type, "at": _moment(time, now), "got": now,
                 "method": request.method.upper(), "address": f"/in/{node.id}", "headers": _public(headers),
                 "query": _public(request.query), "body": body, "file": f"raw/{node.id}/{day(now)}/{_file(id)}.json"}
+
+    def _receives(self, node: model.Node) -> dict[str, Any]:
+        """Como o app prova quem é, e onde diz o quê. O conector `webhook` não conhece o app: o que foi escolhido no nó vale no lugar do dele."""
+        chosen = {name: node.config[name] for name in ("signature", "type", "id", "time") if node.config.get(name)} if node.connector == "webhook" else {}
+        return {**(self._engine.pipeline.connectors[node.connector or ""].receives or {}), **chosen}
 
     def _which(self, path: str) -> tuple[model.Node | None, str]:
         parts = path.strip("/").split("/")

@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from racky.places import package
 from racky.places.base import Approval, Command, NotApproved, Plan, SignInNeeded
 from racky.places.gcp import clear, record, session
 from racky.ports import PlaceError
@@ -384,6 +385,7 @@ class Creating(Case):
         made = self.made(self.pipeline(files={"requirements.txt": "tiny==1.0\n"}))
         content = record.published(self.deployer.connect(made).files, made.code)
         self.assertEqual(content["pipeline/packages/tiny/__init__.py"], b"x = 1\n")
+        self.assertEqual(package.digest(self.deployer.content(self.pipeline(files={"requirements.txt": "tiny==1.0\n"}))), made.code)   # o que `plans.py` congela
         plan = self.plan(self.pipeline(files={"requirements.txt": "tiny==1.0\n", **NEWER}), made)
         self.assertEqual((plan.does, lines(plan)), ("code", []))
 

@@ -79,7 +79,6 @@
     "label": "Sign in",
     "style": "primary",
     "args": {
-     "provider": "linkedin",
      "node": "linkedin"
     }
    }

@@ -10,6 +10,7 @@ import http.server
 import json
 import re
 import secrets
+import select
 import socket
 import threading
 import urllib.parse
@@ -164,13 +165,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.server_.log(f"refused {method} {url.path[:120]}: {no.why}")
             self._refuse(no.status, {"error": {"text": no.text}})
         except Problem as no:
-            self._refuse(no.status, {"error": {"text": no.text, **({"action": dict(no.action)} if no.action else {})}})
+            self._refuse(no.status, _said(no))
         except (ConnectionError, TimeoutError):
             self.close_connection = True
         except Exception as error:  # noqa: BLE001 - nada daqui pode derrubar o serviço nem contar segredo na resposta
-            code = secrets.token_hex(3)
-            self.server_.log(f"error {code} in {method} {url.path[:120]}: {type(error).__name__}: {str(error)[:300]}")
-            self._refuse(500, {"error": {"text": f"Something went wrong in Racky. The log has the details, code {code}."}})
+            self._refuse(500, self._broke(method, url.path, error))
+
+    def _broke(self, method: str, path: str, error: Exception) -> dict[str, Any]:
+        code = secrets.token_hex(3)
+        self.server_.log(f"error {code} in {method} {path[:120]}: {type(error).__name__}: {str(error)[:300]}")
+        return {"error": {"text": f"Something went wrong in Racky. The log has the details, code {code}."}}
 
     # Ler ---------------------------------------------------------------------------------------------------------------------------
     def _body(self) -> dict[str, Any]:
@@ -253,12 +257,17 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         try:
             self._head(200, "application/x-ndjson", {"transfer-encoding": "chunked"})
             for topic in listener.topics:
-                doc = None if topic.startswith("pulse/") else service.document(topic, {}, who)
-                if doc is not None:
-                    listener.put(topic, doc)
-                elif not topic.startswith("pulse/"):
-                    self._chunk(line({"topic": topic, "gone": True}))
-            for message in listener.messages(lambda: self.server_.gate.alive(who)):
+                if topic.startswith("pulse/"):
+                    continue
+                try:
+                    doc = service.document(topic, {}, who)
+                except Problem as no:                             # um tópico que não abre não leva os outros junto: a resposta já começou
+                    self._chunk(line({"topic": topic, **_said(no)}))
+                except Exception as error:  # noqa: BLE001
+                    self._chunk(line({"topic": topic, **self._broke("GET", f"/api/stream {topic}", error)}))
+                else:
+                    listener.put(topic, doc) if doc is not None else self._chunk(line({"topic": topic, "gone": True}))
+            for message in listener.messages(lambda: self.server_.gate.alive(who) and not self._left()):
                 self._chunk(line(message))
                 self._offered(message.get("doc") or {}, who)
             self._chunk(b"")
@@ -266,6 +275,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             service.hub.leave(listener)
             self.server_.streams.release()
             self.close_connection = True
+
+    def _left(self) -> bool:
+        """O outro lado fechou. Quem clica depressa abre um fluxo por caixa: sem isto cada um guarda o lugar até o próximo sinal, 15 s depois."""
+        try:
+            return bool(select.select([self.connection], [], [], 0)[0]) and not self.connection.recv(1, socket.MSG_PEEK)
+        except (OSError, ValueError):
+            return True
 
     def _bridge(self) -> None:
         """A ponte: o app fica ligado aqui e recebe o que tem que fazer. Quando ele some, `close` avisa quem estava esperando."""
@@ -309,6 +325,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                             "cross-origin-resource-policy": "same-origin", **headers, **({"connection": "close"} if self.close_connection else {})}.items():
             self.send_header(name, value)
         self.end_headers()
+
+
+def _said(no: Problem) -> dict[str, Any]:
+    return {"error": {"text": no.text, **({"action": dict(no.action)} if no.action else {})}}
 
 
 def _allowed(table: Mapping[tuple[str, int], tuple[str, ...]], parts: list[str], who: Who) -> str:

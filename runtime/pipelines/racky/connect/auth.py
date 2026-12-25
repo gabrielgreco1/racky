@@ -240,7 +240,7 @@ def access(connector: Connector, connection: Mapping[str, Any], pipeline: str | 
     way = _table(connection).get("key") or {}
     names = [one["name"] for one in (*connector.auth.get("fields", ()), *connector.settings, *way.get("fields", ())) if one.get("secret")]
     hidden = {connection.get(name) for name in ("access_token", "client_secret", "webhook_secret")} | {connection["fields"].get(name) for name in names}
-    hidden = {value for value in (*hidden, *(one["value"] for one in jar if _secret(one))) if value}
+    hidden = {value for value in (*hidden, *(one["value"] for one in jar if secret(one))) if value}
     # Sem o "Bearer" ou o "Basic" da frente: um app que repete a chave num erro não repete a palavra.
     hidden |= {value.split()[-1] for value in found["headers"].values() if value.startswith("Basic ") or any(one in value for one in hidden)}
     for value in tuple(hidden):  # como ela volta dentro de um endereço, ou de um JSON que escapa a barra
@@ -248,7 +248,7 @@ def access(connector: Connector, connection: Mapping[str, Any], pipeline: str | 
     return {**found, "cookies": jar, "hide": sorted(hidden)}
 
 
-def _secret(cookie: Mapping[str, Any]) -> bool:
+def secret(cookie: Mapping[str, Any]) -> bool:
     """O valor parece uma credencial. O que se esconde some também das linhas, e um "accepted" do aviso de cookies apagaria a situação de um pedido."""
     value = cookie["value"]
     return bool(cookie.get("httpOnly") or len(value) >= 16 and "://" not in value and re.search(r"\d", value) and re.search(r"[A-Za-z]", value))

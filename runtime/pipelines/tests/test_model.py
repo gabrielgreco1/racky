@@ -78,6 +78,12 @@ class ModelTests(unittest.TestCase):
         self.assertIn("connectors/shop: receives.signature", found)
         self.assertIn("connectors/shop: app", found)
 
+    def test_no_hint_points_to_a_file_the_agent_does_not_have(self):
+        self.write("connectors/shop/connector.json", json.dumps({**SHOP, "receives": {}, "gives": {"orders": {"fields": {"id": {}}}}}))
+        hints = " ".join(problem.hint for problem in self.problems(self.draft()).values())
+        self.assertIn("racky pipeline guide connector", hints)
+        self.assertNotRegex(hints, r"docs/|racky\.clean")
+
     def test_a_webhook_put_by_hand_says_where(self):
         by_hand = {**SHOP["receives"], "register": "hand", "where": "https://shop.example.com/settings/webhooks"}
         self.write("connectors/shop/connector.json", json.dumps({**SHOP, "receives": by_hand}))

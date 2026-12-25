@@ -50,7 +50,7 @@
    "label": "This Mac",
    "logo": "mac",
    "selected": false,
-   "off": null
+   "off": "Apps that send events need a cloud: nothing outside can call this Mac."
   }
  ],
  "actions": [],

@@ -19,7 +19,7 @@ import secrets
 import shutil
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -101,12 +101,14 @@ class Planned:
     failed: str = ""            # o nome do recurso em que parou
     undoes: tuple[str, ...] = ()
     keep_data: bool | None = None   # só ao apagar
-    missing: tuple[str, ...] = ()   # conexões em que ainda falta entrar para este lugar
+    missing: tuple[str, ...] = ()   # conexões em que ainda faltava entrar para este lugar quando ele foi feito
+    base: str = ""                  # sha256 do que rodava: outro no lugar = o plano desfaria o que mudou
+    left: tuple[str, ...] = ()      # ao apagar: o nome do que ainda está na conta
 
 
 @dataclass(frozen=True, slots=True)
 class Repair:
-    """Um conserto andando em `repairs/<id>/`."""
+    """Um conserto andando em `repairs/<id>/`. A ficha fica ao lado da pasta, e não nela: ali quem escreve é o agente."""
 
     id: str
     incident: str
@@ -147,7 +149,7 @@ class Store:
             if (self.root / name / "link.json").is_file():
                 raise Problem(f"There is already a pipeline called {name}.", 409)
             shelf = self._shelf(name)
-            if shelf.folder.exists() and shelf.deployment is None:
+            if shelf.folder.exists() and shelf.deployment is None and not shelf.others:
                 self._drop(shelf.folder)        # sobra de um que já saiu: nada dele aparece neste. O que ainda está criado fica, com o registro dele
             shelf.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
             shelf.link = replace(link, created=link.created or self.now())
@@ -157,7 +159,7 @@ class Store:
         """Tira da casa o que é do Racky. A pasta com o pipeline.json é da pessoa e fica. Enquanto algo dele existe num lugar, não sai: o registro do
         que custa dinheiro iria junto."""
         shelf = self.of(name)
-        if made := shelf.deployment:
+        if made := shelf.deployment or next(iter(shelf.others), None):
             raise Problem(f"{name} still exists in {words.PLACES.get(made.place, made.place)}. Remove it from there first.", 409)
         with self._lock:
             self._shelves.pop(name, None)
@@ -183,6 +185,7 @@ class Shelf:
     def __init__(self, name: str, folder: Path, now: Callable[[], float]):
         self.name, self.folder, self.now = name, folder, now
         self.turn = threading.RLock()   # quem vai mudar este pipeline (aprovar, publicar, ajustar) fica com a vez até o fim
+        self.going = threading.Lock()   # presa enquanto um plano ou um código novo vai para o ar: aí se fala com a rede, e `turn` não pode esperar
         self._lock = threading.RLock()
         self._known: dict[str, tuple[tuple[int, int, int], Any]] = {}       # arquivo → como ele era quando foi lido, e o que tinha
         self._logs: dict[str, tuple[int, int, list[dict[str, Any]]]] = {}   # registro → qual arquivo, até onde foi lido, as linhas
@@ -208,7 +211,7 @@ class Shelf:
             if found := self._thing(name, deployment):
                 return found
         if any((self.folder / name).exists() for name in RECORDS):
-            raise Problem(f"Racky cannot read its record of what it created for {self.name}. It may still be running. Open Connections and choose Bring it here.", 500)
+            raise self._unread()
         return None
 
     @deployment.setter
@@ -218,6 +221,30 @@ class Shelf:
                 self.write(name, asdict(new))
             else:
                 (self.folder / name).unlink(missing_ok=True)
+
+    @property
+    def others(self) -> tuple[Deployment, ...]:
+        """O que existe deste pipeline em outro lugar e não é o que vale: o de antes de uma mudança de lugar, o novo ainda pela metade, ou os dados que a
+        pessoa quis guardar. Custa dinheiro até alguém apagar, então nunca some calado."""
+        found = self._thing("others.json", lambda data: tuple(map(deployment, data)))
+        if found is None and (self.folder / "others.json").exists():
+            raise self._unread()
+        return tuple(one for one in found or () if not same_place(one, self.deployment))
+
+    @others.setter
+    def others(self, new: Iterable[Deployment]) -> None:
+        self.write("others.json", [asdict(one) for one in new])
+
+    def moved(self, new: Deployment) -> None:
+        """`new` passa a ser o que vale, e o de antes fica em `others`. Morrer no meio nunca perde um dos dois: `others` não mostra o que já vale."""
+        old, others = self.deployment, [one for one in self.others if not same_place(one, new)]
+        others += [old] if old else []
+        self.others = [*others, new]
+        self.deployment = new
+        self.others = others
+
+    def _unread(self) -> Problem:
+        return Problem(f"Racky cannot read its record of what it created for {self.name}. It may still be running. Open Connections and choose Bring it here.", 500)
 
     @property
     def positions(self) -> dict[str, list[int]]:
@@ -395,6 +422,10 @@ def save(file: Path, data: bytes) -> None:
         raise
 
 
+def same_place(one: Deployment, other: Deployment | None) -> bool:
+    return other is not None and (one.place, one.account.id, one.region) == (other.place, other.account.id, other.region)
+
+
 def deployment(data: Mapping[str, Any]) -> Deployment:
     return _made(Deployment, {**data, "account": _made(Account, data["account"])})
 
@@ -409,7 +440,7 @@ def _made(kind: Any, data: Mapping[str, Any]) -> Any:
     return kind(**{name: tuple(value) if isinstance(value, list) else value for name, value in data.items() if name in kind.__slots__})
 
 
-_FILES = {Change: "changes/{}.json", Planned: "plans/{}.json", Repair: "repairs/{}/repair.json"}
+_FILES = {Change: "changes/{}.json", Planned: "plans/{}.json", Repair: "repairs/{}.json"}
 _READ: dict[type, Callable[[Any], Any]] = {Change: lambda data: _made(Change, data), Planned: _planned, Repair: lambda data: _made(Repair, data)}
 
 

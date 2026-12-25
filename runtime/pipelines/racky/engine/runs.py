@@ -20,7 +20,7 @@ import collections
 import contextlib
 import math
 import secrets
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any
 
 from racky import model, values
@@ -58,7 +58,7 @@ class Runs:
         swap.look(now=True)
         code = swap.version if code is None else code
         with swap.under(code):
-            nodes = {node.id: _fresh("wait" if node.after else "ready") for node in self._engine.pipeline.order()}
+            nodes = {node.id: _fresh("wait" if node.after else "ready") for node in self._order()}
         (number, at), now = self._number(once), self._kit.now()
         run = {"id": number, "why": why, "by": by, "note": note, "state": "running", "started": now, "ended": None, "code": code,
                "sha256": swap.sha256 if code == swap.version else "", "day": self._day(like) if like else day or self._kit.day(),
@@ -93,7 +93,7 @@ class Runs:
 
         swap = self._engine.swap
         with swap.under():
-            order = self._engine.pipeline.order()
+            order = self._order()
 
         def edit(run: dict[str, Any]) -> dict[str, Any]:
             nodes: dict[str, Any] = {}
@@ -124,6 +124,37 @@ class Runs:
                 self._kit.jobs.stop(job.data["job"])
         self._kit.state.delete("active", _key(number))
         self._engine.hands.log("", f"run {number} stopped", run=number)
+
+    def again(self, since: Mapping[str, float]) -> None:
+        """Uma corrida já, que pergunta de novo tudo que cada fonte trouxe desde a hora dela. Um destino que só acrescenta ficaria com a mesma linha duas
+        vezes: as fontes dele seguem de onde estão."""
+        pipeline = self._engine.pipeline
+        ends = [one for one in pipeline.of("destination") if one.how == "append"]
+        asked = [id for id in since if pipeline.connectors[pipeline.node(id).connector or ""].asks is not None and
+                 not any(id in pipeline.upstream(one.id) for one in ends)]
+        if not asked:
+            return
+        back: dict[str, Any] = {}
+        for run in self._newest():
+            for id in asked if run["state"] == "done" else ():
+                if id not in back and run["started"] < since[id] and (kept := (run["nodes"].get(id) or {}).get("keep")):
+                    back[id] = kept["cursor"]
+            if len(back) == len(asked):
+                break
+        now = self._kit.now()  # a corrida que está no meio, com o código velho, não anda mais o cursor
+        for id in asked:
+            self._kit.change("cursor", id, lambda old: {**old, "cursor": back.get(id), "at": now})
+        self.start("again")
+
+    def _newest(self) -> Iterator[dict[str, Any]]:
+        after = ""
+        while docs := self._kit.state.list("run", after=after, limit=50):
+            after = docs[-1].key
+            yield from (doc.data for doc in docs)
+
+    def _order(self) -> list[model.Node]:
+        """Os nós de uma corrida. Um destino que só existe para um aviso não faz parte de nenhuma."""
+        return [node for node in self._engine.pipeline.order() if node.after or node.kind == "source"]
 
     def read(self, number: int) -> dict[str, Any]:
         doc = self._kit.state.get("run", _key(number))
@@ -270,6 +301,7 @@ class Runs:
             return self._end(shift, state="ready", next=now + wait, waited=round(wait), tries=tries, error=error, **shift.notes)
         self._report(shift, incident, about, trouble, "problem")
         self._engine.hands.log("", "run paused, finished steps kept", run=shift.number)
+        self._answers(shift.run, "bad")
         return self._end(shift, state="failed", tries=tries, error=error, **shift.notes)
 
     def _report(self, shift: Shift, incident: str, about: dict[str, Any], trouble: Trouble, state: str) -> None:
@@ -332,9 +364,26 @@ class Runs:
                 self._kit.change("cursor", id, lambda old: None if old.get("at", 0) > run["at"] else {**old, **keep, "at": run["at"]})
         self._kit.change("run", _key(number), lambda old: {**old, "state": "done", "ended": now} if old["state"] == "running" else None)
         self._kit.state.delete("active", _key(number))
+        self._answers(run, "good")
         self._engine.hands.log("", f"run {number} finished", run=number)
         with self._engine.swap.under():  # o próximo horário já é do código de agora
             self._engine.clock.runs_due()
+
+    def _answers(self, run: Mapping[str, Any], how: str) -> None:
+        """De cada fonte ficam as respostas da última corrida boa e da última que falhou. As de todas seriam alguns MB por corrida."""
+        for node in self._engine.pipeline.of("source"):
+            if node.id not in run["nodes"] or node.id in (run["inputs"] or {}) or self._engine.pipeline.connectors[node.connector or ""].asks is None:
+                continue
+            gone: set[int] = set()
+
+            def edit(old: dict[str, Any]) -> dict[str, Any]:
+                new = {**old, how: max(old.get(how, 0), run["id"])}
+                gone.clear()
+                gone.update({*old.values(), run["id"]} - {*new.values()})
+                return new
+            self._kit.change("answers", node.id, edit)
+            files = self._kit.files
+            files.delete([file.key for number in gone for part in ("answers", "evidence") for file in files.list(f"runs/{number}/{node.id}/{part}/")])
 
     def _due(self, number: int, id: str, dead: bool) -> float | None:
         """Quando este nó pode começar, ou None quando não há mais o que fazer nele; aí conta e chama os próximos, porque quem fez pode ter morrido

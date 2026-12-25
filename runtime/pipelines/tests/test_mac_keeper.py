@@ -344,14 +344,17 @@ class Browser(OnThisMac):
     def test_it_goes_to_the_computers_of_the_app(self):
         asked = []
 
-        def run(job):
-            asked.append(job["node"]["id"])
+        def run(job, wanted):
+            asked.append((job["node"]["id"], job["pipeline"], wanted()))
             yield {"value": "from a computer"}
+            self.soon(lambda: started)
+            here.place.jobs.stop(started[0])
+            asked.append(wanted())                       # parar a corrida chega até o navegador
             yield {"done": {"seconds": 1, "requests": []}}
-        here = self.start(computers=run)
-        here.place.jobs.start("look", {"n": 1, "node": "look"})
+        here, started = self.start(computers=run), []
+        started.append(here.place.jobs.start("look", {"n": 1, "node": "look"}))
         self.soon(lambda: here.engine.done == [1])
-        self.assertEqual((asked, here.engine.said[0]), (["look"], {"value": "from a computer"}))
+        self.assertEqual((asked, here.engine.said[0]), ([("look", here.engine.pipeline.name, True), False], {"value": "from a computer"}))
 
     def test_without_the_app_the_step_says_what_to_do(self):
         here = self.start()

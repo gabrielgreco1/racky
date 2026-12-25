@@ -35,7 +35,6 @@ class AwsDeployer:
         return found.running(self._session, account)
 
     def content(self, pipeline: Pipeline) -> dict[str, bytes]:
-        """O pacote inteiro, como roda lá: é ele que o plano congela e que um conserto publica (`swap.publish`)."""
         return packages.content(pipeline, self._session.aws.ran)
 
     def plan(self, pipeline: Pipeline, account: Account, current: Deployment | None) -> Plan:

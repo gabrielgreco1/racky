@@ -206,7 +206,7 @@
     "h": 32
    },
    {
-    "id": "google_calendar",
+    "id": "google-calendar",
     "shape": "tile",
     "mark": {
      "logo": "google_calendar"
@@ -410,7 +410,7 @@
     "h": 26
    },
    {
-    "id": "google_sheets",
+    "id": "google-sheets",
     "shape": "tile",
     "mark": {
      "logo": "google_sheets"
@@ -618,7 +618,7 @@
     "h": 26
    },
    {
-    "id": "google_drive",
+    "id": "google-drive",
     "shape": "tile",
     "mark": {
      "logo": "google_drive"
@@ -634,7 +634,7 @@
     "h": 26
    },
    {
-    "id": "google_ads",
+    "id": "google-ads",
     "shape": "tile",
     "mark": {
      "logo": "google_ads"
@@ -732,7 +732,7 @@
      "logo": "site"
     },
     "title": "Supplier",
-    "label": "supplier",
+    "label": "Supplier",
     "state": "ok",
     "progress": null,
     "by": null,
@@ -749,7 +749,7 @@
      "logo": "site"
     },
     "title": "Carrier",
-    "label": "carrier",
+    "label": "Carrier",
     "state": "ok",
     "progress": null,
     "by": null,
@@ -859,6 +859,7 @@
      }
     ],
     "foot": null,
+    "text_tone": "good",
     "x": 548,
     "y": 166,
     "w": 212,
@@ -1816,7 +1817,7 @@
   ],
   "pulses": {
    "shopify": {
-    "color": "#ecedef",
+    "color": "#95BF47",
     "ms": 783,
     "path": [
      [
@@ -1858,7 +1859,7 @@
     ]
    },
    "stripe": {
-    "color": "#ecedef",
+    "color": "#8b84ff",
     "ms": 740,
     "path": [
      [
@@ -1900,7 +1901,7 @@
     ]
    },
    "whatsapp": {
-    "color": "#ecedef",
+    "color": "#25D366",
     "ms": 698,
     "path": [
      [
@@ -1942,7 +1943,7 @@
     ]
    },
    "hubspot": {
-    "color": "#ecedef",
+    "color": "#FF7A59",
     "ms": 656,
     "path": [
      [
@@ -1983,8 +1984,8 @@
      ]
     ]
    },
-   "google_calendar": {
-    "color": "#ecedef",
+   "google-calendar": {
+    "color": "#5b9bff",
     "ms": 613,
     "path": [
      [
@@ -2026,7 +2027,7 @@
     ]
    },
    "slack": {
-    "color": "#ecedef",
+    "color": "#e2a8e6",
     "ms": 571,
     "path": [
      [
@@ -2152,7 +2153,7 @@
     ]
    },
    "zendesk": {
-    "color": "#ecedef",
+    "color": "#78a300",
     "ms": 720,
     "path": [
      [
@@ -2236,7 +2237,7 @@
     ]
    },
    "typeform": {
-    "color": "#ecedef",
+    "color": "#c9b6ff",
     "ms": 636,
     "path": [
      [
@@ -2278,7 +2279,7 @@
     ]
    },
    "twilio": {
-    "color": "#ecedef",
+    "color": "#f2596f",
     "ms": 593,
     "path": [
      [
@@ -2362,7 +2363,7 @@
     ]
    },
    "mailchimp": {
-    "color": "#ecedef",
+    "color": "#ffe01b",
     "ms": 508,
     "path": [
      [
@@ -2404,7 +2405,7 @@
     ]
    },
    "postgres": {
-    "color": "#ecedef",
+    "color": "#7f9cf5",
     "ms": 783,
     "path": [
      [
@@ -2445,8 +2446,8 @@
      ]
     ]
    },
-   "google_sheets": {
-    "color": "#ecedef",
+   "google-sheets": {
+    "color": "#34A853",
     "ms": 740,
     "path": [
      [
@@ -2488,7 +2489,7 @@
     ]
    },
    "mixpanel": {
-    "color": "#ecedef",
+    "color": "#9c82ff",
     "ms": 698,
     "path": [
      [
@@ -2530,7 +2531,7 @@
     ]
    },
    "linkedin": {
-    "color": "#ecedef",
+    "color": "#4a93e8",
     "ms": 656,
     "path": [
      [
@@ -2572,7 +2573,7 @@
     ]
    },
    "salesforce": {
-    "color": "#ecedef",
+    "color": "#3fb2ef",
     "ms": 613,
     "path": [
      [
@@ -2614,7 +2615,7 @@
     ]
    },
    "airtable": {
-    "color": "#ecedef",
+    "color": "#fcb400",
     "ms": 571,
     "path": [
      [
@@ -2698,7 +2699,7 @@
     ]
    },
    "asana": {
-    "color": "#ecedef",
+    "color": "#f06a6a",
     "ms": 751,
     "path": [
      [
@@ -2782,7 +2783,7 @@
     ]
    },
    "mongodb": {
-    "color": "#ecedef",
+    "color": "#4fb35f",
     "ms": 666,
     "path": [
      [
@@ -2824,7 +2825,7 @@
     ]
    },
    "trello": {
-    "color": "#ecedef",
+    "color": "#5b9bff",
     "ms": 624,
     "path": [
      [
@@ -2908,7 +2909,7 @@
     ]
    },
    "clickup": {
-    "color": "#ecedef",
+    "color": "#fd71af",
     "ms": 539,
     "path": [
      [
@@ -2991,7 +2992,7 @@
      ]
     ]
    },
-   "google_drive": {
+   "google-drive": {
     "color": "#ecedef",
     "ms": 790,
     "path": [
@@ -3033,7 +3034,7 @@
      ]
     ]
    },
-   "google_ads": {
+   "google-ads": {
     "color": "#ecedef",
     "ms": 747,
     "path": [
@@ -3160,7 +3161,7 @@
     ]
    },
    "snowflake": {
-    "color": "#ecedef",
+    "color": "#29b5e8",
     "ms": 619,
     "path": [
      [

@@ -97,7 +97,7 @@ def fetch(ctx):
 `/ms-playwright`, janela no `DISPLAY` e o proxy de `HTTPS_PROXY`. Abre com a sessão guardada no cofre, bloqueia navegação fora de `hosts` e, quando falha, guarda foto, HTML e a lista de pedidos na `evidence/` da
 corrida. É dali que sai o "Found what changed". Sem navegador: `Stop` dizendo que o nó precisa de `runs: browser`.
 `racky pipeline site <nó> <endereço>`: o serviço abre a página num computador, com o login guardado, e devolve os pedidos que trouxeram JSON (endereço, tamanho, um pedaço), mais foto e HTML em arquivos. O endereço tem de
-estar nos `hosts` do conector ou ser o que a pessoa disse. Sem login ainda: diz isso e sai 1.
+estar nos `hosts` do conector ou ser o que a pessoa disse. Sem login ainda: diz isso e sai 1. A foto, o HTML e a lista de pedidos ficam em `.racky/site/<nó>/evidence/` da pasta do pipeline, fora do git e do pacote.
 
 ## Conserto
 O caminho, as travas e o que o agente pode estão em `06-servico.md`. O texto que ele lê é `skill/reference/repair.md`. O agente não consegue marcar como certo um conserto que pula linhas, tira conferência ou muda a chave.

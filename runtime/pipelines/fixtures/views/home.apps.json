@@ -10,7 +10,23 @@
   "style": "primary",
   "icon": "plus"
  },
- "needs": [],
+ "needs": [
+  {
+   "id": "customer-360:sign-in:linkedin",
+   "pipeline": "customer-360",
+   "title": "customer-360",
+   "text": "LinkedIn Ads needs you",
+   "tone": "info",
+   "action": {
+    "id": "sign_in",
+    "label": "Sign in",
+    "style": "outline",
+    "args": {
+     "node": "linkedin"
+    }
+   }
+  }
+ ],
  "pipelines": [
   {
    "name": "customer-360",

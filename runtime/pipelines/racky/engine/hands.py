@@ -9,19 +9,23 @@ from __future__ import annotations
 import ast
 import collections
 import contextlib
+import os
+import stat
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
 from racky import model, values
-from racky.connect import auth
-from racky.engine.keep import Keep
+from racky.connect import auth, cookies
 from racky.engine.kit import Kit, day, digest
-from racky.engine.worker import PACKAGES
-from racky.ports import Unavailable, newest_first_key
+from racky.engine.worker import PACKAGES, hosts
+from racky.ports import PlaceError, Unavailable, newest_first_key
 
 LOG_LINES = 2000  # por lote
+EVIDENCE = {"page.png": "image/png", "page.html": "text/html", "requests.json": "application/json"}  # o que `browser.py` deixa quando falha
+BIGGEST = 20 * 1024 * 1024  # bytes de cada um
+SCRATCH = "racky-step-"  # o nome das pastas de rascunho; `start.sweep` apaga a de um passo que morreu no meio
 DEATHS = 3        # vezes que o processo morreu com o mesmo trabalho na mão até ele ser separado
 
 
@@ -44,8 +48,8 @@ def crashed(title: str = "") -> Trouble:
 
 
 class Hands:
-    def __init__(self, kit: Kit, code: Code, pipeline: Callable[[], model.Pipeline], keep: Keep):
-        self._kit, self._code, self._pipeline, self._keep = kit, code, pipeline, keep
+    def __init__(self, kit: Kit, code: Code, pipeline: Callable[[], model.Pipeline]):
+        self._kit, self._code, self._pipeline = kit, code, pipeline
         self._functions: dict[tuple[str, int], dict[str, str]] = {}
         self._access: dict[tuple[str, str], tuple[float, dict[str, Any], str]] = {}  # (conexão, pasta do conector) → (até quando vale, acesso, token)
         self._refused: dict[str, str] = {}                                           # conexão → o token que o app recusou
@@ -117,7 +121,7 @@ class Hands:
 
     def _once(self, node: model.Node, do: str, deadline: float, more: dict[str, Any]) -> Iterator[dict[str, Any]]:
         now = self._kit.now()
-        with tempfile.TemporaryDirectory(prefix="racky-") as scratch:
+        with tempfile.TemporaryDirectory(prefix=SCRATCH) as scratch:
             job = {"do": do, "node": {"id": node.id, "config": dict(node.config)}, "now": now, "zone": self._pipeline().zone, "day": self._kit.day(),
                    "deadline": min(deadline, now + node.timeout), "scratch": scratch,
                    **self._where(node), **{name: value for name, value in more.items() if value is not None}}
@@ -127,16 +131,50 @@ class Hands:
                 if "log" in message:
                     self.log(node.id, message["log"], message.get("level", "info"), **({"run": job["run"]} if job.get("run") else {}))
                 elif "error" in message:
+                    self._left(node, job, message["error"])
+                    self._evidence(node, job)
                     raise _trouble(message["error"])
+                elif "done" in message:
+                    self._left(node, job, message["done"])
                 else:
                     yield message
+
+    def _left(self, node: model.Node, job: Mapping[str, Any], last: Mapping[str, Any]) -> None:
+        """O que a última mensagem traz para guardar. Nada daqui muda o que o trabalho fez: se o lugar falhar agora, fica dito no log e segue."""
+        try:
+            if "cookies" in last and node.connection:
+                auth.remember(node.connection, self._kit.secrets, job["access"]["cookies"], cookies.reaching(last["cookies"], hosts(job)))
+                for held in [one for one in self._access if one[0] == node.connection]:
+                    self._access.pop(held, None)
+            if answers := last.get("answers"):
+                folder = f"runs/{job['run']}/{node.id}/answers/"
+                self._kit.files.delete([file.key for file in self._kit.files.list(folder)])  # as de uma tentativa anterior desta corrida
+                for number, answer in enumerate(answers, 1):
+                    self._kit.files.put(f"{folder}{number}.json", values.dumps(answer).encode(), type="application/json")
+        except PlaceError as error:
+            self.log(node.id, f"What {node.title} answered could not be kept: {error}", "warn")
+
+    def _evidence(self, node: model.Node, job: Mapping[str, Any]) -> None:
+        """A foto, o HTML e os pedidos de uma visita que deu errado vão para a corrida antes de o rascunho sumir. Quem escreveu ali pode ter sido o código
+        de fora: um atalho para outro arquivo deste Mac não é seguido."""
+        if not job.get("run"):
+            return
+        with contextlib.suppress(OSError, PlaceError):
+            folder = os.open(Path(job["scratch"]) / "evidence", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                for name, type in EVIDENCE.items():
+                    with contextlib.suppress(FileNotFoundError), open(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder), "rb") as file:
+                        if stat.S_ISREG(os.fstat(file.fileno()).st_mode) and len(data := file.read(BIGGEST + 1)) <= BIGGEST:
+                            self._kit.files.put(f"runs/{job['run']}/{node.id}/evidence/{name}", data, type=type)
+            finally:
+                os.close(folder)
 
     def _where(self, node: model.Node) -> dict[str, Any]:
         pipeline = self._pipeline()
         packages = Path(pipeline.folder or ".") / PACKAGES
         here = {"packages": str(packages)} if packages.is_dir() else {}
         if node.connector is None:
-            return {**here, "folder": str(pipeline.folder), "file": node.code, "function": _function(node), "keep": self._keep.files(pipeline)}
+            return {**here, "folder": str(pipeline.folder), "file": node.code, "function": _function(node)}
         connector = pipeline.connectors[node.connector]
         return {**here, "folder": str(connector.folder), "file": "connector.py", "app": connector.app, "hosts": list(connector.hosts),
                 "gives": dict(connector.gives), "tables": list(node.tables), "connection": node.connection, "access": self._allow(node, connector)}
@@ -155,14 +193,14 @@ class Hands:
         if until <= now:
             try:
                 doc = auth.fresh(connection, self._kit.secrets, self._kit.state, now, refused=self._refused.get(connection, ""))
-                access = auth.access(connector, doc, self._pipeline().name)
+                access = {**auth.access(connector, doc, self._pipeline().name), "agent": doc.get("agent") or ""}  # o site conhece o navegador da pessoa
             except auth.SignInAgain as error:
                 raise Trouble("sign_in", str(error)) from None
             except Unavailable as error:
                 raise Trouble("retry", str(error), after=error.retry_after) from None
             until = min(now + 300, (access["expires_at"] or now + 600) - 300)
             self._access[self._held(node)] = until, access, doc.get("access_token") or ""
-        return {name: access[name] for name in ("headers", "params", "values", "hide")}
+        return {name: access[name] for name in ("headers", "params", "values", "cookies", "agent", "hide")}
 
     def _read(self, file: Path) -> dict[str, str]:
         """As funções de um arquivo e o primeiro argumento de cada uma, sem rodar o arquivo."""

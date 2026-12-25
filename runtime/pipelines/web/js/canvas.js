@@ -21,7 +21,10 @@ function scale({kind, size: [w, h], fit: [least, most]}) {
 export function Canvas(shown, opening) {
   const kind = shown?.canvas.kind;
   return h("div.hold", null,
-    h("div.stage", {class: `${kind ?? ""} ${shown?.canvas.dots ? "dots" : ""}`, role: "group", "aria-label": shown?.views.find((one) => one.id === shown.view)?.label, ref: measure, on: shown ? {wheel: zoom, keydown: walk} : {}}, shown ? Drawing(shown) : opening),
+    h("div.stage", {class: `${kind ?? ""} ${shown?.canvas.dots ? "dots" : ""}`, role: "group",
+      "aria-label": shown?.views.find((one) => one.id === shown.view)?.label, ref: measure,
+      on: shown ? {wheel: zoom, keydown: walk, click: (event) => event.detail && state.raised && set({raised: false})} : {}},
+    shown ? Drawing(shown) : opening),
     state.zoom && h("button.whole.quiet.square", {type: "button", "aria-label": "Fit", title: "Fit", on: {click: whole}}, icon("whole", 15)));
 }
 
@@ -33,12 +36,15 @@ function Drawing({name, view, canvas}) {
     h("div.drawing", {class: hand ? "in-hand" : "", style: {width: `${wide}px`, height: `${height}px`, transform: `scale(${k})`}, "data-scale": k},
       canvas.lanes.map((lane) => Lane(lane, hand)),
       h("svg.lines", {width: w, height, viewBox: `0 0 ${w} ${height}`, "aria-hidden": "true"}, Wires(canvas.wires, boxes, canvas.kind), h("g.pulses")),
-      canvas.titles.map((title) => h("div.group-title", {key: `title ${title.text}`, style: {left: `${title.x}px`, top: `${title.y}px`}}, mark(title.mark, 15), title.text)),
+      canvas.titles.map((title) => h("div.group-title", {key: `title ${title.text}`, style: {left: `${title.x}px`, top: `${title.y}px`}},
+        mark(title.mark, 15), title.text)),
       canvas.nodes.map((node) => Node({...node, ...state.replay?.nodes[node.id]}, canvas.kind, {
-        chosen: node.id === now, stop: node.id === stop, held: hand?.id === node.id, x: boxes.get(node.id).x, y: boxes.get(node.id).y, on: node.drag ? {...HEARS, pointerdown: grab} : HEARS}))));
+        chosen: node.id === now, stop: node.id === stop, held: hand?.id === node.id, x: boxes.get(node.id).x, y: boxes.get(node.id).y,
+        on: node.drag ? {...HEARS, pointerdown: grab} : HEARS}))));
 }
 
-const Lane = ({id, y, h: height, mark: logo, title, text, empty, drop}, hand) => h("div.lane", {key: `lane ${id}`, class: hand && hand.lane === id ? "hot" : "", style: {top: `${y}px`, height: `${height}px`}},
+const Lane = ({id, y, h: height, mark: logo, title, text, empty, drop}, hand) => h("div.lane",
+  {key: `lane ${id}`, class: hand && hand.lane === id ? "hot" : "", style: {top: `${y}px`, height: `${height}px`}},
   h("div.lane-name", null, mark(logo, 22), h("span.words", null, h("span.name", null, title), h("span.sub", null, text))),
   empty && h("span.lane-empty", {style: {left: `${empty.x}px`}}, hand && drop ? "Drop it here" : empty.text));
 
@@ -61,7 +67,8 @@ const whole = () => set({zoom: null});
 function zoom(event) {
   if (!event.ctrlKey && !event.metaKey) return;
   event.preventDefault();
-  const stage = event.currentTarget, was = Number(stage.querySelector(".drawing").dataset.scale), now = Math.max(0.3, Math.min(3, was * Math.exp(-event.deltaY / 200)));
+  const stage = event.currentTarget, was = Number(stage.querySelector(".drawing").dataset.scale),
+    now = Math.max(0.3, Math.min(3, was * Math.exp(-event.deltaY / 200)));
   const area = stage.querySelector(".drawing").getBoundingClientRect(), x = (event.clientX - area.left) / was, y = (event.clientY - area.top) / was;
   set({zoom: now});
   requestAnimationFrame(() => {
@@ -83,7 +90,9 @@ const HEARS = {
     if (node.action) return act(node.action);
     if (node.shape === "service") return select({view: "where", node: node.id});
     select({node: node.id});
-    if (!event.detail) requestAnimationFrame(() => document.querySelector(".panel")?.focus());      // Enter leva ao painel; o mouse fica onde está
+    if (event.detail) return;            // o mouse fica onde está; Enter leva ao painel
+    set({raised: true});
+    requestAnimationFrame(() => document.querySelector(".panel")?.focus());
   },
 };
 
@@ -104,7 +113,10 @@ function walk(event) {
 }
 
 /** O foco volta para a caixa em que a pessoa estava. */
-export const focusCanvas = () => document.querySelector(".stage [data-node][tabindex='0']")?.focus();
+export function focusCanvas() {
+  set({raised: false});
+  document.querySelector(".stage [data-node][tabindex='0']")?.focus();
+}
 
 // ---- arrastar
 
@@ -125,12 +137,14 @@ function grab(event) {
   if (event.button || state.down) return;
   const el = event.currentTarget, node = shownNode(event), {name, view} = state.at, {canvas} = shownNow(), from = spot(name, view, node);
   const k = Number(el.closest(".drawing").dataset.scale), start = {x: event.clientX, y: event.clientY}, lanes = canvas.kind === "where";
-  const inside = lanes ? {left: 142, right: el.offsetParent.offsetWidth - node.w - 6, top: 4, bottom: canvas.size[1] - node.h - 4} : {left: 0, right: canvas.size[0] - node.w, top: 0, bottom: canvas.size[1] - node.h};
+  const inside = lanes ? {left: 142, right: el.offsetParent.offsetWidth - node.w - 6, top: 4, bottom: canvas.size[1] - node.h - 4}
+    : {left: 0, right: canvas.size[0] - node.w, top: 0, bottom: canvas.size[1] - node.h};
   el.setPointerCapture(event.pointerId);
   const move = (at) => {
     const dx = (at.clientX - start.x) / k, dy = (at.clientY - start.y) / k;
     if (!state.drag && Math.abs(dx) + Math.abs(dy) < 5) return;
-    const x = Math.round(Math.max(inside.left, Math.min(inside.right, from.x + dx))), y = Math.round(Math.max(inside.top, Math.min(inside.bottom, from.y + dy))), middle = y + node.h / 2;
+    const x = Math.round(Math.max(inside.left, Math.min(inside.right, from.x + dx))),
+      y = Math.round(Math.max(inside.top, Math.min(inside.bottom, from.y + dy))), middle = y + node.h / 2;
     set({drag: {id: node.id, x, y, lane: canvas.lanes.find((lane) => lane.drop && middle >= lane.y && middle < lane.y + lane.h)?.id ?? null}});
   };
   const drop = () => {

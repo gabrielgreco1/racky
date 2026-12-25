@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import collections
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from racky import model, values
@@ -37,7 +37,7 @@ class Landing:
         for id, rows in walk.out.items():
             node = walk.pipeline.node(id)
             self.learn(id, _types(row.data for row in rows))
-            lines[id] += self.merge(node, rows, walk.source.id) if merges(node) else self._append(node, rows)
+            lines[id] += self.merge(node, rows, walk.source.id, seen=walk.seen) if merges(node) else self._append(node, rows)
         for id, some in lines.items():
             self.stage(id, batch.id, some)
         for match in walk.matches:
@@ -68,8 +68,12 @@ class Landing:
             known = self._types[to] = self._kit.change(f"columns:{to}", "all", lambda old: {"types": joined(old.get("types") or {}, types)})["types"]
         return known
 
-    def merge(self, node: model.Node, rows: list[Row], source: str, *, v: int | None = None) -> list[dict[str, Any]]:
-        """O que gravar, uma linha por chave. Com `v` (a versão de uma corrida) só se juntam estas linhas, sem ler nem guardar nenhuma."""
+    def merge(self, node: model.Node, rows: list[Row], source: str, *, v: int | None = None,
+              seen: Callable[[Row], int] = lambda row: 0) -> list[dict[str, Any]]:
+        """O que gravar, uma linha por chave. Com `v` (a versão de uma corrida) só se juntam estas linhas, sem ler nem guardar nenhuma.
+
+        A hora do que se diz é a da linha (`_at`): a que saiu de uma fonte guardada continua com a dela, mesmo quando foi outra que acordou o passo. O
+        telefone que a loja deu no mês passado não passa por cima do de ontem só porque chegou uma tabela de preços."""
         table = self.table(node)
         groups: dict[str, list[tuple[Word, Row]]] = {}
         for row in rows:
@@ -79,8 +83,8 @@ class Landing:
                 continue
             said, record = _plain(row), row.record.partition(":")[2]
             key = row_key(said[column] for column in node.key)
-            word = Word(row.data.get("_source") or source, row.data.get("_table") or "", max(unit.at for unit in row.units), said,
-                        bool(row.data.get("_deleted")), row.units[0].trace, record if record != key else "")
+            word = Word(row.data.get("_source") or source, row.data.get("_table") or "", moment(row.data, max(unit.at for unit in row.units)), said,
+                        bool(row.data.get("_deleted")), row.units[0].trace, record if record != key else "", seen(row))
             groups.setdefault(key, []).append((word, row))
         if v is not None:
             return [line(key, {**tell({}, [word for word, _ in told], node.key), "v": v}) for key, told in groups.items()]
@@ -98,6 +102,11 @@ class Landing:
     def _append(self, node: model.Node, rows: list[Row]) -> list[dict[str, Any]]:
         return [{"k": digest(node.id, row.name, size=32), "v": int(max(unit.at for unit in row.units) * 1000) + (row.units[0].line or 0), "row": _plain(row),
                  "day": self._kit.day(row.units[0].at)} for row in rows if not row.data.get("_deleted")]
+
+
+def moment(row: Mapping[str, Any], otherwise: float) -> float:
+    """A hora de uma linha. Um passo que faz linhas novas pode não ter levado a marca."""
+    return values.rich(row["_at"], "time").timestamp() if row.get("_at") else otherwise
 
 
 def merges(node: model.Node) -> bool:

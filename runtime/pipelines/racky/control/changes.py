@@ -10,9 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import difflib
-import functools
 import hashlib
-import io
 import json
 import os
 import re
@@ -24,26 +22,23 @@ import time
 import zipfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
-from json.decoder import scanstring
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from racky import http, model
 from racky.control import words
+from racky.control.folder import ASKED, DESIGN, LIBRARY, OURS, READY, inside, node_at, put, rewritten, shown, spread, theirs, unzipped, wanted, write
 from racky.control.gate import Who
 from racky.control.jobs import PATIENCE, Job
 from racky.control.parts import Doc, Files, Parts
 from racky.control.server import Problem
 from racky.control.store import Change, Shelf, Version, save
 from racky.engine import swap
-from racky.engine.worker import PACKAGES
 from racky.model import Node, Pipeline
 from racky.places import package
 from racky.places.base import Approval
 from racky.ports import Conflict, Place, PlaceError
 
-OURS, LIBRARY, READY = "pipeline/", "racky/library/", f"pipeline/{PACKAGES}/"
-DESIGN, ASKED = "pipeline/pipeline.json", "pipeline/requirements.txt"
 VALID = 1800      # segundos que um sim vale, como em `Approval.check`
 ALONE = 3         # consertos sem pergunta por dia
 AGAIN = 30        # segundos até buscar de novo uma cópia que falta
@@ -52,8 +47,6 @@ AROUND = 3        # linhas iguais em volta de cada diferença
 ANSWERED = "This is not waiting for an answer any more. Look at it again."
 CHANGED = "The code that runs changed after this was made, so it was not used. Ask for it again."
 _PEOPLE = ("app", "web")
-_DECODE = json.JSONDecoder()
-_BLANK = re.compile(r"[ \t\r\n]*")
 # O que `settings` pode mudar num nó. O resto (código, ligações, conta) muda por outra porta
 _FIELDS = ("title", "text", "start", "config", "tables", "rules", "when", "key", "how", "tries", "timeout")
 _WHOLE = ("zone", "client", "about", "limits.events_per_day", "limits.repair_usd_per_day")
@@ -65,7 +58,6 @@ class Changes:
         self._parts = parts
         self._live: dict[str, tuple[str, Pipeline]] = {}  # nome → (sha256, o pipeline aberto)
         self._asked: dict[str, float] = {}                # nome → quando fomos buscar a cópia que falta
-        self._busy: set[str] = set()                      # com uma troca no meio: a vigia não a toma por um conserto da nuvem
         self._lock, self._git_turn = threading.RLock(), threading.Lock()
 
     # O que roda --------------------------------------------------------------------------------------------------------------------------
@@ -104,7 +96,7 @@ class Changes:
         pack = shelf.folder / "live" / f"{code['version']}.zip"
         if pack.is_file():
             with contextlib.suppress(zipfile.BadZipFile):
-                content = _unzipped(pack.read_bytes())
+                content = unzipped(pack.read_bytes())
                 if package.digest(content) == code["sha256"]:
                     return content
         content = _published(place or self._parts.watch.place(shelf.name), code)
@@ -129,7 +121,7 @@ class Changes:
                 if not pack.is_file():
                     return None
                 part = Path(tempfile.mkdtemp(prefix="new-", dir=folder.parent))
-                _spread(_unzipped(pack.read_bytes()), part)
+                spread(unzipped(pack.read_bytes()), part)
                 os.replace(part, folder)
         return folder
 
@@ -157,6 +149,7 @@ class Changes:
         if sha256 == code["sha256"]:
             raise Problem("This is the code that already runs, so there is nothing to approve.", 409)
         old, new = self._checked(base), self._checked(content)
+        node = node or _only_node(base, content, new)
         change = Change(shelf.new_id("c"), kind, words.short(title, 120), words.short(why, 300), by, self._parts.now(), code["sha256"], sha256, node, "ready", tuple(tested),
                         _differences(base, content, new, node), _new_hosts(old, new), incident, auto, ". ".join(self.undoes(name, content)))
         save(shelf.pack("changes", change.id), package.pack(content))
@@ -172,7 +165,7 @@ class Changes:
     def _checked(self, content: Files) -> Pipeline:
         """O pipeline deste pacote, ou o primeiro problema dele. Lido de uma pasta que já não existe quando isto volta."""
         with tempfile.TemporaryDirectory(prefix="racky-") as folder:
-            _spread(content, Path(folder))
+            spread(content, Path(folder))
             try:
                 return model.load(folder)
             except model.Invalid as error:
@@ -187,6 +180,15 @@ class Changes:
         look = self.live(name) or model.draft(shelf.link.folder)[0]
         return tuple(undoing(version, versions, look, self._parts.now()) for version in found)
 
+    def keep(self, name: str) -> None:
+        shelf, running = self._parts.store.of(name), self.running(name)
+        mine = package.files(model.draft(shelf.link.folder)[0], shelf.deployment.place)
+        with shelf.turn:
+            for file in returning(shelf.versions, _sums(mine)):
+                if file.startswith(OURS):
+                    self._join(shelf, {file: mine[file]} if file in mine else {}, {file: running[file]} if file in running else {})
+        self._parts.watch.changed(name)
+
     # Decidir -----------------------------------------------------------------------------------------------------------------------------
     def approve(self, name: str, id: str, approval: Approval | None) -> None:
         shelf = self._parts.store.of(name)
@@ -196,7 +198,7 @@ class Changes:
             if change.state != "ready":
                 raise Problem(CHANGED if change.state == "stale" else ANSWERED, 409)
             self._allowed(name, change, approval)
-            content = _unzipped(shelf.pack("changes", id).read_bytes())
+            content = unzipped(shelf.pack("changes", id).read_bytes())
             if package.digest(content) != change.sha256:
                 raise Problem("The code kept for this change is damaged. Discard it and ask for it again.", 409)
             if code["sha256"] != change.base:
@@ -208,7 +210,7 @@ class Changes:
             shelf.who("auto", "fix.approve", fix=id, hash=change.sha256)
         else:
             self._parts.agents.tell(name, f'The person approved "{change.title}". It is live now, and the folder has it.')
-        self._use(name, change.incident)
+        self._use(name, change)
 
     def discard(self, name: str, id: str) -> None:
         shelf = self._parts.store.of(name)
@@ -263,13 +265,18 @@ class Changes:
                 shelf.log("fact", title="Your edits stayed", text=f"{text} The next plan would undo what is live there: ask Claude to join the two.", tone="warn", node=node)
         self._parts.watch.changed(name, now=True)
 
-    def _use(self, name: str, incident: str) -> None:
-        """O motor abre o código novo já, e o que este erro segurou anda de novo: os segurados voltam à fila, a corrida parada continua de onde parou."""
+    def _use(self, name: str, change: Change | None = None) -> None:
+        """O motor abre o código novo já, e o que este erro segurou anda de novo: os segurados voltam à fila, a corrida parada continua de onde parou, e o app
+        que o código velho lia errado é lido de novo."""
+        incident = change.incident if change else ""
         try:
             engine = self._parts.watch.engine(name)
             engine.swap.look(now=True)
             if incident:
                 engine.release(incident)
+            if change:
+                engine.again(incident, {one["file"].split("/")[1] for one in change.files if one["file"].startswith("connectors/")})
+            if incident:
                 doc = self._parts.watch.place(name).state.get("incident", incident)
                 run = doc.data.get("run") if doc else None
                 if run and engine.runs.read(run)["state"] == "failed":
@@ -311,6 +318,7 @@ class Changes:
         except Problem:
             raise Problem(f"Version {found.number} is not kept any more, so Racky cannot go back to it.", 404) from None
         content = _whole(old, base, ready={file: data for file, data in old.items() if file.startswith(READY)})
+        content[DESIGN] = _staying(content[DESIGN], base[DESIGN])
         job.say(f"Testing version {found.number}")
         why = f"Back to version {found.number}: {found.why}"
         self._tested(name, found.number, base, content)
@@ -322,7 +330,7 @@ class Changes:
         with self._alone(name):
             self._publish(name, shelf, base, content, by=who.level, kind="rollback", why=why, node=found.node)
         self._parts.agents.tell(name, f"The person went back to version {found.number}. It is live now, and the folder has it.")
-        self._use(name, "")
+        self._use(name)
 
     def _tested(self, name: str, number: int, base: Files, content: Files) -> None:
         """Só o que depende de fora: passo e conferência dão hoje o mesmo que davam quando a versão era nova; um app pode ter mudado."""
@@ -331,13 +339,13 @@ class Changes:
         if not apps:
             return
         with tempfile.TemporaryDirectory(prefix="racky-") as folder:
-            _spread(content, Path(folder))
+            spread(content, Path(folder))
             for app, node in apps.items():
-                held = self._parts.vault.read(node.connection) if node.connection else "{}"
+                held = next((one for one in self._parts.connections.saved() if one["id"] == node.connection and not one.get("left")), None) if node.connection else {}
                 if held is None:
                     raise Problem(f"Version {number} could not be tested, because {node.title} is not signed in on this Mac. Sign in, then go back again.", 409,
                                   {"id": "sign_in", "label": f"Sign in to {node.title}", "style": "primary", "args": {"node": node.id}})
-                report = self._parts.harness.connector(Path(folder), app, live=json.loads(held))
+                report = self._parts.harness.connector(Path(folder), app, live=held)
                 if not report.ok:
                     wrong = next((check["text"] for check in report.checks if check["state"] == "bad"), report.text)
                     raise Problem(f"Version {number} cannot read {node.title} any more: {words.short(wrong, 200)} The code that runs stays.", 409)
@@ -358,7 +366,7 @@ class Changes:
             return {"say": "Saved."}
         code, base = self._now(name)
         waiting = next((one for one in shelf.changes if (one.state, one.kind, one.node, one.base) == ("ready", "settings", node, code["sha256"])), None)
-        start = base if who.person or waiting is None else _unzipped(shelf.pack("changes", waiting.id).read_bytes())  # o ajuste de antes ainda espera: vão os dois
+        start = base if who.person or waiting is None else unzipped(shelf.pack("changes", waiting.id).read_bytes())  # o ajuste de antes ainda espera: vão os dois
         text = start[DESIGN].decode()
         if node not in ("start", "pipeline") and all(one.get("id") != node for one in json.loads(text)["nodes"]):  # só existe no rascunho
             self._write_draft(shelf, self._edit_draft(shelf, node, values))
@@ -382,36 +390,27 @@ class Changes:
         with self._alone(name):
             self._publish(name, shelf, base, content, by=who.level, kind="settings", why=f"Settings: {_told(values)}", node="" if node in ("start", "pipeline") else node,
                           draft=lambda: self._write_draft(shelf, draft))
-        self._use(name, "")
+        self._use(name)
         return {"say": "Saved. It is live now."}
 
     def _edit_draft(self, shelf: Shelf, node: str, values: Mapping[str, Any]) -> str | None:
-        """O pipeline.json da pasta com estes valores, ou None quando a pasta não tem este nó. Só reclama do que ESTES valores estragam: a pasta pode
-        estar no meio de uma construção."""
-        folder = Path(shelf.link.folder)
+        """O pipeline.json da pasta com estes valores, ou None quando a pasta não tem este nó."""
+        def edit(text: str, data: dict[str, Any]) -> str:
+            if node not in ("start", "pipeline"):
+                node_at(data, node)
+            return edited(text, node, values)
         try:
-            text = (folder / "pipeline.json").read_text("utf-8")
-            data = json.loads(text)
-        except (OSError, ValueError):
-            if shelf.deployment:
+            return rewritten(Path(shelf.link.folder), edit)
+        except Problem as error:
+            if shelf.deployment and error.status in (404, 409):  # vale no que roda, mesmo sem dar para escrever na pasta
                 return None
-            raise Problem("pipeline.json cannot be read right now. Try again in a moment.", 409) from None
-        if node not in ("start", "pipeline") and all(one.get("id") != node for one in data.get("nodes") or ()):
-            if shelf.deployment:
-                return None
-            raise Problem("This step is not in the pipeline any more.", 404)
-        new = edited(text, node, values)
-        before = {str(one) for one in _problems(data, folder)}
-        wrong = next((one for one in _problems(json.loads(new), folder) if str(one) not in before and one.kind == "wrong"), None)
-        if wrong:
-            raise Problem(f"{wrong.path.rpartition('].')[2]} {wrong.message} {wrong.hint}".strip())
-        return new
+            raise
 
     def _write_draft(self, shelf: Shelf, text: str | None) -> list[str]:
         """Devolve o que ficou da pessoa, como `_join`: aqui, nunca nada."""
         if text is not None:
             with shelf.turn:
-                _place(Path(shelf.link.folder) / "pipeline.json", text.encode())
+                write(Path(shelf.link.folder) / "pipeline.json", text.encode())
         return []
 
     def _fits(self, shelf: Shelf, base: Files, content: Files) -> bool:
@@ -420,11 +419,11 @@ class Changes:
         if deployment is None or deployment.place == "mac" or _shape(self._checked(base)) == _shape(self._checked(content)):
             return True
         with tempfile.TemporaryDirectory(prefix="racky-") as folder:
-            _spread(content, Path(folder))
+            spread(content, Path(folder))
             return self._parts.watch.places[deployment.place].plan(model.load(folder), deployment.account, deployment).does == "code"
 
     def _plan(self, name: str, by: str) -> Doc:
-        job = self._parts.jobs.do(f"plan:{name}", lambda job: self._parts.plans.make(name, by))
+        job = self._parts.jobs.do(f"plan:{name}:{self._parts.agents.digest(name)}", lambda job: self._parts.plans.make(name, by))
         if not job.wait():
             return {"say": "Saved. The plan opens here when it is ready."}
         made = self._parts.jobs.take(job)
@@ -436,7 +435,7 @@ class Changes:
     def absorb(self, name: str, code: Mapping[str, Any]) -> None:
         """Também completa o que o serviço publicou e não chegou a anotar, porque morreu bem ali."""
         shelf = self._parts.store.of(name)
-        if not code.get("sha256") or code["sha256"] == _last(shelf) or name in self._busy or shelf.deployment is None or _creating(shelf):
+        if not code.get("sha256") or code["sha256"] == _last(shelf) or shelf.going.locked() or shelf.deployment is None or _creating(shelf):
             return
         with self._alone(name):
             content = self._content(shelf, code)
@@ -454,7 +453,7 @@ class Changes:
             if not change and _who(code) not in _PEOPLE:
                 shelf.who(_who(code), "fix.approve", version=code["version"])
         if change:
-            self._use(name, change.incident)
+            self._use(name, change)
 
     def record(self, name: str, content: Files, *, by: str, why: str, kind: str, change: str = "", node: str = "") -> None:
         shelf, sha256 = self._parts.store.of(name), package.digest(content)
@@ -478,7 +477,7 @@ class Changes:
             was, new = base.get(file), content.get(file)
             if was == new or not file.startswith(OURS) or file.startswith(READY):
                 continue
-            path = folder / _inside(file.removeprefix(OURS))
+            path = folder / inside(file.removeprefix(OURS))
             mine = _mine(folder, path)
             if mine == new:
                 continue
@@ -487,7 +486,7 @@ class Changes:
             elif new is None:
                 path.unlink()
             else:
-                _place(path, new if mine == was else joined)
+                write(path, new if mine == was else joined)
         return kept
 
     def _merged(self, mine: bytes | None, was: bytes | None, new: bytes | None) -> bytes | None:
@@ -523,17 +522,15 @@ class Changes:
 
     @contextlib.contextmanager
     def _alone(self, name: str) -> Iterator[None]:
-        """Uma troca por vez em cada pipeline. A vez do pipeline (`turn`) não serve para isto: publicar fala com a rede."""
-        with self._lock:
-            if name in self._busy:
-                raise Problem("Another change of this pipeline is going live. Try again in a moment.", 409)
-            _still(self._parts.store.of(name))
-            self._busy.add(name)
+        """Uma troca por vez em cada pipeline, e nenhuma com um plano andando. A vez do pipeline (`turn`) não serve para isto: publicar fala com a rede."""
+        shelf = self._parts.store.of(name)
+        _still(shelf)
+        if not shelf.going.acquire(blocking=False):
+            raise Problem("Another change of this pipeline is going live. Try again in a moment.", 409)
         try:
             yield
         finally:
-            with self._lock:
-                self._busy.discard(name)
+            shelf.going.release()
 
 
 # O histórico -----------------------------------------------------------------------------------------------------------------------------
@@ -541,16 +538,21 @@ def undone(versions: Sequence[Version], files: Mapping[str, str]) -> list[Versio
     """As versões cujo trabalho se perderia se `files` (arquivo → resumo, como em `Version.files`) passasse a valer: as que mexeram num arquivo depois
     da última vez em que ele era assim. A mais nova primeiro."""
     found: dict[int, Version] = {}
-    now = versions[-1].files if versions else {}
-    for file in {*now, *files}:
-        back = files.get(file)
-        if back == now.get(file):
-            continue
-        same = [at for at, version in enumerate(versions) if version.files.get(file) == back]
-        for before, version in zip(versions[same[-1]:], versions[same[-1] + 1:], strict=False) if same else ():
+    for file, since in returning(versions, files).items():
+        for before, version in zip(versions[since:], versions[since + 1:], strict=False):
             if version.files.get(file) != before.files.get(file):
                 found[version.number] = version
     return [found[number] for number in sorted(found, reverse=True)]
+
+
+def returning(versions: Sequence[Version], files: Mapping[str, str]) -> dict[str, int]:
+    """Cada arquivo que voltaria a um conteúdo antigo, e a última versão (o lugar dela na lista) em que ele era assim."""
+    now, found = versions[-1].files if versions else {}, {}
+    for file in sorted({*now, *files}):
+        same = [at for at, version in enumerate(versions) if version.files.get(file) == files.get(file)]
+        if files.get(file) != now.get(file) and same:
+            found[file] = same[-1]
+    return found
 
 
 def undoing(version: Version, versions: Sequence[Version], pipeline: Pipeline, now: float) -> str:
@@ -563,13 +565,8 @@ def undoing(version: Version, versions: Sequence[Version], pipeline: Pipeline, n
     return f"Undoes {day}'s {what} to {title}" if day in ("today", "yesterday") else f"Undoes the {what} of {day} to {title}"
 
 
-def shown(file: str) -> str:
-    """O nome de um arquivo do pacote como a pessoa o vê na pasta; um conector do Racky aparece como `connectors/<app>`."""
-    return words.visible(file.removeprefix(OURS) if file.startswith(OURS) else f"connectors/{file.removeprefix(LIBRARY)}")
-
-
 def _sums(content: Files) -> dict[str, str]:
-    return {file: hashlib.sha256(data).hexdigest() for file, data in sorted(content.items()) if _theirs(file)}
+    return {file: hashlib.sha256(data).hexdigest() for file, data in sorted(content.items()) if theirs(file)}
 
 
 def _last(shelf: Shelf) -> str:
@@ -591,56 +588,34 @@ def _still(shelf: Shelf) -> None:
 
 
 # O pacote --------------------------------------------------------------------------------------------------------------------------------
-def _theirs(file: str) -> bool:
-    """O que troca com o pipeline no ar e a pessoa pode ler: não o motor, nem os pacotes de `requirements.txt`, que ninguém leria linha por linha."""
-    return file.startswith((OURS, LIBRARY)) and not file.startswith(READY)
-
-
 def _whole(content: Files, base: Files, ready: Files | None = None) -> Files:
     """`content` com o motor e os pacotes do que roda. Um pacote de `requirements.txt` diferente nunca passa calado: ou são os que já foram
     aprovados (`ready`, os de uma versão antiga), ou é preciso um plano."""
-    kept = {file: data for file, data in base.items() if not _theirs(file)}
+    kept = {file: data for file, data in base.items() if not theirs(file)}
     if wanted(content) != wanted(base):
         if ready is None or wanted(content) and not ready:
             raise Problem("This changes requirements.txt, and new packages need a plan. Make a plan instead.", 409)
         kept = {file: data for file, data in kept.items() if not file.startswith(READY)} | ready
-    return kept | {file: data for file, data in content.items() if _theirs(file)}
+    return kept | {file: data for file, data in content.items() if theirs(file)}
 
 
-def wanted(content: Files) -> list[str]:
-    """Os pacotes que `requirements.txt` pede, sem comentário nem linha vazia."""
-    return [line for one in content.get(ASKED, b"").decode(errors="replace").splitlines() if (line := one.partition("#")[0].strip())]
-
-
-def _unzipped(data: bytes) -> Files:
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        return {name: archive.read(name) for name in archive.namelist()}
+def _staying(old: bytes, now: bytes) -> bytes:
+    """Voltar uma versão nunca muda o pipeline de lugar, mesmo que naquela época ele rodasse em outro."""
+    text, was, here = old.decode(), json.loads(old), json.loads(now)
+    for field in ("place", "region"):
+        if was.get(field) != here.get(field):
+            text = put(text, (field,), here.get(field))
+    return text.encode()
 
 
 def _published(place: Place, code: Mapping[str, Any]) -> Files:
     data = place.files.get(f"code/{code['version']}.zip")
     if data is None:
         raise Problem(f"The code of version {code['version']} is not kept any more.", 404)
-    content = _unzipped(data)
+    content = unzipped(data)
     if package.digest(content) != code["sha256"]:
         raise Problem(f"The code of version {code['version']} arrived damaged. Try again.", 502)
     return content
-
-
-def _inside(file: str) -> PurePosixPath:
-    path = PurePosixPath(file)
-    if path.is_absolute() or ".." in path.parts or not path.parts:
-        raise Problem(f"This code has a file outside of its folder: {words.short(file, 80)}.", 409)
-    return path
-
-
-def _spread(content: Files, folder: Path) -> None:
-    """Numa pasta, como o motor abre o código ao trocar (`swap`): os conectores do Racky vão para dentro dela."""
-    for file, data in content.items():
-        if file.startswith((OURS, LIBRARY)):
-            path = folder / _inside(file.removeprefix(OURS) if file.startswith(OURS) else f"connectors/{file.removeprefix(LIBRARY)}")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
 
 
 def _mine(folder: Path, path: Path) -> bytes | None | bool:
@@ -650,20 +625,10 @@ def _mine(folder: Path, path: Path) -> bytes | None | bool:
     return path.read_bytes() if path.is_file() else None
 
 
-def _place(path: Path, data: bytes) -> None:
-    """Troca o arquivo inteiro, com a permissão que ele tinha: um agente pode estar lendo."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
-    part = path.with_name(f".{path.name}.racky")
-    part.write_bytes(data)
-    part.chmod(mode)
-    os.replace(part, path)
-
-
 # O que a pessoa lê antes do sim ------------------------------------------------------------------------------------------------------------
 def _differences(base: Files, content: Files, pipeline: Pipeline, node: str) -> tuple[Doc, ...]:
     """TODOS os arquivos diferentes, os do nó principal primeiro."""
-    files = [file for file in {*base, *content} if _theirs(file) and base.get(file) != content.get(file)]
+    files = [file for file in {*base, *content} if theirs(file) and base.get(file) != content.get(file)]
     ours = {file for file in files if node and _node_of(pipeline, file) == node}
     return tuple({"file": shown(file), **_difference(file, base.get(file), content.get(file))} for file in sorted(files, key=lambda file: (file not in ours, file)))
 
@@ -699,7 +664,7 @@ def _node_of(pipeline: Pipeline, file: str) -> str:
 
 
 def _only_node(base: Files, content: Files, pipeline: Pipeline) -> str:
-    found = {_node_of(pipeline, file) for file in {*base, *content} if _theirs(file) and base.get(file) != content.get(file)}
+    found = {_node_of(pipeline, file) for file in {*base, *content} if theirs(file) and base.get(file) != content.get(file)}
     return found.pop() if len(found) == 1 else ""
 
 
@@ -734,7 +699,7 @@ def edited(text: str, node: str, values: Mapping[str, Any]) -> str:
             raise Problem(f"{words.short(strange, 60)} cannot be changed here.")
         at: tuple[str | int, ...] = ()
     else:
-        at = ("nodes", next(place for place, one in enumerate(data["nodes"]) if one.get("id") == node))
+        at = node_at(data, node)
         if strange := next((field for field in values if field.partition(".")[0] not in _FIELDS), None):
             raise Problem(f"{words.short(strange, 60)} cannot be changed here.")
         timing = {field.removeprefix("start."): value for field, value in values.items() if field.startswith("start.")}
@@ -742,7 +707,7 @@ def edited(text: str, node: str, values: Mapping[str, Any]) -> str:
         values = {field: value for field, value in values.items() if not field.startswith("start.")}
     for field, value in values.items():
         number = field in _NUMBERS and isinstance(value, str) and value.strip().isdecimal()
-        text = _put(text, (*at, *field.split(".", 1)), int(value) if number else value)
+        text = put(text, (*at, *field.split(".", 1)), int(value) if number else value)
     return text
 
 
@@ -761,73 +726,8 @@ def _timed(text: str, at: tuple[str | int, ...], values: Mapping[str, Any], data
     if values.get("zone") == data.get("zone"):
         values["zone"] = None
     for field, value in values.items():
-        text = _put(text, (*at, field), value)
+        text = put(text, (*at, field), value)
     return text
-
-
-def _put(text: str, path: tuple[str | int, ...], value: Any) -> str:
-    """Troca, acrescenta ou, com None ou "", tira um valor de um JSON já conferido, sem tocar no resto."""
-    at, gone = _skip(text, 0), value is None or value == ""
-    for depth, step in enumerate(path):
-        if isinstance(step, int):
-            at = _skip(text, at + 1)
-            for _ in range(step):
-                at = _skip(text, _skip(text, _end(text, at)) + 1)
-            continue
-        members = _members(text, at)
-        known = next((one for one in members if one[0] == step), None)
-        if known is None:
-            value = functools.reduce(lambda inner, name: {name: inner}, reversed(path[depth + 1:]), value)
-            return text if gone else _added(text, at, members, f"{json.dumps(step)}: {json.dumps(value, ensure_ascii=False)}")
-        if depth == len(path) - 1:
-            return _cut(text, at, members, known) if gone else text[:known[2]] + json.dumps(value, ensure_ascii=False) + text[known[3]:]
-        at = known[2]
-        if text[at] not in "{[":  # um `null` no lugar do objeto
-            return text if gone else _put(text, path[:depth + 1], functools.reduce(lambda inner, name: {name: inner}, reversed(path[depth + 1:]), value))
-    return text
-
-
-def _members(text: str, at: int) -> list[tuple[str, int, int, int]]:
-    """(nome, onde ele começa, onde o valor começa, onde termina) de cada par do objeto que começa em `at`."""
-    found, at = [], _skip(text, at + 1)
-    while text[at] != "}":
-        name, colon = scanstring(text, at + 1)
-        value = _skip(text, _skip(text, colon) + 1)
-        found.append((name, at, value, _end(text, value)))
-        at = _skip(text, found[-1][3])
-        at = _skip(text, at + 1) if text[at] == "," else at
-    return found
-
-
-def _added(text: str, at: int, members: Sequence[tuple[str, int, int, int]], pair: str) -> str:
-    if not members:
-        return text[:at + 1] + pair + text[_skip(text, at + 1):]
-    begins, end = members[-1][1], members[-1][3]
-    before = text[len(text[:begins].rstrip(" \t\r\n")):begins]  # a mesma quebra e o mesmo recuo do vizinho
-    return f"{text[:end]},{before or ' '}{pair}{text[end:]}"
-
-
-def _cut(text: str, at: int, members: Sequence[tuple[str, int, int, int]], gone: tuple[str, int, int, int]) -> str:
-    place = members.index(gone)
-    if place:
-        return text[:members[place - 1][3]] + text[gone[3]:]
-    return text[:gone[1]] + text[members[1][1]:] if len(members) > 1 else text[:at + 1] + text[_skip(text, gone[3]):]
-
-
-def _skip(text: str, at: int) -> int:
-    return _BLANK.match(text, at).end()
-
-
-def _end(text: str, at: int) -> int:
-    return _DECODE.raw_decode(text, at)[1]
-
-
-def _problems(data: Any, folder: Path) -> list[model.Problem]:
-    try:
-        model.parse(data, folder)
-    except model.Invalid as error:
-        return error.problems
-    return []
 
 
 def _shape(pipeline: Pipeline) -> tuple[Any, ...]:
@@ -854,4 +754,4 @@ def _line(title: str, why: str) -> str:
     return f"{title}: {why[0].lower() + why[1:] if why[1:2].islower() else why}" if why else title
 
 
-__all__ = ["Changes", "edited", "shown", "undoing", "undone", "wanted"]
+__all__ = ["Changes", "edited", "undoing", "undone"]

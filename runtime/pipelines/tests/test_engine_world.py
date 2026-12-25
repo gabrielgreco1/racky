@@ -208,8 +208,9 @@ class World:
                  parallel: int = 1, jobs: bool = False, name: str = "aws", secrets: Mapping[str, Any] | None = None, **pipeline: Any):
         self.folder = Path(tempfile.mkdtemp(prefix="racky-test-"))
         self.rough = False  # verdadeiro: o teste estraga o lugar de propósito, e o motor pode parar no meio
+        self.sent = 0  # avisos que o motor aceitou
+        self._test = test
         test.addCleanup(self.close)
-        test.addCleanup(lambda: self.rough or test.assertEqual([line for line in self.log() if line["text"].startswith(STOPPED)], []))
         for path, text in {**FILES, **(files or {})}.items():
             (self.folder / path).parent.mkdir(parents=True, exist_ok=True)
             (self.folder / path).write_text(text)
@@ -257,9 +258,16 @@ class World:
         return self._engines[-1]
 
     def close(self) -> None:
+        """Um teste que faz muitos mundos fecha cada um antes do fim, e a memória dele volta."""
+        if not self._engines:
+            return
+        stopped = [] if self.rough else [line for line in self.log() if line["text"].startswith(STOPPED)]
         for engine in self._engines:
             engine.close()
-        shutil.rmtree(self.folder, ignore_errors=True)  # um teste que faz muitos mundos fecha cada um antes do fim
+        shutil.rmtree(self.folder, ignore_errors=True)
+        self._engines = []
+        del self.place, self.state, self.clock, self.faults, self.code, self.engine
+        self._test.assertEqual(stopped, [])
 
     # O que acontece do lado de fora --------------------------------------------------------------------------------------------------
     def sign_in(self, connection: str, doc: dict[str, Any]) -> None:
@@ -280,7 +288,9 @@ class World:
         headers = {"X-Token": token, "X-Type": type or kinds.get(source, ""), "X-Time": repr(self.clock.at if at is None else at), "Content-Type": "application/json"}
         if id:
             headers["X-Id"] = id
-        return self.engine.receive(WebRequest("POST", f"/in/{source}/{key}", {}, headers, json.dumps(body).encode()))
+        answer = self.engine.receive(WebRequest("POST", f"/in/{source}/{key}", {}, headers, json.dumps(body).encode()))
+        self.sent += answer.status == 200
+        return answer
 
     # O que o lugar faz ---------------------------------------------------------------------------------------------------------------
     def work(self, limit: int = 10) -> int:
@@ -320,6 +330,11 @@ class World:
         """Quantas fichas esperam conserto, contadas uma a uma."""
         return sum(doc["rows"] for (part, key) in list(self.state.all) if part.startswith("held:") and (doc := self.state.dump(part).get(key)))
 
+    def waiting(self) -> set[str]:
+        """Os avisos que esperam conserto, pelo id que o app deu."""
+        docs = [doc for part in {part for part, _ in list(self.state.all)} if part.startswith("held:") for doc in self.state.dump(part).values()]
+        return {doc["file"].rpartition("/")[2].removesuffix(".json") for doc in docs if "file" in doc}
+
     def left(self) -> list[str]:
         """O que ainda está na porta dos destinos."""
         return sorted(name for name in self.place.files.all if name.startswith("stage/"))
@@ -358,7 +373,7 @@ class HappyPath(unittest.TestCase):
         world.minutes()
         self.assertEqual(without(world.box.rows("people"), "customer_id"), [{
             "shop_id": "1", "email": "ana@x.com", "phone": "+5511987654321", "name": "Ana Lima", "total": "1200.00", "last_message": "hi", "plan": "gold"}])
-        self.assertEqual({one["text"] for one in world.feed()}, {"ana lima spent 1,200.00", "message", "1 row"})
+        self.assertEqual({one["text"] for one in world.feed()}, {"ana lima spent 1,200.00", "message", "Row ana@x.com"})
 
 
 if __name__ == "__main__":

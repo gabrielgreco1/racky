@@ -5,7 +5,9 @@ nova que não está vazia. Então:
 - evento atrasado ou repetido não muda nada: aquele registro já disse coisa mais nova sobre aquela coluna;
 - coluna que não veio não muda; None apaga só o que o próprio registro tinha dito. O telefone que veio do WhatsApp, ou do pedido de ontem, não
   some porque o pedido de hoje veio com `phone: null`;
-- a ordem de chegada não importa: o resultado depende só do conjunto do que foi dito.
+- a ordem de chegada não importa: o resultado depende só do conjunto do que foi dito;
+- a hora é a do registro. Quando a linha foi calculada com fontes guardadas (`keep`), duas contas do mesmo registro têm a mesma hora, e vale a que viu
+  a foto mais nova delas. Aí uma hora é [hora, foto].
 Uma pessoa pode ter mil pedidos, então de cada tabela só se lembram as últimas palavras sobre cada coluna (`RECORDS`).
 
 `row:<destino>/<chave>`:
@@ -55,11 +57,17 @@ class Word:
     deleted: bool = False
     trace: str = ""
     record: str = ""  # vazio quando a linha é de um registro só, ou quando não se sabe qual é
+    seen: int = 0     # a foto das fontes guardadas de onde a conta saiu (`Walk.seen`); 0 = de nenhuma
 
     @property
     def who(self) -> str:
         table = f"{self.source}.{self.table}" if self.table else self.source
         return f"{table}:{self.record}" if self.record else table
+
+    @property
+    def time(self) -> Any:
+        """Como a hora fica guardada."""
+        return [self.at, self.seen] if self.seen else self.at
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,19 +100,23 @@ def tell(doc: Mapping[str, Any], words: Iterable[Word], key: tuple[str, ...]) ->
             new["trace"][word.source] = word.trace
         if word.deleted:
             _erase(new, word, key)
-        elif word.at > new["gone"].get(word.who, _NEVER):
+        elif _when(word.time) > _when(new["gone"].get(word.who, _NEVER)):
             for column, value in word.values.items():
-                if word.at >= new["said"].get(column, {}).get(word.who, _NEVER):
+                if _when(word.time) >= _when(new["said"].get(column, {}).get(word.who, _NEVER)):
                     said = _words(new, column) | {word.who: value}
-                    new["said"].setdefault(column, {})[word.who] = word.at
+                    new["said"].setdefault(column, {})[word.who] = word.time
                     _show(new, column, said)
     _forget(new)
     new["deleted"] = bool(new["gone"]) and not new["said"]
     new["from"] = {}
     for column, times in new["said"].items():
         who = next(who for who in times if who not in new["under"].get(column, ()))
-        new["from"][column] = [who.partition(".")[0], times[who]]
+        new["from"][column] = [who.partition(".")[0], _when(times[who])[0]]
     return new
+
+
+def _when(time: Any) -> tuple[float, int]:
+    return (time[0], time[1]) if isinstance(time, list) else (time, 0)
 
 
 def _words(doc: dict[str, Any], column: str) -> dict[str, Any]:
@@ -115,7 +127,7 @@ def _words(doc: dict[str, Any], column: str) -> dict[str, Any]:
 
 def _show(doc: dict[str, Any], column: str, said: dict[str, Any]) -> None:
     times = doc["said"][column]
-    best = max(said, key=lambda who: (said[who] is not None, times[who], who))
+    best = max(said, key=lambda who: (said[who] is not None, _when(times[who]), who))
     doc["row"][column] = said.pop(best)
     doc["under"].pop(column, None)
     if said:
@@ -123,11 +135,11 @@ def _show(doc: dict[str, Any], column: str, said: dict[str, Any]) -> None:
 
 
 def _erase(doc: dict[str, Any], word: Word, key: tuple[str, ...]) -> None:
-    doc["gone"][word.who] = max(word.at, doc["gone"].get(word.who, _NEVER))
+    doc["gone"][word.who] = max(word.time, doc["gone"].get(word.who, _NEVER), key=_when)
     for column in key:  # o destino precisa da chave para saber qual linha apagar
         doc["row"].setdefault(column, word.values.get(column))
     for column, times in list(doc["said"].items()):
-        if times.get(word.who, float("inf")) > word.at:
+        if _when(times.get(word.who, float("inf"))) > _when(word.time):
             continue
         said = _words(doc, column)
         del times[word.who], said[word.who]
@@ -144,14 +156,14 @@ def _forget(doc: dict[str, Any]) -> None:
     for column, times in doc["said"].items():
         if len(times) > RECORDS:
             said, many = _words(doc, column), collections.Counter[tuple[str, bool]]()
-            for who in sorted(times, key=lambda who: (times[who], who), reverse=True):
+            for who in sorted(times, key=lambda who: (_when(times[who]), who), reverse=True):
                 kind = who.partition(":")[0], said[who] is None
                 many[kind] += 1
                 if many[kind] > RECORDS:
                     del times[who], said[who]
             _show(doc, column, said)
     if len(doc["gone"]) > GONE:
-        doc["gone"] = dict(sorted(doc["gone"].items(), key=lambda one: one[1])[-GONE:])
+        doc["gone"] = dict(sorted(doc["gone"].items(), key=lambda one: _when(one[1]))[-GONE:])
 
 
 def changed(old: Mapping[str, Any], new: Mapping[str, Any], types: Mapping[str, str]) -> set[str]:
@@ -256,10 +268,11 @@ def _said(doc: Mapping[str, Any], column: str, id: str) -> list[Word]:
     return words
 
 
-def _word(who: str, at: float, said: dict[str, Any], *, deleted: bool = False) -> Word:
+def _word(who: str, time: Any, said: dict[str, Any], *, deleted: bool = False) -> Word:
     origin, _, record = who.partition(":")
     source, _, table = origin.partition(".")
-    return Word(source, table, at, said, deleted, record=record)
+    at, seen = _when(time)
+    return Word(source, table, at, said, deleted, record=record, seen=seen)
 
 
 def line(key: str, doc: Mapping[str, Any]) -> dict[str, Any]:

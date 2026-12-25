@@ -8,7 +8,8 @@ main { flex: 1 1 560px; display: flex; min-width: 0; min-height: 0; border-left:
 .agent > .talk { height: 100%; display: flex; flex-direction: column; }
 .agent header { min-height: 55px; padding: 8px 16px; border-bottom: 1px solid var(--rule); }
 
-.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 14px; min-height: 44px; padding: 6px 16px; border-bottom: 1px solid var(--rule); background: var(--chrome); }
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 14px; min-height: 44px; padding: 6px 16px;
+  border-bottom: 1px solid var(--rule); background: var(--chrome); }
 .top .name { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
 .address { padding: 3px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--canvas); color: var(--ink-2); font-size: 12px; }
 .running { display: flex; align-items: center; gap: 7px; color: var(--ink-3); }
@@ -32,12 +33,14 @@ main { flex: 1 1 560px; display: flex; min-width: 0; min-height: 0; border-left:
 .pipe .small { line-height: 15px; color: var(--ink-4); }
 .pipes .add { position: absolute; right: 4px; top: -6px; opacity: 0; }
 .pipes:hover .add, .pipes .add:focus-visible { opacity: 1; }
-.rail { position: absolute; left: 64px; top: 52px; display: flex; flex-direction: column; gap: 20px; width: 228px; max-height: calc(100vh - 68px); padding: 14px 10px; overflow-y: auto; }
+.rail { position: absolute; left: 64px; top: 52px; display: flex; flex-direction: column; gap: 20px; width: 228px; max-height: calc(100vh - 68px);
+  padding: 14px 10px; overflow-y: auto; }
 
 /* Cabeçalho e faixa */
 .head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 55px; padding: 11px 16px; border-bottom: 1px solid var(--rule); }
 .head h1 { display: flex; align-items: center; gap: 9px; min-width: 0; font-size: 17px; line-height: 24px; font-weight: 600; letter-spacing: -.01em; }
-.client { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 6px; background: var(--color); color: #fff; font-size: 14px; letter-spacing: 0; }
+.client { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 6px; background: var(--color);
+  color: #fff; font-size: 14px; letter-spacing: 0; }
 .client-name { color: var(--ink-3); font-weight: 500; }
 .title { margin: 0 -6px; padding: 0 6px; border-radius: 6px; letter-spacing: inherit; }
 .title:hover, .title[aria-expanded="true"] { background: #23252a; }
@@ -52,7 +55,8 @@ main { flex: 1 1 560px; display: flex; min-width: 0; min-height: 0; border-left:
 .source { flex: none; display: flex; align-items: center; gap: 7px; color: var(--ink); font-weight: 500; }
 .source .logo { border-radius: 4px; }
 .strip.live .text { color: #d6d8dc; }
-.notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; padding: 4px 10px 4px 16px; border-bottom: 1px solid var(--rule); background: var(--back); color: var(--text); font-size: 12px; font-weight: 500; }
+.notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; padding: 4px 10px 4px 16px;
+  border-bottom: 1px solid var(--rule); background: var(--back); color: var(--text); font-size: 12px; font-weight: 500; }
 .notice .do { min-height: 28px; border-color: currentColor; }
 .notice .do:hover { background: #0003; }
 
@@ -64,12 +68,14 @@ main { flex: 1 1 560px; display: flex; min-width: 0; min-height: 0; border-left:
 .is-live .panel > .body { height: 229px; }
 
 /* Páginas de lista: o desenho de Connections */
-.page { flex: 1 1 auto; display: flex; flex-direction: column; gap: 30px; min-width: 0; padding: 32px max(28px, calc((100% - 1080px) / 2 + 28px)) 40px; overflow-y: auto; }
+.page { flex: 1 1 auto; display: flex; flex-direction: column; gap: 30px; min-width: 0; padding: 32px max(28px, calc((100% - 1080px) / 2 + 28px)) 40px;
+  overflow-y: auto; }
 .page > header { display: flex; align-items: flex-start; gap: 16px; }
 .page h1 { font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -.015em; }
 .page header p { margin-top: 6px; color: var(--ink-2); font-size: 14px; line-height: 21px; }
 .list { display: flex; flex-direction: column; gap: 10px; }
-.item { display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 10px 16px; border: 1px solid #26282d; border-radius: 12px; background: var(--card); }
+.item { display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 10px 16px; border: 1px solid #26282d; border-radius: 12px;
+  background: var(--card); }
 .item:hover { border-color: var(--outline); background: var(--raised); }
 .item .small { color: var(--ink-3); line-height: 16px; }
 .empty { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 420px; text-align: center; }
@@ -85,6 +91,13 @@ main { flex: 1 1 560px; display: flex; min-width: 0; min-height: 0; border-left:
 .down .strip, .down .hold, .down .panel, .down .agent { opacity: .5; }
 .down * { animation-play-state: paused !important; }
 
+/* Janela baixa: o painel é só as abas, e abre por cima do canvas */
+@media (max-height: 699px) and (min-width: 821px) {
+  .app { min-height: 460px; }
+  .panel:not(.raised) > .body { display: none; }
+  .panel.raised { position: relative; z-index: 6; margin-top: -246px; }
+  .is-live .panel.raised { margin-top: -229px; }
+}
 @media (max-width: 1240px) {
   .wide, .lbl, .side > .needs, .side > .pipes, .side > .agents { display: none; }
   .side { flex-basis: 58px; }
@@ -94,6 +107,7 @@ main { flex: 1 1 560px; display: flex; min-width: 0; min-height: 0; border-left:
 @media (max-width: 820px) {
   .app { height: auto; }
   .work, main { flex-direction: column; border-left: 0; }
+  main { flex-basis: auto; }
   .side, .agent, .middle { flex: none; }
   .middle { border-right: 0; }
   .menu { flex-direction: row; }

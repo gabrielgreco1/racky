@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from collections.abc import Callable
 from unittest import mock
 
 from tests.test_engine_world import _HOOK, World, _app, box, source, step
@@ -14,11 +15,28 @@ def priced(row, ctx):
 
 def called(row, ctx):
     return {**row, "names": ",".join(sorted(one["name"] for one in ctx.rows("people")))}
+
+def _names(ctx):
+    return ",".join(sorted(one["name"] for one in ctx.rows("people"))) or None
+
+def marked(rows, ctx):
+    return [{**order, "names": _names(ctx)} for order in ctx.rows("shop")]
+
+def fresh(rows, ctx):
+    return [{"order_id": order["order_id"], "amount": order.get("amount"), "names": _names(ctx)} for order in ctx.rows("shop")]
+
+def arrived(rows, ctx):
+    return [{"order_id": row["order_id"], "amount": row.get("amount")} for row in rows if row["_source"] == "shop"]
 '''}
 SHEET = [source("shop", tables=["orders"]), source("sheet", start={"every": "5m"}, keep=True), step("priced", "shop"),
          box("orders", "priced", key=["order_id"])]
 PEOPLE = [source("shop", tables=["orders"]), source("people", "shop", tables=["customers"], keep=True), step("called", "shop"),
           box("orders", "called", key=["order_id"])]
+
+
+# As duas direções: o pedido novo procura as pessoas, e a pessoa nova refaz os pedidos. Um passo leva as marcas da linha guardada, o outro monta uma do zero.
+BOTH = [[source("shop", tables=["orders"], keep=True), source("people", "shop", tables=["customers"], keep=True), step(name, "shop", "people"),
+         box("orders", name, key=["order_id"])] for name in ("marked", "fresh", "arrived")]
 
 
 def rows(many: int, plan: str = "gold") -> list[dict]:
@@ -28,6 +46,9 @@ def rows(many: int, plan: str = "gold") -> list[dict]:
 class Kept(unittest.TestCase):
     def world(self, nodes=SHEET, **more) -> World:
         return World(self, nodes, files=STEPS, **more)
+
+    def held(self, world: World) -> dict[str, int]:
+        return {source: one["rows"] for source, one in world.state.dump("keep")["all"]["sources"].items()}
 
     def ask(self, world: World, id: int, email: str = "") -> dict:
         """Um pedido chega e olha as linhas guardadas."""
@@ -40,8 +61,11 @@ class Kept(unittest.TestCase):
         return self.ask(world, self.number)["names"]
 
     def person(self, world: World, id: int, name: str, at: float, type: str = "customers/update") -> None:
-        world.send("people", {"id": id, "name": name}, type=type, at=at)
+        self.person_only(world, id, name, at, type)
         world.settle()
+
+    def person_only(self, world: World, id: int, name: str, at: float, type: str = "customers/update") -> None:
+        world.send("people", {"id": id, "name": name}, type=type, at=at)
 
     def test_a_step_sees_the_rows_of_now(self):
         world = self.world()
@@ -52,7 +76,7 @@ class Kept(unittest.TestCase):
         world.fill([{"email": "p1@x.com", "plan": "free"}])
         world.minutes(6)
         self.assertEqual((self.ask(world, 4, "p1@x.com")["plan"], self.ask(world, 5, "p2@x.com")["plan"]), ("free", "gold"))
-        self.assertEqual({name: one["rows"] for name, one in world.state.dump("keep").items()}, {"sheet": 3})
+        self.assertEqual(self.held(world), {"sheet": 3})
         self.assertEqual(len([name for name in world.place.files.all if name.startswith("keep/")]), 1)
 
     def test_the_newest_by_the_time_of_the_event_wins_and_the_deleted_leave(self):
@@ -94,7 +118,7 @@ class Kept(unittest.TestCase):
         self.assertEqual([name for name in read if name.startswith("keep/")], [])
         world.fill(rows(1, "free"))
         world.minutes(6)
-        self.assertEqual({one["rows"] for one in world.state.dump("keep").values()}, {10_000})
+        self.assertEqual(self.held(world), {"sheet": 10_000})
         self.assertEqual([name for name in read if name.startswith("keep/")], [])  # e quem gravou junta a mudança com o que tem na memória
         world.restart()
         self.ask(world, 200)
@@ -115,6 +139,64 @@ class Kept(unittest.TestCase):
         self.person(world, 2, "Bia", world.clock.at - 5)
         self.assertEqual((self.names(world), inside), ("Ana,Bia,Cid", [1]))
         self.assertEqual(len([name for name in world.place.files.all if name.startswith("keep/")]), 1)
+
+    def during(self, world: World, first: Callable[[], None], other: Callable[[], None]) -> None:
+        """`first` chega; quando a conta dela já viu as linhas guardadas e ainda não gravou, chega `other`, que outro processo faz inteiro."""
+        there, real, inside = world.another(), world.engine.hands.step, []
+
+        def step(*given, **more):
+            made = real(*given, **more)
+            if not inside:
+                inside.append(1)
+                other()
+                while messages := world.place.queue.receive(10, 90):
+                    there.work(messages, world.clock.at + 60)
+            return made
+        first()
+        with mock.patch.object(world.engine.hands, "step", step):
+            world.settle()
+        self.assertEqual(inside, [1])
+
+    def test_of_two_that_arrive_together_the_one_that_saw_both_counts(self):
+        """O pedido olhou antes de a pessoa chegar, e grava depois dela. O aviso da pessoa é até mais antigo que o do pedido."""
+        for nodes in BOTH[:2]:
+            with self.subTest(nodes[2]["id"]):
+                world = self.world(nodes)
+                self.during(world, lambda: world.send("shop", {"id": 1, "amount": "5.00"}, type="orders/create"),
+                            lambda: world.send("people", {"id": 1, "name": "Ana"}, type="customers/update", at=world.clock.at - 3))
+                self.assertEqual([row["names"] for row in world.box.rows("orders")], ["Ana"])
+                self.during(world, lambda: world.send("people", {"id": 1, "name": "Ana Prado"}, type="customers/update"),
+                            lambda: world.send("shop", {"id": 1, "amount": "7.00"}, type="orders/updated"))
+                self.assertEqual([(row["names"], row["amount"]) for row in world.box.rows("orders")], [("Ana Prado", "7.00")])
+
+    def test_an_order_that_was_deleted_does_not_come_back(self):
+        """A pessoa chegou, e a conta dela ainda tem o pedido que foi apagado no meio."""
+        world = self.world(BOTH[0])
+        world.send("shop", {"id": 1, "amount": "5.00"}, type="orders/create", at=world.clock.at - 9)
+        world.settle()
+        self.during(world, lambda: self.person_only(world, 2, "Bia", world.clock.at),
+                    lambda: world.send("shop", {"id": 1}, type="orders/delete", at=world.clock.at - 3))
+        self.assertEqual(world.box.rows("orders"), [])
+
+    def test_a_late_event_does_not_change_a_table_that_is_already_ahead(self):
+        for nodes in BOTH:
+            with self.subTest(nodes[2]["id"]):
+                world = self.world(nodes)
+                for amount, at in (("7.00", world.clock.at - 5), ("5.00", world.clock.at - 9)):
+                    world.send("shop", {"id": 1, "amount": amount}, type="orders/updated", at=at)
+                    world.settle()
+                self.assertEqual([row["amount"] for row in world.box.rows("orders")], ["7.00"])
+
+    def test_what_an_old_row_says_again_is_not_news(self):
+        """A lista de preços refaz todos os pedidos. O que a loja disse ontem de uma coluna não passa por cima do que outro app disse hoje."""
+        nodes = [*BOTH[0][:3], source("notes", "shop", tables=["orders"]), box("orders", "marked", "notes", key=["order_id"])]
+        world = self.world(nodes)
+        world.send("shop", {"id": 1, "amount": "5.00", "status": "open"}, type="orders/create", at=world.clock.at - 100)
+        world.settle()
+        world.send("notes", {"id": 1, "status": "packed"}, type="orders/updated", at=world.clock.at - 50)
+        world.settle()
+        self.person(world, 1, "Ana", world.clock.at)
+        self.assertEqual([(row["status"], row["amount"], row["names"]) for row in world.box.rows("orders")], [("packed", "5.00", "Ana")])
 
     def test_too_many_rows_say_what_to_do(self):
         world = self.world()

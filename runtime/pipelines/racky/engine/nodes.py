@@ -19,7 +19,7 @@ from racky.engine.desk import Task
 from racky.engine.hands import Trouble, hurried
 from racky.engine.intake import Intake, Row, Unit, passes
 from racky.engine.kit import GRACE, KEEP, PIECE, Kit, day, digest
-from racky.engine.landing import joined
+from racky.engine.landing import joined, moment
 from racky.engine.match import Match, people
 from racky.engine.rows import row_key
 from racky.engine.target import ROWS, Target
@@ -94,6 +94,10 @@ class Nodes:
                 bad += [(unit.trouble, unit.data) for unit in units if unit.trouble]
                 kept += rows if node.keep else ()
                 out.add(values.encode({**row.data, "_trace": [row.units[0].trace]} for row in rows if passes(node, row.data)))
+        if fetched := shift.notes.get("keep"):  # o que abriu a corrida não diz o que o app manda hoje
+            whole = fetched["cursor"] is None or self._anew(node)
+            title = self._engine.pipeline.connectors[node.connector or ""].title
+            intake.reading.into(shift.tally.data, node.id, title, shift.run["started"], past=not whole and self._cursor(node) is None, whole=whole)
         if kept:  # de uma vez: cada gravação refaz o arquivo inteiro
             intake.keep(kept)
             bad += [(row.units[0].trouble, row.data) for row in kept if row.units[0].trouble]
@@ -136,12 +140,14 @@ class Nodes:
         return [entry for entry in kept["raw"] if entry["pages"]]
 
     def _cursor(self, node: model.Node) -> Any:
-        """De onde perguntar. Um destino que troca a tabela inteira precisa de tudo de novo a cada corrida."""
-        pipeline = self._engine.pipeline
-        if any(one.how == "replace" and node.id in pipeline.upstream(one.id) for one in pipeline.of("destination")):
-            return None
-        doc = self._kit.state.get("cursor", node.id)
+        """De onde perguntar."""
+        doc = None if self._anew(node) else self._kit.state.get("cursor", node.id)
         return doc.data.get("cursor") if doc else None
+
+    def _anew(self, node: model.Node) -> bool:
+        """Um destino que troca a tabela inteira precisa de tudo de novo a cada corrida."""
+        pipeline = self._engine.pipeline
+        return any(one.how == "replace" and node.id in pipeline.upstream(one.id) for one in pipeline.of("destination"))
 
     # Passo e conferência -------------------------------------------------------------------------------------------------------------
     def _step(self, shift: Shift, out: Output) -> None:
@@ -191,7 +197,8 @@ class Nodes:
         node = shift.node
         if self._kit.now() > shift.deadline:
             raise Trouble("stop", f'This did not finish in {node.timeout} seconds. Give it a longer "timeout", or "runs": "job".', mark="timeout")
-        made = self._engine.hands.call(node, node.kind, shift.deadline, batch=batch, **shift.job, **more)
+        with self._engine.keep.shot() as (_, kept):
+            made = self._engine.hands.call(node, node.kind, shift.deadline, batch=batch, keep=kept, **shift.job, **more)
         return made or {"types": {}, "rows": []}
 
     def _match(self, shift: Shift, out: Output) -> None:
@@ -201,7 +208,7 @@ class Nodes:
         into, lost = node.match["into"], []
         match = Match(self._kit, node.id, list(node.match["by"]), [landing.table(one) for one in people(self._engine.pipeline, node)])
         for batch in self._before(shift):
-            found = list(zip(batch["rows"], self._kit.each(lambda row: match.person(row, self._record(row), _moment(row, shift.run["at"])), batch["rows"])))
+            found = list(zip(batch["rows"], self._kit.each(lambda row: match.person(row, self._record(row), moment(row, shift.run["at"])), batch["rows"])))
             lost += [(nobody(node), row) for row, person in found if person is None]
             out.add({"types": {**batch["types"], into: "text"}, "rows": [{**row, into: person} for row, person in found if person]})
         for to, lines in match.lines.items():
@@ -249,7 +256,7 @@ class Nodes:
         if node.how == "merge":
             pipeline = self._engine.pipeline
             by_person = any(one.match and node in people(pipeline, one) for one in pipeline.nodes)
-            moments = [_moment(row, run["at"]) for row in rows] if by_person else range(len(rows))  # na mesma corrida, a última linha é a que vale
+            moments = [moment(row, run["at"]) for row in rows] if by_person else range(len(rows))  # na mesma corrida, a última linha é a que vale
             units = [Unit(_REDO, None, at, next(iter(row.get("_trace") or ()), "")) for at, row in zip(moments, rows)]
             lines = self._engine.landing.merge(node, [Row(row, [unit], self._record(row)) for row, unit in zip(rows, units)], node.after[0], v=None if by_person else v)
             bad = [(unit.trouble, unit.data) for unit in units if unit.trouble]
@@ -265,8 +272,13 @@ class Nodes:
                 shift.notes["sent"] = at + ROWS
                 if at + ROWS < len(lines) and hurried(shift.begun, shift.deadline, self._kit.now()):
                     raise Later(0)
+        self._engine.alerts.wrote(node, lines, target.columns, whole=node.how == "replace")
         files.delete(left)
-        shift.notes["written"] = len(lines)
+        shift.notes["written"] = len(lines) - target.known - target.doubts
+        told = [f"{_messages(target.known)} not sent again." if target.known else "",
+                f"{_messages(target.doubts)} may not have been sent." if target.doubts else ""]
+        if any(told):
+            shift.notes["note"] = " ".join(filter(None, told))
         self._leave_out(shift, bad, len(lines))
 
     # Ajuda ---------------------------------------------------------------------------------------------------------------------------
@@ -371,6 +383,5 @@ def _newest(lines: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return list(newest.values())
 
 
-def _moment(row: Mapping[str, Any], otherwise: float) -> float:
-    """A hora de uma linha. Um passo que faz linhas novas pode não ter levado a marca."""
-    return values.rich(row["_at"], "time").timestamp() if row.get("_at") else otherwise
+def _messages(many: int) -> str:
+    return "1 message" if many == 1 else f"{many} messages"

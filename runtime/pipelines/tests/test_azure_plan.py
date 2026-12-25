@@ -128,6 +128,7 @@ class Packages(Case):
         self.assertEqual({name: data for name, data in found.items() if name.startswith("pipeline/packages/")},
                          {"pipeline/packages/pypdf/__init__.py": b"VERSION = '6.1.0'", "pipeline/packages/azure.txt": b"# to read PDFs\npypdf==6.1.0\n"})
         self.assertEqual(found["requirements.txt"], planner.LANGUAGE)
+        self.assertEqual(package.digest(self.deployer.content(pipeline)), self.plan(pipeline).code)
 
     def test_the_frozen_copy_of_the_plan_is_used_as_it_is(self):
         self.pipeline()

@@ -116,7 +116,8 @@ class ThisMac(unittest.TestCase):
 
     def pipeline(self, mode: str, changes: dict[str, dict], folder: str = "code", name: str = "shop-orders") -> model.Pipeline:
         """Da loja para a tabela, passando por um passo. `changes`: o que muda em cada nó."""
-        config, when = {"url": self.url}, {"schedule": {"every": "24h"}} if mode == "runs" else {}
+        later = time.strftime("%H:%M", time.gmtime(time.time() + 12 * 3600))  # nenhum teste espera pela hora marcada, nem com o relógio adiantado
+        config, when = {"url": self.url}, {"zone": "UTC", "schedule": {"at": later}} if mode == "runs" else {}
         nodes = [{"id": "shop", "kind": "source", "connector": "shop", "config": config},
                  {"id": "clean", "kind": "step", "after": ["shop"], "code": "steps/clean.py"},
                  {"id": "table", "kind": "destination", "after": ["clean"], "connector": "table", "key": ["order_id"], "config": config}]
@@ -136,7 +137,7 @@ class ThisMac(unittest.TestCase):
 
 
 class RealEngine(ThisMac):
-    def computers(self, job):
+    def computers(self, job, wanted):
         """No lugar de um computador do Racky."""
         self.asked.append(job["node"]["id"])
         yield from InProcess().run(job)

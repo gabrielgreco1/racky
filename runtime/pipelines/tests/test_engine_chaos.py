@@ -35,6 +35,7 @@ NODES = [
     source("shop"), source("chat"), source("sheet", start={"every": "5m"}), step("clean", "shop", "chat", "sheet"),
     step("match", "clean", match={"by": ["email", "phone"], "into": "customer_id"}), check("real", "match", title="Real people", rules=[RULE]),
     box("people", "real", key=["customer_id"]), box("alerts", "people", how="append", when=[{"rule": "one_of", "field": "plan", "values": ["gold"]}])]
+TEST = "Real people: not a real name"
 KINDS = ("crash", "crash_after", "fail", "lost")
 SEEDS = [int(os.environ["RACKY_SEED"])] if "RACKY_SEED" in os.environ else range(int(os.environ.get("RACKY_SEEDS", 25)))
 
@@ -60,6 +61,11 @@ class Said:
     at: float
     values: dict[str, Any]
     deleted: bool = False
+    event: str = ""
+
+    def covers(self, old: Said) -> bool:
+        """Diz tudo que a outra dizia, e é mais nova?"""
+        return self is not old and self.record == old.record and self.at >= old.at and (self.deleted or old.values.keys() <= self.values.keys())
 
 
 @dataclass
@@ -75,6 +81,18 @@ class Truth:
     def hold(self, title: str) -> None:
         self.incidents[title] += 1
         self.counts["held"] += 1
+
+    def replaced(self) -> tuple[set[str], set[str]]:
+        """Dos avisos que a conferência recusou, os que têm de sair da espera porque o app mandou versão melhor, e os que podem sair. Entre um e outro fica
+        a versão boa do MEIO: quem chega depois dela só olha a mais nova de todas, e na dúvida espera."""
+        sure, maybe = set(), set()
+        for old in self.refused:
+            newest = max((one for one in (*self.good, *self.refused, *self.broken) if one.record == old.record), key=lambda one: one.at)
+            if newest not in self.broken and newest.covers(old):
+                sure.add(old.event)
+            if any(one.covers(old) for one in (*self.good, *self.refused)):
+                maybe.add(old.event)
+        return sure, maybe
 
     def people(self, *, repaired: bool = False) -> list[dict[str, Any]]:
         """A tabela, sem o id. Quem tem o mesmo e-mail ou telefone é a mesma pessoa, mesmo que a ligação só apareça depois."""
@@ -170,7 +188,9 @@ class Life:
         raise AssertionError("it never ends")
 
 
-class Chaos(unittest.TestCase):
+class Patient(unittest.TestCase):
+    """Ninguém desiste de um evento: nem o motor, nem a fila."""
+
     maxDiff = None
 
     def setUp(self):
@@ -181,9 +201,11 @@ class Chaos(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
+
+class Chaos(Patient):
     def world(self) -> World:
         world = World(self, NODES, files={"steps.py": STEP})
-        world.rough = True
+        world.rough, world.place.queue.limit = True, 0  # nem a fila desiste de ninguém
         return world
 
     def check(self, world: World, truth: Truth, said: str) -> None:
@@ -194,11 +216,15 @@ class Chaos(unittest.TestCase):
         table = [{name: value for name, value in row.items() if value is not None} for row in world.box.rows("people")]
         self.assertEqual(without(table, "customer_id"), truth.people(), said)
         self.assertEqual(sorted(row["email"] for row in world.box.rows("alerts")), truth.alerts(), said)
-        self.assertEqual(world.count(), {name: amount for name, amount in truth.counts.items() if amount}, said)
+        left, (sure, maybe) = {one.event for one in truth.refused} - world.waiting(), truth.replaced()
+        self.assertTrue(sure <= left <= maybe, f"{said}: {sure} <= {left} <= {maybe}")
+        counts, incidents = truth.counts + collections.Counter(ignored=len(left)), truth.incidents - collections.Counter({TEST: len(left)})
+        counts["held"] -= len(left)
+        self.assertEqual(world.count(), {name: amount for name, amount in counts.items() if amount}, said)
         self.assertEqual(world.count("day:2033-05-18"), world.count(), said)
-        self.assertEqual({title: one["waiting"] for title, one in world.incidents().items()}, dict(truth.incidents), said)
+        self.assertEqual({title: one["waiting"] for title, one in world.incidents().items()}, dict(incidents), said)
         batches = [doc for doc in world.state.dump("batch").values() if not doc.get("void")]
-        self.assertEqual((world.held(), world.left(), batches, world.place.queue.waiting), (truth.counts["held"], [], [], []), said)
+        self.assertEqual((world.held(), world.left(), batches, world.place.queue.waiting), (counts["held"], [], [], []), said)
         self.assertEqual(world.count("dest:people")["rows"], len(table), said)
 
     def repair(self, world: World, truth: Truth, said: str) -> None:
@@ -214,6 +240,10 @@ class Chaos(unittest.TestCase):
         never = {title: many for title, many in truth.incidents.items() if title in NEVER}
         self.assertEqual({title: one["waiting"] for title, one in world.incidents().items()}, never, said)
         self.assertEqual((world.held(), world.count().get("held", 0), world.count()["events"]), (*[sum(never.values())] * 2, truth.counts["events"]), said)
+        for incident in world.incidents().values():      # o que nem o conserto resolve a pessoa descarta, e não sobra nada na tela
+            world.engine.discard(incident["id"], by="Ana")
+        world.minutes(3)
+        self.assertEqual((world.held(), world.count().get("held", 0), world.incidents()), (0, 0, {}), said)
 
     def test_random_crashes(self):
         for seed in SEEDS:
@@ -247,7 +277,8 @@ class Chaos(unittest.TestCase):
                 self.short_day(world, (fault, number))
 
     def short_day(self, world: World, fault: tuple[str, int] | None) -> int:
-        """Três apps e um telefone que junta duas pessoas, uma delas com aviso já mandado. Devolve quantas gravações houve."""
+        """Três apps, um telefone que junta duas pessoas, uma delas com aviso já mandado, e um cadastro errado que a loja corrige. Devolve quantas gravações
+        houve."""
         truth, total = Truth(), [0]
 
         def plan(n: int, name: str, write: int) -> str | None:
@@ -264,10 +295,15 @@ class Chaos(unittest.TestCase):
                 ("e1", "chat", {"phone": phone(1), "text": "hi"}, {"phone": phone(1), "last_message": "hi"}),
                 ("e2", "shop", {"email": email(1), "name": "no id"}, None),
                 ("e3", "shop", {"id": 7, "email": email(1), "phone": phone(1), "name": "ana"}, {
-                    "shop_id": "7", "email": email(1), "phone": phone(1), "name": "Ana"})):
+                    "shop_id": "7", "email": email(1), "phone": phone(1), "name": "Ana"}),
+                ("e4", "shop", {"id": 8, "email": email(2), "name": "Test user"}, {"shop_id": "8", "email": email(2), "name": "Test User"}),
+                ("e5", "shop", {"id": 8, "email": email(2), "name": "bia"}, {"shop_id": "8", "email": email(2), "name": "Bia"})):
             life.post(truth, source, id, body=body, at=world.clock.at - 0.5)
-            if said:
-                truth.good.append(Said(id, world.clock.at - 0.5, said))
+            if said and said.get("name") == "Test User":
+                truth.refused.append(Said("shop:8", world.clock.at - 0.5, said, event=id))
+                truth.hold(TEST)
+            elif said:
+                truth.good.append(Said("shop:8" if id == "e5" else id, world.clock.at - 0.5, said))
                 truth.counts["rows"] += 1
             else:
                 truth.hold("Shop sent customers without shop_id")
@@ -279,7 +315,7 @@ class Chaos(unittest.TestCase):
         return total[0]
 
 
-NEVER = ("Shop sent customers without shop_id", "email from Sheet cannot be read")  # não há conserto do lado de cá: voltam a ficar segurados
+NEVER = ("Shop sent customers without shop_id", "email from Sheet cannot be read", "Sheet sent rows without email")  # não há conserto do lado de cá: voltam a ficar segurados
 
 
 class Story:
@@ -309,14 +345,17 @@ class Story:
             row = {"email": email(person), "plan": self.chance.choice(("free", "gold")) if old is None else "gold"}
             if self.chance.random() < 0.5:
                 row["phone"] = phone(person)
+            if old and "phone" in old and not any("phone" in one for other, one in self.sheet.items() if other != person):
+                row["phone"] = phone(person)   # a planilha que perde a coluna inteira é outra história: o motor avisa, e com razão
             if row != old:
                 self.sheet[person] = row
                 self.truth.good.append(Said(f"sheet:{person}", self.world.clock.at, dict(row)))
                 self.truth.counts.update(events=1, rows=1)
-        broken = [{"email": "nobody", "plan": "free"}] if self.number else []
-        if broken and not self.truth.incidents["email from Sheet cannot be read"]:
-            self.truth.counts["events"] += 1
-            self.truth.hold("email from Sheet cannot be read")
+        broken = [{"email": "nobody", "plan": "free"}, {"plan": "free"}] if self.number else []   # na mesma página, cada uma por um motivo
+        if broken and not self.truth.incidents[NEVER[1]]:
+            self.truth.counts["events"] += 2
+            for why in NEVER[1:]:
+                self.truth.hold(why)
         self.world.fill([*self.sheet.values(), *broken])
         filled = self.world.clock.at
         self.world.clock.pass_time(0.5)
@@ -338,7 +377,8 @@ class Story:
         said = {"shop_id": record, "email": email(person), "total": f"{total}.50", "name": name and name.strip().title()}
         if self.chance.random() < 0.6:
             body["phone"] = said["phone"] = self.chance.choice((phone(person), None))
-        id, one = self.post("shop", at, body, "customers/update"), Said(f"shop:{record}", at, said)
+        id = self.post("shop", at, body, "customers/update")
+        one = Said(f"shop:{record}", at, said, event=id)
         if name == "boom":
             self.truth.broken.append(one)
             self.truth.hold("Clean stopped on an error")
@@ -346,7 +386,7 @@ class Story:
         self.told.setdefault(record, []).append(id)
         if name == "Test user":
             self.truth.refused.append(one)
-            self.truth.hold("Real people: not a real name")
+            self.truth.hold(TEST)
         else:
             self.truth.good.append(one)
             self.truth.counts["rows"] += 1
@@ -388,11 +428,9 @@ NIGHT = [source("sheet", start={}), source("shop"), step("clean", "sheet", "shop
          box("copy", "sheet", how="replace"), box("log", "shop", how="append")]
 
 
-class Nights(unittest.TestCase):
+class Nights(Patient):
     """O mesmo caos num pipeline de corridas, que anda de hora em hora e cada vez que a loja avisa. O que para, uma pessoa manda continuar. Em
     metade dos mundos o relógio só passa na hora marcada, como nas nuvens: entre uma e outra, tudo tem de andar pela fila."""
-
-    maxDiff = None
 
     def test_random_crashes(self):
         for seed in SEEDS:

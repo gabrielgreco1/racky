@@ -50,7 +50,7 @@
    "label": "This Mac",
    "logo": "mac",
    "selected": false,
-   "off": null
+   "off": "Apps that send events need a cloud: nothing outside can call this Mac."
   }
  ],
  "actions": [],
@@ -361,6 +361,24 @@
     "drag": false,
     "body": [],
     "foot": null,
+    "x": 506,
+    "y": 377,
+    "w": 160,
+    "h": 62
+   },
+   {
+    "id": "postgres-out",
+    "shape": "card",
+    "mark": {
+     "logo": "postgres"
+    },
+    "title": "customers",
+    "text": "Postgres table",
+    "mono": false,
+    "state": "failed",
+    "drag": false,
+    "body": [],
+    "foot": null,
     "x": 684,
     "y": 377,
     "w": 160,
@@ -568,6 +586,48 @@
      ],
      [
       "L",
+      602,
+      360
+     ],
+     [
+      "Q",
+      586,
+      360,
+      586,
+      377
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "join:postgres-out",
+    "from": "join",
+    "to": "postgres-out",
+    "path": [
+     [
+      "M",
+      942,
+      244
+     ],
+     [
+      "L",
+      942,
+      344
+     ],
+     [
+      "Q",
+      942,
+      360,
+      926,
+      360
+     ],
+     [
+      "L",
       780,
       360
      ],
@@ -593,13 +653,17 @@
     "path": [
      [
       "M",
-      844,
-      408
+      586,
+      439
      ],
      [
-      "L",
-      862,
-      408
+      "C",
+      586,
+      459,
+      942,
+      459,
+      942,
+      439
      ]
     ],
     "curve": null,

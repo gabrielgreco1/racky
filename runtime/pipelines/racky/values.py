@@ -19,6 +19,12 @@ MARKS = ("_source", "_table", "_at", "_trace")  # nossas, vão junto da linha e 
 MAX_ROW = 256 * 1024
 
 
+def one_of(table: str) -> str:
+    """O nome de uma linha desta tabela: "orders" → "order", "deliveries" → "delivery"; "" quando não dá para saber."""
+    name = table.replace("_", " ")
+    return "" if not name.endswith("s") or name.endswith("ss") else name[:-3] + "y" if name.endswith("ies") else name[:-1]
+
+
 def type_of(value: Any) -> str | None:
     """O tipo de um valor; None quando ele é vazio (não diz nada sobre a coluna)."""
     if value is None:

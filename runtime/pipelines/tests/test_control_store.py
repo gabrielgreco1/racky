@@ -1,4 +1,5 @@
 """O que o serviço guarda: volta igual, sobrevive a uma queda no meio, e nome nenhum sai da pasta."""
+import contextlib
 import errno
 import json
 import os
@@ -12,7 +13,7 @@ from pathlib import Path
 
 from racky.control import store as kept
 from racky.control.server import Problem
-from racky.control.store import Change, Link, Planned, Repair, Store, Version, save
+from racky.control.store import Change, Link, Planned, Repair, Shelf, Store, Version, save
 from racky.places.base import Account, Deployment, Item, Plan
 
 ACCOUNT = Account("aws", "123456789012", "acme-data", "ana", "us-east-1", "acme")
@@ -215,7 +216,7 @@ class CrashTests(StoreCase):
         self.shelf.add_version(Version(0, "abc", "f" * 64, 5.0, "app", "First"))
         self.shelf.move("a", 1, 2)
         for junk in (b"", b"\x00\x00", b"[]", b"7", b'{"id": 3}', "ã".encode()[:1], b"null"):
-            for name in ("link.json", "view.json", "choice.json", "changes/c-00000001.json", "plans/p-00000001.json", "repairs/r-00000001/repair.json"):
+            for name in ("link.json", "view.json", "choice.json", "changes/c-00000001.json", "plans/p-00000001.json", "repairs/r-00000001.json"):
                 (self.shelf.folder / name).write_bytes(junk)
             with (self.shelf.folder / "versions.jsonl").open("ab") as file:
                 file.write(junk + b"\n")
@@ -390,6 +391,34 @@ class SafeTests(StoreCase):
         self.assertEqual(self.store.of("daily-orders").deployment, MADE)
         (self.shelf.folder / "link.json").unlink()                  # alguém apagou à mão: quem volta com o nome acha o que está criado
         self.assertEqual(self.store.add("daily-orders", Link("/work/again")).deployment, MADE)
+
+    def test_what_exists_in_another_place_is_not_forgotten_either(self):
+        self.shelf.others = [MADE]
+        with self.assertRaisesRegex(Problem, "still exists in AWS"):
+            self.store.forget("daily-orders")
+        (self.shelf.folder / "others.json").write_text("{")
+        self.assertRaises(Problem, lambda: self.shelf.others)
+        self.assertRaises(Problem, self.store.forget, "daily-orders")
+
+    def test_racky_closed_at_any_point_of_a_change_of_place(self):
+        """Os dois estão sempre no registro, e um só vale."""
+        new = replace(MADE, place="gcp", region="us-central1")
+        write = Shelf.write
+        for left in range(5):
+            with self.subTest(writes=left):
+                self.shelf.deployment, self.shelf.others = MADE, [new]
+                self.writes = left
+
+                def dying(shelf, name, data):
+                    if not self.writes:
+                        raise KeyboardInterrupt
+                    self.writes -= 1
+                    write(shelf, name, data)
+                with unittest.mock.patch.object(Shelf, "write", dying), contextlib.suppress(KeyboardInterrupt):
+                    self.shelf.moved(new)
+                there = [self.shelf.deployment, *self.shelf.others]
+                self.assertEqual(sorted(one.place for one in there), ["aws", "gcp"])
+        self.assertEqual((self.shelf.deployment, self.shelf.others), (new, (MADE,)))
 
     def test_a_new_pipeline_has_nothing_of_an_old_one_with_its_name(self):
         old = self.shelf

@@ -57,7 +57,7 @@ class Flush:
         if kept.get("items"):  # quem estava nesta volta morreu, ou ela esperava o destino
             return max(kept["until"], kept.get("wait", 0))
         if self._kit.state.get("lock", LATER + node.id):
-            return self._rhythm(node, kept)
+            return max(self._rhythm(node, kept), kept.get("wait", 0))
         return max(self._rhythm(node, kept), kept["ask"]) if kept.get("stale") else None
 
     def wake(self, node: model.Node) -> None:
@@ -73,6 +73,7 @@ class Flush:
             return False
         with self._engine.desk.care(batch, [task]):
             self._engine.landing.restage(node, batch.id, body["line"])
+            self._engine.newer.again(node, body["line"], body["held"])
             incident, key = body["held"]
             tally = Tally(self._kit.day())
             tally.staged(node.id)
@@ -113,6 +114,8 @@ class Flush:
     def _turn(self, node: model.Node, turn: Turn, deadline: float) -> bool:
         """Uma volta inteira. False quando o destino não aceitou agora."""
         started, now, kept, target = time.monotonic(), self._kit.now(), turn.kept, Target(self._engine, node, deadline)
+        once = f"flush:{node.id}:{turn.number:09d}"
+        counted = turn.again and self._engine.desk.noted(once)  # quem começou esta volta morreu depois de somar
         lines = self._read(node, turn)
         try:
             if lines:
@@ -122,7 +125,7 @@ class Flush:
             if nothing and (kept.get("done") is None or kept.get("doubt")):
                 raise bad[0][1]  # nunca deu certo, ou nada deu certo por duas voltas seguidas: não são as linhas
         except Trouble as trouble:
-            self._wait(target, turn, trouble)
+            self._wait(target, turn, trouble, counted)
             return False
         tally = Tally(self._kit.day())
         self._hold(node, turn, bad, tally)
@@ -131,12 +134,17 @@ class Flush:
             notes["stale"] = True
         if lines:
             notes |= {"last": now, "ready": target.columns, "doubt": nothing or None, "incident": None if good else kept.get("incident")}
+        if any(line.get("deleted") for line in good):
+            notes["gone"] = self._kit.now() + GRACE  # a folga é a diferença entre os relógios de duas máquinas
         tally.node(node.id, now, rows=len(good), seconds=time.monotonic() - started, calls=int(bool(lines)), state="ok", text="",
                    **({"real": now, "incident": None} if good else {}))
         tally.data["wrote"] = {"to": node.id, "rows": len(good), "total": notes["size"], "at": now if lines else kept.get("last", now)}
-        self._engine.desk.note(tally.data, once=f"flush:{node.id}:{turn.number:09d}")
+        self._engine.desk.note(tally.data, once=once)
         if good and kept.get("incident"):
             hold.release(self._kit, kept["incident"])  # linhas recusadas enquanto o destino estava quebrado voltam com ele
+        good = [line for line in good if "alert" not in line]  # um aviso não é uma linha: ninguém vem depois dele
+        self._engine.newer.wrote(node, good, counted)
+        self._engine.alerts.wrote(node, good, target.columns)
         self._forward(node, turn, good, target.columns)
         self._kit.files.delete(turn.items)
         self._unmark(node, kept.get("mark"))
@@ -146,13 +154,20 @@ class Flush:
     def _read(self, node: model.Node, turn: Turn) -> list[dict[str, Any]]:
         """As linhas desta volta, a mais nova de cada chave. De quem só acrescenta, só as que nenhuma volta completa levou."""
         newest: dict[str, dict[str, Any]] = {}
-        for data in self._kit.each(self._kit.files.get, turn.items):
+        slow: set[str] = set()  # chaves cuja linha vem de um lote que começou antes de esta fila apagar alguma pela última vez
+        for file, data in zip(turn.items, self._kit.each(self._kit.files.get, turn.items)):
+            late = _begun(file) <= turn.kept.get("gone", -1)
             for line in values.from_lines(data or b""):
                 if line["v"] >= newest.get(line["k"], line)["v"]:
                     newest[line["k"]] = line
-        lines = list(newest.values())
+                    (slow.add if late and not line.get("deleted") else slow.discard)(line["k"])
         if merges(node):
-            return lines
+            doubts = sorted(slow)
+            for k, doc in zip(doubts, self._kit.each(lambda k: self._kit.state.get(f"row:{node.id}", k), doubts)):
+                if doc and doc.data.get("deleted") and doc.data["v"] > newest[k]["v"]:
+                    del newest[k]  # apagada enquanto este lote demorava: o destino já a esqueceu, e a mudança velha a traria de volta
+            return list(newest.values())
+        lines = list(newest.values())
         sent = self._kit.each(lambda line: self._kit.state.get(f"row:{node.id}", line["k"]), lines)
         return [{**line, "sent": doc is not None} for line, doc in zip(lines, sent) if doc is None or doc.data["turn"] > turn.kept.get("done", 0)]
 
@@ -177,7 +192,7 @@ class Flush:
     def _sent(self, node: model.Node, line: dict[str, Any], turn: int) -> None:
         self._kit.state.put(f"row:{node.id}", line["k"], {"row": line["row"], "at": self._kit.now(), "turn": turn}, ttl=KEEP)
 
-    def _wait(self, target: Target, turn: Turn, trouble: Trouble) -> None:
+    def _wait(self, target: Target, turn: Turn, trouble: Trouble, counted: bool) -> None:
         """O destino não aceitou. As linhas ficam onde estão, e a espera cresce."""
         node, title = target.node, target.connector.title
         now, tries, tally, notes = self._kit.now(), turn.kept.get("tries", 0) + 1, Tally(self._kit.day()), {}
@@ -191,7 +206,8 @@ class Flush:
             hold.needs_sign_in(self._kit, node)
         self._engine.desk.note(tally.data)
         self._engine.hands.log(node.id, trouble.text, "error")
-        self._engine.turns.rest(turn, now + max(trouble.after or 0, WAITS[min(tries, len(WAITS)) - 1]), tries=tries, error=trouble.text[:500], **notes)
+        until = now + max(trouble.after or 0, WAITS[min(tries, len(WAITS)) - 1])
+        self._engine.turns.rest(turn, until, same=counted, tries=tries, error=trouble.text[:500], **notes)
 
     def _hold(self, node: model.Node, turn: Turn, bad: list[tuple[dict[str, Any], Trouble]], tally: Tally) -> None:
         now = self._kit.now()
@@ -201,6 +217,7 @@ class Flush:
             self._kit.state.put(f"held:{incident}", key, {"to": node.id, "line": line, "rows": 1, "at": now, "why": why, "id": safe_key(f"{key}!{turn.number}")})
             tally.incident(incident, now, about, held=1, example={"to": node.id, "why": why, "at": now, "row": hold.example(line["row"])})
             tally.count("held")
+            self._engine.newer.refused(node, line, incident, key, trouble.kind)
 
     def _forward(self, node: model.Node, turn: Turn, good: list[dict[str, Any]], types: dict[str, str]) -> None:
         """Manda para os nós de depois o que acabou de ser gravado, com as colunas que mudaram desde a última vez que cada linha seguiu."""
@@ -218,6 +235,12 @@ class Flush:
             file = f"raw/{node.id}/{day(now)}/{name}.jsonl"
             self._kit.files.put(file, b"".join(pieces([{"at": now, "types": {"": types}}, *lines])), type="application/x-ndjson")
             self._kit.queue.send([{"t": "rows", "source": node.id, "file": file, "id": name}])
+
+
+def _begun(file: str) -> float:
+    """Quando começou o lote que deixou este arquivo na porta. O nome diz; o de uma corrida não, e conta como antigo."""
+    at = file.rpartition("/")[2].partition("-")[0]
+    return int(at) / 1000 if at.isdecimal() else 0.0
 
 
 def _lock(node: model.Node) -> str:

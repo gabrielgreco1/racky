@@ -17,6 +17,7 @@ from typing import Any
 
 from racky import model
 from racky.control.changes import Changes, edited, undone
+from racky.control.folder import put, unzipped
 from racky.control.gate import Refused
 from racky.control.look import Seen
 from racky.control.parts import Files, Report
@@ -109,8 +110,7 @@ class RunningCase(unittest.TestCase):
 
 
 def swap_content(place: Any, version: str) -> Files:
-    from racky.control.changes import _unzipped
-    return _unzipped(place.files.get(f"code/{version}.zip"))
+    return unzipped(place.files.get(f"code/{version}.zip"))
 
 
 class LiveTests(RunningCase):
@@ -146,6 +146,7 @@ class LiveTests(RunningCase):
         self.assertTrue(asked.wait(5))
         gate.set()
         until(self, lambda: self.changes.live("daily-orders") is not before)
+        until(self, lambda: not any(one.name == "racky-code-daily-orders" for one in threading.enumerate()))
         self.assertIn("return None", (self.changes.live("daily-orders").folder / "steps/clean.py").read_text())
 
     def test_code_that_arrived_damaged_is_never_used(self):
@@ -224,12 +225,18 @@ class ApproveTests(RunningCase):
         self.yes(change)
         self.assertEqual((self.code["sha256"], self.code["by"], self.code["why"]), (change.sha256, "app", "Fix for Clean: the total moved"))
         self.engine.release.assert_called_once_with("i-9")
+        self.engine.again.assert_called_once_with("i-9", set())
         self.assertEqual((self.folder / "steps/clean.py").read_text(), fix)
         version = self.shelf.versions[-1]
         self.assertEqual((version.number, version.kind, version.change, version.node, version.by), (2, "fix", change.id, "clean", "app"))
         self.assertEqual((self.shelf.deployment.code, self.shelf.deployment.version), (change.sha256, change.sha256[:12]))
         self.assertEqual((self.shelf.change(change.id).state, self.shelf.change(other.id).state), ("approved", "stale"), "the other was compared with code that is gone")
         self.parts.agents.tell.assert_called_once()
+
+    def test_an_app_that_was_read_wrong_is_read_again(self):
+        file = "racky/library/exchange_rates/connector.py"
+        self.yes(self.propose(self.on_air() | {file: self.on_air()[file] + b"\n# another way\n"}, incident="i-9"))
+        self.engine.again.assert_called_once_with("i-9", {"exchange_rates"})
 
     def test_a_run_that_stopped_on_this_error_goes_on(self):
         self.place.state.put("incident", "i-9", {"node": "clean", "run": 213, "state": "open"})
@@ -334,9 +341,9 @@ class AloneTests(RunningCase):
         self.parts.agents.tell.assert_not_called()  # numa sessão da pessoa só se escreve por causa de um clique dela
 
     def test_everything_else_waits_for_the_person(self):
-        shop = {"pipeline/connectors/exchange_rates/connector.json": json.dumps(SHOP | {"app": "exchange_rates"}).encode()}
+        shop = {"pipeline/connectors/exchange_rates/connector.json": json.dumps(SHOP | {"app": "exchange_rates", "settings": [{"name": "base"}, {"name": "currencies", "type": "list"}]}).encode()}
         for more, said in (({"auto": "it writes to the app"}, "it writes to the app"), ({"kind": "change"}, "not a fix"), ({"tested": []}, "not every check"),
-                           ({"tested": [{"text": "x", "state": "bad"}]}, "not every check"), ({"files": {"pipeline/steps/more.py": b"y"}}, "more than one file"), ({"files": shop}, "")):
+                           ({"tested": [{"text": "x", "state": "bad"}]}, "not every check"), ({"files": {"pipeline/steps/more.py": b"y"}}, "more than one file"), ({"files": shop}, "new address")):
             with self.subTest(more):
                 self.assertIn(said, self.alone(**more))
                 self.assertEqual(self.on_air()[CLEAN], LINES.encode())
@@ -445,6 +452,14 @@ class HistoryTests(RunningCase):
         self.assertEqual(self.changes.undoes("daily-orders", self.content(steps__clean="new\n")), ())
         change = self.propose(self.on_air() | {CLEAN: LINES.encode()}, kind="change")
         self.assertEqual(change.undoes, "Undoes the fix of Dec 27 to Clean")
+
+    def test_keep_the_fix_brings_back_only_the_files_that_would_go_back(self):
+        self.fixed()
+        self.write("steps/clean.py", LINES)
+        self.write("README.md", "Mine, and new")
+        self.changes.keep("daily-orders")
+        self.assertEqual(((self.folder / "steps/clean.py").read_text(), (self.folder / "README.md").read_text()), (LINES.replace("a = 1", "a = 10"), "Mine, and new"))
+        self.assertEqual(self.changes.undoes("daily-orders", self.content()), ())
 
     def test_going_back_over_several_versions_names_each_one_and_a_new_file_counts(self):
         def version(number: int, **files: str) -> Version:
@@ -616,12 +631,11 @@ class EditedTests(unittest.TestCase):
 
     def test_every_member_of_any_file_can_be_changed_and_taken_out(self):
         for text in ('{"a": 1}', '{"a":1,"b":2}', '{ "a" : [1, {"a": 2}] , "b" : "}," }', '{\n\t"b": null,\n\t"a": {"a": 3},\n\t"c": []\n}'):
-            from racky.control.changes import _put
             data = json.loads(text)
             for name in (*data, "new"):
                 with self.subTest(text=text, name=name):
-                    self.assertEqual(json.loads(_put(text, (name,), "x")), data | {name: "x"})
-                    self.assertEqual(json.loads(_put(text, (name,), None)), {one: value for one, value in data.items() if one != name})
+                    self.assertEqual(json.loads(put(text, (name,), "x")), data | {name: "x"})
+                    self.assertEqual(json.loads(put(text, (name,), None)), {one: value for one, value in data.items() if one != name})
 
     def test_all_the_days_and_a_time_zone_of_its_own(self):
         design = json.loads(self.put("start", at="06:00", days=[str(day) for day in range(7)], zone="Europe/Lisbon"))

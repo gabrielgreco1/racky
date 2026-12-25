@@ -5,7 +5,9 @@ from __future__ import annotations
 import hmac
 import json
 import unittest
+from pathlib import Path
 
+from racky import model
 from racky.engine.core import WebRequest
 from racky.engine.kit import digest
 from tests.test_engine_world import AT, FILES, KEY, ORDERS, TOKEN, World, box, source
@@ -49,6 +51,20 @@ class Receiving(unittest.TestCase):
         self.world.send("shop", ORDER, type="orders/create")
         self.world.settle()
         self.assertEqual(len(self.world.box.rows("orders")), 1)
+
+    def test_an_app_nobody_knows_proves_itself_the_way_the_node_says(self):
+        library = Path(model.__file__).parent / "library" / "webhook"
+        files = {f"connectors/webhook/{name}": (library / name).read_text() for name in ("connector.json", "connector.py")}
+        chosen = {"signature": {"scheme": "hmac", "header": "x-proof", "encoding": "hex"}, "type": "header:x-event", "id": "body:number", "time": "body:when"}
+        world = World(self, [source("bell", "webhook", connection="bell", config={**chosen, "key": ["number"]}), box("calls", "bell", key=["number"])],
+                      files=files, secrets={"bell": {"provider": "webhook", "kind": "key", "fields": {}}})
+        body = json.dumps({"number": "n-7", "when": "2033-05-18T03:00:00Z", "said": "hi"}).encode()
+
+        def ask(**headers: str) -> int:
+            return world.engine.receive(WebRequest("POST", f"/in/bell/{KEY}", {}, {"x-event": "call.made", **headers}, body)).status
+        self.assertEqual((ask(**{"x-webhook-secret": TOKEN}), ask(**{"x-proof": hmac.new(TOKEN.encode(), body, "sha256").hexdigest()})), (401, 200))
+        [message] = [json.loads(json.dumps(one.body)) for one in world.place.queue.receive(5, 1)]
+        self.assertEqual((message["id"], message["type"], message["at"] < AT), ("n-7", "call.made", True))
 
     def test_nothing_that_opens_a_door_is_kept(self):
         self.world.engine.receive(WebRequest("POST", f"/in/shop/{KEY}", {"sig": "s1", "page": "2"}, {

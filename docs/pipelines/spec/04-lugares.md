@@ -39,7 +39,7 @@ Do Mac: `connect(deployment)` monta o MESMO `Place` com o login da pessoa. É as
 - Rótulos em tudo que cria: `racky-managed=true`, `racky-pipeline=<name>` (no formato que a nuvem aceita).
 - Nome de recurso: `racky-<pipeline>-...`, cortado com resumo quando passa do limite. Conta, região e nome entram no plano.
 - `requirements.txt` do pipeline: pacotes prontos (wheel) para a plataforma da nuvem, com `uv pip install --only-binary :all: --python-platform ... --target`, em `pipeline/packages/`
-  dentro do pacote: a troca de código também os leva.
+  dentro do pacote: a troca de código também os leva. `Deployer.content(pipeline)` devolve o pacote inteiro como roda lá, já com eles: é o que o plano congela e o conserto publica.
 
 ## Planejar
 - **Planejar não escreve nada na conta**, nem bucket, nem change set. A lista sai do nosso molde comparado com o que existe (`describe-stacks`, `get-template` e iguais).
@@ -70,7 +70,7 @@ Do Mac: `connect(deployment)` monta o MESMO `Place` com o login da pessoa. É as
   teto por dia e o passo que só a pessoa faz uma vez (liberar o modelo na conta).
 
 ## Particular
-- **AWS** (nota `aws.md`): dois moldes, `base.yaml` (bucket) e `pipeline.yaml`. Function URL precisa das DUAS permissões. Falha parcial de lote devolve
+- **AWS** (nota `aws.md`): dois moldes, `racky-<nome>-data` (o bucket e a tabela: o que fica quando a pessoa guarda os dados) e `racky-<nome>-app` (o resto). Function URL precisa das DUAS permissões. Falha parcial de lote devolve
   `batchItemFailures`. Segredo é criado pela CLI antes do molde, com arquivo 0600. SigV4 próprio, conferido com os vetores públicos da AWS. O change set nasce DEPOIS do sim: se a lista
   dele não for a aprovada, é apagado junto com o que subiu, e o plano novo volta para a pessoa ("The account changed. Review it again.").
 - **Google** (nota `gcp.md`, com mudanças): Pub/Sub entrega por **push** com identidade para o Cloud Run de trabalho. Espera (`delay`) fica em `later/` no State e o relógio devolve. Nunca

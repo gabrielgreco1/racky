@@ -166,7 +166,7 @@
      "logo": "email"
     },
     "title": "Supplier e-mail",
-    "label": "E-mail",
+    "label": "Email",
     "state": "ok",
     "progress": null,
     "by": null,
@@ -310,7 +310,7 @@
     "h": 83
    },
    {
-    "id": "late",
+    "id": "late-orders",
     "shape": "card",
     "mark": {
      "icon": "alert"
@@ -409,12 +409,12 @@
       522,
       49,
       522,
-      59
+      57
      ],
      [
       "L",
       522,
-      56
+      58
      ],
      [
       "Q",
@@ -674,9 +674,9 @@
     "flow": false
    },
    {
-    "id": "orders:late",
+    "id": "orders:late-orders",
     "from": "orders",
-    "to": "late",
+    "to": "late-orders",
     "path": [
      [
       "M",
@@ -699,7 +699,7 @@
   ],
   "pulses": {
    "shop": {
-    "color": "#ecedef",
+    "color": "#95BF47",
     "ms": 751,
     "path": [
      [
@@ -783,7 +783,7 @@
     ]
    },
    "carrier": {
-    "color": "#ecedef",
+    "color": "#5b93f0",
     "ms": 751,
     "path": [
      [
@@ -844,12 +844,12 @@
        522,
        49,
        522,
-       59
+       57
       ],
       [
        "L",
        522,
-       56
+       58
       ],
       [
        "Q",
@@ -897,7 +897,7 @@
       ]
      ],
      "ms": 420,
-     "flash": "late"
+     "flash": "late-orders"
     }
    ],
    "service:mail": [
@@ -971,7 +971,7 @@
       ]
      ],
      "ms": 420,
-     "flash": "late"
+     "flash": "late-orders"
     }
    ],
    "service:sites": [
@@ -1045,7 +1045,7 @@
       ]
      ],
      "ms": 420,
-     "flash": "late"
+     "flash": "late-orders"
     }
    ]
   }

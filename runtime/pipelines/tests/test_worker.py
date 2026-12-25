@@ -105,6 +105,54 @@ class WorkerTests(unittest.TestCase):
             self.assertIn("nope", got["text"])
             self.assertNotIn("abc", got["text"])
 
+    def cookie(self, value, **more):
+        return {"name": "session", "value": value, "domain": "127.0.0.1", "path": "/", "expires": -1, "httpOnly": True, "secure": False, "sameSite": "Lax", **more}
+
+    def test_a_site_changes_the_cookies_on_the_way(self):
+        """O login de um site quase sempre troca o cookie num redirecionamento: o pedido seguinte já leva o novo, e ele nunca aparece no que sai."""
+        def site(seen):
+            if seen.path == "/old":
+                return 302, "", {"location": "/new", "set-cookie": "session=second/value+1; Path=/; HttpOnly"}
+            return 200, {"rows": [{"id": 1, "said": f"hello second/value+1 at {seen.headers['cookie']}"}]}
+        with FakeServer(site) as server:
+            got = self.run_code("""
+                def fetch(ctx):
+                    ctx.log("second/value+1 and second%2Fvalue%2B1") if ctx.config.get("early") else None
+                    yield ctx.http.get(ctx.config["url"] + "/old").json()["rows"]
+                    ctx.log("second/value+1 and second%2Fvalue%2B1")
+                    raise ValueError("second/value+1")
+                """, do="fetch", node={"config": {"url": server.url}}, hosts=["127.0.0.1"], gives={"rows": {}},
+                access={"cookies": [self.cookie("the first value"), self.cookie("not for here", name="other", domain="else.test")], "hide": ["the first value"]})
+        self.assertEqual([seen.headers["cookie"] for seen in server.seen], ["session=the first value", "session=second/value+1"])
+        last = got[-1]["error"]
+        self.assertEqual([one["value"] for one in last.pop("cookies")], ["second/value+1", "not for here"])
+        self.assertEqual((next(m["page"] for m in got if "page" in m)["tables"]["rows"]["rows"], last["text"]), ([{"id": 1, "said": "hello •••• at session=••••"}], "ValueError: ••••"))
+        self.assertNotRegex(json.dumps(got), "second.{1,3}value")
+
+    def test_cookies_come_back_only_when_the_site_changed_them(self):
+        with FakeServer(lambda s: (200, [])) as server:
+            got = self.run_code("def fetch(ctx): return ctx.http.get(ctx.config['url']).json()", do="fetch", node={"config": {"url": server.url}}, hosts=["127.0.0.1"],
+                                gives={"rows": {}}, access={"cookies": [self.cookie("the first value")]})
+        self.assertEqual(list(got[-1]["done"]), ["seconds", "requests"])
+
+    def test_the_last_answers_of_a_run_without_any_credential(self):
+        big = "x" * (1024 * 1024 + 5)
+        def app(seen):
+            return 200, big if seen.path == "/4" else {"id": seen.path, "next_page_token": "abcdef123456", "access_token": "abcdef123456", "key": seen.query.get("key")}
+        with FakeServer(app) as server:
+            got = self.run_code("""
+                def fetch(ctx):
+                    for number in range(5):
+                        ctx.http.request("POST" if number == 3 else "GET", f"{ctx.config['url']}/{number}?page={number}", json={"after": number, "password": "hunter22"} if number == 3 else None)
+                    ctx.stop("enough")
+                """, do="fetch", run=7, node={"config": {"url": server.url}}, hosts=["127.0.0.1"], gives={"rows": {}}, access={"params": {"key": "a secret key"}, "hide": ["a secret key"]})
+        third, fourth, fifth = got[-1]["error"]["answers"]
+        app_says = {"id": "/2", "next_page_token": "abcdef123456", "access_token": "••••", "key": "••••"}
+        self.assertEqual((third["method"], third["status"], third["body"]), ("GET", 200, app_says))
+        self.assertEqual((fourth["method"], fourth["sent"]), ("POST", {"after": 3, "password": "••••"}))
+        self.assertEqual((fifth["cut"], len(fifth["body"])), (True, 1024 * 1024))
+        self.assertEqual(third["url"], f"{server.url}/2?page=2")
+
     def test_code_cannot_leave_its_folder(self):
         for file in ("../secret.py", "/etc/passwd", "nothing.py"):
             got = list(InProcess().run({"do": "test", "folder": str(self.folder), "file": file}))

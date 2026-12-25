@@ -36,16 +36,16 @@
  "actions": [
   {
    "id": "discard",
-   "label": "Discard",
+   "label": "It can be empty",
    "style": "plain",
    "args": {
     "incident": "i-9"
    },
-   "ask": "Discard 12 orders? They will not be saved."
+   "ask": "Let total_price be empty from now on? 12 orders stay as they were saved."
   },
   {
-   "id": "release",
-   "label": "Send them again",
+   "id": "fix.start",
+   "label": "Fix with Claude",
    "style": "outline",
    "args": {
     "incident": "i-9"

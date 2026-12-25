@@ -7,6 +7,7 @@ escrito, letra por letra, no plano que a pessoa aprovou.
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import dataclasses
 import re
 import shlex
@@ -138,7 +139,7 @@ def together(google: Google, ask: Callable[[One], Other], things: Iterable[One],
             google.close()
 
     with ThreadPoolExecutor(width) as pool:
-        for one in [pool.submit(some) for _ in range(min(width, len(things)))]:
+        for one in [pool.submit(contextvars.copy_context().run, some) for _ in range(min(width, len(things)))]:
             one.result()
     return [found[place] for place in range(len(things))]
 

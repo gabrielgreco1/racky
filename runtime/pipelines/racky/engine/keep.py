@@ -1,8 +1,12 @@
 """As fontes com `keep`: a linha atual de cada chave, que qualquer passo lê com `ctx.rows("<fonte>")`.
 
-As linhas moram num arquivo por versão, `keep/<fonte>/<sorteio>.json.gz`, e `keep/<fonte>` no State diz qual vale: {"file", "rows", "at"}. Uma leitura do
-State por linha custaria dólares por dia numa lista de 10.000 preços. Um arquivo nunca muda, então quem já leu um não lê de novo, e um evento de outra
-fonte só lê a ficha.
+As linhas moram num arquivo por versão, `keep/<fonte>/<sorteio>.json.gz`, e a ficha `keep/all` no State diz qual vale para cada uma:
+{"v", "sources": {fonte: {"file", "rows", "at"}}}. Uma leitura do State por linha custaria dólares por dia numa lista de 10.000 preços. Um arquivo nunca
+muda, então quem já leu um não lê de novo, e um evento de outra fonte só lê a ficha.
+
+Uma ficha para todas, e não uma por fonte, porque `v` sobe a cada mudança e põe em ordem as fotos que os passos veem. O pedido e a entrega dele chegam no
+mesmo segundo, e duas contas da mesma linha saem ao mesmo tempo: fica a da foto mais nova, seja qual for a última a gravar (`Landing.merge`). Cada um
+grava o que trouxe ANTES de olhar, então quem trouxe a última novidade de uma linha sempre vê tudo que ela tem.
 
 O arquivo é o que o `worker` lê direto, no formato de `values.encode`, com mais {"keys": [[chave, hora], ...], "gone": {chave: hora}}: de quem é cada linha e
 o que foi apagado há pouco, para um aviso atrasado não trazer de volta.
@@ -10,6 +14,8 @@ o que foi apagado há pouco, para um aviso atrasado não trazer de volta.
 
 from __future__ import annotations
 
+import collections
+import contextlib
 import gzip
 import json
 import secrets
@@ -17,7 +23,7 @@ import shutil
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -25,10 +31,11 @@ from typing import Any
 from racky import model, values
 from racky.engine.kit import DAY, KEEP, Kit
 from racky.engine.rows import row_key
-from racky.ports import ABSENT, Conflict
+from racky.ports import ABSENT, Conflict, Doc
 
 ROWS, SIZE = 200_000, 100 * 1024 * 1024  # o teto de uma fonte. O tamanho é o do JSON aberto, que é o que ocupa a memória
-SPARE = DAY                              # segundos até apagar um arquivo que nenhuma ficha aponta: alguém pode estar gravando
+SPARE = DAY                              # segundos até apagar um arquivo que a ficha não aponta: alguém pode estar gravando
+_ALL = "all"
 
 
 class TooMany(Exception):
@@ -41,6 +48,10 @@ class _Kept:
     rows: dict[str, tuple[float, dict[str, Any]]] = field(default_factory=dict)  # chave → (hora do evento, a linha em JSON puro)
     gone: dict[str, float] = field(default_factory=dict)
 
+    def last(self, key: str) -> float:
+        """A hora da última notícia desta linha: mudou, ou foi apagada."""
+        return max(self.rows[key][0] if key in self.rows else 0, self.gone.get(key, 0))
+
 
 class Keep:
     def __init__(self, kit: Kit, pipeline: Callable[[], model.Pipeline]):
@@ -48,32 +59,50 @@ class Keep:
         self._ours: Path | None = None
         self._known: dict[str, tuple[str, _Kept]] = {}  # fonte → o arquivo que este processo leu ou gravou por último, já aberto
         self._one = threading.Lock()
+        self._using = collections.Counter[str]()       # arquivo deste computador → quantos caminhos o estão usando agora
 
     # Gravar --------------------------------------------------------------------------------------------------------------------------
-    def take(self, node: model.Node, rows: Iterable[tuple[Mapping[str, Any], float, bool]]) -> None:
+    def take(self, node: model.Node, rows: Iterable[tuple[Mapping[str, Any], float, bool]]) -> set[int]:
         """Junta estas linhas: (linha, hora, continua aqui). Ganha a mais nova de cada chave, pela hora do evento; a que foi apagada, ou que não cumpre
-        mais o `when` da fonte, sai. Repetir não muda nada. Lança `TooMany`."""
+        mais o `when` da fonte, sai. Repetir não muda nada. Devolve o lugar das atrasadas, as que perderam para uma guardada mais nova. Lança `TooMany`."""
         news = [(f"{row['_table']}:{row_key(values.plain(row[column]) for column in self.key(node, row['_table']))}", row, at, stays)
                 for row, at, stays in rows]
         while news:
-            doc = self._kit.state.get("keep", node.id)
-            kept = self._open(node.id, doc.data["file"]) if doc else _Kept()
+            _, sources = self._held()
+            before = sources[node.id]["file"] if node.id in sources else ""
+            kept = self._open(node.id, before) if before else _Kept()
             if kept is None:
                 continue  # outro gravou uma versão mais nova e apagou esta
-            new = _joined(kept, news, self._kit.now())
+            late, new = {place for place, (key, _, at, _) in enumerate(news) if at < kept.last(key)}, _joined(kept, news, self._kit.now())
             if new is None:
-                return
+                return late
             name = f"keep/{node.id}/{secrets.token_hex(12)}.json.gz"
             self._kit.files.put(name, _packed(new), type="application/gzip")
-            try:
-                self._kit.state.put("keep", node.id, {"file": name, "rows": len(new.rows), "at": self._kit.now()}, expect=doc.version if doc else ABSENT)
-            except Conflict:  # chegou outra coisa no meio: junta de novo por cima dela
-                self._kit.files.delete([name])
-                continue
-            self._known[node.id] = name, new
-            if doc:
-                self._kit.files.delete([doc.data["file"]])
-            return
+            if self._point(node.id, before, name, len(new.rows)):
+                self._known[node.id] = name, new
+                self._kit.files.delete([before] if before else [])
+                return late
+            self._kit.files.delete([name])  # chegou outra coisa desta fonte no meio: junta de novo por cima dela
+        return set()
+
+    def _held(self) -> tuple[Doc | None, dict[str, dict[str, Any]]]:
+        doc = self._kit.state.get("keep", _ALL)
+        return doc, doc.data["sources"] if doc else {}
+
+    def _point(self, source: str, before: str, name: str, rows: int) -> bool:
+        """Troca o arquivo que vale para esta fonte. Falso quando já não é `before` que está lá. A mudança de outra fonte não refaz nada."""
+        while True:
+            doc, sources = self._held()
+            there = sources[source]["file"] if source in sources else ""
+            if there == name:
+                return True  # era a nossa gravação, com a resposta perdida no caminho
+            if there != before:
+                return False
+            now = self._kit.now()
+            with contextlib.suppress(Conflict):
+                self._kit.state.put("keep", _ALL, {"v": max(doc.data["v"] + 1 if doc else 0, int(now * 1000)),
+                                                   "sources": {**sources, source: {"file": name, "rows": rows, "at": now}}}, expect=doc.version if doc else ABSENT)
+                return True
 
     def key(self, node: model.Node, table: str) -> tuple[str, ...]:
         """As colunas que dizem qual é cada linha: as do nó, ou as da tabela."""
@@ -91,28 +120,41 @@ class Keep:
         return kept
 
     # Ler -----------------------------------------------------------------------------------------------------------------------------
-    def files(self, pipeline: model.Pipeline) -> dict[str, str]:
-        """{fonte: arquivo deste computador com as linhas de agora}, para o pedido do `worker`."""
-        return {node.id: str(self._file(node.id)) for node in pipeline.of("source") if node.keep}
+    @contextlib.contextmanager
+    def shot(self) -> Iterator[tuple[int, dict[str, str]]]:
+        """Uma foto de todas as fontes no mesmo instante: o número dela e {fonte: arquivo deste computador}, para o pedido do `worker`. Os arquivos ficam
+        enquanto alguém os usa. Num pipeline sem `keep` não há o que ler, e o número é 0."""
+        sources = [node.id for node in self._pipeline().of("source") if node.keep]
+        v, files = self._look(sources) if sources else (0, {})
+        try:
+            yield v, files
+        finally:
+            with self._one:
+                self._using.subtract(files.values())
 
-    def _file(self, source: str) -> Path:
+    def _look(self, sources: list[str]) -> tuple[int, dict[str, str]]:
         with self._one:
             while True:
-                doc = self._kit.state.get("keep", source)
-                name = doc.data["file"] if doc else f"keep/{source}/none"
-                here = self._folder() / name.replace("/", "~")
-                if here.exists():
-                    return here
-                data = self._kit.files.get(name) if doc else _packed(_Kept())
-                if data is None:
-                    continue  # trocaram o arquivo entre a ficha e a leitura
-                for old in here.parent.glob(f"keep~{source}~*"):  # no Mac há passos rodando ao mesmo tempo, e um deles pode abrir o de antes só no fim
-                    if self._kit.place.name != "mac" or old.stat().st_mtime < time.time() - 3600:
-                        old.unlink(missing_ok=True)
-                part = here.with_name(f"{here.name}.{secrets.token_hex(4)}")
-                part.write_bytes(data)
-                part.replace(here)
-                return here
+                doc, held = self._held()
+                files = {id: here for id in sources if (here := self._file(id, held[id]["file"] if id in held else ""))}
+                if len(files) == len(sources):  # senão trocaram um arquivo entre a ficha e a leitura
+                    self._using.update(files.values())
+                    return doc.data["v"] if doc else 0, files
+
+    def _file(self, source: str, name: str) -> str | None:
+        here = self._folder() / (name or f"keep/{source}/none").replace("/", "~")
+        if here.exists():
+            return str(here)
+        data = self._kit.files.get(name) if name else _packed(_Kept())
+        if data is None:
+            return None
+        for old in here.parent.glob(f"keep~{source}~*"):  # no Mac outro processo pode abrir o de antes só no fim
+            if not self._using[str(old)] and (self._kit.place.name != "mac" or old.stat().st_mtime < time.time() - 3600):
+                old.unlink(missing_ok=True)
+        part = here.with_name(f"{here.name}.{secrets.token_hex(4)}")
+        part.write_bytes(data)
+        part.replace(here)
+        return str(here)
 
     def _folder(self) -> Path:
         """`place.info["keep"]`: onde o Mac deixa o código preso ler."""
@@ -127,7 +169,7 @@ class Keep:
     # Limpar --------------------------------------------------------------------------------------------------------------------------
     def tidy(self) -> None:
         """Os arquivos de quem morreu entre gravar e trocar a ficha."""
-        used, after = {doc.data["file"] for doc in self._kit.state.list("keep", limit=1000)}, ""
+        used, after = {one["file"] for one in self._held()[1].values()}, ""
         while files := self._kit.files.list("keep/", after=after):
             self._kit.files.delete([file.key for file in files if file.key not in used and file.modified < self._kit.now() - SPARE])
             after = files[-1].key

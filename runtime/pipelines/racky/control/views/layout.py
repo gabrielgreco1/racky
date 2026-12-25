@@ -128,7 +128,7 @@ def _to_column(hub: int, port: int) -> Path:
     start = SERVICE_X + SERVICE_W
     if abs(hub - port) < 2:
         return [["M", start, hub], ["L", COLUMN_X - 2, hub]]
-    turn = 10 if port > hub else -10
+    turn = min(10, abs(port - hub) // 2) * (1 if port > hub else -1)
     return [["M", start, hub], ["L", 512, hub], ["Q", 522, hub, 522, hub + turn], ["L", 522, port - turn], ["Q", 522, port, 532, port], ["L", COLUMN_X - 2, port]]
 
 
@@ -222,7 +222,7 @@ def steps(nodes: list[Node], links: list[tuple[str, str]], *, moved: dict[str, t
     wires = [_step_wire(boxes[a], boxes[b], "down" if under.get(b) == a else "side") for a, b in links]
     if ghost and links:
         ends = [n["id"] for n in nodes if role[n["id"]] in ("check", "step")] or [nodes[-1]["id"]]
-        wires.append(wire(f"{ends[-1]}:{ghost['id']}", ends[-1], ghost["id"], curve="side", style="dash", tone="dim", ports=True))
+        wires.append(wire(f"{ends[-1]}:{ghost['id']}", ends[-1], ghost["id"], curve="side", style="dash", tone="dim"))
     return {"kind": "steps", "size": [max(860, width, right), max(height, bottom)], "fit": [0.7, 1.25], "dots": True, "titles": [], "lanes": [],
             "nodes": list(boxes.values()), "wires": wires, "pulses": {}, "flow": {}}
 
@@ -266,7 +266,7 @@ def _tall_height(node: Node) -> int:
 
 
 def _step_wire(a: Node, b: Node, curve: str) -> dict[str, Any]:
-    going = b["state"] in ("running", "fixing") and a["state"] == "ok"
+    going = b["state"] == "running" and a["state"] == "ok"
     tone = "live" if going else "strong" if a["state"] == "ok" and b["state"] != "waiting" else "dim"
     return wire(f"{a['id']}:{b['id']}", a["id"], b["id"], curve=curve, tone=tone, ports=True, flow=going)
 

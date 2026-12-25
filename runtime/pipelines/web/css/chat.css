@@ -1,0 +1,72 @@
+/* A conversa com um agente. As falas têm o desenho da coluna do agente das imagens aprovadas. */
+
+.chat { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.chat > header { display: flex; align-items: center; gap: 10px; min-height: 55px; padding: 11px 16px; border-bottom: 1px solid var(--rule); }
+.chat h1 { font-size: 17px; line-height: 24px; font-weight: 600; letter-spacing: -.01em; }
+.chat .scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-anchor: none; }
+.talked { display: flex; flex-direction: column; gap: 15px; max-width: 808px; margin: 0 auto; padding: 24px; }
+.earlier { align-self: center; }
+.mine { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; max-width: min(560px, 85%); }
+.mine p { max-width: 100%; padding: 8px 12px; border-radius: 12px; background: var(--active); font-size: 14px; line-height: 21px; white-space: pre-wrap;
+  overflow-wrap: anywhere; }
+.mine time { color: var(--ink-4); font-size: 12px; line-height: 16px; }
+.noted { display: flex; gap: 11px; color: var(--ink-3); overflow-wrap: anywhere; }
+.noted .dot { margin-top: 5px; }
+
+.prose { display: flex; flex-direction: column; gap: 10px; min-width: 0; font-size: 14px; line-height: 21px; overflow-wrap: anywhere; }
+.prose p { white-space: pre-line; }
+.prose h3, .prose h4 { margin: 6px 0 0; font-size: 15px; line-height: 22px; font-weight: 600; }
+.prose h4 { font-size: 14px; line-height: 21px; }
+.prose strong { font-weight: 600; }
+.prose ul, .prose ol { display: flex; flex-direction: column; gap: 5px; margin: 0; padding-left: 22px; }
+.prose li::marker { color: var(--ink-4); }
+.prose li > * + * { margin-top: 5px; }
+.prose code { padding: 1px 5px; border-radius: 5px; background: var(--hover); font-size: 12.5px; }
+.prose a { text-decoration: underline; text-decoration-color: var(--outline); text-underline-offset: 3px; }
+.prose a:hover { text-decoration-color: currentColor; }
+.where-to { color: #a9c8ff; unicode-bidi: isolate; }
+.chat pre { margin: 0; max-height: 420px; padding: 10px 12px; overflow: auto; border: 1px solid var(--rule); border-radius: 10px; background: #0b0c0e;
+  color: #d6d8dc; font-size: 12px; line-height: 19px; white-space: pre; }
+.prose .table-box { align-self: flex-start; font-size: 13px; line-height: 18px; }
+
+.tool { min-width: 0; border: 1px solid #26282d; border-radius: 10px; background: var(--card); }
+.tool summary, .tool .summary { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 0 12px; border-radius: 9px; list-style: none; }
+.tool summary { cursor: pointer; }
+.tool summary::-webkit-details-marker { display: none; }
+.tool summary:hover { background: var(--raised); }
+.tool .strong { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.tool .said { flex: 1; color: var(--ink-4); font-size: 12px; }
+.tool summary > .icon { color: var(--ink-4); transition: transform .15s; }
+.tool[open] summary > .icon { transform: rotate(90deg); }
+.tool[open] .said { visibility: hidden; }
+.tool pre { margin: 0 8px 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sign { flex: none; display: flex; color: var(--ink-4); }
+.sign.ok { color: #3ecf8e; }
+.sign.bad { color: #ff6568; }
+
+.chat .asks { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid #3a5480; border-radius: 12px; background: #1d2a40; }
+.chat .asks p { font-size: 14px; line-height: 21px; overflow-wrap: anywhere; }
+.chat .asks ul { margin: 0; padding-left: 20px; }
+.chat .asks .small { color: #a9c8ff; font-size: 12px; line-height: 16px; font-weight: 500; }
+
+.writer { flex: none; display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 808px; margin: 0 auto; padding: 0 24px 18px; }
+.writer .small { color: var(--ink-3); }
+.write { display: flex; align-items: flex-end; gap: 6px; padding: 5px 5px 5px 14px; border: 1px solid var(--segment); border-radius: 14px;
+  background: var(--chrome); }
+.write:focus-within { border-color: #8b8f98; }
+.write textarea { flex: 1; min-width: 0; max-height: 220px; padding: 6px 0; border: 0; outline: 0; background: none; font-size: 14px; line-height: 22px;
+  resize: none;
+  field-sizing: content; }
+.write button { flex: none; display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px; }
+.write .send { background: #e6e8ec; color: #171717; }
+.write .send:hover { background: #fff; }
+.write .send[aria-disabled] { background: var(--active); color: var(--ink-4); cursor: default; }
+.write .stop:hover { background: #23252a; }
+.writer[aria-busy] .send { opacity: .5; }
+
+@media (max-width: 820px) {
+  .app:has(.chat) { height: 100dvh; min-height: 480px; }           /* o campo de escrever está sempre à vista: quem rola é a conversa */
+  .work:has(> main > .chat), main:has(> .chat) { flex: 1 1 0; min-height: 0; }
+  .talked { padding: 16px; }
+  .writer { padding: 0 16px 12px; }
+}

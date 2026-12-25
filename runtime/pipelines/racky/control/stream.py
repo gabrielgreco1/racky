@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 PING_SECONDS = 15.0
+LOOK_SECONDS = 1.0       # de quanto em quanto tempo uma ligação parada confere se ainda há alguém do outro lado
 MIN_GAP = 0.25          # um tópico repinta no máximo 4 vezes por segundo
 MAX_PULSES = 6          # por fluxo e por segundo; o resto só aparece na contagem
 
@@ -31,6 +32,7 @@ class Listener:
         self._sent: dict[str, float] = {}
         self._revs: dict[str, Any] = {}
         self._pulses: deque[dict[str, Any]] = deque(maxlen=MAX_PULSES)
+        self._gone: list[str] = []
         self._closed = False
 
     def put(self, topic: str, doc: dict[str, Any]) -> None:
@@ -38,6 +40,15 @@ class Listener:
             if (doc.get("rev") or 0) >= (self._docs.get(topic, {}).get("rev") or 0):    # o da abertura fica pronto depois de um que mudou no meio
                 self._docs[topic] = doc
             self._ready.notify()
+
+    def gone(self, topic: str) -> None:
+        """O que estava na tela não existe mais. Uma vez: só se algo dele já foi mandado."""
+        with self._ready:
+            if topic in self._revs or topic in self._docs:
+                self._docs.pop(topic, None)
+                self._revs.pop(topic, None)
+                self._gone.append(topic)
+                self._ready.notify()
 
     def pulse(self, topic: str, pulse: dict[str, Any]) -> None:
         with self._ready:
@@ -58,6 +69,8 @@ class Listener:
                 now = self._clock()
                 while self._pulses:
                     batch.append(self._pulses.popleft())
+                batch += [{"topic": topic, "gone": True} for topic in self._gone]
+                self._gone.clear()
                 for topic in list(self._docs):
                     gap = self._sent.get(topic, -1e9) + MIN_GAP - now
                     if gap > 0:
@@ -73,12 +86,12 @@ class Listener:
                     if now - last >= PING_SECONDS:
                         batch.append({"ping": int(time.time())})
                     else:
-                        self._ready.wait(min(wait, last + PING_SECONDS - now))
-                        continue
+                        self._ready.wait(min(wait, LOOK_SECONDS, last + PING_SECONDS - now))
             if not alive():
                 return
-            last = self._clock()
-            yield from batch
+            if batch:
+                last = self._clock()
+                yield from batch
 
 
 class Hub:
@@ -111,6 +124,10 @@ class Hub:
     def pulse(self, topic: str, pulse: dict[str, Any]) -> None:
         for listener in self._of(topic):
             listener.pulse(topic, pulse)
+
+    def gone(self, topic: str) -> None:
+        for listener in self._of(topic):
+            listener.gone(topic)
 
     def close(self) -> None:
         with self._lock:

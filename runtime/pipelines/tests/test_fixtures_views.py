@@ -99,6 +99,14 @@ class ServerExamplesTests(unittest.TestCase):
             self.assertEqual(examples.document(f"panel/customer-360/steps/{node}/live", {}, serve.Who("app"))["title"], title)
         self.assertEqual(examples.document("panel/customer-360/steps/postgres/build", {}, serve.Who("app"))["body"]["kind"], "build")
 
+    def test_what_the_person_reads_stays_until_they_ask_for_the_new_one(self):
+        examples, topic, me = serve.Examples(), "panel/hotel-prices/where/hotels/plan", serve.Who("app")
+        self.assertIsNone(examples.document(topic, {}, me)["newer"])
+        examples.plan = "hotel-prices.panel.plan.update"
+        old = examples.document(topic, {"shown": "p-1"}, me)
+        self.assertEqual((old["body"]["hash"], old["actions"], old["newer"]["text"]), ("5f0c", [], "The plan changed"))
+        self.assertEqual(examples.document(topic, {}, me)["body"]["hash"], "81aa")
+
     def test_ids_fit_in_an_address(self):
         for name, doc in docs().items():
             for at, value in walk(doc):

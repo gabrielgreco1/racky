@@ -25,7 +25,10 @@
   {
    "id": "remove",
    "label": "Remove",
-   "style": "danger"
+   "style": "danger",
+   "args": {
+    "place": "aws"
+   }
   },
   {
    "id": "plan.make",
@@ -141,11 +144,11 @@
   ],
   "files": [
    {
-    "path": "pipeline.yaml",
+    "path": "racky-hotel-prices-app.json",
     "label": "CloudFormation"
    },
    {
-    "path": "base.yaml",
+    "path": "racky-hotel-prices-data.json",
     "label": "CloudFormation, files"
    }
   ],

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from fixtures.build_views import (FIX_TABS, SOURCE_TABS, act, card, connections, customer, customer_agent, ghost, hotel, icon, logo, many, menu,
+from fixtures.build_views import (FIX_TABS, SOURCE_TABS, account_menu, act, card, connections, customer, customer_agent, ghost, hotel, icon, logo, many, menu,
                                   panel, plan, said, step, thing)
-from racky.control.views import layout
+from racky.control.views import facts, layout
 
 HOTELS = logo("@hotel-prices/hotels_example")
 CARRIER = logo("@customer-360/carrier_portal")
@@ -68,10 +68,10 @@ def _with(doc: dict[str, Any], states: dict[str, tuple[str, str, str]]) -> dict[
 
 
 def running() -> dict[str, Any]:
-    doc = _with(hotel("review"), {"hotels": ("ok", "1,291 rows in 38 s", "neutral"), "clean-prices": ("running", "Cleaning 1,291 rows", "neutral"), "prices-look-right": ("waiting", "Waiting", "neutral")})
+    doc = _with(hotel("review", 214), {"hotels": ("ok", "1,291 rows in 38 s", "neutral"), "clean-prices": ("running", "Cleaning 1,291 rows", "neutral"), "prices-look-right": ("waiting", "Waiting", "neutral")})
     wires = [w | {"tone": "live", "flow": True} if w["to"] == "clean-prices" else w for w in doc["canvas"]["wires"]]
     return doc | {"badge": {"text": "Running", "tone": "neutral"}, "actions": [act("stop", "Stop", icon="cross", args={"run": 214})], "menu": menu("hotel-prices", running=True),
-                  "canvas": doc["canvas"] | {"wires": wires}, "strip": doc["strip"] | {"text": "Run 214 started at 14:02", "action": None}, "select": {"node": "clean-prices", "tab": "logs"}}
+                  "canvas": doc["canvas"] | {"wires": wires}, "strip": doc["strip"] | {"bars": [*doc["strip"]["bars"][:-1], doc["strip"]["bars"][-1] | {"h": 21, "tone": "neutral", "title": "Run 214, running"}], "text": "Run 214 started at 14:02", "action": None}, "select": {"node": "clean-prices", "tab": "logs"}}
 
 
 def fixing() -> dict[str, Any]:
@@ -80,7 +80,7 @@ def fixing() -> dict[str, Any]:
 
 
 def paused() -> dict[str, Any]:
-    doc = hotel("healthy")
+    doc = _with(hotel("healthy"), {"start": ("ok", "Paused", "neutral")})
     return doc | {"badge": {"text": "Paused", "tone": "neutral"}, "actions": [act("unpause", "Resume", "primary", icon="play")], "menu": menu("hotel-prices", paused=True), "strip": doc["strip"] | {"action": None}}
 
 
@@ -97,7 +97,8 @@ def limit() -> dict[str, Any]:
 
 
 def holding() -> dict[str, Any]:
-    return customer() | {"notice": {"tone": "warn", "text": "12 orders are waiting. Shopify stopped sending total_price.", "action": act("ui.select", "See them", args={"node": "shopify", "tab": "held"})}}
+    return customer() | {"notice": {"tone": "warn", "text": "Shopify stopped sending total_price. 12 orders were saved without it.",
+                                    "action": act("ui.select", "See them", args={"node": "shopify", "tab": "held:i-9"})}, "select": {"node": "shopify", "tab": "held:i-9"}}
 
 
 # ---- onde roda
@@ -114,17 +115,17 @@ def _group(id: str, mark: dict[str, str], title: str, marks: list[dict[str, str]
     return card(id, mark, title, None, "ok", body=[{"type": "marks", "marks": marks[:4], "more": max(0, len(marks) - 4)}], lane=lane)
 
 
-def _live_where(base: dict[str, Any], place: str, groups: list[tuple[str, dict[str, str], str, str]], steps_: list[tuple[str, str, str]], ends: list[tuple[str, str, str, str]], cost: str) -> dict[str, Any]:
+def _live_where(base: dict[str, Any], place: str, groups: list[tuple[str, dict[str, str], str, str]], steps_: list[tuple[str, str, str]], ends: list[tuple[str, str, str, str]], cost: str, to: list[tuple[str, str]]) -> dict[str, Any]:
     """Ao vivo: uma caixa por JEITO DE CHEGAR, depois os passos. As duas primeiras colunas são os grupos."""
     shown = {g["id"]: g for g in base["canvas"]["nodes"] if g["shape"] == "service"}
     tiles = [n for n in base["canvas"]["nodes"] if n["shape"] == "tile"]
     boxes = [_group(f"service:{i}", mark, title, marks, lane) for i, mark, title, lane in groups if f"service:{i}" in shown for marks in [of_group(base, i)]]
     boxes += [card(i, logo("python"), title, text, "ok", lane="function") for i, title, text in steps_]
     lanes = [{"id": i, "mark": logo(m), "title": t, "text": x, "drop": d} for i, m, t, x, d in LANES[place]] + [{"id": "data", "mark": icon("table"), "title": "Your data", "text": "where it ends up"}]
-    data = [card(i, logo(m), title, text) for i, m, title, text in ends]
-    links = [("clock", "service:asked"), ("clock", "service:sites"), *((f"service:{g[0]}", steps_[0][0]) for g in groups), *((a[0], b[0]) for a, b in zip(steps_, steps_[1:])), *((steps_[-1][0], e[0]) for e in ends[:1]),
-             *((a[0], b[0]) for a, b in zip(ends, ends[1:]))]
-    return base | {"view": "where", "places": places(place), "actions": [], "notice": None, "strip": {"kind": "where", "selected": "today", "text": cost, "options": [{"id": "today", "label": "Today"}, {"id": "claude", "label": "Claude's choice"}]},
+    states = {n["id"]: n["state"] for n in base["canvas"]["nodes"]}
+    data = [card(i, logo(m), title, text, states[i]) for i, m, title, text in ends]
+    links = [("clock", "service:asked"), ("clock", "service:sites"), *((f"service:{g[0]}", steps_[0][0]) for g in groups), *((a[0], b[0]) for a, b in zip(steps_, steps_[1:])), *to]
+    return base | {"view": "where", "places": places(place, {"mac": "Apps that send events need a cloud: nothing outside can call this Mac."}), "actions": [], "notice": None, "strip": {"kind": "where", "selected": "today", "text": cost, "options": [{"id": "today", "label": "Today"}, {"id": "claude", "label": "Claude's choice"}]},
                    "canvas": layout.where(lanes, card("clock", icon("clock"), "Clock", "every 15 minutes"), boxes, data, links), "select": {"node": "service:webhooks", "tab": "plan"}}
 
 
@@ -144,33 +145,34 @@ GROUPS = [("webhooks", logo("webhook"), "Webhooks", "function"), ("asked", icon(
 
 def customer_where() -> dict[str, Any]:
     return _live_where(customer(), "aws", GROUPS, [("clean", "Clean", "dates, money, repeats"), ("join", "Join", "same person, one row")],
-                       [("customers", "bigquery", "customers", "BigQuery table"), ("slack", "slack", "#sales", "Slack channel")], "Nothing stays on between events. Under US$ 1 a month.")
+                       [("customers", "bigquery", "customers", "BigQuery table"), ("slack", "slack", "#sales", "Slack channel")], "Nothing stays on between events. Under US$ 1 a month.", [("join", "customers"), ("customers", "slack")])
 
 
 def many_where() -> dict[str, Any]:
     return _live_where(many(), "gcp", GROUPS, [("clean", "Clean", "dates, money, repeats"), ("join", "Join", "same person, one row")],
-                       [("bigquery", "bigquery", "customers", "BigQuery table"), ("slack-out", "slack", "#sales", "Slack channel")], "Nothing stays on between events. About US$ 4 a month.")
+                       [("bigquery", "bigquery", "customers", "BigQuery table"), ("postgres-out", "postgres", "customers", "Postgres table"), ("slack-out", "slack", "#sales", "Slack channel")], "Nothing stays on between events. About US$ 4 a month.",
+                       [("join", "bigquery"), ("join", "postgres-out"), ("bigquery", "slack-out")])
 
 
 def orders(view: str) -> dict[str, Any]:
     """Um pipeline inteiro neste Mac: sem webhook, tudo é perguntado."""
     sources = [("shop", "shopify", "Shopify", "orders, every 5 minutes"), ("prices", "email", "Supplier e-mail", "a list by e-mail"), ("carrier", "@orders-sync/carrier_portal", "Carrier", "every 30 minutes")]
-    links = [("shop", "one-table"), ("prices", "one-table"), ("carrier", "one-table"), ("one-table", "orders"), ("orders", "late")]
+    links = [("shop", "one-table"), ("prices", "one-table"), ("carrier", "one-table"), ("one-table", "orders"), ("orders", "late-orders")]
     base = {"rev": 1, "name": "orders-sync", "client": None, "mode": "live", "place": "mac", "badge": {"text": "Live", "tone": "good"}, "views": customer()["views"], "view": view, "places": None, "actions": [],
             "menu": menu("orders-sync", place="this Mac"), "notice": None, "select": {"node": "shop", "tab": "arrives"},
             "strip": {"kind": "live", "on": True, "mark": logo("email"), "title": "Supplier e-mail", "text": "New price list, 412 rows", "count": "96 events today", "action": act("ui.hold_view", "Pause", "plain", icon="pause")}}
     if view == "where":
-        boxes = [card(i, logo(m), t, x) for i, m, t, x in sources] + [card("one-table", logo("python"), "One table", "price and shipment"), card("orders", logo("postgres"), "orders", "Postgres table"), card("late", icon("alert"), "Late orders", "tells you once")]
+        boxes = [card(i, logo(m), t, x) for i, m, t, x in sources] + [card("one-table", logo("python"), "One table", "price and shipment of each order"), card("orders", logo("postgres"), "orders", "Postgres table"), card("late-orders", icon("alert"), "Late orders", "tells you once")]
         return base | {"places": places("mac"), "strip": {"kind": "where", "selected": "today", "text": "Works while this Mac is on and Racky is open. Free.", "options": [{"id": "today", "label": "Today"}]},
                        "canvas": layout.here({"id": "mac", "mark": logo("mac"), "title": "This Mac", "text": "everything runs here"}, boxes, links), "select": {"node": "shop", "tab": "plan"}}
-    tiles = [{"id": i, "shape": "tile", "mark": logo(m), "title": t, "label": {"shop": "Shopify", "prices": "E-mail", "carrier": "Carrier"}[i], "state": "ok", "progress": None, "by": None, "drag": False} for i, m, t, _ in sources]
+    tiles = [{"id": i, "shape": "tile", "mark": logo(m), "title": t, "label": {"shop": "Shopify", "prices": "Email", "carrier": "Carrier"}[i], "state": "ok", "progress": None, "by": None, "drag": False} for i, m, t, _ in sources]
     peek = lambda id, text, mark="racky": {"id": id, "shape": "service", "state": "ok", "drag": False, "rows": [{"mark": logo("mac"), "title": "This Mac", "text": text, "tone": "neutral"}]}  # noqa: E731
-    groups = [layout.Group("asked", icon("clock"), "APIs and databases", [tiles[0]], peek("service:asked", "asks every 5 minutes")),
+    groups = [layout.Group("asked", icon("clock"), "APIs and databases", [tiles[0]], peek("service:asked", "asks every 5 minutes"), colors={"shop": facts.COLORS["shopify"]}),
               layout.Group("mail", icon("mail"), "E-mail", [tiles[1]], peek("service:mail", "looks every minute")),
-              layout.Group("sites", icon("monitor"), "No API", [tiles[2]], peek("service:sites", "opens the site"))]
+              layout.Group("sites", icon("monitor"), "No API", [tiles[2]], peek("service:sites", "opens the site"), colors={"carrier": facts.OWN})]
     cards = [card("one-table", logo("python"), "One table", "price and shipment of each order", body=[{"type": "join", "to": "Order 5821", "marks": [logo("shopify"), logo("email"), logo("@orders-sync/carrier_portal")]}]),
-             card("orders", logo("postgres"), "Postgres", "updated just now", text_tone="good", body=[{"type": "count", "value": "3,418", "label": "orders"}]), card("late", icon("alert"), "Late orders", "tells you once")]
-    return base | {"canvas": layout.live(groups, cards, [("one-table", "orders"), ("orders", "late")], ghost("Add an app"))}
+             card("orders", logo("postgres"), "Postgres", "updated just now", text_tone="good", body=[{"type": "count", "value": "3,418", "label": "orders"}]), card("late-orders", icon("alert"), "Late orders", "tells you once")]
+    return base | {"canvas": layout.live(groups, cards, [("one-table", "orders"), ("orders", "late-orders")], ghost("Add an app"))}
 
 
 # ---- painéis
@@ -196,7 +198,8 @@ def change() -> dict[str, Any]:
     two = [(" ", ' "hosts": ['), ("-", '  "hotels.example"'), ("+", '  "hotels.example",'), ("+", '  "api.hotels.example"'), (" ", " ],")]
     lines = lambda given: [{"op": o, "text": t} for o, t in given]  # noqa: E731
     return panel("hotels", HOTELS, "hotels.example", [("fix", "Change"), *FIX_TABS[1:]], "fix", {
-        "kind": "fix", "tested": [{"text": "1,291 rows, read for real", "state": "ok"}, {"text": "Same 1,284 hotels as yesterday", "state": "ok"}, {"text": "3 of 3 checks pass", "state": "ok"}],
+        "kind": "fix", "why": "The prices left the page. Now they come from the address the page itself asks, with the same columns.",
+        "warnings": ["It changes more than one file"], "tested": [{"text": "1,291 rows, read for real", "state": "ok"}, {"text": "Same 1,284 hotels as yesterday", "state": "ok"}, {"text": "3 of 3 checks pass", "state": "ok"}],
         "files": [{"mark": logo("python"), "file": "connectors/hotels_example/connector.py", "note": "3 lines changed", "lines": lines(one)}, {"mark": icon("file"), "file": "connectors/hotels_example/connector.json", "note": "2 lines changed", "lines": lines(two)}],
         "hosts": [{"host": "api.hotels.example", "text": "The code will be able to send data there."}], "held": "Run 213 is waiting", "hash": "77ab"},
         actions=[act("fix.discard", "Discard", "plain", args={"fix": "f-2"}), act("fix.approve", "Approve with new address", "primary", args={"fix": "f-2", "hash": "77ab"})])
@@ -205,12 +208,14 @@ def change() -> dict[str, Any]:
 def held() -> dict[str, Any]:
     return panel("shopify", logo("shopify"), "Shopify", [("held", "Waiting"), *SOURCE_TABS], "held", {"kind": "held", "more": None, "rows": [
         {"id": f"h{n}", "mark": logo("shopify"), "title": f"Order {5821 + n}", "text": "total_price is missing", "at": f"14:0{n}:12"} for n in range(5)]},
-        caption="5 of 12", actions=[act("discard", "Discard", "plain", args={"incident": "i-9"}, ask="Discard 12 orders? They will not be saved."), act("release", "Send them again", args={"incident": "i-9"})])
+        caption="5 of 12", actions=[act("discard", "It can be empty", "plain", args={"incident": "i-9"},
+                                        ask="Let total_price be empty from now on? 12 orders stay as they were saved."),
+                                    act("fix.start", "Fix with Claude", args={"incident": "i-9"})])
 
 
 def building() -> dict[str, Any]:
     checks = [("Read the official docs", "ok"), ("Sign-in", "ok"), ("Code", "ok"), ("Sample test", "ok"), ("Real test", "waiting")]
-    return panel("mixpanel", logo("mixpanel"), "Mixpanel", [("build", "Being built"), ("code", "Code")], "build", {"kind": "build", "progress": 0.85, "text": "It goes live when all pass.", "checks": [{"text": t, "state": s} for t, s in checks]})
+    return panel("mixpanel", logo("mixpanel"), "Mixpanel", [("build", "Being built"), ("code", "Code")], "build", {"kind": "build", "progress": 0.75, "text": "It goes live when all pass.", "checks": [{"text": t, "state": s} for t, s in checks]})
 
 
 def needs_you() -> dict[str, Any]:
@@ -240,11 +245,11 @@ def plan_failed() -> dict[str, Any]:
     rows = plan()["body"]["rows"]
     states = ["done", "done", "failed", "todo", "todo", "todo"]
     return _plan({"question": None, "columns": ["Creation stopped", "Name", "Detail"], "rows": [r | {"state": s, "error": "Your user cannot create queues. Ask for sqs:CreateQueue." if s == "failed" else None} for r, s in zip(rows, states)]},
-                 [act("remove", "Remove", "danger"), act("plan.make", "Continue", "primary")])
+                 [act("remove", "Remove", "danger", args={"place": "aws"}), act("plan.make", "Continue", "primary")])
 
 
 def plan_done() -> dict[str, Any]:
-    return _plan({"question": None, "columns": ["Created", "Name", "Detail"], "rows": [r | {"state": "done"} for r in plan()["body"]["rows"]]}, [act("remove", "Remove from AWS")])
+    return _plan({"question": None, "columns": ["Created", "Name", "Detail"], "rows": [r | {"state": "done"} for r in plan()["body"]["rows"]]}, [act("remove", "Remove from AWS", args={"place": "aws"})])
 
 
 def plan_remove() -> dict[str, Any]:
@@ -296,7 +301,8 @@ def add_step() -> dict[str, Any]:
 
 def with_databases() -> dict[str, Any]:
     doc = connections()
-    one = doc["others"][0] | {"id": "shop-prod", "mark": logo("postgres"), "title": "shop on db.acme.example", "text": "Postgres, as racky", "mono": False}
+    one = doc["others"][0] | {"id": "shop-prod", "mark": logo("postgres"), "title": "shop on db.acme.example", "text": "Postgres, as racky", "mono": False,
+                              "menu": account_menu("shop-prod", "Postgres, as racky", another=False)}
     return doc | {"databases": [one], "pages": {"text": "1 page is open in your browser", "action": act("pages.close", "Close it", "plain")}}
 
 
@@ -307,8 +313,8 @@ def nothing(title: str, text: str, action: dict[str, Any] | None, **more: Any) -
 def late() -> dict[str, Any]:
     from fixtures.build_views import home
     doc = home("10 apps, live", "neutral", False)
-    return doc | {"needs": [{"id": "orders-sync:notice:late", "pipeline": "orders-sync", "title": "orders-sync", "text": "3 orders are late", "tone": "warn", "action": act("ui.select", "See", args={"pipeline": "orders-sync", "node": "orders", "tab": "data"})},
-                            {"id": "vault", "pipeline": None, "title": "Keychain", "text": "Racky needs it to run hotel-prices", "tone": "info", "action": act("vault.unlock", "Unlock", "primary")}],
+    return doc | {"needs": [{"id": "vault", "pipeline": None, "title": "Keychain", "text": "Racky needs it to run hotel-prices", "tone": "info", "action": act("vault.unlock", "Unlock", "primary")},
+                           {"id": "orders-sync:notice:n-1", "pipeline": "orders-sync", "title": "orders-sync", "text": "3 orders are late", "tone": "warn", "action": act("ui.select", "See", args={"pipeline": "orders-sync", "node": "orders", "tab": "data"})}],
                   "pipelines": [row | ({"dot": "warn"} if row["name"] == "orders-sync" else {}) for row in doc["pipelines"]]}
 
 
@@ -321,5 +327,5 @@ MORE = {
     "orders-sync.panel.plan": plan_mac, "hotel-prices.panel.start": start_settings, "customer-360.panel.pipeline": pipeline_settings, "add.step": add_step, "connections.databases": with_databases,
     "sessions.empty": lambda: nothing("Sessions", "Start one in Racky, or create a pipeline.", act("ui.new", "New pipeline", "primary", icon="plus"), rows=[]),
     "computers.empty": lambda: nothing("Computers", "One appears when an agent needs to open a website.", None, items=[]),
-    "data.empty": lambda: nothing("Tables", "The first one appears when a pipeline saves something.", act("ui.new", "New pipeline", "primary", icon="plus"), items=[], selected=None, table=None),
+    "data.empty": lambda: nothing("Tables", "The first one appears when a pipeline saves something.", act("ui.new", "New pipeline", "primary", icon="plus"), items=[], selected=None, table=None) | {"title": "Data"},
 }

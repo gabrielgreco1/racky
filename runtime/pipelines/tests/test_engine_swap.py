@@ -23,6 +23,20 @@ class Publishing(unittest.TestCase):
         world.send("shop", {"id": id, "status": status}, type="orders/create")
 
 
+class NothingNew(Publishing):
+    def test_the_same_code_again_still_wakes_the_clock(self):
+        """Uma mudança só do relógio publica o mesmo código, e quem publicou espera ver o relógio bater: ele passaria até 10 minutos quieto."""
+        world = World(self, STEP)
+        version = self.publish(world)
+        world.minutes(3)
+        self.assertEqual(world.engine.tick(), {"idle": True})
+        before = world.state.get("meta", "health").version
+        self.assertEqual(self.publish(world), version)
+        world.engine.tick()
+        self.assertNotEqual(world.state.get("meta", "health").version, before)
+        self.assertEqual(world.engine.tick(), {"idle": True})
+
+
 class NewCode(Publishing):
     def test_a_repair_goes_in_without_stopping(self):
         world = World(self, STEP, files={"steps.py": "def clean(row):\n    return {**row, 'note': row['nope']}\n"})

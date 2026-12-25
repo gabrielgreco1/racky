@@ -41,14 +41,15 @@ FILES = 4096     # arquivos abertos ao mesmo tempo
 UNEXPECTED = "Racky had an unexpected problem with this pipeline and will try again. The details are in service.log."
 NO_COMPUTER = "This step needs a Racky computer. Open Racky to run it."
 
-Computers = Callable[[Mapping[str, Any]], Iterable[dict[str, Any]]]
+Computers = Callable[[Mapping[str, Any], Callable[[], bool]], Iterable[dict[str, Any]]]
 log = logging.getLogger("racky.keeper")
 
 
 class Keeper:
     """Os pipelines que estão rodando neste Mac.
 
-    `computers` roda um nó `browser` num computador do Racky, que é do app: recebe o pedido e devolve as mensagens, igual a `Code.run`.
+    `computers` roda um nó `browser` num computador do Racky, que é do app: recebe o pedido, com o nome do pipeline, e quem diz se ele ainda
+    interessa, e devolve as mensagens, igual a `Sandboxed.run`.
     `changed` recebe o nome do pipeline a cada mudança que pode aparecer na tela, de dentro de uma thread daqui: só avisa, sem demorar.
     """
 
@@ -277,7 +278,7 @@ class _Code:
         node, pipeline = job["node"], self._pipeline()
         here = next((one for one in pipeline.nodes if one.id == node["id"]), None)
         if here and here.runs == "browser":
-            yield from self._computers(job) if self._computers else [_stop(NO_COMPUTER)]
+            yield from self._computers({**job, "pipeline": pipeline.name}, self._place.jobs.wanted()) if self._computers else [_stop(NO_COMPUTER)]
             return
         if job.get("app") == "sqlite":
             tables = self._place.info["tables"]

@@ -22,14 +22,32 @@ from racky.ports import ABSENT, Conflict, safe_key
 
 if TYPE_CHECKING:
     from racky.engine.core import Engine
+    from racky.engine.newer import Look
+
+RECORDS = 50  # registros num evento só: de um com mais que isso não se anota de quem ele fala
 
 
 class Came(NamedTuple):
-    """Uma linha como ficou depois da limpeza, para dizer o que chegou."""
+    """Uma linha como ficou depois da limpeza, para dizer o que chegou, e como o app a mandou."""
 
     table: str
     row: dict[str, Any]
-    odd: dict[str, str]  # coluna → por que o valor que veio não deu para ler
+    raw: Mapping[str, Any]
+
+
+class Version(NamedTuple):
+    """O que uma linha deixa de dizer sobre um registro do app. O destino não mexe no que não veio, então só toma o lugar de uma versão mais velha a que diz
+    tudo que a outra dizia."""
+
+    absent: frozenset[str]  # colunas que não vieram
+    odd: frozenset[str]     # as que vieram e não deu para ler
+
+    @classmethod
+    def of(cls, known: Mapping[str, Any]) -> Version:
+        return cls(frozenset(known.get("absent", ())), frozenset(known.get("odd", ())))
+
+    def covers(self, old: Version) -> bool:
+        return self.absent <= old.absent and self.odd <= old.absent | old.odd
 
 
 @dataclass(slots=True, eq=False)
@@ -44,6 +62,9 @@ class Unit:
     trouble: Trouble | None = None
     node: model.Node | None = None    # onde deu errado
     data: dict[str, Any] | None = None  # o que estava passando
+    read: Came | None = None          # da linha que não passou, o que deu para ler
+    records: dict[str, Version] | None = field(default_factory=dict)  # os registros do app que ela traz, "orders:5931"; None quando falta saber de algum
+    known: str = ""                   # da linha que não passou: a ficha de `known:` dela
 
     def fail(self, node: model.Node, trouble: Trouble, data: dict[str, Any] | None = None) -> None:
         if self.trouble is None:
@@ -56,6 +77,7 @@ class Row:
     units: list[Unit]
     record: str = ""  # o registro no app: "shopify.customers:706405"
     name: str = ""    # sempre o mesmo para a mesma linha, mesmo que outras do mesmo evento falhem: é dele que sai o id do que só se acrescenta
+    late: bool = False  # a fonte guarda as linhas (`keep`), e a que está guardada é mais nova que esta
 
     def fail(self, node: model.Node, trouble: Trouble) -> None:
         for unit in self.units:
@@ -73,10 +95,10 @@ class Intake:
         self._engine, self._kit, self._source, self._tally, self._deadline, self._hold = engine, engine.kit, source, tally, deadline, hold
         self._day = day
         self._connector = engine.pipeline.connectors[source.connector or ""]
-        # {tabela: o que `gives` diz dela, com as colunas de `add` por cima}, só das tabelas que este pipeline quer
-        self._gives = {name: {**what, "fields": {**(what.get("fields") or {}), **source.add.get(name, {})}}
-                       for name, what in self._connector.gives.items() if name in source.tables}
+        self._gives = gives(engine.pipeline, source)
+        self.reading = shape.Reading(self._gives)  # o que as páginas de uma corrida trouxeram, somadas
         self.changes: list[dict[str, Any]] = []  # os últimos antes e depois da limpeza, para a tela
+        self._look: Look | None = None  # o que está esperando conserto, por registro
 
     def open(self, tasks: list[Task]) -> list[Opened]:
         """O que cada tarefa trouxe. Uma linha que não dá para limpar vira um `Unit` com o motivo, e as outras seguem."""
@@ -89,6 +111,7 @@ class Intake:
         segurada, senão uma célula errada numa planilha viraria mais um evento segurado a cada leitura."""
         rows = [row for _, some in opened for row in some]
         rows += [Row(unit.data, [unit]) for units, _ in opened for unit in units if unit.trouble and unit.data]
+        self._look = self._engine.newer.marks(self._source.id) if any(row.units[0].line is not None for row in rows) else None
         old = {id(row.units[0]) for row, new in zip(rows, self._kit.each(self._new, rows)) if not new}
         return [([unit for unit in units if id(unit) not in old], [row for row in some if id(row.units[0]) not in old]) for units, some in opened]
 
@@ -100,7 +123,8 @@ class Intake:
             lost = [column for column in key if row.data.get(column) in (None, "")]
             row.fail(source, keyless(source, lost)) if lost else whole.append(row)
         try:
-            self._engine.keep.take(source, [(row.data, row.units[0].at, passes(source, row.data)) for row in whole])
+            for place in self._engine.keep.take(source, [(row.data, row.units[0].at, passes(source, row.data)) for row in whole]):
+                whole[place].late = True
         except TooMany:
             for row in whole:
                 row.fail(source, Trouble("stop", f'Racky keeps up to {ROWS:,} rows, or 100 MB, of one source. Join them in the database instead, and take '
@@ -111,8 +135,7 @@ class Intake:
         body = task.message.body
         if "body" not in body:
             return self._kit.files.get(body["file"])
-        if not body.get("test"):
-            trace.event(self._kit, body)
+        trace.event(self._kit, body)
         return body
 
     def _open(self, task: Task, saved: dict[str, Any] | bytes | None) -> Opened:
@@ -133,11 +156,21 @@ class Intake:
     def _event(self, task: Task, event: dict[str, Any]) -> Opened:
         unit = Unit(task, None, event["at"], trace.key(task.message.body["file"]))
         given = [(table, raw) for table, batch in self._tables(event).items() if table in self._gives for raw in values.decode(batch)]
-        rows = [self._row(table, raw, unit, f"{self._source.id}/{event['id']}/{place}") for place, (table, raw) in enumerate(given)]
-        return ([unit], rows) if rows else ([], [])
+        rows, wrong = [], None
+        for place, (table, raw) in enumerate(given):  # até o fim, mesmo com uma ruim: quem segura o evento precisa saber de quem ele fala
+            try:
+                rows.append(self._row(table, raw, unit, f"{self._source.id}/{event['id']}/{place}"))
+            except Trouble as trouble:
+                wrong = wrong or (trouble, unit.read)
+        if len(unit.records or ()) > RECORDS:
+            unit.records = None
+        if wrong:
+            unit.fail(self._source, wrong[0])
+            unit.read, rows = wrong[1], []
+        return ([unit], rows) if given else ([], [])
 
     def _tables(self, event: dict[str, Any]) -> dict[str, Any]:
-        if "tables" in event:  # um exemplo do que uma busca traz (`Live.rehearse`)
+        if "tables" in event:  # um exemplo do que uma busca traz (`Trial.send`)
             return {table: {"rows": rows} for table, rows in event["tables"].items()}
         if self._engine.hands.has(self._connector, "rows"):
             return self._engine.hands.call(self._source, "rows", self._deadline, event=event, day=self._day or self._kit.day(event["at"])) or {}
@@ -171,11 +204,12 @@ class Intake:
         que pode faltar fica de fora (um telefone torto não segura uma compra), e `shape` avisa quando isso vira regra."""
         what, app = self._gives.get(table, {}), self._connector.title
         row, record, gone = {name: value for name, value in raw.items() if name not in values.MARKS}, "", bool(raw.get("_deleted"))
-        odd: dict[str, str] = {}
         if fields := what.get("fields"):
             found, missing, changes, unread = clean.item(raw, fields)
             row = found if self._connector.gives[table].get("fields") else {**row, **found}  # sem `fields` vem tudo, e `add` só acrescenta
             key, odd = what.get("key") or (), dict(unread)
+            self._about(unit, table, row, key, Version(frozenset(fields) - row.keys() - odd.keys(), frozenset(odd)) if not gone else Version.of({}))
+            unit.read = Came(table, row, raw)
             lost = [column for column in missing if not gone or column in key]
             if lost:
                 raise Trouble("needed", f"{', '.join(lost)} is missing.", mark=f"{table}:{lost}", title=f"{app} sent {table} without {lost[0]}")
@@ -186,51 +220,91 @@ class Intake:
                 self.changes = values.plain(changes)[:3]
             if key:
                 record = f"{self._source.id}.{table}:{row_key(row.get(column) for column in key)}"
-        unit.came.append(Came(table, row, odd))
+        else:
+            unit.records = None
+        unit.read = None
+        unit.came.append(Came(table, row, raw))
         marks = {"_source": self._source.id, "_table": table, "_at": stamp(unit.at), **({"_deleted": True} if gone else {})}
         return Row({**row, **marks}, [unit], record, name)
 
+    def _about(self, unit: Unit, table: str, row: Mapping[str, Any], key: tuple[str, ...], version: Version) -> None:
+        """Anota de que registro esta linha fala. Vale também para a que não vai passar: é assim que ela sai da espera quando o app mandar a certa."""
+        sure = self._connector.gives[table].get("fields") and key and all(row.get(column) not in (None, "") for column in key)
+        if not sure or unit.records is None:
+            unit.records = None
+            return
+        name = f"{table}:{row_key(row[column] for column in key)}"
+        twice = unit.records.get(name, version)
+        unit.records[name] = Version(version.absent & twice.absent, version.odd | twice.odd)
+
     def _watch(self, tasks: list[Task], opened: list[Opened]) -> None:
-        """Presença dos campos, para notar quando o app para de mandar um."""
+        """Presença dos campos, para notar quando o app para de mandar um. Um aviso é uma leitura, e conta quando chega. As páginas de uma corrida são uma só
+        (`reading`), e as de uma fonte que é perguntada de tempos em tempos quem conta é a busca (`Poll`), que vê todas."""
         for task, (units, _) in zip(tasks, opened):
-            if task.left is not None or "held" in task.message.body:
+            body = task.message.body
+            page = body["file"].endswith(".jsonl")
+            if task.left is not None or "held" in body or body.get("probe") or page == self._hold:
                 continue
-            tables: dict[str, list[Came]] = {}
-            for unit in units:
-                for one in unit.came:
-                    tables.setdefault(one.table, []).append(one)
-            for table, some in tables.items():
-                fields = self._gives.get(table, {}).get("fields")
-                if fields:
-                    shape.note(self._tally.data, self._source.id, self._connector.title, table, task.message.body["file"], fields,
-                               [(one.row, one.odd) for one in some], hold=self._hold)
+            reading = self.reading if page else shape.Reading(self._gives)
+            for one in (one for unit in units for one in unit.came):
+                reading.add(one.table, one.raw, body["file"], lambda one=one: named(self._connector, one))
+            if not page:
+                reading.into(self._tally.data, self._source.id, self._connector.title, body.get("got") or self._engine.now(), event=True, hold=self._hold)
 
     def _new(self, row: Row) -> bool:
-        """`known:<fonte>` diz qual arquivo trouxe o conteúdo atual de cada registro. Gravar com `expect` faz só um deles ser o dono."""
+        """`known:<fonte>` diz qual arquivo trouxe o conteúdo atual de cada registro, e o que ele deixou de dizer. Gravar com `expect` faz só um deles
+        ser o dono."""
         unit = row.units[0]
         file, polled = unit.task.message.body["file"], unit.line is not None
         if unit.task.message.body.get("only") is not None:
             return True
         plain = {name: value for name, value in values.plain(row.data).items() if name != "_at"}
         content = digest(json.dumps(plain, sort_keys=True), size=24)
-        part, key = f"known:{self._source.id}", safe_key(row.record.partition(".")[2] or f"{row.data['_table']}:{content}")
+        record = row.record.partition(".")[2]
+        part, key = f"known:{self._source.id}", safe_key(record or f"{row.data['_table']}:{content}")
+        now: dict[str, Any] = {"hash": content, "by": file, "at": unit.at, **({"line": unit.line} if polled else {})}
+        now |= {name: sorted(some) for name, some in ((unit.records or {}).get(record) or Version.of({}))._asdict().items() if some}
+        unit.known = "" if record else key
         while True:
             doc = self._kit.state.get(part, key)
             if doc:
-                if polled and doc.data["hash"] == content and doc.data["by"] != file:
+                if polled and doc.data["hash"] == content and doc.data["by"] != file and not self._undone(record, doc.data["at"], unit.at):
                     return False
                 if doc.data["at"] > unit.at or doc.data["hash"] == content and doc.data["by"] == file:
                     return True
             try:
-                self._kit.state.put(part, key, {"hash": content, "by": file, "at": unit.at}, expect=doc.version if doc else ABSENT)
+                self._kit.state.put(part, key, now, expect=doc.version if doc else ABSENT)
                 return True
             except Conflict:
                 continue
+
+    def _undone(self, record: str, before: float, now: float) -> bool:
+        """O registro voltou a ser como era depois de uma versão que ficou esperando? Então ele anda de novo: é ele que diz como o registro está hoje."""
+        return bool(record and self._look) and any(before < mark.at < now for mark in self._look(record))
+
+
+def gives(pipeline: model.Pipeline, source: model.Node) -> dict[str, dict[str, Any]]:
+    """{tabela: o que `gives` diz dela, com as colunas de `add` por cima}, só das tabelas que este pipeline quer."""
+    return {name: {**what, "fields": {**(what.get("fields") or {}), **source.add.get(name, {})}}
+            for name, what in pipeline.connectors[source.connector or ""].gives.items() if name in source.tables}
 
 
 def passes(node: model.Node, row: dict[str, Any]) -> bool:
     """A linha cumpre o `when` deste nó? O que foi apagado passa sempre: só a chave vem, e quem vem depois precisa saber."""
     return not node.when or bool(row.get("_deleted")) or not checks.row(node.when, row)
+
+
+def named(connector: model.Connector, came: Came) -> str:
+    """"Order 5931": a tabela e o que diz uma linha da outra. "" quando isso não se lê num relance."""
+    one, key = values.one_of(came.table), connector.gives.get(came.table, {}).get("key") or ()
+    said = " ".join(clean.show(came.row.get(column)) for column in key)
+    return f"{one[0].upper()}{one[1:]} {said}" if one and said.strip() and len(said) <= 40 else ""
+
+
+def joined(names: list[str], many: int) -> str:
+    """"Order 5931, Order 5932 and 4 more", dos primeiros nomes de `many` linhas; "" quando algum destes não se sabe."""
+    first = names[:min(3, many)]
+    return f"{', '.join(first)}{f' and {many - 3} more' if many > 3 else ''}" if len(first) == min(3, many) and all(first) else ""
 
 
 def keyless(node: model.Node, lost: list[str]) -> Trouble:

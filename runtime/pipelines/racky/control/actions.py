@@ -108,9 +108,23 @@ class Actions:
         return {"say": f"{words.many(many, 'row')} sent again." if many else "Nothing is waiting here any more."}
 
     def _discard(self, name: str, args: Doc, who: Who) -> Doc:
+        """Jogar fora o que espera; ou, de um campo que o app parou de mandar, dizer que ele pode faltar. `all`: de todos os que sumiram nesta caixa."""
+        incident, shelf, seen = _text(args, "incident"), self._parts.store.of(name), self._parts.watch.seen(name)
+        about = seen.open.get(incident, {}) if seen else {}
+        if about.get("kind") != "shape":
+            with self._engine(name) as engine:
+                many = engine.discard(incident, by="The person")
+            shelf.who(who.level, "discard", **self._session(who), incident=incident)
+            return {"say": f"{words.many(many, 'row')} discarded." if many else "Nothing is waiting here any more."}
+        lost = {id: one for id, one in seen.open.items() if id == incident or args.get("all") is True and one.get("kind") == "shape" and one["node"] == about["node"]}
         with self._engine(name) as engine:
-            many = engine.discard(_text(args, "incident"))
-        return {"say": f"{words.many(many, 'row')} discarded." if many else "Nothing is waiting here any more."}
+            for id in lost:
+                engine.discard(id, by="The person")
+        names = [words.short(str(one.get("field") or "This field"), 60) for one in lost.values()]
+        if about.get("back"):
+            return {"say": "It stays as it is." if about.get("waiting") == 1 else "They stay as they are."}
+        shelf.who(who.level, "empty", **self._session(who), node=about["node"], names=names)
+        return {"say": f"{words.listed(names)} can be empty from now on."}
 
     def _test_event(self, name: str, args: Doc, who: Who) -> Doc:
         look = self._parts.watch.look(name)
@@ -142,18 +156,32 @@ class Actions:
     def _choose_account(self, name: str, args: Doc, who: Who) -> None:
         self._parts.plans.choose(name, account=_text(args, "account"), region=_text(args, "region", needed=False))
 
+    def _use_choice(self, name: str, args: Doc, who: Who) -> None:
+        if args.get("choice") not in ("today", "claude", "mine"):
+            raise Problem("Choose how it runs today, what the agent chose or what you chose.")
+        self._parts.plans.use(name, args["choice"])
+
     def _step(self, name: str, args: Doc, who: Who) -> None:
         self._parts.plans.step(name, _text(args, "node"), _text(args, "runs"), _text(args, "why", 300, needed=not who.person), who)
 
     def _plan(self, name: str, args: Doc, who: Who) -> Doc:
-        return self._planned(name, who, lambda by: self._parts.plans.make(name, by))
+        return self._planned(name, who, f"plan:{name}:{self._parts.agents.digest(name)}", lambda by: self._parts.plans.make(name, by))
+
+    def _keep_fix(self, name: str, args: Doc, who: Who) -> Doc:
+        """O plano desfaria um conserto: o conserto entra na pasta, e o plano é feito de novo com ele."""
+        if self._parts.store.of(name).plan(_text(args, "plan")).state != "open":
+            raise Problem(CHANGED, 409)
+        self._parts.changes.keep(name)
+        return self._plan(name, args, who)
 
     def _remove(self, name: str, args: Doc, who: Who) -> Doc:
-        keep = args.get("keep_data") is not False
-        return self._planned(name, who, lambda by: self._parts.plans.removal(name, by, keep_data=keep))
+        keep, place = args.get("keep_data") is not False, _text(args, "place", needed=False)
+        if place and place not in words.PLACES:
+            raise Problem("Choose AWS, Google Cloud, Azure or this Mac.")
+        return self._planned(name, who, f"removal:{name}:{place}:{keep}", lambda by: self._parts.plans.removal(name, by, keep_data=keep, place=place))
 
-    def _planned(self, name: str, who: Who, make: Callable[[str], Planned | Change]) -> Doc:
-        made = self._job(f"plan:{name}", who, lambda: make("person" if who.person else "agent"))
+    def _planned(self, name: str, who: Who, key: str, make: Callable[[str], Planned | Change]) -> Doc:
+        made = self._job(key, who, lambda: make("person" if who.person else "agent"))
         if made is None:
             return {"say": "Still making the plan. It opens here when it is ready."}
         view, node, tab = ("steps", made.node, "fix") if isinstance(made, Change) else ("where", "", "plan")
@@ -314,11 +342,12 @@ class Actions:
 TABLE: dict[str, _Act] = {
     "run": _Act(Actions._run, True), "replay": _Act(Actions._replay, True, ("run",)), "resume": _Act(Actions._resume, True, ("run",)), "stop": _Act(Actions._stop, True, ("run",)),
     "pause": _Act(Actions._pause, True), "unpause": _Act(Actions._unpause, True), "allow.today": _Act(Actions._allow_today),
-    "test_event": _Act(Actions._test_event, True, ("node",)), "release": _Act(Actions._release, True, ("incident",)), "discard": _Act(Actions._discard, False, ("incident",)),
+    "test_event": _Act(Actions._test_event, True, ("node",)), "release": _Act(Actions._release, True, ("incident",)), "discard": _Act(Actions._discard, keeps=None),
     "place.choose": _Act(Actions._choose_place, False, ("place",)), "place.account": _Act(Actions._choose_account, False, ("account", "region")),
-    "place.step": _Act(Actions._step, True, ("node", "runs")), "plan.make": _Act(Actions._plan, True), "remove": _Act(Actions._remove, True),
+    "place.use": _Act(Actions._use_choice, False, ("choice",)), "place.step": _Act(Actions._step, True, ("node", "runs")),
+    "plan.make": _Act(Actions._plan, True), "remove": _Act(Actions._remove, True, ("place",)),
     "plan.approve": _Act(Actions._approve_plan, keeps=None), "plan.discard": _Act(Actions._discard_plan, False, ("plan",)),
-    "fix.approve": _Act(Actions._approve_change, keeps=None), "fix.discard": _Act(Actions._discard_change, False, ("fix",)),
+    "fix.approve": _Act(Actions._approve_change, keeps=None), "fix.discard": _Act(Actions._discard_change, False, ("fix",)), "fix.keep": _Act(Actions._keep_fix, False, ("plan",)),
     "auto_fix": _Act(Actions._auto_fix, keeps=None), "rollback": _Act(Actions._rollback, keeps=None),
     "move": _Act(Actions._move, keeps=None), "settings.save": _Act(Actions._settings, True, None),
     "add": _Act(Actions._add, False, ("app", "idea", "after")), "connector.build": _Act(Actions._build_connector), "ask": _Act(Actions._ask, keeps=None),

@@ -424,7 +424,7 @@ def connector(data: Any, folder: Path | None = None) -> Connector:
             if not _COLUMN.fullmatch(column):
                 inner.bad(f"fields.{column}", "is not a column name.", _COLUMN_HINT)
             if not isinstance(how, dict) or not isinstance(how.get("type"), str):
-                inner.bad(f"fields.{column}", 'needs a "type".', "Types: see racky.clean.TYPES.")
+                inner.bad(f"fields.{column}", 'needs a "type".', "The types are in: racky pipeline guide connector")
         for column in inner.items("key", str):
             if fields and column not in fields:
                 inner.bad("key", f'"{column}" is not one of the fields.')
@@ -432,7 +432,7 @@ def connector(data: Any, folder: Path | None = None) -> Connector:
     if receives is not None:
         inner = _Reader(receives, "receives", problems, ("signature", "hello", "id", "type", "time", "events", "register", "where", "limit", "answer_in"))
         if not isinstance(inner.data.get("signature"), dict):
-            inner.bad("signature", "is missing.", "Every webhook must prove who sent it. See docs/pipelines/spec/02-conectores.md.")
+            inner.bad("signature", "is missing.", "Every webhook must prove who sent it.")
     if asks is not None:
         _Reader(asks, "asks", problems, ("every", "overlap", "cursor", "about"))
     if writes is not None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import os
@@ -96,6 +97,37 @@ class WithoutABrowser(Visits):
 
     def test_a_step_without_hosts_has_nowhere_to_go(self) -> None:
         self.assertIn('"hosts"', self.error(self.fetch("pass", []), "stop"))
+
+
+@unittest.skipIf(MISSING, MISSING)
+class WhatTheSiteLeaves(Visits):
+    def test_the_cookies_and_the_answers_come_back_at_the_end_also_when_it_fails(self) -> None:
+        def answer(seen: Any) -> tuple:
+            if seen.path == "/api":
+                return 200, {"rows": [{"id": 1}], "said": seen.headers["cookie"]}, {"set-cookie": "session=the-second-value-22; Path=/; HttpOnly"}
+            return 200, "<p>hello</p><script>fetch('/api')</script>", {"content-type": "text/html"}
+        site = self.site(answer)
+        address = named(site, "shop")
+        for end in ("yield {'rows': []}", "ctx.stop('enough the-second-value-22')"):
+            code = f'''
+import json
+def fetch(ctx):
+    with ctx.browser() as page:
+        with page.expect_response("**/api"):
+            page.goto("{address}/")
+        page.wait_for_load_state("networkidle")
+        {end}
+'''
+            job = {"do": "fetch", "run": 3, "folder": str(self.root / "code"), "file": "connector.py", "node": {"id": "site", "config": {}}, "hosts": [host(address)],
+                   "gives": {"rows": {}}, "scratch": str(self.scratch), "deadline": time.time() + 90, "connection": "portal",
+                   "access": {"cookies": [cookie("the-first-value-1", "shop.localhost")], "agent": AGENT, "hide": ["the-first-value-1"]}}
+            (self.root / "code" / "connector.py").write_text(code)
+            (self.root / "code" / "connector.json").write_text(json.dumps({"auth": {"session": {"start": f"{address}/login"}}}))
+            messages = list(worker.execute(job))
+            last = messages[-1].get("done") or messages[-1]["error"]
+            self.assertEqual([(one["name"], one["value"], one["domain"]) for one in last.pop("cookies")], [("session", "the-second-value-22", "shop.localhost")])
+            self.assertEqual([one["body"] for one in last["answers"] if one["url"].endswith("/api")], [{"rows": [{"id": 1}], "said": "session=••••"}])
+            self.assertNotRegex(json.dumps(messages), "the-(first|second)-value")
 
 
 @unittest.skipIf(MISSING, MISSING)
@@ -269,7 +301,11 @@ class WhatGoesWrong(Visits):
         self.assertIn("page", next(messages))
         self.assertTrue(children())
         messages.close()
+        until = time.monotonic() + 5
+        while children() and time.monotonic() < until:  # um programa que recebeu a ordem de sair ainda leva um instante
+            time.sleep(0.02)
         self.assertEqual(children(), [])
+        self.assertIsNone(asyncio._get_running_loop())  # senão o próximo pedido deste processo não abre navegador nenhum
 
 
 @unittest.skipIf(MISSING, MISSING)

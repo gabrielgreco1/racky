@@ -8,7 +8,8 @@ import {pages} from "./pages.js";
 import {address, go, set, state} from "./state.js";
 import {h, part} from "./view.js";
 
-const MENU = [["pipelines", "Pipelines"], ["sessions", "Sessions"], ["computers", "Computers"], ["data", "Data"], ["connections", "Connections"], ["library", "Library"]];
+const MENU = [["pipelines", "Pipelines"], ["sessions", "Sessions"], ["computers", "Computers"], ["data", "Data"], ["connections", "Connections"],
+  ["library", "Library"]];
 const narrow = matchMedia("(max-width: 1240px)");
 
 export function App() {
@@ -35,28 +36,35 @@ function Side(home, at) {
   const inside = at.page === "pipeline" ? "pipelines" : at.page === "chat" ? "sessions" : at.page;
   return h("nav.side", {"aria-label": "Racky"},
     h("div.menu", null, MENU.map(([page, label]) => link({page}, {
-      key: page, class: "nav", title: label, "aria-current": page === inside ? "page" : null, "aria-label": page === "pipelines" && home?.needs.length ? `${label}, ${home.needs.length} waiting for you` : label,
+      key: page, class: "nav", title: label, "aria-current": page === inside ? "page" : null,
+        "aria-label": page === "pipelines" && home?.needs.length ? `${label}, ${home.needs.length} waiting for you` : label,
       instead: () => page === "pipelines" && narrow.matches && (set({rail: true}), true),
-    }, icon(page === "sessions" ? "terminal" : page === "computers" ? "monitor" : page, 17), h("span.lbl", null, label), page === "pipelines" && !!home?.needs.length && h("span.waiting-dot")))),
+    }, icon(page === "sessions" ? "terminal" : page === "computers" ? "monitor" : page, 17), h("span.lbl", null, label),
+      page === "pipelines" && !!home?.needs.length && h("span.waiting-dot")))),
     home && Lists(home, at));
 }
 
 const Lists = (home, at) => [
-  !!home.needs.length && h("section.needs", {key: "needs", "aria-label": "Needs You"}, h("h2", null, "Needs You"), home.needs.map((need) => h("div.need", {key: need.id},
-    h("div.words", null, h("div.strong", null, need.title), h("div.small.ink", {class: tone(need.tone)}, need.text)), button(need.action, receiver(need.pipeline))))),
+  !!home.needs.length && h("section.needs", {key: "needs", "aria-label": "Needs You"}, h("h2", null, "Needs You"),
+    home.needs.map((need) => h("div.need", {key: need.id},
+    h("div.words", null, h("div.strong", null, need.title), h("div.small.ink", {class: tone(need.tone)}, need.text)),
+      button(need.action, receiver(need.pipeline))))),
   h("section.pipes", {key: "pipelines", "aria-label": "Pipelines"},
     h("h2", null, "Pipelines", button({...home.new, icon: "plus"}, undefined, {bare: true, size: 15, class: "add"})),
     home.pipelines.map((one) => Pipe(one, one.name === at.name))),
   !!home.agents.length && h("section.agents", {key: "agents", "aria-label": "Agents"}, h("h2", null, "Agents"),
-    home.agents.map((one) => link({page: "chat", id: one.id}, {key: one.id, class: "nav", "aria-current": at.id === one.id ? "page" : null}, mark(one.mark, 16), h("span.cut", {title: one.title}, one.title)))),
+    home.agents.map((one) => link({page: "chat", id: one.id}, {key: one.id, class: "nav", "aria-current": at.id === one.id ? "page" : null},
+      mark(one.mark, 16), h("span.cut", null, one.title)))),
 ];
 
 /** Uma linha de pipeline: na lateral e na página que lista todos. O clique direito abre o menu dela. */
 const Pipe = (one, chosen) => link({page: "pipeline", name: one.name, view: "steps"}, {
   key: one.name, class: "nav pipe", "aria-current": chosen ? "page" : null, on: {contextmenu: (event) => menu(event, one.menu, receiver(one.name), one.name)},
-}, h("span.words", null, h("span.strong.cut", {title: one.name}, one.name), h("span.small.cut", null, one.text)), one.dot && h("span.dot", {class: tone(one.dot)}),
-one.marks && h("span.marks", {"aria-hidden": "true"}, one.marks.map((it) => mark(it, 14))), one.bars && h("span.bars.little", {"aria-hidden": "true"}, bars(one.bars)));
+}, h("span.words", null, h("span.strong.cut", null, one.name), h("span.small.cut", null, one.text)), one.dot && h("span.dot", {class: tone(one.dot)}),
+one.marks && h("span.marks", {"aria-hidden": "true"}, one.marks.map((it) => mark(it, 14))),
+  one.bars && h("span.bars.little", {"aria-hidden": "true"}, bars(one.bars)));
 
 /** Com a lateral em ícones, Pipelines abre a lista inteira por cima. */
-export const Rail = () => state.rail && state.docs.has("home") && h("div.catch", {key: "rail", on: {pointerdown: (event) => event.target === event.currentTarget && set({rail: false})}},
+export const Rail = () => state.rail && state.docs.has("home") && h("div.catch",
+  {key: "rail", on: {pointerdown: (event) => event.target === event.currentTarget && set({rail: false})}},
   h("div.rail.pop", {role: "dialog", "aria-label": "Pipelines", tabindex: "-1", ref: enter}, Lists(state.docs.get("home"), state.at)));

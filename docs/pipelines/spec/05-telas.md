@@ -63,7 +63,8 @@ Ordem: frase (já com foco), nome e cliente (opcionais), lugar em 4 cartões, ag
  "places": [{"id", "label", "logo", "selected", "off"?}] | null,          só na vista where: AWS, Google Cloud, Azure, This Mac
  "actions": [Action], "menu": [Action], "strip": Strip, "notice": {"tone", "text", "action"?} | null, "canvas": Canvas, "select": {"node", "tab"}}
 ```
-- `select` é a sugestão de abertura (o que precisa da pessoa, senão o primeiro nó). O cliente respeita a escolha da pessoa depois disso.
+- `select` é a sugestão de abertura: primeiro um conserto, linhas esperando ou um passo que falhou. Sem nada disso: ao vivo, o primeiro app (aba `arrives`); em `runs`, o primeiro destino (aba `data`); na
+  vista `where`, a primeira caixa (aba `plan`). O cliente respeita a escolha da pessoa depois disso. Pipeline que acabou de nascer, sem caixa nenhuma: o painel fica vazio até a primeira.
 - `menu`: o nome do pipeline no cabeçalho é um botão (fundo `#23252a` com o mouse em cima) e abre: Pause ou Resume · Stop this run · Versions · Settings · Open in browser · Remove. O clique
   direito na linha da lateral abre o mesmo. `pause` leva `ask`: "Pause customer-360? Nothing is lost. What arrives waits until you resume."
 - Pausado: `strip.on` false, selo neutral "Paused", botão cheio "Resume" no cabeçalho. Limite do dia: "Daily limit reached", botões "Allow more today" e "Settings".
@@ -142,7 +143,7 @@ Com "reduzir movimento": só acende. Sem evento, nada se mexe: a tela nunca inve
 | `data` | `columns`: [{id, label, align, mono}] · `rows`: [{key, cells}] · `selected` · `source`: {title: "Where this row came from", items: [{label, marks, text, mono}]} · `more` |
 | `code` | `files`: [{path, label}] · `file` · `lines`: [{n, text, op}] · `editable`: false |
 | `logs` | `lines`: [{at, text, tone}] · `more` |
-| `fix` | `tested`: [{text, state}] · `files`: [{mark, file, note: "3 lines changed", lines: [{op: " "\|"-"\|"+", text}]}], TODOS os arquivos diferentes do que está rodando, o principal primeiro · `hosts`: [{host, text}] \| null · `held`: "3 orders are waiting" · `hash` |
+| `fix` | `why`: o que mudou lá fora e o que foi feito, nas palavras de quem consertou \| null · `warnings`: ["It asks at another address: …"], o que a pessoa precisa ler antes do sim · `tested`: [{text, state}] · `files`: [{mark, file, note: "3 lines changed", lines: [{op: " "\|"-"\|"+", text}]}], TODOS os arquivos diferentes do que está rodando, o principal primeiro · `hosts`: [{host, text}] \| null · `held`: "3 orders are waiting" · `hash` |
 | `plan` | `question`: {title: "Where hotels.example runs", options: [{id, mark, title, text, selected}], text} \| null · `does`: create\|code\|remove · `columns: ["Will create","Name","Detail"]` · `rows`: [{mark, kind, name, detail, change: create\|update\|replace\|delete\|keep, state: todo\|doing\|done\|failed, public, keeps, error}] · `warnings`: [texto] · `accounts`: [{id, label, text, selected, off?}] · `files`: [{path, label}] · `keep_data`: {on, label: "Keep my tables and files"} \| null (só ao apagar) · `cost` · `hash` |
 | `terminal` | `lines`: [{who, mark, text, tone}] comandos de verdade, sem segredo |
 | `settings` | `groups`: [{title, fields: [{id, label, help, type: text\|number\|choice\|list\|time\|switch\|sign_in, value, options, error}]}] · salvar = `settings.save {node, values}` |
@@ -156,7 +157,13 @@ Com "reduzir movimento": só acende. Sem evento, nada se mexe: a tela nunca inve
   vermelho e a frase do erro. `warnings`: uma linha warn cada, acima da tabela. Conta e preço ficam em `caption`, à esquerda do botão ("acme-data, us-east-1. Under US$ 1 a month"); clicar na conta abre
   `accounts` (`place.account`). Depois de criado a coluna vira "Created" e o botão vira contorno "Remove from AWS". Remover: coluna "Will delete", botão `danger`, e o que some para sempre. No Mac:
   coluna "Will turn on", botão "Turn on", custo "Free".
-- `fix`: um arquivo = igual à imagem. Mais de um = uma caixa por arquivo, o painel rola. `hosts` = linha warn sob "Tested first": "New address: api.hotels.example"; o botão vira "Approve with new address".
+- `held`: "Fix with Claude" (`fix.start`) entra entre Discard e "Send them again" quando código resolve e ninguém está consertando.
+- Uma caixa pode ter mais de um incidente: a aba aberta por um aviso leva o id dele no nome, `held:<incidente>` ou `fix:<incidente>`. Para o app e a web, `tab` é um texto qualquer que volta
+  igual em `tabs[].id`; quando aquele incidente fecha, a aba volta a ser `held` ou `fix` e mostra o próximo. Sem id, mostra o que segura mais.
+- Campo que o app parou de mandar (`shape`): nada parou, e a frase diz isso: "Shopify stopped sending total_price. 12 orders were saved without it." Uma linha por app ("3 fields from Shopify
+  changed"). Os botões são "It can be empty" (`discard`, com `ask`; `all: true` responde por todos os campos daquela caixa) e "Fix with Claude"; não há "Send them again", porque o conserto
+  já manda. Sem nada esperando, a mesma escolha está na aba Fix. Se o campo voltou sozinho, só "Leave them as they are".
+- `fix`: `why` vem primeiro, em tom 2, e cada `warnings` é uma linha warn sob "Tested first". Um arquivo = igual à imagem. Mais de um = uma caixa por arquivo, o painel rola. `hosts` = linha warn sob "Tested first": "New address: api.hotels.example"; o botão vira "Approve with new address".
 - Corpo do painel: 229 no `live`, 246 em `steps` e `where`; rola por dentro. `mark` e `title` aparecem antes das abas só no `live` (logo 20, nome 600); nos outros são o nome falado do painel.
 
 Abas por nó: fonte ao vivo = What arrives, Live, *(tabela)*, Code, Settings · `runs` = Fix, Data, Code, Logs em toda caixa, e Settings em fonte e destino. Sem conserto pendente, Fix mostra `empty`:
@@ -202,13 +209,15 @@ construção, comprimido para 10 a 20 segundos. O cliente toca por cima do desen
 Card = {"id", "mark", "title", "text", "mono": bool, "state": {"text": "Signed in", "tone": "good"} | null, "action": Action | null, "note": "Never copied" | null, "selected": bool, "menu": [Action]}
 ```
 Títulos: "AI accounts" · "Your cloud" · "Databases with a host and password" (só quando há) · "Other accounts, one click". Clicar em "Connected" abre `menu`: a conta ("acme.myshopify.com"), onde
-ela é usada ("customer-360, hotel-prices"), "Add another account" e "Sign out", com `ask` que lista os pipelines que param.
+ela é usada ("customer-360, hotel-prices"), "Add another account" (só num app do Racky: nunca num banco nem no que foi achado na nuvem) e "Sign out", com `ask` que lista os pipelines que
+param. O `off` de um item de menu aparece como segunda linha dele, em tom 3. Sem nenhum banco, `databases_add` vai para o fim de "Other accounts".
 
 ## SignInDoc, tópico `sign-in/<id>`
 `{"rev", "id", "mark", "title": "Sign in to Slack", "state": "install"|"app"|"browser"|"code"|"key"|"window"|"checking"|"confirm"|"done"|"failed", "text", "steps": [{"text", "url"}], "url", "code",
 "fields": [{"id", "label", "secret", "help"}], "account", "goes_to": {"text": "Goes only to api.stripe.com.", "by": "Connector written by Claude."}, "actions": [Action]}`
 - `goes_to` vem do serviço, dos endereços já resolvidos, e aparece sempre antes do botão. Logo de marca só quando os `hosts` são da marca.
 - Segredo digitado vai direto para o serviço e dele para o cofre; o campo nunca volta com valor.
+- Num servidor MCP que não é o oficial de um app, a folha volta ao estado `app`, sem campos, com o endereço do servidor e o da página de login em `goes_to`, e só abre o navegador depois de Continue.
 - `install`: "The AWS tool is not on this Mac yet.", com o link oficial e "Check again". `window`: a pessoa entra no site numa janela do app. `confirm`: "Confirm on this Mac."
 
 ## AddDoc (`GET /api/pipelines/<name>/add?kind=&after=&q=`)
@@ -237,7 +246,14 @@ Endereços da página: `/`, `/<pipeline>`, `/<pipeline>/where`, `/connections`, 
 | serviço caiu | último desenho a 50%, nada se mexe, `notice` warn "Pipelines stopped. Starting again." (web: "Racky stopped answering. Trying again."); tenta em 1, 2, 4, 8 e 15 s |
 | web sem sessão ou vencida | página inteira: "Open this page from Racky" e onde fica o botão |
 
-Palavras fixas do cliente: Pipelines, Sessions, Computers, Data, Connections, Library, Needs You, Agents, Being built now, Tested first, More, Cancel, Close, Copy, Search.
+Palavras fixas do cliente, iguais nos dois:
+- Navegação: Pipelines, Sessions, Computers, Data, Connections, Library, Needs You, Agents, Being built now, Where it runs, Client, App, Agent, Pipeline, Build, Yours, All connectors.
+- Botões: More, "N more", Cancel, Close, Copy, Copied, Search, Send, Stop, Sign in, "Confirm on this Mac.".
+- Painel: Live now, Tested first, "New address:", Your answer, "<Agente>'s choice", Nothing changed. Na lista do plano: "will change", "will be created again", "will be deleted", "has data, will be deleted",
+  "stays as it is", "open to the internet".
+- Busca sem resultado: `Nothing here called "x".`
+- Só no leitor de tela: Passed, Failed, Waiting, Now, Done.
+Campo `sign_in` de `settings`: o cliente manda `sign_in {node}` com o nó daquele painel.
 
 ## Teclado e leitor de tela
 Tudo se usa só com teclado; cada caixa é um botão com nome falado ("Shopify, webhook, connected"). Ordem do Tab: lateral, cabeçalho, faixa, canvas (uma parada só), painel, agente. No canvas, as setas vão
@@ -272,7 +288,7 @@ colorido da AWS) só nos 17 ícones da AWS.
 ## Larguras
 - **App** (mínimo 760x480): a lateral é a do Racky (220 a 500, ou escondida) e nunca vira ícones. Abaixo de 1100 de largura a coluna do agente fecha e vira um botão com o logo dele no cabeçalho, com ponto azul se
   ele espera a pessoa; abre por cima do canvas, com 340.
-- **Web**: lateral 228, agente 340. Abaixo de 1240 a lateral vira ícones (58) e a coluna do agente vai a 310; o ícone Pipelines ganha ponto azul quando há `needs`, e clicar abre por cima a lista inteira, com 228.
+- **Web**: lateral 228, agente 340. Até 1240, inclusive, a lateral vira ícones (58) e a coluna do agente vai a 310; o ícone Pipelines ganha ponto azul quando há `needs`, e clicar abre por cima a lista inteira, com 228.
   Abaixo de 820 empilha: Needs You, cabeçalho, canvas (360 de altura), painel, agente.
 - **Os dois**: abaixo de 700 de altura o painel começa fechado, só com as abas, e clicar numa aba o abre por cima do canvas.
 
@@ -283,6 +299,8 @@ Fora desta tabela, exemplo diferente da imagem é erro do exemplo. O dono é avi
 | Apps | sem Steps / Where it runs | com | é onde se aprova a lista da nuvem |
 | Apps | sem Settings | última aba | conta, horário e campos |
 | Apps | Computer, Claude Code | Fargate, Browser | no dia a dia roda Python puro, sem gastar IA |
+| Apps | Needs You sem o LinkedIn | com ele | a caixa dele pede login, e a lista mostra tudo que espera a pessoa |
+| Main, Web | sem Settings | última aba, em fonte e destino | igual à tela Apps: conta, horário e campos |
 | Cloud | três nuvens | mais This Mac | é o quarto lugar |
 | Cloud | EC2 computer | Fargate browser | não fica máquina ligada |
 | Cloud | uma Lambda por passo | o que a conta cria de verdade | a lista tem que ser exata |

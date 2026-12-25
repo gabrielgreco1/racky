@@ -1014,16 +1014,36 @@ def pick(item: Any, path: str, default: Any = None) -> Any:
     return default if found is _ABSENT or found is None or isinstance(found, str) and not found.strip() else found
 
 
+def filled(item: Any, path: str) -> Any:
+    """O valor de um campo, como veio. None quando ele não veio ou veio vazio, e "-" e "N/A" também são vazio."""
+    found = _find(item, path)
+    return None if _empty(found) else found
+
+
+def _empty(found: Any) -> bool:
+    return found in (_ABSENT, None, [], {}) or isinstance(found, str) and found.strip().lower() in _EMPTY
+
+
 def _find(item: Any, path: str) -> Any:
     """Como `pick`, mas separa o que não veio (`_ABSENT`) do que veio vazio: só o segundo pode apagar um valor no destino."""
     empty = _ABSENT
     for option in path.split("|"):
         found = _walk(item, option.strip())
-        if found in (_ABSENT, None, [], {}) or isinstance(found, str) and found.strip().lower() in _EMPTY:
+        if _empty(found):
             empty = found if empty is _ABSENT else empty
         else:
             return found
     return empty
+
+
+def unread(raw: Any, field: Mapping[str, Any]) -> str:
+    """Por que este valor não serve para um campo de `gives`; "" quando serve."""
+    type, options = _split(field)
+    try:
+        value(type, raw, **options)
+    except Unreadable as error:
+        return str(error)
+    return ""
 
 
 def _walk(node: Any, path: str) -> Any:

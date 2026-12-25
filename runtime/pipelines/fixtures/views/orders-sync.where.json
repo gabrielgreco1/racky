@@ -195,7 +195,7 @@
      "logo": "python"
     },
     "title": "One table",
-    "text": "price and shipment",
+    "text": "price and shipment of each order",
     "mono": false,
     "state": "ok",
     "drag": false,
@@ -225,7 +225,7 @@
     "h": 62
    },
    {
-    "id": "late",
+    "id": "late-orders",
     "shape": "card",
     "mark": {
      "icon": "alert"
@@ -293,9 +293,9 @@
     "flow": false
    },
    {
-    "id": "orders:late",
+    "id": "orders:late-orders",
     "from": "orders",
-    "to": "late",
+    "to": "late-orders",
     "path": null,
     "curve": "side",
     "style": "solid",

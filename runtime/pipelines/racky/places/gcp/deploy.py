@@ -36,14 +36,17 @@ class GcpDeployer:
     def running(self, account: Account) -> list[Deployment]:
         return found.running(self._session, account)
 
+    def content(self, pipeline: Pipeline) -> dict[str, bytes]:
+        return packages.content(pipeline, self._uv)
+
     def plan(self, pipeline: Pipeline, account: Account, current: Deployment | None) -> Plan:
-        return planner.plan(self._session, pipeline, packages.content(pipeline, self._uv), account, current)
+        return planner.plan(self._session, pipeline, self.content(pipeline), account, current)
 
     def create(self, pipeline: Pipeline, plan: Plan, approval: Approval, secrets: Mapping[str, Mapping[str, Any]], say: Say, save: Save) -> Deployment:
         if plan.does not in ("create", "code"):
             raise NotApproved("This is not a plan to create anything.")
         with self._session.allowed(plan, approval) as session:
-            return Build(session, pipeline, packages.content(pipeline, self._uv), plan, approval.by, say, save).run(secrets)
+            return Build(session, pipeline, self.content(pipeline), plan, approval.by, say, save).run(secrets)
 
     def connect(self, deployment: Deployment) -> Place:
         return self._session.connect(deployment)

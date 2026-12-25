@@ -16,8 +16,6 @@ A ordem quando dois ids são a mesma pessoa: primeiro a ficha do apelido, depois
 
 from __future__ import annotations
 
-import secrets
-import string
 from collections.abc import Mapping
 from typing import Any
 
@@ -69,7 +67,7 @@ class Match:
             if not known:
                 if not marks:
                     return None
-                known["c_" + "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(16))] = self._kit.now()
+                known[self._kit.person()] = self._kit.now()
             id = min(known, key=lambda one: (known[one], one))
             if (all(self._become(other, id, known[id]) for other in known if other != id) and all(self._take(mark, id, known[id]) for mark in free)
                     and (not own or before and before.data.get("id") == id or self._own(own, before, {"id": id, "since": known[id]}))):

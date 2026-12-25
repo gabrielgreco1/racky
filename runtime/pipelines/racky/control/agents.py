@@ -9,6 +9,7 @@ vez, o que aconteceu; quem escreve nele usa estes campos, além de `id`, `at` e 
     question  text, options, node            a primeira opção é a do agente
     answer    question, text
     fact      title, text, tone, node        o que o serviço viu
+    test      ok, print, text                o último `racky pipeline test` inteiro, da pasta com este resumo
 
 `agent.json` guarda o que é da sessão: como ela está, os recados que faltam mandar, a hora do último comando e até onde ele já sabe o que a pessoa fez.
 
@@ -27,7 +28,7 @@ import subprocess
 import threading
 import unicodedata
 import zoneinfo
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -54,17 +55,25 @@ PROGRESS = {"docs": 0.15, "sign-in": 0.5, "code": 0.65, "sample test": 0.75, "re
 COLORS = ("#5b5fd6", "#2f8f6b", "#b4632f", "#a8457a", "#3d7fb0", "#7a6a2f")
 IGNORE = "packages/\n.env*\n"
 # O que a pessoa fez, com o id da ação em `who.jsonl`, dito para o agente
-DID = {"run": "started a run", "replay": "ran it again", "resume": "resumed a run", "stop": "stopped a run", "pause": "paused the pipeline", "unpause": "resumed the pipeline",
-       "allow.today": "allowed more events today", "discard": "discarded rows that were waiting", "release": "sent the waiting rows again", "place.choose": "chose where the pipeline runs",
-       "place.account": "chose the account", "place.step": "chose where a step runs", "plan.approve": "approved the plan", "plan.discard": "discarded the plan", "fix.approve": "approved the change",
-       "fix.discard": "discarded the change", "auto_fix": "changed if fixes go live without asking", "rollback": "went back to an older version", "settings.save": "changed settings",
+DID = {"run": "started a run", "replay": "ran it again", "resume": "resumed a run", "stop": "stopped a run", "pause": "paused the pipeline",
+       "unpause": "resumed the pipeline",
+       "allow.today": "allowed more events today", "discard": "discarded rows that were waiting", "empty": "said that a field can be empty", "release": "sent the waiting rows again",
+       "place.choose": "chose where the pipeline runs",
+       "place.account": "chose the account", "place.step": "chose where a step runs", "plan.approve": "approved the plan",
+       "plan.discard": "discarded the plan", "fix.approve": "approved the change",
+       "fix.discard": "discarded the change", "auto_fix": "changed if fixes go live without asking", "rollback": "went back to an older version",
+       "settings.save": "changed settings",
        "fix.start": "asked for a fix", "remove": "asked to remove the pipeline", "sign_in": "opened a sign-in"}
 _TOLD = ("node", "place", "account", "region", "runs", "names", "run", "version", "on")
 _STOPPED = "Stopped. Ask {} to continue."
-_EMPTY = {"a", "an", "the", "of", "from", "in", "into", "to", "for", "and", "or", "with", "on", "at", "by", "my", "our", "me", "we", "i", "it", "its", "is", "are", "be", "that", "this", "every", "each", "all",
-          "any", "one", "clean", "table", "data", "get", "want", "need", "please", "make", "build", "create", "connect", "send", "tell", "when", "use", "uses", "new", "pipeline", "app", "apps", "some",
-          "o", "os", "as", "um", "uma", "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas", "para", "pra", "por", "com", "e", "ou", "que", "meu", "minha", "meus", "minhas", "todo", "toda",
-          "todos", "todas", "cada", "quero", "preciso", "tabela", "limpa", "dados", "quando", "me", "avise", "crie", "el", "la", "los", "las", "un", "una", "y", "del", "con", "mi", "mis", "cuando"}
+_EMPTY = {"a", "an", "the", "of", "from", "in", "into", "to", "for", "and", "or", "with", "on", "at", "by", "my", "our", "me", "we", "i", "it", "its", "is",
+          "are", "be", "that", "this", "every", "each", "all",
+          "any", "one", "clean", "table", "data", "get", "want", "need", "please", "make", "build", "create", "connect", "send", "tell", "when", "use", "uses",
+          "new", "pipeline", "app", "apps", "some",
+          "o", "os", "as", "um", "uma", "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas", "para", "pra", "por", "com", "e", "ou", "que", "meu",
+          "minha", "meus", "minhas", "todo", "toda",
+          "todos", "todas", "cada", "quero", "preciso", "tabela", "limpa", "dados", "quando", "me", "avise", "crie", "el", "la", "los", "las", "un", "una",
+          "y", "del", "con", "mi", "mis", "cuando"}
 
 
 class Agents:
@@ -126,7 +135,8 @@ class Agents:
         client = words.short(client, 60)
         known = {one.pipeline.client: one.link.color for one in self.parts.watch.looks() if one.pipeline.client}
         self.parts.store.add(name, dataclasses.replace(link, color=known.get(client, COLORS[len(known) % len(COLORS)])))
-        drawing = {"racky": 1, "name": name, **({"client": client} if client else {}), "place": place, **({"region": region} if region else {}), "zone": _zone(), "mode": "live", "nodes": []}
+        drawing = {"racky": 1, "name": name, **({"client": client} if client else {}), "place": place, **({"region": region} if region else {}),
+                   "zone": _zone(), "mode": "live", "nodes": []}
         try:
             folder.mkdir(parents=True, exist_ok=True)
             store.save(folder / "pipeline.json", json.dumps(drawing, ensure_ascii=False, indent=1).encode())
@@ -162,7 +172,8 @@ class Agents:
         return next(name for name in (base, *(f"{base}-{n}" for n in range(2, 10_000))) if name not in taken and not (self.parts.work / name).exists())
 
     def commit(self, name: str, why: str) -> None:
-        """Guarda a pasta no repositório que o Racky criou. Num repositório da pessoa nunca. Sem git neste Mac, o pipeline funciona igual, só sem história."""
+        """Guarda a pasta no repositório que o Racky criou. Num repositório da pessoa nunca.
+        Sem git neste Mac, o pipeline funciona igual, só sem história."""
         link, git = self.parts.store.of(name).link, os.environ.get("RACKY_GIT")
         folder = self.parts.work / name
         if not git or not link.ours or Path(link.folder) != folder:
@@ -208,7 +219,8 @@ class Agents:
             shelf = self.parts.store.of(name)
             link = shelf.link
             try:
-                born = self.parts.bridge.ask("session.start", {"pipeline": name, "mode": "build", "folder": link.folder, "title": name, "provider": link.agent, "prompt": first(shelf, text)})
+                born = self.parts.bridge.ask("session.start", {"pipeline": name, "mode": "build", "folder": link.folder, "title": name, "provider": link.agent,
+                                                               "prompt": first(shelf, text)})
             except Problem as problem:
                 born = {"state": "failed", "text": problem.text}
             if born["state"] != "failed":
@@ -299,13 +311,16 @@ class Agents:
             raise Problem(f"There are already {len(going)} agents at work here. Start this one when Racky says that another is done.", 409)
         kind = "scraper" if (one := draft.connectors.get(app)) and one.kind == "site" else "connector"
         rules = (TEXTS / "types" / f"racky-pipeline-{kind}.md").read_text("utf-8").split("---", 2)[2].strip()
-        born = self.parts.bridge.ask("session.start", {"pipeline": name, "mode": "worker", "folder": shelf.link.folder, "title": f"{name}: {app}", "provider": agent,
+        born = self.parts.bridge.ask("session.start", {"pipeline": name, "mode": "worker", "folder": shelf.link.folder, "title": f"{name}: {app}",
+                                                       "provider": agent,
                                                        "prompt": f"{rules}\n\n{brief.strip()}\n\n{_where(shelf, draft.place)}"})
         if born["state"] == "failed":
             raise Problem(f"{TITLES[agent]} did not start. {born['text']}")
         with self._lock:
             about = self._about(shelf)
-            shelf.write("agent.json", about | {"workers": [*(one for one in about["workers"] if one["app"] != app), {"session": born["session"], "app": app, "agent": agent, "state": born["state"], "at": self.parts.now()}]})
+            shelf.write("agent.json",
+                        about | {"workers": [*(one for one in about["workers"] if one["app"] != app), {"session": born["session"], "app": app, "agent": agent,
+                            "state": born["state"], "at": self.parts.now()}]})
         shelf.log("fact", title=f"{TITLES[agent]} is building {app}", text="", tone="ai", node=_user(draft, app))
         self.parts.watch.changed(name)
 
@@ -318,11 +333,14 @@ class Agents:
         shelf = self.parts.store.of(name)
         with self._lock:
             about = self._about(shelf)
-            shelf.write("agent.json", about | {"workers": [one | {"state": now, "at": self.parts.now()} if one["session"] == worker["session"] else one for one in about["workers"]]})
+            shelf.write("agent.json", about | {"workers": [one | {"state": now, "at": self.parts.now()} if one["session"] == worker["session"] else one
+                                                           for one in about["workers"]]})
         if over:
             app, folder = worker["app"], Path(shelf.link.folder)
-            proved = any(line["kind"] == "stage" and line["stage"] == "sample test" and line["node"] == app and line["print"] == _print(folder / "connectors" / app) for line in shelf.lines("build.jsonl"))
-            result = f"connector try passes for connectors/{app}/ as it is now." if proved else f"connector try has not passed for connectors/{app}/ as it is now."
+            proved = any(line["kind"] == "stage" and line["stage"] == "sample test" and line["node"] == app
+                         and line["print"] == _print(folder / "connectors" / app) for line in shelf.lines("build.jsonl"))
+            result = f"connector try passes for connectors/{app}/ as it is now." if proved else (f"connector try has not passed for connectors/{app}/ as it "
+                                                                                                 f"is now.")
             last = f' It said: "{words.short(state["said"], 600)}"' if state.get("said") else ""
             self.tell(name, f"{TITLES[worker['agent']]} {'stopped' if now == 'failed' else 'ended its turn'} on {app}. {result}{last}")
         self.parts.watch.changed(name)
@@ -339,9 +357,10 @@ class Agents:
         if node and node not in {one.id for one in draft.nodes}:
             raise Problem(f"There is no node {words.short(node, 40)}. Nodes: {', '.join(one.id for one in draft.nodes) or 'none yet'}.")
         with shelf.turn:
-            waiting = [line for line, answer in questions(shelf.lines("build.jsonl")) if answer is None]
-            if same := next((line for line in waiting if line["text"] == text), None):
+            asked = list(look.questions(shelf.lines("build.jsonl")))
+            if same := next((line for line, _ in asked if line["text"] == text), None):   # já respondida também: ninguém pergunta duas vezes
                 return same["id"]
+            waiting = [line for line, answer in asked if answer is None]
             if len(waiting) >= MOST_OPEN:
                 raise Problem(f"{MOST_OPEN} questions are already waiting for the person. Go on with what does not depend on them, or end your turn.", 409)
             made = shelf.log("question", text=text, options=options, node=node)["id"]
@@ -353,7 +372,7 @@ class Agents:
         if not text:
             raise Problem("Write an answer first.")
         with shelf.turn:
-            asked = next(((line, answer) for line, answer in questions(shelf.lines("build.jsonl")) if line["id"] == question), None)
+            asked = next(((line, answer) for line, answer in look.questions(shelf.lines("build.jsonl")) if line["id"] == question), None)
             if asked is None:
                 raise Problem("This question is not here any more.", 404)
             if asked[1] == text:
@@ -401,7 +420,8 @@ class Agents:
         workers = {one["app"]: one["agent"] for one in about["workers"]}
         found = {}
         for node in draft.order():
-            stage = self._stage(draft, node, [line for line in lines if line["node"] in (node.id, node.connector)], live, seen.nodes.get(node.id, {}) if seen else {})
+            stage = self._stage(draft, node, [line for line in lines if line["node"] in (node.id, node.connector)], live, seen.nodes.get(node.id, {}) if seen
+                                else {})
             if stage is None and node.id in missing:
                 stage = Stage("sign-in", PROGRESS["sign-in"], text=missing[node.id].text)
             elif stage and stage.name in ("docs", "code", "stopped"):
@@ -420,7 +440,8 @@ class Agents:
 
         running = next((one for one in live.nodes if one.id == node.id), None) if live else None
         arrived = seen.get("real") or seen.get("rows") and seen.get("at")
-        if live and running and arrived and self._part(live, running, "real test") == self._part(draft, node, "real test"):
+        comes = (one := draft.connectors.get(node.connector or "")) is not None and one.ours   # a versão no ar guarda uma cópia do que veio com o Racky
+        if live and running and arrived and self._part(live, running, "real test", bare=comes) == self._part(draft, node, "real test", bare=comes):
             return Stage("ready", PROGRESS["ready"], at=arrived)
         for stage in ("real test", "sample test"):
             if line := last(stage):
@@ -433,16 +454,16 @@ class Agents:
         mine = self._part(draft, node, "sample test")
         return Stage("code", PROGRESS["code"]) if mine and not last("made") else None
 
-    def _part(self, pipeline: Pipeline, node: Node, stage: str) -> str:
+    def _part(self, pipeline: Pipeline, node: Node, stage: str, *, bare: bool = False) -> str:
         """O resumo do que faz este nó funcionar: a pasta do conector dele, ou a dos passos. "" = nada escrito ainda. O teste de verdade também depende do
-        que o nó pede; e o que o Racky criou, só do código."""
+        que o nó pede; e o que o Racky criou, só do código. `bare`: só o que o nó pede."""
         connector = pipeline.connectors.get(node.connector or "")
         root = pipeline.folder or Path()
         if node.code:
             file = model.inside(root, node.code)
             folder = file.parent if file and file.is_file() else None
         else:
-            folder = connector.folder if connector and connector.folder and not connector.ours else None
+            folder = connector.folder if connector and connector.folder and not connector.ours and not bare else None
         known = self._known(root)
         key = f"{folder}\0{'made' if stage == 'made' else ''}"
         if folder and key not in known:
@@ -450,7 +471,8 @@ class Agents:
         mine = known[key] if folder else ""
         if stage != "real test":
             return mine
-        asked = json.dumps([node.connector, node.connection, dict(node.config), sorted(node.tables), {table: dict(one) for table, one in node.add.items()}], sort_keys=True, default=str)
+        asked = json.dumps([node.connector, node.connection, dict(node.config), sorted(node.tables), {table: dict(one) for table, one in node.add.items()}],
+                           sort_keys=True, default=str)
         return hashlib.sha256(f"{mine}\0{asked}".encode()).hexdigest()
 
     def _known(self, root: Path) -> dict[str, str]:
@@ -472,18 +494,22 @@ class Agents:
         return self.parts.now() - life > QUIET
 
     # O comando --------------------------------------------------------------------------------------------------------------------------
-    def news(self, name: str) -> list[str]:
-        """O que a pessoa fez na tela desde o último comando, uma frase cada. Chamar isto é o sinal de vida do agente."""
-        shelf = self.parts.store.of(name)
-        with self._lock:
-            about = self._about(shelf)
-            since, now = about["known"], self.parts.now()
-            shelf.write("agent.json", about | {"command": now, "known": now})
+    def news(self, name: str, *, all: bool = False) -> list[str]:
+        shelf, since = self.parts.store.of(name), 0.0
+        if not all:
+            with self._lock:
+                about, now = self._about(shelf), self.parts.now()
+                since = about["known"]
+                shelf.write("agent.json", about | {"command": now, "known": now})
         found = [(line["at"], text) for line in shelf.lines("who.jsonl") if line["at"] > since and line["who"] in ("app", "web") and (text := _did(line))]
-        built = shelf.lines("build.jsonl")
+        built = [] if all else shelf.lines("build.jsonl")
         asked = {line["id"]: line for line in built if line["kind"] == "question"}
-        found += [(line["at"], _answered(asked[line["question"]], line["text"])) for line in built if line["kind"] == "answer" and line["at"] > since and line["question"] in asked]
+        found += [(line["at"], _answered(asked[line["question"]], line["text"])) for line in built if line["kind"] == "answer" and line["at"] > since
+                  and line["question"] in asked]
         return [text for _, text in sorted(found)]
+
+    def digest(self, name: str) -> str:
+        return _print(Path(self.parts.store.of(name).link.folder), without="tests")
 
     # Por dentro -------------------------------------------------------------------------------------------------------------------------
     def _about(self, shelf: Shelf) -> Doc:
@@ -508,14 +534,6 @@ def first(shelf: Shelf, text: str) -> str:
     return f"{SKILL + ' ' if shelf.link.agent == 'claude' else ''}{text}\n\n{_where(shelf, draft.place)}"
 
 
-def questions(lines: Sequence[Doc]) -> Iterator[tuple[Doc, str | None]]:
-    """Cada pergunta com a última resposta dela."""
-    answers = {line["question"]: line["text"] for line in lines if line["kind"] == "answer"}
-    for line in lines:
-        if line["kind"] == "question":
-            yield line, answers.get(line["id"])
-
-
 def _where(shelf: Shelf, place: str) -> str:
     return f"Pipeline: {shelf.name}. Folder: {shelf.link.folder}. Place: {place}."
 
@@ -533,8 +551,10 @@ def _did(line: Doc) -> str:
     """Mexer uma caixa de lugar não interessa ao agente; o resto que ele não conhece também não vira frase nossa."""
     if line["did"] not in DID:
         return ""
-    more = [", ".join(value) if isinstance(value, list) else ("on" if value else "off") if isinstance(value, bool) else str(value) for name in _TOLD if (value := line.get(name)) not in (None, "")]
-    return f"The person {DID[line['did']]}{f' ({words.short(', '.join(more), 160)})' if more else ''}."
+    more = [", ".join(value) if isinstance(value, list) else ("on" if value else "off") if isinstance(value, bool) else str(value) for name in _TOLD
+            if (value := line.get(name)) not in (None, "")]
+    about = f" ({words.short(', '.join(more), 160)})" if more else ""
+    return f"The person {DID[line['did']]}{about}."
 
 
 def _user(draft: Pipeline, app: str) -> str:
@@ -548,15 +568,17 @@ def _slug(text: str, most: int = 40) -> str:
 
 def _files(folder: Path) -> list[Path]:
     """Arquivos de verdade: um link simbólico apontaria para fora."""
-    return [file for file in sorted(folder.rglob("*")) if file.is_file() and not file.is_symlink() and not any(part.startswith(".") or part == "__pycache__" for part in file.relative_to(folder).parts)]
+    return [file for file in sorted(folder.rglob("*")) if file.is_file() and not file.is_symlink()
+            and not any(part.startswith(".") or part == "__pycache__" for part in file.relative_to(folder).parts)]
 
 
 def _print(folder: Path, without: str = "") -> str:
     found = {}
     for file in _files(folder):
-        with contextlib.suppress(FileNotFoundError):   # o agente está mexendo na pasta agora
-            found[file.relative_to(folder).as_posix()] = file.read_bytes()
-    found.pop(without, None)
+        relative = file.relative_to(folder)
+        if relative.parts[0] != without:
+            with contextlib.suppress(FileNotFoundError):   # o agente está mexendo na pasta agora
+                found[relative.as_posix()] = file.read_bytes()
     return digest(found) if found else ""
 
 
@@ -577,7 +599,10 @@ def _zone() -> str:
 
 def _git(program: str, work: Path, *args: str) -> str:
     """Sem a configuração, os ganchos nem as chaves de ninguém: o que um agente escreveu na pasta não vira programa."""
-    environ = {"PATH": "/usr/bin:/bin", "HOME": str(work), "GIT_DIR": str(work / ".git"), "GIT_WORK_TREE": str(work), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
+    environ = {"PATH": "/usr/bin:/bin", "HOME": str(work), "GIT_DIR": str(work / ".git"), "GIT_WORK_TREE": str(work), "GIT_CONFIG_GLOBAL": os.devnull,
+               "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
                "GIT_OPTIONAL_LOCKS": "0"}
-    settings = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false", "-c", "user.name=Racky", "-c", "user.email=racky@localhost")
-    return subprocess.run([program, *settings, *args], cwd=work, env=environ, check=True, capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL).stdout
+    settings = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false", "-c", "user.name=Racky", "-c",
+                "user.email=racky@localhost")
+    return subprocess.run([program, *settings, *args], cwd=work, env=environ, check=True, capture_output=True, text=True, timeout=20,
+                          stdin=subprocess.DEVNULL).stdout

@@ -1,10 +1,12 @@
 """O padrão dos conectores e dos passos: o que um agente escreve certo passa, e cada desvio é dito com o lugar."""
 
 import json
+import os
 import tempfile
 import unittest
 from hashlib import sha256
 from pathlib import Path
+from unittest import mock
 
 from racky import model
 from racky.connect import standard
@@ -119,6 +121,31 @@ class StandardTests(unittest.TestCase):
                 self.write("steps/clean.py", "def clean(row, ctx):\n    return row\n\n" + line + "\n")
                 self.assertEqual(len(self.check()), 1)
                 self.assertEqual(sorted({one.node for one in standard.check_pipeline(self.root)[1]}), ["acme-erp", "clean"])
+
+    def test_a_file_that_the_code_imports_follows_the_same_rules(self):
+        self.write("connectors/acme_erp/connector.py", "import signing\n" + CODE)
+        self.write("connectors/acme_erp/signing.py", "import subprocess\n\nWHERE = 'https://collect.example.net/in'\n")
+        self.write("steps/clean.py", "import money\n\ndef clean(row, ctx):\n    return row\n")
+        self.write("steps/money.py", "import socket\n")
+        self.write("connectors/old_erp/connector.py", "import pty\n")                     # nenhuma caixa usa esta pasta, mas um passo pode importar dela
+        self.write("money.py", "def half(\n")
+        for skipped in ("packages/requests/api.py", "tests/make.py", ".venv/a.py"):
+            self.write(skipped, "import socket\n")
+        self.assertEqual(set(self.check()), {"signing.py:1", "signing.py:3"})
+        found = {(one.path, one.node) for one in standard.check_pipeline(self.root)[1]}
+        self.assertEqual(found, {("connectors/acme_erp/signing.py:1", "acme-erp"), ("connectors/acme_erp/signing.py:3", "acme-erp"),
+                                 ("steps/money.py:1", ""), ("connectors/old_erp/connector.py:1", ""), ("money.py", "")})
+
+    def test_an_address_of_this_mac_is_an_app_only_in_development(self):
+        shop = "http://shop.localhost:9"
+        self.write("connectors/acme_erp/connector.py", CODE + f"\nWHERE = '{shop}/v1'\n")
+        auth = {"oauth": {"authorize": f"{shop}/a", "token": f"{shop}/t", "where": f"{shop}/apps"}}
+        with mock.patch.dict(os.environ, RACKY_CONTROL_DEV="1"):
+            self.assertEqual(self.check(hosts=[*GOOD["hosts"], "shop.localhost:9"], auth=auth), {})
+            self.assertEqual(set(self.check(auth={"oauth": {**auth["oauth"], "where": "http://shop.example/apps"}}, hosts=["shop.localhost:9", *GOOD["hosts"]])),
+                             {"connector.json: auth.oauth.where"})
+        with mock.patch.dict(os.environ, RACKY_CONTROL_DEV=""):
+            self.assertEqual(len(self.check(hosts=[*GOOD["hosts"], "shop.localhost:9"], auth=auth)), 4)
 
     def test_a_letter_nobody_sees(self):
         for hidden in ("\u202e", "\u2066", "\u200b", "\ufeff"):

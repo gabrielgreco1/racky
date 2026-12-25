@@ -212,8 +212,11 @@ class SignIns:
         return ("", ()) if place == "mac" or about["copies"] or there or (need.pipeline, place, need.connection) in self._own else ("place", ())
 
     def _place(self, name: str) -> str:
-        """Onde o pipeline roda, ou vai rodar."""
+        """Onde o pipeline vai rodar, se um plano espera o sim (numa mudança de lugar os logins que faltam são os de lá); senão, onde roda."""
         shelf = self.parts.store.of(name)
+        plan = next((one.plan for one in shelf.plans[:1] if one.state in ("open", "creating") and one.plan.does != "remove"), None)
+        if plan:
+            return plan.place
         return shelf.deployment.place if shelf.deployment else look.folder(Path(shelf.link.folder), name)[0].place
 
     def _about(self, connection: str) -> Doc | None:
@@ -248,7 +251,7 @@ class SignIns:
         why, scopes = self._why(need) if need.pipeline else ("new", ())
         about = self._about(need.connection)
         if not place and about and (why == "place" or need.pipeline and not about.get("copies") and self._stopped(need)):
-            place = self._place(need.pipeline)   # cada lado tem o seu: o que parou foi o de lá, e o daqui continua valendo
+            place = self._place(need.pipeline) if why == "place" else self._where(need.pipeline)   # o que parou foi o de lá, e o daqui continua valendo
         place = "" if place == "mac" else place
         way = {"locked": "unlock", "denied": "unlock", "allow": "allow"}.get(why) or _way(need)
         flow = self._flow(need, way, provider)
@@ -520,13 +523,14 @@ class SignIns:
         return sleep
 
     def _open(self, flow: Flow, turn: int, url: str, **now: Any) -> None:
-        """Mostra e manda abrir no navegador do sistema. Sem o app ligado, a folha tem o botão."""
-        self._show(flow, turn, url=url, **now)
+        """Mostra e manda abrir no navegador do sistema, dizendo por que se pede de novo. Sem o app ligado, a folha tem o botão."""
+        why = f"{flow.why} " if flow.why else ""
+        self._show(flow, turn, url=url, text=f"{why}{sign_in.SAYS[now['state']]}", **now)
         try:
             self.parts.bridge.ask("open", {"url": url})
         except Problem:
             if flow.state == "browser":
-                self._show(flow, turn, text="Open the page to continue. This closes by itself.")
+                self._show(flow, turn, text=f"{why}Open the page to continue. This closes by itself.")
 
     # As cinco formas ---------------------------------------------------------------------------------------------------------------
     def _enter_account(self, flow: Flow, turn: int) -> None:
@@ -537,7 +541,8 @@ class SignIns:
             kind, values = auth.client_file(values["file"])
         _no_secret_in_address(need, flow.way)
         if flow.way == "mcp":
-            return self._save(flow, turn, self._enter_mcp(flow, turn))
+            doc = self._enter_mcp(flow, turn)
+            return self._save(flow, turn, doc) if doc else None
         tables = tuple(table for _, some in need.tables for table in some)
         doc = {**auth.filled(need.main, values, now, tables, kind=kind), "scopes": self._scopes(need)}
         self._show(flow, turn, goes=_goes(need, flow.way, doc["fields"], flow.provider))
@@ -571,7 +576,7 @@ class SignIns:
         for one in others:
             one.stop()
             self._show(one, state="failed", text="Another sign-in took its place. Try again.", url="")
-        door = _Door(address, lambda: self._show(flow, turn, state="checking", url=""))
+        door = _Door(address, lambda: self._show(flow, turn, state="checking", text="", url=""))
         with self._lock:
             if flow.turn != turn:
                 door.close()
@@ -579,24 +584,33 @@ class SignIns:
             flow.stop, flow.door = door.close, address
         return door
 
-    def _enter_mcp(self, flow: Flow, turn: int) -> Doc:
-        """O servidor oficial do app: ele diz onde se entra e registra o Racky na hora, então é um clique e nenhum app da pessoa."""
+    def _enter_mcp(self, flow: Flow, turn: int) -> Doc | None:
+        """O servidor MCP diz onde se entra e registra o Racky na hora, então é um clique e nenhum app da pessoa. None: antes, ela precisa ler onde é."""
         need, values = flow.need, flow.values
-        url = values.get("url") or _server_url(need, flow.provider)
+        official = _server_url(need, flow.provider)
+        url = values.get("url") or official
         url = url if "://" in url else f"https://{url}"
         app = {name: values[name] for name in ("client_id", "client_secret") if values.get(name)}
+        try:
+            # Um servidor desonesto pode apontar para o login de verdade de outro app, e só a pessoa vê que os dois endereços não combinam.
+            if url != official and not self._read_login(flow, turn, url):
+                return None
+            with self._door(flow, turn, oauth.BACK if app else "http://127.0.0.1:{port}/callback") as back:
+                return mcp.sign_in(url, back, lambda address: self._open(flow, turn, address, state="browser", goes=_both(url, address)), self.parts.now,
+                                   title=flow.subject, scopes=self._scopes(need), app=app or None, seconds=oauth.WAIT)
+        except SignInFailed as error:
+            if error.code != "open":
+                raise
+            return auth.typed("key", "mcp", {"url": url, "host": _host(url)}, self.parts.now())
 
-        def opened(address: str) -> None:
-            goes = list(dict.fromkeys([urllib.parse.urlsplit(url).netloc, urllib.parse.urlsplit(address).netloc]))
-            self._open(flow, turn, address, state="browser", goes=goes)
-
-        with self._door(flow, turn, oauth.BACK if app else "http://127.0.0.1:{port}/callback") as back:
-            try:
-                return mcp.sign_in(url, back, opened, self.parts.now, title=flow.subject, scopes=self._scopes(need), app=app or None, seconds=oauth.WAIT)
-            except SignInFailed as error:
-                if error.code != "open":
-                    raise
-                return auth.typed("key", "mcp", {"url": url, "host": urllib.parse.urlsplit(url).netloc.lower()}, self.parts.now())
+    def _read_login(self, flow: Flow, turn: int, url: str) -> bool:
+        """A pessoa já leu para onde vai entrar neste servidor. Senão a folha mostra, e espera o clique dela."""
+        goes = _both(url, mcp.discover(url, title=flow.subject).server.authorize)
+        if set(goes) <= {_host(url), *flow.goes}:
+            return True
+        text = f"{goes[0]} sends you to {goes[1]} to sign in. Continue only if you know both."
+        self._show(flow, turn, state="app", text=text, goes=goes, fields=(), other="")
+        return False
 
     def _enter_site(self, flow: Flow, turn: int) -> None:
         """A pessoa entra no próprio site, numa janela do app: a senha não passa por aqui, só os cookies dos `hosts`."""
@@ -1091,6 +1105,15 @@ def _goes(need: Need, way: str, fields: Mapping[str, Any], provider: str = "") -
     return list(dict.fromkeys(_plain(host, fields) for host in [*hosts, *(host for connector in need.connectors for host in connector.hosts)]))
 
 
+def _host(url: str) -> str:
+    return urllib.parse.urlsplit(url).netloc.lower()
+
+
+def _both(server: str, login: str) -> list[str]:
+    """O servidor e a página em que se entra nele."""
+    return list(dict.fromkeys([_host(server), _host(login)]))
+
+
 def _plain(host: str, fields: Mapping[str, Any]) -> str:
     """O endereço como a pessoa o lê, também quando ela ainda não digitou a parte dela."""
     try:
@@ -1118,7 +1141,7 @@ def _brand_of(need: Need, provider: str = "") -> tuple[str, dict[str, str]]:
     if need.ours or not _poses(main, hosts):
         return words.visible(main.title), _mark(main, need.pipeline, hosts)
     name = hosts[0].removeprefix("*.") if hosts else main.app
-    return name, {"letters": _letters(main.app)}
+    return name, {"letters": words.initials(main.app)}
 
 
 def _mark(connector: Connector, pipeline: str, hosts: Iterable[str] = ()) -> dict[str, str]:
@@ -1126,7 +1149,7 @@ def _mark(connector: Connector, pipeline: str, hosts: Iterable[str] = ()) -> dic
         return {"logo": connector.logo}
     if connector.logo in ("logo.svg", "logo.png") and connector.folder and pipeline and _official(connector):
         return {"logo": f"@{pipeline}/{connector.app}"}
-    return {"letters": _letters(connector.title)}
+    return {"letters": words.initials(connector.title)}
 
 
 def _belongs(logo: str, hosts: Sequence[str]) -> bool:
@@ -1146,11 +1169,6 @@ def _poses(connector: Connector, hosts: Sequence[str]) -> bool:
     """O conector que um agente escreveu usa o nome de uma marca com que não fala."""
     title = connector.title.casefold()
     return any(brand["title"].casefold() in title and not _belongs(id, hosts) for id, brand in standard.brands().items() if brand.get("hosts"))
-
-
-def _letters(title: str) -> str:
-    said = "".join(word[0] for word in re.findall(r"[^\W_]+", title)[:2]).upper()
-    return said or "?"
 
 
 # O que veio -----------------------------------------------------------------------------------------------------------------------

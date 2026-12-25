@@ -91,6 +91,8 @@ class Books:
         days = dict(zip(total["days"], done[1:]))
         kit.each(lambda one: self._book(turn.number, "node", *one, _noded), total["nodes"].items())  # depois dos incidentes que `_mend` achou nele
         kit.each(lambda id: later(kit, id), sorted({id for tally in batches for id in tally.get("staged", ())}))
+        if shapes.back:
+            kit.queue.send([{"t": "again", "incident": id, **what} for id, what in shapes.back.items()])
         shapes.save()  # por último: é dele que saíram as somas acima, e uma repetição precisa achar o mesmo que esta achou
         kit.each(lambda doc: kit.state.put("counted", doc.key, {}, ttl=KEEP), [doc for doc in docs if doc.data.get("once")])
         kit.each(lambda key: kit.state.delete("batch", key), turn.items)
@@ -173,6 +175,7 @@ def _add_incident(old: dict[str, Any], new: Mapping[str, Any]) -> None:
         old["last"] = max(old.get("last", 0), new["last"])
         old["about"] = new["about"] or old.get("about")
         old["examples"] = [*old.get("examples", ()), *new["examples"]][-EXAMPLES:]
+    old |= {"back": "" if "last" in new else new["back"]} if "last" in new or "back" in new else {}
 
 
 def _counted(old: dict[str, Any], amounts: Mapping[str, int]) -> dict[str, Any]:
@@ -203,8 +206,10 @@ def _incided(old: dict[str, Any], new: Mapping[str, Any]) -> dict[str, Any]:
     done = {**old, **(new.get("about") or {})}
     done["count"], done["waiting"] = old.get("count", 0) + new["count"], max(0, old.get("waiting", 0) + new["waiting"])
     if "last" in new:
-        done |= {"first": old.get("first", new["first"]), "last": new["last"], "state": "open",
-                 "examples": [*old.get("examples", ()), *new["examples"]][-EXAMPLES:]}
+        began = old["first"] if old.get("state") == "open" else new["first"]  # o que já tinha fechado começa de novo
+        done |= {"first": began, "last": new["last"], "state": "open", "examples": [*old.get("examples", ()), *new["examples"]][-EXAMPLES:]}
     if done["waiting"] == 0 and new.get("solved"):
         done["state"] = "closed"
+    elif new.get("back"):  # voltou, e o que veio sem ela continua sem
+        done |= {"back": True, "title": new["back"], "text": ""}
     return done

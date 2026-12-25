@@ -13,6 +13,7 @@ import os
 import subprocess
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from typing import Any, Protocol
 
@@ -21,6 +22,10 @@ from racky.ports import Place, PlaceError
 
 Say = Callable[[str], None]            # uma frase curta por passo: aparece na aba Terminal enquanto cria
 Save = Callable[["Deployment"], None]  # grava o registro ANTES e DEPOIS de cada recurso: o app pode fechar no meio
+
+
+# Quem quer saber de cada comando que roda nesta linha de trabalho: a aba Terminal do plano que está andando
+heard: ContextVar[Callable[[dict[str, Any]], None] | None] = ContextVar("racky-command", default=None)
 
 
 class NotApproved(PlaceError):
@@ -137,6 +142,10 @@ class Deployer(Protocol):
     def running(self, account: Account) -> list[Deployment]:
         """Pipelines nossos que já estão nesta conta, pelo rótulo e pela cópia do registro em `racky/deployment.json`: é como outro Mac os assume."""
 
+    def content(self, pipeline: Pipeline) -> dict[str, bytes]:
+        """O pacote inteiro como roda lá, com os pacotes de `requirements.txt` já prontos: é ele que o plano congela e que um conserto publica
+        (`swap.publish`), e `package.digest` dele é `Plan.code`. Lido de novo de uma cópia, sai igual. Um lugar sem isto usa `package.files`."""
+
     def plan(self, pipeline: Pipeline, account: Account, current: Deployment | None) -> Plan:
         """A lista exata do que será criado ou mudado. Não escreve nada na conta, nem um bucket, nem um change set."""
 
@@ -210,6 +219,8 @@ class Command:
         except subprocess.TimeoutExpired:
             raise PlaceError(f"{self.program} {' '.join(arguments[:3])} took too long.") from None
         self.ran.append({"command": [self.program, *arguments], "code": done.returncode, "at": started, "seconds": round(time.time() - started, 2), "changes": changes})
+        if tell := heard.get():
+            tell(self.ran[-1])
         if done.returncode not in ok:
             raise CommandFailed(self.program, done.returncode, done.stderr or done.stdout)
         return done.stdout

@@ -102,6 +102,7 @@ icon = words("clock", "monitor", "shield", "plus", "play", "pause", "replay", "l
 state = words("idle", "waiting", "running", "ok", "failed", "fixing", "needs_you", "building", "new", "paused")
 place = words("aws", "gcp", "azure", "mac")
 mark = either({"logo": like(r"(@[a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9_.-]*", "a logo")}, {"icon": icon}, {"letters": like(r"\S{1,3}", "one to three letters")})
+web_page = like(r"https://\S+|http://(localhost|127\.0\.0\.1|\[::1\]|([a-z0-9-]+\.)+localhost)(:\d+)?(/\S*)?", "an https address")   # ou deste Mac: a de quem entra
 action = {"id": like(r"[a-z_]+(\.[a-z_]+)?", "an action"), "label": text, "style": words("primary", "outline", "plain", "danger"), "icon": Maybe(icon), "args": Maybe(every(anything)),
           "ask": Maybe(text), "off": Maybe(text)}
 badge = {"text": text, "tone": tone}
@@ -172,7 +173,7 @@ body = by("kind", {
              "source": Maybe({"title": text, "items": each({"label": text, "marks": each(mark), "text": text, "mono": yes_no})})},
     "code": {"files": each({"path": text, "label": text}), "file": text, "lines": each({"n": number, "text": text, "op": Maybe(words(" ", "-", "+"))}), "editable": yes_no},
     "logs": {"lines": each({"at": text, "text": text, "tone": tone}), "more": Maybe(text)},
-    "fix": {"tested": each({"text": text, "state": words("ok", "bad", "waiting")}), "files": each({"mark": mark, "file": text, "note": text, "lines": each(line)}),
+    "fix": {"why": Maybe(text), "warnings": each(text), "tested": each({"text": text, "state": words("ok", "bad", "waiting")}), "files": each({"mark": mark, "file": text, "note": text, "lines": each(line)}),
             "hosts": Maybe(each({"host": text, "text": text})), "held": Maybe(text), "hash": text},
     "plan": {"question": Maybe({"title": text, "options": each({"id": text, "mark": mark, "title": text, "text": Maybe(text), "selected": yes_no}), "text": Maybe(text)}),
              "does": words("create", "code", "remove"), "columns": each(text),
@@ -203,7 +204,7 @@ connections = {**rev, "title": text, "text": text, "ai": each(card), "ai_note": 
                "pages": Maybe({"text": text, "action": action})}
 
 sign_in = {**rev, "id": text, "mark": mark, "title": text, "state": words("install", "app", "browser", "code", "key", "window", "checking", "confirm", "done", "failed"), "text": Maybe(text),
-           "steps": each({"text": text, "url": Maybe(like(r"https://\S+", "an https address"))}), "url": Maybe(like(r"https://\S+", "an https address")), "code": Maybe(text),
+           "steps": each({"text": text, "url": Maybe(web_page)}), "url": Maybe(web_page), "code": Maybe(text),
            "fields": each({"id": text, "label": text, "secret": yes_no, "help": Maybe(text)}), "account": Maybe(text), "goes_to": Maybe({"text": text, "by": Maybe(text)}), "actions": each(action)}
 
 add = {"title": text, "items": each({"id": text, "mark": mark, "title": text, "text": text, "action": action}), "more": Maybe({"text": text, "action": action}), "ask": Maybe({"text": text, "action": action})}

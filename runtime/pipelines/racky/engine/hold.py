@@ -5,7 +5,8 @@ Um `incident` por nó e jeito de errar (arquivo e linha, ou a regra, ou a coluna
   {"source", "file", "only", ...}    um evento, ou linhas de uma página
   {"to", "line", ...}                uma linha que o destino recusou
   {"message"}                        a mensagem inteira: o que chegou com o pipeline pausado (`held:paused`), ou um cadastro de webhook
-`release` põe tudo de volta na fila. A ficha só some quando a tarefa de volta termina, então soltar duas vezes não faz nada duas vezes.
+`release` põe tudo de volta na fila. A ficha só some quando a tarefa de volta termina, então soltar duas vezes não faz nada duas vezes. `discard` joga
+fora: para isso ele termina a mesma tarefa que `release` mandaria fazer, então o que já foi solto ou chega ao destino ou é jogado fora, nunca os dois.
 """
 
 from __future__ import annotations
@@ -17,9 +18,11 @@ from typing import Any
 
 from racky import model, values
 from racky.engine import trace
+from racky.engine.books import Tally
+from racky.engine.desk import MINE, Desk, Task
 from racky.engine.hands import Hands, Trouble
 from racky.engine.kit import DAY, USED, Kit, day, digest, midnight
-from racky.ports import ABSENT, Conflict, Doc, Message
+from racky.ports import ABSENT, Conflict, Doc, Message, safe_key
 
 PAUSED = "paused"
 LIMIT = "Daily limit reached"  # `why` em `meta/paused`, quando foi o teto do dia
@@ -59,10 +62,50 @@ def release(kit: Kit, incident: str) -> int:
         docs = kit.state.list(part, after=after, limit=100)
         if not docs:
             return total
+        _whole(Desk(kit), docs)
         kit.queue.send([_message(incident, doc) for doc in docs])
         kit.each(lambda doc: kit.state.delete(part, doc.key), [doc for doc in docs if "message" in doc.data])  # ela inteira já está na fila
         after = docs[-1].key
         total += sum(doc.data["rows"] for doc in docs)
+
+
+def discard(kit: Kit, desk: Desk, incident: str, deadline: float) -> int:
+    """Joga fora tudo que está segurado neste incidente, que fecha quando nada mais sobra. Devolve quantos eventos e linhas."""
+    part, after, total = f"held:{incident}", "", 0
+    while docs := kit.state.list(part, after=after, limit=100):
+        _whole(desk, docs)
+        after, batch, tally = docs[-1].key, desk.open(deadline), Tally(kit.day())
+        gone = [task for doc in docs if desk.claim(task := thrown(doc), batch) == MINE]  # a que não é nossa está sendo mandada de novo agora
+        with desk.care(batch, gone):
+            for task in gone:
+                rows, feed = many(task), task.message.body.get("feed")
+                task.drop.append({"part": part, "key": task.message.body["key"]})
+                line = kit.state.get("feed", feed) if feed else None
+                task.feed = {"key": line.key, "doc": {**line.data, "state": "ignored"}} if line else None
+                tally.freed(incident, rows)
+                if "message" not in task.message.body:  # um cadastro de webhook não é linha de ninguém
+                    tally.count("held", -rows)
+                total += rows
+            if gone and not desk.close(batch, gone, tally.data):
+                raise ValueError("This took too long. Try again.")
+    return total
+
+
+def _whole(desk: Desk, docs: list[Doc]) -> None:
+    for batch in sorted({doc.data["batch"] for doc in docs if "batch" in doc.data}):
+        desk.ended(batch)
+
+
+def many(task: Task) -> int:
+    """Quantos ainda esperavam nesta ficha. O que `newer` tirou dela depois que a mensagem saiu está em `left`."""
+    return len(task.left) if task.left is not None else task.message.body["rows"]
+
+
+def thrown(doc: Doc) -> Task:
+    """A tarefa que `release` mandaria fazer com esta ficha. Um cadastro de webhook não tem tarefa, e a ficha dele volta com o mesmo nome."""
+    data = doc.data
+    part, id = ("slot", f"discard:{doc.key}@{data['at']}") if "message" in data else (f"seen:{data.get('to') or data['source']}", data["id"])
+    return Task(Message("", {**data, "key": doc.key}), part, safe_key(id), again=True)
 
 
 # Pausa -------------------------------------------------------------------------------------------------------------------------------
@@ -86,6 +129,7 @@ def unpause(kit: Kit) -> int:
         doc = kit.state.get("meta", "paused")
         if doc and doc.data["why"] == LIMIT and doc.data["until"] > kit.now():
             kit.state.add("count", f"{USED}{doc.data['day']}", {"more": doc.data["limit"]}, ttl=3 * DAY)
+        kit.state.delete("meta", "moved")  # deixa de ser a cópia de outro lugar: daqui para a frente tem dado seu (`move.py`)
         kit.state.delete("meta", "paused")
         return release(kit, PAUSED)
 

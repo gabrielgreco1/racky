@@ -1,4 +1,5 @@
-// "Watch it being built": toca o BuildDoc por cima do desenho de agora e volta para ele. Só isto pinta algo que não está acontecendo, e só quando a pessoa pede.
+// "Watch it being built": toca o BuildDoc por cima do desenho de agora e volta para ele. Só isto pinta algo que não está acontecendo, e só quando a pessoa
+// pede.
 
 import {redraw, set, state} from "./state.js";
 

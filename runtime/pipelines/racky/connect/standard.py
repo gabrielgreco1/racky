@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from racky import clean, model
+from racky.http import near
 from racky.model import Connector, Invalid, Pipeline, Problem
 
 LOGOS = Path(__file__).parent.parent.parent / "logos"
@@ -28,10 +29,13 @@ _BARRED = {"subprocess": "starts other programs", "socket": "talks to the networ
 _BARRED_CALLS = {"eval", "exec", "compile", "__import__", "open", "input", "breakpoint"}
 _BARRED_OS = re.compile(r"system|popen|exec\w*|spawn\w*|posix_spawn\w*|fork\w*|environ\w*|getenv\w*|kill\w*")
 _UNSEEN = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")  # a pessoa aprova uma coisa e o Python lê outra
+STEP = "A step only changes rows. A connector is what talks to an address."
+CONNECTOR = "Use ctx.http, ctx.dial or ctx.scratch."
 _SECRETS = re.compile(r"(sk|rk)_live_\w{8,}|xox[abps]-\w{8,}|AKIA[0-9A-Z]{16}|gh[pousr]_\w{20,}|AIza[\w-]{30,}|shp(at|ss|ca)_\w{16,}|-----BEGIN [A-Z ]*PRIVATE KEY|ya29\.[\w-]{20,}")
 _EMAIL = re.compile(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)+)")
 _SAFE_MAIL = re.compile(r"(^|\.)(example\.(com|org|net)|example|test|invalid)$", re.IGNORECASE)
 _HOLE = re.compile(r"\{([a-z_][a-z0-9_]*)(?::[a-z]+)?\}")
+_NOT_OURS = {"packages", "tests", "infra", "node_modules", "__pycache__"}  # nem vai no pacote, ou é código de outros
 MAX_LOGO = 200 * 1024
 _PNG = b"\x89PNG\r\n\x1a\n"
 
@@ -64,6 +68,9 @@ def check_pipeline(folder: Path) -> tuple[Pipeline, list[Problem]]:
             problems += [dataclasses.replace(one, node=node.id) for one in _added(node, connector)]
         if node.code and (file := model.inside(folder, node.code)):
             problems += [dataclasses.replace(one, node=node.id) for one in _step(node, file)]
+    seen = {node.code for node in pipeline.nodes if node.code}
+    problems += [one for name, file in _python(folder) if name not in seen and not any(name.startswith(f"connectors/{app}/") for app in pipeline.connectors)
+                 for one in _helper(name, file, STEP)[1]]
     for app, connector in pipeline.connectors.items():
         if connector.folder and not connector.ours:
             mine = next((node.id for node in pipeline.nodes if node.connector == app), "")
@@ -78,10 +85,24 @@ def _step(node: model.Node, file: Path) -> list[Problem]:
         tree = ast.parse(file.read_text("utf-8"))
     except (SyntaxError, ValueError) as error:
         return [Problem(name, f"is not valid Python ({error}).")]
-    found = _barred(tree, name, "A step only changes rows. A connector is what talks to an address.")
+    found = _barred(tree, name, STEP)
     if function not in {one.name for one in tree.body if isinstance(one, ast.FunctionDef)}:
         found.append(Problem(name, f'has no "{function}" function.', 'Name it like the node, or say which in "function".', kind="build"))
     return found
+
+
+def _python(folder: Path) -> list[tuple[str, Path]]:
+    """Os arquivos Python que rodam: também o auxiliar que um passo ou um conector importa."""
+    names = ((file.relative_to(folder), file) for file in sorted(folder.rglob("*.py")) if file.is_file())
+    return [(name.as_posix(), file) for name, file in names if not any(part in _NOT_OURS or part.startswith(".") for part in name.parts)]
+
+
+def _helper(name: str, file: Path, instead: str) -> tuple[ast.Module | None, list[Problem]]:
+    try:
+        tree = ast.parse(file.read_text("utf-8"))
+    except (SyntaxError, ValueError) as error:
+        return None, [Problem(name, f"is not valid Python ({error}).")]
+    return tree, _barred(tree, name, instead)
 
 
 def _added(node: model.Node, connector: Connector) -> list[Problem]:
@@ -124,17 +145,24 @@ def _code(connector: Connector, folder: Path) -> list[Problem]:
         return [Problem("connector.py", f"is not valid Python ({error}).")]
     has = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
     problems = [Problem("connector.py", f'has no "{name}" function.', f"It is needed {why}.") for name, why in needs.items() if name not in has]
+    trees = {"connector.py": tree}
     if not connector.ours:
-        problems += _barred(tree, "connector.py", "Use ctx.http, ctx.dial or ctx.scratch.")
+        problems += _barred(tree, "connector.py", CONNECTOR)
+        for name, other in _python(folder):
+            if name != "connector.py":
+                found, wrong = _helper(name, other, CONNECTOR)
+                problems += wrong
+                trees |= {name: found} if found else {}
     hosts = list(connector.hosts)
     if (needs or "rows" in has) and not hosts and connector.app not in ("sqlite", "webhook"):  # um lê um arquivo daqui, o outro só escuta
         problems.append(Problem("connector.json: hosts", "is missing.", "List every address this connector talks to."))
     for host in hosts:
         if re.fullmatch(r"\*\.[a-z]+|[\d.]+(:\d+)?|localhost(:\d+)?", host):
             problems.append(Problem("connector.json: hosts", f'"{host}" is too wide or is not a name on the internet.'))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith(("http://", "https://")):
-            problems += _address(node.value, f"connector.py:{node.lineno}", hosts)
+    for name, one in trees.items():
+        for node in ast.walk(one):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith(("http://", "https://")):
+                problems += _address(node.value, f"{name}:{node.lineno}", hosts)
     return problems
 
 
@@ -158,7 +186,7 @@ def _barred(tree: ast.AST, file: str, instead: str) -> list[Problem]:
 
 def _address(text: str, where: str, hosts: Iterable[str]) -> list[Problem]:
     parts = urllib.parse.urlsplit(text)
-    if parts.scheme != "https":
+    if parts.scheme != "https" and not near(parts.netloc):
         return [Problem(where, f'"{text[:80]}" is not encrypted.', "Use https.")]
     host = parts.netloc.lower()
     if not host or any(host == h or (h.startswith("*.") and host.endswith(h[1:])) for h in hosts):
@@ -188,7 +216,8 @@ def _sign_in(connector: Connector) -> list[Problem]:
             for name in ("authorize", "token"):
                 problems += _address(way[name], f"{where}.oauth.{name}", connector.hosts) if isinstance(way.get(name), str) else [
                     Problem(f"{where}.oauth.{name}", "is missing.", "An address of the app, with https.")]
-            if not str(way.get("where", "")).startswith("https://"):
+            page = str(way.get("where", ""))
+            if not page.startswith("https://") and not near(urllib.parse.urlsplit(page).netloc):
                 problems.append(Problem(f"{where}.oauth.where", "is missing.", "The page where the person creates the app that gives the client id and the secret."))
             if not isinstance(way.get("rotates", False), bool):
                 problems.append(Problem(f"{where}.oauth.rotates", "must be true or false.", "True when each renewal gives a new refresh token."))

@@ -22,6 +22,7 @@
     "label": "Review",
     "style": "outline",
     "args": {
+     "pipeline": "hotel-prices",
      "node": "hotels",
      "tab": "fix"
     }

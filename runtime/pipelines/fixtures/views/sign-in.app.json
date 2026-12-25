@@ -9,11 +9,11 @@
  "text": "Slack asks for an app of your own. You do this once.",
  "steps": [
   {
-   "text": "Create the app from this ready form",
+   "text": "Open this ready form, choose your workspace and click Create.",
    "url": "https://api.slack.com/apps?new_app=1"
   },
   {
-   "text": "Copy the two values it shows",
+   "text": "In Basic Information, under App Credentials, copy the Client ID.",
    "url": null
   }
  ],
@@ -25,12 +25,6 @@
    "label": "Client ID",
    "secret": false,
    "help": null
-  },
-  {
-   "id": "client_secret",
-   "label": "Client secret",
-   "secret": true,
-   "help": "Goes straight to the vault on this Mac."
   }
  ],
  "account": null,

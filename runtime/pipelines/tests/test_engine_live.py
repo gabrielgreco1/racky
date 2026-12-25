@@ -7,6 +7,7 @@ import unittest
 
 from racky.connect import auth
 from racky.engine.desk import MINE
+from racky.engine.poll import _dated
 from racky.ports import Unavailable
 from tests.test_engine_world import AT, ORDERS, PEOPLE, World, box, check, source, step, without
 
@@ -313,6 +314,54 @@ class Asking(unittest.TestCase):
         self.assertEqual((world.incidents(), world.state.dump("node")["sheet"]["state"]), ({}, "ok"))
         self.assertEqual([job.get("cursor") for job in world.code.did("fetch", "sheet")], [None, 2])
 
+    def test_what_the_wrong_code_read_is_read_again(self):
+        """O app mudou no terceiro dia e o código leu errado até o conserto, no quinto: volta-se só até o dia em que o erro começou."""
+        nodes = [SHEET[0], check("known", "sheet", rules=[{"rule": "one_of", "field": "plan", "values": ["free", "gold"]}]), box("plans", "known", key=["email"])]
+        read = '''
+import json
+from pathlib import Path
+
+def fetch(ctx):
+    for page in json.loads(Path(ctx.config["sheet"]).read_text())[ctx.cursor or 0:]:
+        ctx.cursor = (ctx.cursor or 0) + 1
+        yield {"rows": [{**row, "plan": row["plan"].lower()} for row in page]}
+'''
+        world, pages = World(self, nodes, files={"connectors/sheet/connector.py": read}), []
+        for day, said in enumerate(("Gold", "Free", "Plan Gold", "Plan Free")):
+            pages.append([{"email": f"p{day}.{n}@x.com", "plan": said} for n in range(3)])
+            world.fill(pages)
+            world.minutes(20)
+            world.clock.pass_time(86400)
+        world.minutes(12)
+        [incident] = world.incidents().values()
+        self.assertEqual((world.held(), incident["waiting"], len(world.box.rows("plans"))), (6, 6, 6))
+        (world.folder / "connectors/sheet/connector.py").write_text(read.replace('row["plan"].lower()', 'row["plan"].split()[-1].lower()'))
+        world.restart()
+        asked = len(world.code.did("fetch", "sheet"))
+        world.engine.release(incident["id"])  # estão guardadas como foram lidas: andar de novo não basta
+        world.settle()
+        self.assertEqual((world.held(), world.left()), (6, []))
+        world.engine.again(incident["id"], ["sheet"])
+        world.settle()
+        self.assertEqual([job.get("cursor") for job in world.code.did("fetch", "sheet")[asked:]], [2])
+        world.minutes(12)
+        self.assertEqual((world.held(), world.incidents(), world.count()), (0, {}, {"events": 18, "rows": 12, "ignored": 6}))
+        self.assertEqual([row["plan"] for row in world.box.rows("plans")], [*["gold"] * 3, *["free"] * 3] * 2)
+
+    def test_how_many_old_places_to_go_back_to(self):
+        """Um por dia, os últimos trinta, e nunca mais do que cabe num documento."""
+        read = "def fetch(ctx):\n    ctx.cursor = (ctx.cursor or 0) + 1\n    yield {'rows': []}\n"
+        world = World(self, SHEET, files={"connectors/sheet/connector.py": read})
+        for _ in range(40):
+            world.minutes(6)
+            world.minutes(6)
+            world.clock.pass_time(86400)
+        past = world.state.dump("cursor")["sheet"]["past"]
+        self.assertEqual(len(past), 30)
+        self.assertTrue(all(after[0] - before[0] >= 86400 for before, after in zip(past, past[1:])))
+        self.assertEqual(len(_dated({"cursor": "y" * 30_000, "past": [[n * 86400, "x" * 30_000] for n in range(9)]}, 99 * 86400)["past"]), 3)
+        self.assertEqual(_dated({"pages": ["a"]}, 0), {"pages": ["a"]})
+
     def test_an_app_that_does_not_answer(self):
         world = World(self, SHEET)
         world.fill([ANA])
@@ -529,27 +578,6 @@ class Paused(unittest.TestCase):
         self.assertEqual(world.box.rows("plans"), [])
         world.minutes(3)
         self.assertEqual(len(world.box.rows("plans")), 1)
-
-
-class Rehearsal(unittest.TestCase):
-    def test_an_example_goes_all_the_way_and_writes_nothing(self):
-        world = World(self, [*PEOPLE, box("alerts", "people", how="append", when=[{"rule": "above", "field": "total", "value": 1000}])])
-        said = world.engine.test_event("shop", {"headers": {"X-Type": "customers/update"}, "body": {"id": 1, "email": " Ana@X.com", "name": "ana", "total_spent": 5000}})
-        row = {"shop_id": "1", "email": "ana@x.com", "name": "Ana", "total": "5000.00", "customer_id": "c_test"}
-        self.assertEqual({id: without(rows, "_source", "_table", "_at") for id, rows in said["rows"].items()}, {"people": [row], "alerts": [row]})
-        self.assertIsNone(said["trouble"])
-        self.assertIn(("email", "Ana@X.com", "ana@x.com"), [(one["field"], one["before"], one["after"]) for one in said["changes"]])
-        self.assertEqual((world.box.rows("people"), world.count(), world.left(), world.state.dump("match:match")), ([], {}, [], {}))
-        self.assertTrue(world.feed()[0]["test"])
-
-    def test_an_example_that_goes_wrong_says_why(self):
-        world = World(self, PEOPLE)
-        said = world.engine.test_event("shop", {"headers": {"X-Type": "customers/update"}, "body": {"email": "ana@x.com"}})
-        self.assertEqual((said["trouble"]["title"], said["rows"].get("people", [])), ("Shop sent customers without shop_id", []))
-
-    def test_an_example_of_what_a_question_brings(self):
-        said = World(self, SHEET).engine.test_event("sheet", {"rows": [ANA, BIA]})
-        self.assertEqual([row["email"] for row in said["rows"]["plans"]], ["ana@x.com", "bia@x.com"])
 
 
 if __name__ == "__main__":

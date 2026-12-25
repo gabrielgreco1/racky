@@ -78,6 +78,7 @@ class Examples:
         self.hub, self.topics, self.asked, self.shown, self.bridge = Hub(), {**TOPICS, **(show or {})}, [], [], NoApp()
         self.signs: dict[str, str] = {}      # login aberto → estado
         self.plan = "hotel-prices.panel.plan"
+        self.opened: dict[str, dict[str, Any]] = {}      # conserto ou plano que ainda espera um sim → o painel em que ele apareceu
         self._rev = itertools.count(2)
         self._stop = threading.Event()
 
@@ -87,7 +88,7 @@ class Examples:
         if topic in self.topics:
             return self._named(_read(self.topics[topic]), topic)
         if first == "panel":
-            return self._panel(*rest)
+            return self._kept(self._panel(*rest), query.get("shown", ""))
         if first == "sign-in":
             doc = _read(f"sign-in.{self.signs.get(rest[0], rest[0])}")
             return doc and doc | {"id": rest[0]}
@@ -103,7 +104,8 @@ class Examples:
         """Pipelines da lista que não têm exemplo próprio usam o de outro, com o nome certo."""
         return doc | {"name": topic.split("/")[1]} if doc and topic.startswith("pipeline/") else doc
 
-    def _panel(self, name: str, view: str, node: str, tab: str) -> dict[str, Any] | None:
+    def _panel(self, name: str, view: str, node: str, asked: str) -> dict[str, Any] | None:
+        tab = asked.partition(":")[0]
         keys = [f"{name}/{node}/{tab}", f"{name}/*/{tab}", f"*/{node}/{tab}", f"*/*/{tab}"]
         found = next((PANELS[key] for key in keys if key in PANELS), None) or (self.plan if tab == "plan" else None)
         doc = next((doc for file in (found, f"{name}.panel.{tab}", f"hotel-prices.panel.{tab}", f"customer-360.panel.{tab}") if file and (doc := _read(file))), None)
@@ -111,7 +113,20 @@ class Examples:
         box = next((box for box in canvas["nodes"] if box["id"] == node), None) if canvas else None
         if doc and box and box["shape"] in ("tile", "card") and doc["node"] != node:  # o corpo é de exemplo; o nome é o da caixa em que se clicou
             doc |= {"node": node, "mark": box["mark"], "title": box["title"]}
+        if doc and asked != tab:
+            doc |= {"tab": asked, "tabs": [one | {"id": asked} if one["id"] == tab else one for one in doc["tabs"]]}
         return doc
+
+    def _kept(self, doc: dict[str, Any] | None, shown: str) -> dict[str, Any] | None:
+        """`shown` = o que está na tela da pessoa: chega outro, e o dela continua ali, sem botões e com o caminho para o novo."""
+        id = next((id for act in (doc or {}).get("actions", ()) if (id := act["args"].get("fix") or act["args"].get("plan"))), "")
+        if doc and id:
+            self.opened[id] = doc
+        if not doc or shown == id or shown not in self.opened:
+            return doc
+        text = "The plan changed" if doc["body"]["kind"] == "plan" else "The fix changed"
+        return self.opened[shown] | {"actions": [], "newer": {"text": text, "action": {"id": "ui.select", "label": "Show it", "style": "outline",
+                                                                                      "args": {"node": doc["node"], "tab": doc["tab"]}}}}
 
     # Fazer --------------------------------------------------------------------------------------------------------------------------
     def post(self, path: list[str], body: dict[str, Any], who: Who) -> dict[str, Any]:
@@ -128,6 +143,8 @@ class Examples:
         if id == "sign_in":
             self.signs["si-1"] = str(args.get("state") or "app")
             return {"ok": True, "open": "sign-in/si-1"}
+        if id in ("fix.approve", "fix.discard", "plan.approve", "plan.discard"):
+            self.opened.pop(args.get("fix") or args.get("plan"), None)
         for wait, change in STORY.get(id, ()):
             self._after(wait, lambda change=change: self._change(change))
         return {"ok": True}

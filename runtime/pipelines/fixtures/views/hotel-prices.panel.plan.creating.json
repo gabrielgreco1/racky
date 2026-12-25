@@ -130,11 +130,11 @@
   ],
   "files": [
    {
-    "path": "pipeline.yaml",
+    "path": "racky-hotel-prices-app.json",
     "label": "CloudFormation"
    },
    {
-    "path": "base.yaml",
+    "path": "racky-hotel-prices-data.json",
     "label": "CloudFormation, files"
    }
   ],

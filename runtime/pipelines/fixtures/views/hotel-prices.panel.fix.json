@@ -21,6 +21,10 @@
   {
    "id": "logs",
    "label": "Logs"
+  },
+  {
+   "id": "settings",
+   "label": "Settings"
   }
  ],
  "tab": "fix",
@@ -47,6 +51,8 @@
  "newer": null,
  "body": {
   "kind": "fix",
+  "why": null,
+  "warnings": [],
   "tested": [
    {
     "text": "1,291 rows on today's page",

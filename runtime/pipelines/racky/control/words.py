@@ -10,6 +10,7 @@ import datetime as dt
 import re
 import unicodedata
 import zoneinfo
+from collections.abc import Mapping
 from typing import Any
 
 OPEN_RACKY = "Open Racky to use this."
@@ -124,6 +125,12 @@ def tidy(data: Any, most: int) -> Any:
     return [tidy(one, most) for one in data] if isinstance(data, list) else data
 
 
+def initials(title: str) -> str:
+    """O lugar do logo de quem não tem um: "Acme ERP" → "AE", "Andorim" → "AN"."""
+    found = re.findall(r"[^\W_]+", title)
+    return ("".join(word[0] for word in found[:2]) if len(found) > 1 else "".join(found)[:2]).upper() or "?"
+
+
 def short(text: str, most: int) -> str:
     """Uma linha só, cortada no fim."""
     line = " ".join(visible(text).split())
@@ -135,6 +142,17 @@ def middle(text: str, most: int) -> str:
     line = visible(text)
     left = (most - 1) // 2
     return line if len(line) <= most else line[:left] + "…" + line[len(line) - (most - 1 - left):]
+
+
+def events(number: float) -> str:
+    """1,285 events today: a faixa ao vivo e cada pulso dela dizem igual."""
+    return f"{many(number, 'event')} today"
+
+
+def event(one: Mapping[str, Any], number: float, zone: str) -> dict[str, str]:
+    """Uma linha de `feed` como a faixa ao vivo e o pulso dizem. `number`: os eventos de hoje até ele."""
+    return {"at": clock(one["at"], zone, seconds=True), "text": short(one["text"], 200), "count": events(number),
+            "tone": {"ok": "good", "held": "warn"}.get(one["state"], "neutral")}
 
 
 def _unseen(one: str) -> bool:

@@ -25,7 +25,10 @@
   {
    "id": "remove",
    "label": "Remove from AWS",
-   "style": "outline"
+   "style": "outline",
+   "args": {
+    "place": "aws"
+   }
   }
  ],
  "newer": null,
@@ -136,11 +139,11 @@
   ],
   "files": [
    {
-    "path": "pipeline.yaml",
+    "path": "racky-hotel-prices-app.json",
     "label": "CloudFormation"
    },
    {
-    "path": "base.yaml",
+    "path": "racky-hotel-prices-data.json",
     "label": "CloudFormation, files"
    }
   ],

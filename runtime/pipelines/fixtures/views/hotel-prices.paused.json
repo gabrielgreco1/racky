@@ -142,7 +142,7 @@
     "h": 21,
     "tone": "ai",
     "run": 195,
-    "title": "Run 195"
+    "title": "Run 195, fixed by Claude"
    },
    {
     "h": 13,
@@ -250,7 +250,7 @@
     "h": 22,
     "tone": "ai",
     "run": 213,
-    "title": "Run 213"
+    "title": "Run 213, fixed by Claude"
    }
   ],
   "text": "28 clean, 2 fixed by Claude",
@@ -284,7 +284,7 @@
     "drag": true,
     "body": [],
     "foot": {
-     "text": "Next: tomorrow",
+     "text": "Paused",
      "tone": "neutral"
     },
     "w": 120,
@@ -586,7 +586,7 @@
     "style": "dash",
     "tone": "dim",
     "arrow": false,
-    "ports": true,
+    "ports": false,
     "flow": false
    }
   ],

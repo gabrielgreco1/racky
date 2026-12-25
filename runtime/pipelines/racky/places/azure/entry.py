@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from racky import model
+from racky.engine import start
 from racky.engine.core import Engine, WebRequest
 from racky.engine.worker import InProcess
 from racky.places.azure import ports, sign
@@ -121,6 +122,7 @@ def app() -> Any:
     """
     import azure.functions as func
 
+    start.sweep()
     pipeline = model.load(ROOT / "pipeline")
     doors = Doors(pipeline)
     made = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)  # quem prova de onde veio é a assinatura de cada app

@@ -13,7 +13,8 @@ const box = (id) => document.querySelector(`.drawing [data-node="${CSS.escape(id
 export function run({source}, {canvas}) {
   const way = canvas.pulses[source], app = box(source);
   if (!way || !app || state.held || state.down || state.replay) return;
-  if (!still.matches) app.querySelector(".mk")?.animate([{}, {transform: "scale(1.3)", offset: 0.35}, {}], {duration: 600, easing: "cubic-bezier(.2, .8, .2, 1)"});
+  if (!still.matches) app.querySelector(".mk")?.animate([{}, {transform: "scale(1.3)", offset: 0.35}, {}],
+    {duration: 600, easing: "cubic-bezier(.2, .8, .2, 1)"});
   else light(app);
   const service = canvas.nodes.find((node) => node.shape === "service" && touches(node, way.path.at(-1).slice(-2)));
   travel([{...way, flash: service?.id}, ...(canvas.flow[service?.id] ?? [])], way.color, app.closest(".drawing"));
@@ -34,10 +35,12 @@ function travel([leg, ...rest], color, drawing) {
 
 function dash({path, ms}, color, drawing) {
   const el = document.createElementNS(SVG, "path");
-  for (const [name, value] of Object.entries({d: line(path), pathLength: 100, stroke: color, "stroke-width": 3.2, "stroke-linecap": "round", fill: "none"})) el.setAttribute(name, value);
+  for (const [name, value] of Object.entries({d: line(path), pathLength: 100, stroke: color, "stroke-width": 3.2, "stroke-linecap": "round",
+    fill: "none"})) el.setAttribute(name, value);
   drawing.querySelector(".pulses").append(el);
   el.setAttribute("stroke-dasharray", `${(1500 / el.getTotalLength()).toFixed(1)} 300`);
-  el.animate([{strokeDashoffset: 8, opacity: 0}, {opacity: 1, offset: 0.12}, {opacity: 1, offset: 0.86}, {strokeDashoffset: -100, opacity: 0}], {duration: ms, fill: "both"}).finished.then(() => el.remove(), () => el.remove());
+  el.animate([{strokeDashoffset: 8, opacity: 0}, {opacity: 1, offset: 0.12}, {opacity: 1, offset: 0.86}, {strokeDashoffset: -100, opacity: 0}],
+    {duration: ms, fill: "both"}).finished.then(() => el.remove(), () => el.remove());
 }
 
 /** Com "reduzir movimento" a caixa só acende: cor, sem andar nem crescer. */

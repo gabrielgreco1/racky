@@ -1,8 +1,7 @@
 """Uma volta por vez, e sempre até o fim.
 
-`lock/<nome>` guarda quem está na volta, até quando, e COM O QUÊ (`items`). Quem encontra uma volta que morreu, ou que ficou esperando (`wait`),
-refaz a mesma, com o mesmo número e os mesmos itens. Por isso quem soma alguma coisa numa volta grava o número dela junto: na repetição, o que já
-somou fica como está.
+`lock/<nome>` guarda quem está na volta, até quando, e COM O QUÊ (`items`). Quem encontra uma volta que morreu refaz a mesma, com o mesmo número e os
+mesmos itens. Por isso quem soma alguma coisa numa volta grava o número dela junto: na repetição, o que já somou fica como está.
 """
 
 from __future__ import annotations
@@ -62,9 +61,9 @@ class Turns:
         """Solta a trava. Uma anotação com None some."""
         self._leave(turn, notes)
 
-    def rest(self, turn: Turn, until: float, **notes: Any) -> None:
-        """Não deu agora: a mesma volta, com os mesmos itens, a partir de `until`."""
-        self._leave(turn, {**notes, "items": turn.items, "wait": until})
+    def rest(self, turn: Turn, until: float, *, same: bool, **notes: Any) -> None:
+        """Não deu agora. A partir de `until` vem outra volta, com o que houver então. `same`: alguém já somou esta, e só ela mesma pode terminá-la."""
+        self._leave(turn, {**notes, "wait": until, "items": turn.items if same else None})
 
     def busy(self, name: str) -> float:
         """Quantos segundos até a volta de outro vencer; 0 quando ninguém está nela. Quem sai porque outro está na volta precisa voltar depois

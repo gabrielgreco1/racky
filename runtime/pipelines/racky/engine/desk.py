@@ -165,9 +165,22 @@ class Desk:
         with contextlib.suppress(Conflict):
             self._kit.state.put("batch", once or self.open(0).id, {"tally": tally, "once": bool(once)}, expect=ABSENT)
 
+    def noted(self, once: str) -> bool:
+        """`note` já foi dito com este nome? Nesta ordem: quem soma deixa `counted` antes de apagar o lote."""
+        return any(self._kit.state.get(part, once) for part in ("batch", "counted"))
+
     def finish(self, batch: str, data: dict[str, Any]) -> None:
         """Um lote que valeu mas ficou no meio porque quem o fez morreu."""
         self._settle(batch, data["tasks"])
+
+    def ended(self, batch: str) -> None:
+        """Antes de mexer numa ficha que este lote deixou. Se quem o fez morreu sem terminar, termina por ele: senão ele traria a ficha de volta, e
+        contaria que ela existe depois de alguém contar que ela saiu."""
+        doc = self._kit.state.get("batch", batch)
+        if doc and "tasks" in doc.data:
+            self.finish(batch, doc.data)
+            with contextlib.suppress(Conflict):
+                self._kit.state.put("batch", batch, {"tally": doc.data["tally"]}, expect=doc.version)
 
     def _commit(self, batch: str, data: dict[str, Any]) -> str | None:
         """A versão gravada, ou None quando o lote foi proibido. Resposta perdida não é dúvida: lê e confere."""

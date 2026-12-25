@@ -7,6 +7,7 @@ Racky guarda no cofre com o que ela deu, e as perguntas que a prova faz no fim. 
 from __future__ import annotations
 
 import http.cookiejar
+import os
 import shutil
 import threading
 import time
@@ -143,9 +144,8 @@ class Person:
 
 
 def near() -> Any:
-    """Os endereços `http://*.localhost` deste mundo valem no login, como o serviço faz em desenvolvimento (`RACKY_CONTROL_DEV=1`)."""
-    real = oauth.safe
-    return mock.patch.object(oauth, "safe", lambda address, by="": real(address, by) or urllib.parse.urlsplit(address).hostname.endswith(".localhost"))
+    """Os endereços `http://*.localhost` deste mundo valem no login, como no serviço em desenvolvimento."""
+    return mock.patch.dict(os.environ, RACKY_CONTROL_DEV="1")
 
 
 # O que a prova pergunta -----------------------------------------------------------------------------------------------------------

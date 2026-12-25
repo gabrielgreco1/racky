@@ -21,6 +21,10 @@
   {
    "id": "logs",
    "label": "Logs"
+  },
+  {
+   "id": "settings",
+   "label": "Settings"
   }
  ],
  "tab": "fix",
@@ -47,6 +51,10 @@
  "newer": null,
  "body": {
   "kind": "fix",
+  "why": "The prices left the page. Now they come from the address the page itself asks, with the same columns.",
+  "warnings": [
+   "It changes more than one file"
+  ],
   "tested": [
    {
     "text": "1,291 rows, read for real",

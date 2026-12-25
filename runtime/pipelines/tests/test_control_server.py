@@ -321,6 +321,47 @@ class StreamTests(ServerCase):
         self.examples.hub.pulse("pulse/customer-360", {"source": "shopify"})
         self.assertEqual(json.loads(answer.readline()), {"topic": "pulse/customer-360", "pulse": {"source": "shopify"}})
 
+    def test_clicking_fast_does_not_use_up_the_places(self):
+        """Cada caixa aberta é um fluxo que fecha e outro que abre: o que fechou devolve o lugar logo, não no próximo sinal."""
+        for n in range(server_module.MAX_STREAMS + 3):
+            connection = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+            connection.request("GET", "/api/stream?topic=home", headers={"Host": f"localhost:{self.server.port}", "Authorization": f"Bearer {self.gate.app_key}"})
+            answer = connection.getresponse()
+            self.assertEqual(answer.status, 200, f"stream {n + 1}")
+            answer.close()
+            connection.close()
+            time.sleep(0.05)
+
+    def test_a_topic_that_cannot_open_does_not_take_the_others(self):
+        real = self.examples.document
+
+        def document(topic, query, who):
+            if topic == "connections":
+                raise server_module.Problem("No answer from AWS.", 502, {"id": "sign_in", "label": "Sign in", "style": "primary"})
+            return 1 / 0 if topic == "library" else real(topic, query, who)
+        self.enterContext(unittest.mock.patch.object(self.examples, "document", document))
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+        self.addCleanup(connection.close)
+        connection.request("GET", "/api/stream?topic=connections&topic=library&topic=home", headers={"Host": f"localhost:{self.server.port}", "Authorization": f"Bearer {self.gate.app_key}"})
+        answer = connection.getresponse()
+        no, broken, home = (json.loads(answer.readline()) for _ in range(3))
+        self.assertEqual((answer.status, no), (200, {"topic": "connections", "error": {"text": "No answer from AWS.", "action": {"id": "sign_in", "label": "Sign in", "style": "primary"}}}))
+        self.assertEqual((broken["topic"], home["topic"], "doc" in home), ("library", "home", True))
+        self.assertNotIn("division", json.dumps(broken))
+        self.assertIn("ZeroDivisionError", self.log[-1])
+
+    def test_what_is_removed_leaves_the_screen_once_and_can_come_back(self):
+        listener = Listener(["a", "b"], clock=iter(range(100)).__next__)
+        listener.put("a", {"rev": 5})
+        messages = listener.messages()
+        self.assertEqual(next(messages), {"topic": "a", "doc": {"rev": 5}})
+        for topic in ("a", "a", "b"):
+            listener.gone(topic)
+        self.assertEqual(next(messages), {"topic": "a", "gone": True})
+        listener.put("a", {"rev": 5})
+        listener.close()
+        self.assertEqual(list(messages), [{"topic": "a", "doc": {"rev": 5}}])
+
     def test_a_slow_screen_gets_only_the_newest(self):
         clock = [0.0]
         listener = Listener(["a"], clock=lambda: clock[0])

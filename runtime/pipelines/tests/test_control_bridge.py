@@ -126,7 +126,8 @@ class AskTests(BridgeCase):
 
     def test_our_own_page_can_be_opened(self):
         line = self.app()
-        for url in ("https://slack.com/oauth?x=1", "http://localhost:51234/hotel-prices#code=x", "http://127.0.0.1:51234/", "http://shop.localhost:9000/login"):
+        for url in ("https://slack.com/oauth?x=1", "http://localhost:51234/hotel-prices#code=x", "http://127.0.0.1:51234/", "http://shop.localhost:9000/login",
+                    "http://portal.shop.localhost:9000/login"):
             asked = self.ask("open", {"url": url})
             self.bridge.answer(next(line)["id"], {"ok": True})
             self.assertIsNone(asked.end())

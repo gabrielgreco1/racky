@@ -154,7 +154,7 @@ class Host:
         if key not in self._open:
             env = {**made.environment(what.title(), self.aws), **_keys(self.aws), "AWS_REGION": REGION, "_HANDLER": given["Handler"]}
             root = self.package(given["Code"]["S3Key"])
-            self._open[key] = Process(env, root) if self.real else Inside(self.aws, env, root)
+            self._open[key] = Process({**env, "TMPDIR": str(self.folder)}, root) if self.real else Inside(self.aws, env, root)
         with self.as_role(made, what):
             try:
                 return self._open[key](json.loads(json.dumps(event)), given["Timeout"])
@@ -269,7 +269,7 @@ class Inside:
 
 
 class Process:
-    """Uma função como a Lambda a abre: outro processo, na pasta do pacote, só com o ambiente que o molde deu."""
+    """Uma função como a Lambda a abre: outro processo, na pasta do pacote, só com o ambiente que o molde deu e um disco que acaba com o teste."""
 
     def __init__(self, env: Mapping[str, str], root: Path):
         self._run = Popen([sys.executable, "-c", LAMBDA], cwd=root, env=dict(env), stdin=PIPE, stdout=PIPE, text=True)

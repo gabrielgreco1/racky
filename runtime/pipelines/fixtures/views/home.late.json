@@ -12,7 +12,19 @@
  },
  "needs": [
   {
-   "id": "orders-sync:notice:late",
+   "id": "vault",
+   "pipeline": null,
+   "title": "Keychain",
+   "text": "Racky needs it to run hotel-prices",
+   "tone": "info",
+   "action": {
+    "id": "vault.unlock",
+    "label": "Unlock",
+    "style": "primary"
+   }
+  },
+  {
+   "id": "orders-sync:notice:n-1",
    "pipeline": "orders-sync",
    "title": "orders-sync",
    "text": "3 orders are late",
@@ -26,18 +38,6 @@
      "node": "orders",
      "tab": "data"
     }
-   }
-  },
-  {
-   "id": "vault",
-   "pipeline": null,
-   "title": "Keychain",
-   "text": "Racky needs it to run hotel-prices",
-   "tone": "info",
-   "action": {
-    "id": "vault.unlock",
-    "label": "Unlock",
-    "style": "primary"
    }
   }
  ],

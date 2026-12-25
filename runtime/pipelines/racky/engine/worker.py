@@ -7,7 +7,7 @@ aqui é JSON puro, e o código de fora nunca vê fila, estado nem cofre: recebe 
 Pedido (`job`):
   do        fetch, rows, step, check, register, unregister, test, prepare, write, read, count
   folder    pasta do conector ou do pipeline;  file  o arquivo dentro dela;  function  o nome da função
-  node      {"id", "config"};  access  {"headers", "params", "values", "hide"};  hosts  endereços permitidos
+  node      {"id", "config"};  access  {"headers", "params", "values", "cookies", "agent", "hide"};  hosts  endereços permitidos
   connection  o nome dela, quando há: aí os buracos de `hosts` só se enchem com o que a PESSOA digitou nela, nunca com `config`
   cursor, event, batch, inputs, table, tables, limit  conforme o `do`;  keep  {fonte: arquivo com as linhas atuais dela}
   packages  a pasta com o que `requirements.txt` pede, já instalado
@@ -18,6 +18,9 @@ Mensagens:
   {"value": x}                                                                       o resultado dos outros
   {"error": {"kind": "retry|stop|sign_in|bug", "text", "after", "file", "line", "code", "trace"}}   sempre a última, se der errado
   {"done": {"seconds": s, "requests": [...]}}                                        sempre a última, se der certo
+A última também leva, nos dois casos:
+  "cookies"  os do site, quando ele trocou algum: o motor os guarda no cofre. É a única coisa que sai daqui sem os pontos no lugar dos segredos
+  "answers"  as últimas respostas cruas de um `fetch` de uma corrida, na forma de `samples/calls.json`: é o que o conserto lê e repete
 """
 
 from __future__ import annotations
@@ -43,12 +46,21 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from racky import http, values
+from racky.connect import cookies
 
 PAGE = 500          # linhas por página de um fetch que entrega uma por uma
 MAX_LOG = 200       # linhas de log por pedido
 PACKAGES = "packages"  # a pasta, dentro da do pipeline, com o que `requirements.txt` pede
 HIDE = 8            # letras: um valor menor que isto não é segredo, e sumiria com palavra comum
+ANSWERS = 3         # respostas cruas guardadas de cada `fetch`
+BIGGEST = 1024 * 1024  # bytes de cada uma
 _HOLE = re.compile(r"\{([a-z_][a-z0-9_]*)(?::([a-z]+))?\}")
+# Nomes que dizem que o valor é credencial. O "token" da página seguinte não é: sem ele não se repete a busca.
+_NAMED = (r"(?<![\w.-])(?![\w.-]*(?:next|page|cursor|continu))"
+          r"[\w.-]*(?:token|secret|passw|senha|csrf|xsrf|api[-_]?key|authorization|session)[\w.-]*")
+_PRIVATE = (re.compile(r"()eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*"), re.compile(r"((?i:bearer|basic) )[\w.~+/=-]{12,}"),
+            re.compile(rf"""(["']?(?i:{_NAMED})["']?\s*[:=]\s*["'])[^"']{{6,}}"""), re.compile(rf"""([?&;](?i:{_NAMED})=)[^&"'\s<>]{{6,}}"""))
+PRIVATE_NAME = re.compile(rf"(?i:{_NAMED}|sig(nature)?|key|code|sid|jwt|state|nonce)")
 
 
 class Stop(Exception):
@@ -70,7 +82,7 @@ class SignIn(Exception):
 class Context:
     """O que o código recebe em `ctx`. É a API inteira para quem escreve conector ou passo."""
 
-    def __init__(self, job: Mapping[str, Any]):
+    def __init__(self, job: Mapping[str, Any], hide: list[str] | None = None):
         node = job.get("node") or {}
         access = job.get("access") or {}
         self.config: dict[str, Any] = dict(node.get("config") or {})
@@ -92,6 +104,10 @@ class Context:
         self._headers = dict(access.get("headers") or {})
         self._params = dict(access.get("params") or {})
         self._hosts = hosts(job)
+        self._jar = cookies.Jar(access["cookies"], self._hosts) if access.get("cookies") else None  # só de um site em que a pessoa entrou
+        self._moved = False                                              # o site trocou algum
+        self._hide = [] if hide is None else hide                        # o que `execute` tira de tudo que sai
+        self._answers: list[dict[str, Any]] | None = [] if job.get("do") == "fetch" and job.get("run") else None
         self._inputs = job.get("inputs") or {}
         self._keep = job.get("keep") or {}
         self._log: list[dict[str, Any]] = []
@@ -140,8 +156,7 @@ class Context:
 
     def text(self, template: str, row: Mapping[str, Any]) -> str:
         """`"{name} bought {order_total:money}"` com os valores da linha. Só nomes: não roda expressão."""
-        from racky import clean
-        return _HOLE.sub(lambda m: clean.show(row.get(m[1]), m[2]), template)
+        return fill(template, row)
 
     def dial(self, host: str, port: int, timeout: float = 20.0):
         """Conexão crua para um banco."""
@@ -171,11 +186,48 @@ class Context:
             extra = urllib.parse.urlencode({name: value for name, value in self._params.items() if name not in have})
             if extra:
                 request.url += ("&" if parts.query else "?") + extra
+        if self._jar and (sent := self._jar.header(request.url, time.time())):
+            request.headers["cookie"] = sent
 
     def _note(self, request: http.Request, response: http.Response) -> None:
         if len(self.requests) < 200:
             self.requests.append({"method": request.method, "url": http.without_query(request.url), "status": response.status,
                                   "seconds": round(response.seconds, 3), "at": time.time(), "size": len(response.body)})
+        if self._jar and self._jar.take(response.url or request.url, response.cookies, time.time()):
+            self._changed(self._jar.cookies)
+        if not 300 <= response.status < 400:
+            self._answered(request.method, request.url, response.status, response.body, request.body)
+
+    def _answered(self, method: str, url: str, status: int, body: bytes, sent: bytes | None = None) -> None:
+        if self._answers is not None:
+            address, _, asked = url.partition("?")  # sem o que nós pusemos para assinar: quem repete a busca não tem a chave
+            kept = "&".join(one for one in asked.split("&") if urllib.parse.unquote_plus(one.partition("=")[0]) not in self._params)
+            self._answers = [*self._answers[1 - ANSWERS:], {"method": method, "url": address + (f"?{kept}" if kept else ""), "status": status,
+                                                            "body": body[: BIGGEST + 1], "sent": sent if sent and len(sent) <= BIGGEST else None}]
+
+    def _changed(self, found: list[dict[str, Any]]) -> None:
+        """Os cookies como o site os deixou. O valor novo é tão secreto quanto o que a conexão tinha."""
+        assert self._jar
+        from racky.connect import auth  # só um site com login paga por abrir isto
+        self._jar.cookies, self._moved = found, True
+        for value in (one["value"] for one in found if auth.secret(one) and one["value"] not in self._hide):
+            self._hide += {value, urllib.parse.quote(value, safe=""), urllib.parse.quote_plus(value), value.replace("/", "\\/")}
+
+    def _window(self, found: list[dict[str, Any]]) -> None:
+        """Os cookies de um navegador na hora em que ele fecha. Se não couberem todos no cofre, ficam os que já existiam."""
+        if self._jar is None:
+            return
+        known = {(one["name"], one["domain"], one["path"]) for one in self._jar.cookies}
+        kept = sorted(cookies.reaching(found, self._hosts), key=lambda one: (one["name"], one["domain"], one["path"]) not in known)
+        while len(json.dumps(kept)) > cookies.MOST:
+            kept.pop()
+        if kept != self._jar.cookies:
+            self._changed(kept)
+
+    def _left(self) -> dict[str, Any]:
+        """O que vai na última mensagem."""
+        moved = {"cookies": self._jar.cookies} if self._jar and self._moved else {}
+        return {**moved, **({"answers": [_answer(one) for one in self._answers]} if self._answers else {})}
 
     def _sleep(self, seconds: float) -> None:
         if time.time() + seconds > self.deadline:
@@ -198,6 +250,36 @@ class Event:
         self.query: dict[str, str] = dict(data.get("query") or {})
         self.body: Any = data.get("body")
         self.test: bool = bool(data.get("test"))
+
+
+def fill(template: str, row: Mapping[str, Any]) -> str:
+    from racky import clean  # só quem escreve um texto paga por abrir isto
+    return _HOLE.sub(lambda hole: clean.show(row.get(hole[1]), hole[2]), template)
+
+
+def unsigned(text: str) -> str:
+    """Sem o que parece credencial, mesmo a que não é da conexão: um conector pode pedir um token no meio do trabalho."""
+    for private in _PRIVATE:
+        text = private.sub(r"\1••••", text)
+    return text
+
+
+def _answer(one: dict[str, Any]) -> dict[str, Any]:
+    body, sent = one["body"], one.pop("sent")
+    text = unsigned(body[:BIGGEST].decode("utf-8", "replace"))
+    found = {**one, "url": unsigned(one["url"]), "body": _json(text)}
+    if len(body) > BIGGEST:
+        found["cut"] = True
+    if sent:
+        found["sent"] = _json(unsigned(sent.decode("utf-8", "replace")))
+    return found
+
+
+def _json(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError):
+        return text
 
 
 def hosts(job: Mapping[str, Any]) -> list[str]:
@@ -335,15 +417,19 @@ def _fetch(job: Mapping[str, Any], ctx: Context) -> Iterator[dict[str, Any]]:
     given = _call(_function(job, job.get("function") or "fetch"), ctx)
     pages = given if inspect.isgenerator(given) or isinstance(given, Iterator) else iter([given])
     loose: list[Any] = []
-    for page in pages:
-        if isinstance(page, Mapping) and not all(isinstance(v, (list, tuple)) for v in page.values()):
-            loose.append(page)  # entregou linha por linha
-            if len(loose) < PAGE:
-                continue
-            page, loose = loose, []
-        yield from ctx._take_log()
-        yield {"page": {"tables": _tables(page, job), "cursor": values.plain(ctx.cursor), "requests": ctx.requests}}
-        ctx.requests = []
+    try:
+        for page in pages:
+            if isinstance(page, Mapping) and not all(isinstance(v, (list, tuple)) for v in page.values()):
+                loose.append(page)  # entregou linha por linha
+                if len(loose) < PAGE:
+                    continue
+                page, loose = loose, []
+            yield from ctx._take_log()
+            yield {"page": {"tables": _tables(page, job), "cursor": values.plain(ctx.cursor), "requests": ctx.requests}}
+            ctx.requests = []
+    finally:
+        if inspect.isgenerator(given):
+            given.close()
     if loose:
         yield {"page": {"tables": _tables(loose, job), "cursor": values.plain(ctx.cursor), "requests": ctx.requests}}
         ctx.requests = []
@@ -383,10 +469,19 @@ def _step(job: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
 def execute(job: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
     """Faz um pedido e entrega as mensagens. Nunca lança por culpa do código de fora: isso vira `{"error": ...}`.
 
-    Linha, log e erro saem sem os valores de `access.hide`: um conector que imprime o cabeçalho não põe a chave da pessoa na tela nem no banco."""
-    secrets = [text for text in (job.get("access") or {}).get("hide") or () if len(text) >= HIDE]
-    for message in _execute(job):
-        yield _covered(message, sorted(secrets, key=len, reverse=True)) if secrets else message
+    Linha, log e erro saem sem os valores de `access.hide`: um conector que imprime o cabeçalho não põe a chave da pessoa na tela nem no banco.
+    Quem lê pode desistir no meio: cada `closing` daqui para dentro fecha o de baixo na hora, até o `with` do conector. Contar com o Python para isso
+    não basta: o navegador guarda os quadros de quem o chamou, e ficaria aberto."""
+    hide = list((job.get("access") or {}).get("hide") or ())  # cresce no meio do trabalho, quando um site troca os cookies
+    with contextlib.closing(_execute(job, hide)) as messages:
+        for message in messages:
+            last = message.get("done") or message.get("error") or {}
+            moved = {"cookies": last.pop("cookies")} if "cookies" in last else {}
+            secrets = sorted((text for text in hide if len(text) >= HIDE), key=len, reverse=True)
+            message = _covered(message, secrets) if secrets else message
+            if moved:
+                (message.get("done") or message["error"]).update(moved)
+            yield message
 
 
 def _covered(value: Any, secrets: list[str]) -> Any:
@@ -400,18 +495,19 @@ def _covered(value: Any, secrets: list[str]) -> Any:
     return [_covered(one, secrets) for one in value] if isinstance(value, (list, tuple)) else value
 
 
-def _execute(job: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
+def _execute(job: Mapping[str, Any], hide: list[str]) -> Iterator[dict[str, Any]]:
     started = time.monotonic()
     said = _Said()
     ctx: Context | None = None
     try:
-        ctx = Context(job)
+        ctx = Context(job, hide)
         what = job["do"]
         with contextlib.redirect_stdout(said), _home(job):
             if what == "fetch":
-                for message in _fetch(job, ctx):
-                    yield from said.take()
-                    yield message
+                with contextlib.closing(_fetch(job, ctx)) as messages:
+                    for message in messages:
+                        yield from said.take()
+                        yield message
             elif what == "rows":
                 yield {"value": _tables(_call(_function(job, job.get("function") or "rows"), ctx, ctx.event), job)}
             elif what in ("step", "check"):
@@ -432,14 +528,14 @@ def _execute(job: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
         yield from ctx._take_log()
         if ctx._dropped:
             yield {"log": f"{ctx._dropped} more log lines were left out.", "level": "warn", "at": time.time()}
-        yield {"done": {"seconds": round(time.monotonic() - started, 3), "requests": ctx.requests}}
+        yield {"done": {"seconds": round(time.monotonic() - started, 3), "requests": ctx.requests, **ctx._left()}}
     except GeneratorExit:
         raise
     except BaseException as error:
         yield from said.take()
         if ctx:
             yield from ctx._take_log()
-        yield {"error": explain(error, job, ctx)}
+        yield {"error": {**explain(error, job, ctx), **(ctx._left() if ctx else {})}}
     finally:
         if ctx:
             ctx.http.close()

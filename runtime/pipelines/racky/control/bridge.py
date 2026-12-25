@@ -53,7 +53,7 @@ def true(value: Any, at: str) -> list[str]:
 
 
 session = like(r"@?[A-Za-z0-9][A-Za-z0-9._:-]{0,119}", "the id of a session")    # o `session` que `session.start` deu, ou o `terminal`: o app acha pelos dois
-address = like(r"https://\S+|http://(localhost|127\.0\.0\.1|\[::1\]|[a-z0-9-]+\.localhost)(:\d+)?(/\S*)?", "an https address")
+address = shapes.web_page
 file = like(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", "the name of a file")            # dentro de $RACKY_HOME/pipelines/tmp/, nunca um caminho
 cursor = like(r"[!-~]{1,200}", "a cursor")
 kept = {"state": one_of("ok", "locked", "denied")}

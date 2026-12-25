@@ -74,13 +74,13 @@ Fora desta tabela = 404; quem não está na coluna "quem" = 403 "Only you can do
 | `GET /api/health` | todos | `{"ok", "version"}` |
 | `GET /api/logos/<id>.svg?dark=1` | todos | o logo, com `default-src 'none'; style-src 'unsafe-inline'; sandbox` |
 | `GET /api/logos/@<pipeline>/<conector>.svg` | app, web, agente | o logo salvo na pasta: diz quais apps o cliente usa, por isso pede chave (a página busca e usa `blob:`) |
-| `GET /api/stream?topic=home&topic=pipeline/x/steps` | cada tópico, o seu | linhas JSON: `{"topic", "doc"}` já na entrada e a cada mudança (no máximo 4 por segundo por tópico), `{"topic": "pulse/x", "pulse"}`, `{"ping"}` a cada 15 s |
-| `GET /api/home`, `/pipeline/<name>/<view>`, `/agent/<name>`, `/panel/<name>/<view>/<node>/<tab>?row=&file=&after=&run=` | app, web, agente | os documentos de `05-telas.md` |
+| `GET /api/stream?topic=home&topic=pipeline/x/steps` | cada tópico, o seu | linhas JSON: `{"topic", "doc"}` já na entrada e a cada mudança (no máximo 4 por segundo por tópico), `{"topic": "pulse/x", "pulse"}`, `{"ping"}` a cada 15 s. Um tópico que não abre manda `{"topic", "error": {"text", "action"?}}` e os outros seguem; um que deixa de existir, na entrada ou com a tela aberta, manda `{"topic", "gone": true}` |
+| `GET /api/home`, `/pipeline/<name>/<view>`, `/agent/<name>`, `/panel/<name>/<view>/<node>/<tab>?row=&file=&after=&run=&shown=` | app, web, agente | os documentos de `05-telas.md`. `shown` = o id do conserto ou plano que está na tela: enquanto ele ainda espera, volta ele mesmo, com `actions: []` e `newer`; senão, o atual. O fluxo manda sempre o atual, sem `newer` |
 | `GET /api/pipelines/<name>/build`, `/add?kind=&after=&q=` · `GET /api/library` | app, web, agente | BuildDoc, AddDoc, biblioteca |
 | `GET /api/new`, `/connections`, `/sign-in/<id>`, `/sessions`, `/chat/<id>?before=`, `/computers`, `/computers/<id>/picture`, `/data?id=&after=` | app, web | os documentos da pessoa |
 | `POST /api/pipelines` | app, web | `{"ask", "place", "client", "name", "agent"}` → cria a pasta e abre a sessão que constrói → `{"ok", "name"}` |
 | `POST /api/pipelines/<name>/actions` | a tabela de ações | `{"id", "args"}` → `{"ok": true, "say"?, "open"?}` ou `{"error": {"text", "action"?}}` com 4xx |
-| `POST /api/connections/actions`, `POST /api/sign-ins/<id>` | app, web | entrar, sair, passo do login `{"id", "values"}` |
+| `POST /api/connections/actions`, `POST /api/sign-ins/<id>` | app, web | entrar, sair, passo do login `{"id", "args", "values"}`: a ação do botão, os `args` dela como vieram, e o que foi digitado, por campo |
 | `POST /api/chat/<id> {"text"}`, `/api/chat/<id>/stop` | app, web | a conversa com o agente |
 | `POST /api/session/code`, `GET /api/bridge`, `POST /api/bridge/<id>`, `POST /api/bridge/push` | app | |
 | `POST /api/cli` | app, agente | `{"args", "cwd", "terminal"}` → `{"out", "err", "code"}` |
@@ -94,13 +94,15 @@ O que não está aqui é só da pessoa (app e web). "agente" = aceita também `a
 | `pause` · `unpause` | | agente | pausar não perde evento · o do agente só desfaz pausa de agente |
 | `allow.today` | | pessoa | passou do limite do dia: segue até a meia-noite |
 | `test_event {node}` | | agente | amostra pelo caminho inteiro, sem deixar nada |
-| `release {incident}` · `discard {incident}` | | agente · pessoa | devolve os segurados à fila · joga fora |
+| `release {incident}` · `discard {incident, all?}` | | agente · pessoa | devolve os segurados à fila · joga fora; num campo que sumiu (`shape`), diz que ele pode faltar (`who.jsonl`: `empty`), e `all` vale para todos os daquela caixa |
 | `place.choose {place}`, `place.account {account, region}` | | pessoa | muda o rascunho; vira plano (mudança de lugar, se já roda em outro) |
 | `place.step {node, runs, why}` | | agente ("Claude's choice"), pessoa ("Yours") | onde um passo roda; muda o rascunho |
+| `place.use {choice}` | | pessoa | os botões de "Where it runs": `today` = como roda agora, `claude` = como o agente escolheu, `mine` = como a pessoa escolheu |
 | `plan.make` | | agente | monta o plano ou, se só mudou código, a mudança |
 | `plan.approve {plan, hash}`, `plan.discard {plan}` | | **pessoa** | cria, atualiza ou apaga exatamente o que estava na tela |
-| `remove` | | agente | faz o PLANO de apagar; apagar é `plan.approve` |
+| `remove {place, keep_data}` | | agente | faz o PLANO de apagar daquele lugar; apagar é `plan.approve` |
 | `fix.approve {fix, hash}`, `fix.discard {fix}` | | **pessoa** | o único sim para código e ajuste no que já roda, venha de conserto, de conector novo, de conversa ou de `settings.save` de agente |
+| `fix.keep {plan}` | | **pessoa** | o botão "Keep the fix" de um plano que desfaria um conserto: devolve à pasta o que está no ar e planeja de novo |
 | `auto_fix {on}`, `rollback {version}` | | **pessoa** | |
 | `move {node, x, y}` | | pessoa | posição da caixa em `view.json` |
 | `settings.save {node, values}` | | agente, pessoa | a pessoa: vale na hora (o que está rodando mais só aqueles valores). O agente: só muda o rascunho e vira proposta |
@@ -109,7 +111,8 @@ O que não está aqui é só da pessoa (app e web). "agente" = aceita também `a
 | `fix.start {incident}` | | pessoa | "Fix with Claude" para o que não virou conserto sozinho |
 | `sign_in {provider, node?, connection?}` | | agente (só pede), pessoa | o agente cria o aviso "needs you"; quem entra é a pessoa → `{"ok", "open": "sign-in/<id>"}` |
 | `notice.seen {id}` | | pessoa | |
-Em `connections/actions`: `sign_in`, `connection.use {id}`, `connection.remove {connection}` (com `ask` que lista os pipelines que param), `pages.close`.
+Em `connections/actions`: `sign_in`, `connection.use {id}`, `connection.remove {connection}` (com `ask` que lista os pipelines que param), `pages.close`,
+`pipeline.adopt {place, account, pipeline}` ("Bring it here", de um pipeline nosso criado de outro Mac).
 
 ## Pasta de trabalho
 ```
@@ -123,10 +126,14 @@ $RACKY_HOME/pipelines/
   <name>/
     link.json          pasta com o pipeline.json, repositório, sessão do agente
     deployment.json    o que foi criado, onde, com que plano; gravado antes e depois de cada recurso
+    others.json        o que ainda existe dele em outros lugares, parado: o de antes de uma mudança, ou dados guardados (`Look.others`, cada um com "Remove from ...")
+    seen.json          a última foto de um pipeline de nuvem, para abrir com o login vencido (0600; tem linhas de exemplo)
+    notices.json       {"told", "seen"}: avisos que o Mac já notificou e que a pessoa já abriu
     versions.jsonl     cada versão que rodou: número, sha256, quando, quem, por quê, o resumo de cada arquivo
     plans/<id>.json, plans/<id>.zip, plans/<id>/   o plano, o pacote congelado e o molde
     changes/<id>.json, changes/<id>.zip            conserto, mudança ou ajuste proposto, congelado
-    repairs/<id>/      code/ (cópia do que está rodando), evidence/, REPAIR.md
+    repairs/<id>.json, repairs/<id>.zip            o registro do conserto e o código de onde ele partiu: fora da pasta, porque o agente escreve nela
+    repairs/<id>/      code/ (cópia do que está rodando), evidence/, REPAIR.md; some 30 dias depois de acabar, porque tem linhas de verdade da pessoa
     build.jsonl        recados, etapas, perguntas e respostas
     who.jsonl          quem aprovou, pausou, soltou, mudou
     view.json          posição das caixas          choice.json    escolha do Claude e da pessoa de onde cada passo roda
@@ -152,7 +159,9 @@ O nome do pipeline é único na casa. Outra pasta com o mesmo nome: `racky pipel
 2. `plan.approve`: uma pessoa, uma vez, com o `hash`. Confere tudo de novo e chama `Deployer.create(pipeline, plan, approval, secrets, say, save)` numa linha própria; a tela mostra cada linha andando.
 3. Terminou: `deployment.json` com `state: ready`, `meta/app`, primeira leitura. A fonte só fica verde com dado de verdade.
 4. Parou no meio (app fechado, erro): "Creation stopped", com "Continue" (plano novo a partir do que existe) e "Remove".
-Mudar de lugar um pipeline que já roda: o plano cria no lugar novo, copia o estado (`engine/move.py`) com os dois parados, confere e liga o novo. O velho fica pausado, com o botão "Remove from AWS", até a pessoa apagar.
+Mudar de lugar um pipeline que já roda: o plano cria no lugar novo, copia o estado (`engine/move.py`) com os dois parados, confere e liga o novo. O velho fica pausado, com o botão "Remove from AWS", até a pessoa apagar. Enquanto ele existe, a vigia traz a
+cada minuto o que ainda chega ao endereço antigo; apagar traz uma última vez, e para se não conseguir.
+Sem região na pasta nem na conta, o plano escreve no rascunho a de sempre (us-east-1, us-central1, eastus2), e a pessoa a lê no plano.
 **Outro Mac:** `Deployer.running(account)` acha os pipelines nossos pela conta; Connections mostra "Also running in this account" com "Bring it here" (`racky pipeline adopt`), que grava `deployment.json` e a pasta a partir de `code/`.
 
 ## Onde o serviço lê (`control/watch.py`)
@@ -171,13 +180,14 @@ e nunca é reenviado. Arquivo grande vai por caminho em `tmp/`, nunca dentro do 
 | op | faz |
 |---|---|
 | `vault.get {name}` → `{"value"}` ou `{"state": "missing"\|"locked"\|"denied"}` | Keychain do Racky. `locked`: ainda não lido e nenhum clique da pessoa; não abre diálogo, a corrida ESPERA e Needs You mostra "Racky needs your Keychain to run hotel-prices", botão "Unlock". `denied`: "Quit and reopen Racky, then choose Always Allow." |
-| `vault.put {name, value, label}`, `vault.delete {name}` | cria ou troca. Nome `pipeline:<conexão>`, até 64 KB; nunca aparece para os agentes nem no registro |
+| `vault.put {name, value, label}`, `vault.delete {name}` → `{"state": "ok"\|"locked"\|"denied"}` | cria ou troca; apagar o que não existe também é `ok`. Nome `pipeline:<conexão>`, até 64 KB; nunca aparece para os agentes nem no registro |
+| `vault.unlock` → o mesmo | a pessoa clicou em Unlock: o único que pode abrir o diálogo do Keychain. 5 minutos |
 | `session.start {pipeline, mode, folder, title, provider, prompt}` → `{session, terminal, state: "working"\|"asks"\|"failed", text}` | `mode`: `build`, `repair` ou `worker` (`07-agentes.md`). Nasce em segundo plano; vem para a frente só se foi um clique no app. Sem sinal do agente em 15 s: `asks`, "Claude is waiting for you", botão Open |
 | `session.tell {session, text}` → `{"how": "typed"\|"resumed"}` | recado que começa com `Racky: `. Terminal fechado, ocupado com pergunta ou com texto pela metade: retoma a sessão com o recado como argumento |
 | `session.show {session}`, `session.end {session}` | mostra; encerra (só sessão que o serviço criou) |
-| `chat.list`, `chat.read {session, before}`, `chat.screen {session}` | o terminal espelhado |
+| `chat.list`, `chat.read {session, before}` | o terminal espelhado: um ChatDoc com `at` em segundos (quem escreve "14:02" é o serviço), sem precisar de `rev`, e com `screen` = o que o terminal mostra, quando o agente não tem conversa em arquivo |
 | `chat.send {session, text}` → `{"sent": true}` ou erro com botão, `chat.stop {session}` | moldura de colagem e Enter em escrita separada, uma fila por terminal, nunca a área de transferência. Recusa quando o agente está perguntando, começando ou encerrado |
-| `computers.start {pipeline, folder, argv, hosts, seconds}` → `{run}`, `computers.poll {run, after}` → `{state, out, code}`, `computers.stop {run}` | navegador do Mac. A pasta entra em `/work` e o resultado sai em arquivos dela; segredo vai por `secretEnv`, nunca em `argv` |
+| `computers.start {pipeline, folder, argv, hosts, seconds, secretEnv}` → `{run}`, `computers.poll {run, after}` → `{state, out, code}`, `computers.stop {run}` | navegador do Mac. A pasta é `$RACKY_HOME/pipelines/tmp/browser-<pipeline>/<corrida>/work` e aparece em `/work`, a mesma dos dois lados e ao vivo, não uma cópia: os computadores do mesmo pipeline dividem memória, os de outro não. Segredo vai por `secretEnv`, nunca em `argv`. `after` = bytes de `out` já recebidos. `failed` sem `code` = não ligou, e `out` diz por quê; `gone` = o computador acabou sem o programa acabar. Ele para com `computers.stop`, no fim de `seconds`, ou 45 s sem ninguém perguntar |
 | `computers.list`, `computers.picture {id}` | |
 | `window.sign_in {title, address, hosts}` → `{"cookies", "agent"}` ou `{"state": "closed"}` | a pessoa entra num site, numa janela do app; volta só cookie dos `hosts` |
 | `terminal.open {title, program: "aws"\|"gcloud"\|"az", args}` | aba com o login oficial; responde na hora. Só esses três programas, nunca texto livre |
@@ -185,7 +195,7 @@ e nunca é reenviado. Arquivo grande vai por caminho em `tmp/`, nunca dentro do 
 | `notify {title, text, open}` | notificação do macOS; `open` é um tópico |
 | `person.confirm {title, lines}` → `{ok}` | mostra o que será feito e pede Touch ID ou a senha do Mac |
 `session` nestes pedidos é o id que `session.start` devolveu ou o `terminal` que veio em `/api/cli`: o app acha a sessão pelos dois.
-O app empurra: `POST /api/bridge/push {"topic", "doc"}` com `chat/<id>`, `sessions`, `computers`, `status` e `session/<id>` = `{"state": "starting"|"working"|"idle"|"asks"|"failed"|"ended", "text", "said"}` (`said` = a última
+O app empurra: `POST /api/bridge/push {"topic", "doc"}` com `chat/<id>`, `sessions`, `computers`, `status` e `session/<id>` = `{"state": "starting"|"working"|"idle"|"asks"|"failed"|"ended", "terminal", "text", "said"}` (`said` = a última
 fala do agente), a cada mudança.
 
 `sessions` e `computers` = `{"rows": [...]}` e `{"items": [...]}`, no formato de `05-telas.md`. `status` = `{"computers": 1, "agents": [{"id": "claude"|"codex", "title": "Claude Code", "text": "Your Claude plan",
@@ -223,16 +233,16 @@ racky pipeline ask "<pergunta>" [--options "A|B"] [--node ..]
 racky pipeline connector new <app> [--site <endereço>] | check <app> | try <app> [--live] | remove <app>
 racky pipeline site <nó> <endereço>      abre com o login guardado e lista os pedidos que trouxeram dado, com o JSON, foto e HTML
 racky pipeline logo <app> --from <url>   o único jeito de pôr um logo
-racky pipeline note "<título>" [--text ..] [--app <nó>] [--stage docs|failed]
+racky pipeline note "<título>" [--text ..] [--app <nó>] [--stage docs|failed] [--idea]      --idea: oferece um passo em Add a step
 racky pipeline connect [<conexão>]       pede na tela os logins que faltam, um por conta; volta na hora
 racky pipeline look aws|gcp|azure        conta, região a usar, o que já existe, o que a pessoa pode criar (só leitura)
 racky pipeline where <nó> function|job|browser --why ".."
 racky pipeline test [--until <nó>] [--story tests/<caso>.json]
-racky pipeline plan [<name>]
+racky pipeline plan [<name>]             recusa sem um teste inteiro verde dos arquivos de agora (sem --until nem --story; tests/ não conta)
 racky pipeline run|replay|resume|stop|pause|unpause|release|remove|logs|rows|incident <name> [..]
 racky pipeline fix start|try|propose <id> [--says ".."]
 racky pipeline worker <app> --with codex|claude --brief <arquivo>      um trabalhador em outra sessão, até de outro agente
-racky pipeline use <pasta> | adopt <name> | skill <pasta>
+racky pipeline use <pasta> | adopt <name> | skill <pasta>      skill: escreve .claude/skills/racky-pipelines/ e .agents/skills/racky-pipelines/, com os papéis em types/
 racky pipeline wait <..>                 só para scripts
 ```
 - Sem nome, vale a pasta em que o comando roda. Tudo aceita `--json` e `--help`, com um exemplo. Erro em uma frase que diz o que fazer; dica aponta `racky pipeline guide <página>`, nunca um arquivo do
@@ -264,11 +274,13 @@ Claude to continue."
    - As travas moram em `racky/repair/locks.py`: não rodam código, não tocam disco nem rede; recebem arquivos e linhas e dizem, numa frase cada, o que não passa. `harness.py` roda o código no sandbox e chama
      as travas. Na nuvem quem chama as mesmas é o juiz e o motor. Nenhuma trava existe em dois lugares.
    - Os dois: `tests/`, nenhuma conferência some ou afrouxa, `key`, `needed` e `auth` iguais. `hosts` novo é permitido, aparece em destaque e nunca é automático.
+   - Endereço novo que pede login é testado só com amostras: o login não sai para lá antes do sim. Código novo de `write`, e tudo que as travas acham novo mas não errado, passa e espera a pessoa.
+     `requirements.txt` não muda num conserto.
 5. Passou: vira mudança (`changes/<id>`, "Fix ready"), Needs You, notificação. A pessoa aprova: publica, solta os segurados, aplica na pasta.
 6. **`auto_fix`** só aplica se, além do passo 4: mudou só o arquivo do nó que quebrou; nenhum `import` novo; nenhuma chamada nova a `ctx.http.post|put|patch|delete`, `ctx.dial`, `ctx.values` ou `ctx.now`; endereços iguais; no
    máximo 3 por dia. Senão espera a pessoa. Cada um aplicado fica na tela com o diff até ela abrir, com "Go back" ao lado. Ligar pede confirmação. O liga/desliga mora em `meta/auto_fix` do lugar, com quem ligou e quando,
    nunca na pasta do pipeline.
-7. Conserto pedido no terminal da pessoa ("fix hotel-prices"): `racky pipeline fix start|try|propose`, com as mesmas travas.
+7. Conserto pedido no terminal da pessoa ("fix hotel-prices"): `racky pipeline fix start|try|propose`, com as mesmas travas. Duas horas sem um `try` = acabou.
 
 **Com o Mac fechado**, se a pessoa pôs um teto por dia, quem conserta é a própria nuvem, com as mesmas travas: `08-conserto-na-nuvem.md`. O serviço grava `meta/app` a cada minuto (a nuvem só começa 10 minutos depois da
 última), não começa outro enquanto `fix/<id>` está `thinking` ou `judging`, traz o que ficou `ready` para `changes/` e mostra o que foi `applied` com o diff e "Go back".

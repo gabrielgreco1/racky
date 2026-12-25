@@ -7,6 +7,7 @@ grava nada em dobro.
 from __future__ import annotations
 
 import collections
+import contextlib
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import replace
@@ -16,7 +17,7 @@ from racky import checks, model, values
 from racky.engine.books import Tally
 from racky.engine.hands import Trouble, isolate
 from racky.engine.intake import Row, passes
-from racky.engine.kit import digest
+from racky.engine.kit import digest, stamp
 from racky.engine.match import Match, people
 
 if TYPE_CHECKING:
@@ -26,30 +27,41 @@ CHUNK = 100  # linhas por chamada de um passo
 
 
 class Walk:
-    def __init__(self, engine: Engine, source: model.Node, rows: list[Row], tally: Tally, deadline: float, *, dry: bool = False):
-        """`dry`: só ensaia. Não junta pessoas, não confere regra que é do conjunto e leva as linhas também aos nós depois de um destino."""
-        self._engine, self._kit, self.source, self._tally, self._dry = engine, engine.kit, source, tally, dry
+    def __init__(self, engine: Engine, source: model.Node, rows: list[Row], tally: Tally, deadline: float):
+        self._engine, self._kit, self.source, self._tally = engine, engine.kit, source, tally
         self.pipeline = engine.pipeline
         self._deadline = deadline
         self._late = deadline - max(5.0, (deadline - engine.now()) * 0.2)  # sobra para gravar e fechar o lote
         self.flow: dict[str, list[Row]] = {source.id: rows}
         self.out: dict[str, list[Row]] = {}
         self.matches: list[Match] = []
+        self._using = contextlib.ExitStack()
+        self._shot: tuple[int, dict[str, str]] | None = None
 
     def run(self) -> None:
         order = self.pipeline.order()
-        for node in order[order.index(self.source) + 1:]:
-            if any(self.flow.get(before) for before in node.after):
-                self._visit(node)
+        with self._using:
+            for node in order[order.index(self.source) + 1:]:
+                if any(self.flow.get(before) for before in node.after):
+                    self._visit(node)
+
+    def _kept(self) -> tuple[int, dict[str, str]]:
+        """A foto das fontes guardadas (`Keep.shot`), tirada quando o primeiro passo precisa: uma só para o caminho todo."""
+        self._shot = self._shot or self._using.enter_context(self._engine.keep.shot())
+        return self._shot
+
+    def seen(self, row: Row) -> int:
+        """O desempate entre duas contas da mesma linha: a foto que cada uma viu. Os avisos de uma fonte que não é guardada não entram na foto, então
+        entre dois deles a ordem é a hora de cada um."""
+        number = self._shot[0] if self._shot else 0
+        return number if not number or self.source.keep else max(number, int(max(unit.at for unit in row.units) * 1000))
 
     def _visit(self, node: model.Node) -> None:
         started = time.monotonic()
         rows = [row for before in node.after for row in self._from(node, before) if self._passes(node, row)]
         if node.kind == "destination":
             self.out[node.id] = rows
-            if self._dry:
-                self.flow[node.id] = rows
-            return  # fora do ensaio, os nós de depois recebem o que for GRAVADO, quando for gravado
+            return  # os nós de depois recebem o que for GRAVADO, quando for gravado
         if node.match:
             made = self._match(node, rows)
         else:  # o que foi apagado só tem a chave: não há o que limpar nem conferir
@@ -100,18 +112,21 @@ class Walk:
 
     def _each(self, node: model.Node, rows: list[Row]) -> list[Row]:
         made, many = [], collections.Counter[int]()
-        for data, at in self._engine.hands.step(node, [row.data for row in rows], self._deadline, day=self._day(rows[0])):
+        for data, at in self._engine.hands.step(node, [row.data for row in rows], self._deadline, day=self._day(rows[0]), keep=self._kept()[1]):
             made.append(replace(rows[at], data=data, name=f"{rows[at].name}.{many[at]}" if many[at] else rows[at].name))
             many[at] += 1
         return made
 
     def _together(self, node: model.Node, rows: list[Row]) -> list[Row]:
-        """Um passo que cruza linhas: o que sai é de todas as que entraram, então elas são seguradas juntas."""
-        inputs = None
+        """Um passo que cruza linhas: o que sai é de todas as que entraram, então elas são seguradas juntas. A linha atrasada de uma fonte guardada não
+        entra: ele conta o que vale agora, e quem trouxe a mais nova já passou por aqui, ou vai passar."""
+        rows, inputs = [row for row in rows if not row.late], None
+        if not rows:
+            return []
         if len(node.after) > 1:
             inputs = {before: values.encode(row.data for row in rows if row.name.startswith(f"{before}:")) for before in node.after}
         try:
-            made = self._engine.hands.step(node, [row.data for row in rows], self._deadline, inputs=inputs, day=self._day(rows[0]))
+            made = self._engine.hands.step(node, [row.data for row in rows], self._deadline, inputs=inputs, day=self._day(rows[0]), keep=self._kept()[1])
         except Trouble as trouble:
             for row in rows:
                 row.fail(node, trouble)
@@ -119,13 +134,15 @@ class Walk:
         units, same = list(dict.fromkeys(unit for row in rows for unit in row.units)), collections.Counter[str]()
         done = []
         for data, _ in made:  # o nome sai do conteúdo: se faltou uma linha na entrada, o lugar das outras na saída muda
-            text = digest(units[0].task.message.body["file"], values.dumps(data))
+            text = digest(units[0].task.message.body["file"], values.dumps({name: value for name, value in data.items() if name not in values.MARKS}))
+            if self.source.keep and "_source" not in data:  # uma linha montada do zero é a palavra do passo, da hora da foto, seja quem for que o acordou
+                data = {**data, "_source": node.id, "_at": stamp(self._kept()[0] / 1000)}
             done.append(Row(data, units, name=f"{text}.{same[text]}"))
             same[text] += 1
         return done
 
     def _check(self, node: model.Node, rows: list[Row]) -> list[Row]:
-        good, rules = [], [rule for rule in node.rules if not self._dry or not checks.problems([rule], live=True)]
+        good, rules = [], node.rules
         for row in rows:
             reasons = checks.row(rules, row.data)
             if not reasons:
@@ -138,8 +155,6 @@ class Walk:
     def _match(self, node: model.Node, rows: list[Row]) -> list[Row]:
         assert node.match
         by, into = list(node.match["by"]), node.match["into"]
-        if self._dry:
-            return [replace(row, data={**row.data, into: "c_test"}) for row in rows]
         match = Match(self._kit, node.id, by, [self._engine.landing.table(one) for one in people(self.pipeline, node)])
         self.matches.append(match)
         done = []

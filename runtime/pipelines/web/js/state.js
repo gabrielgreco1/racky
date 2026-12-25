@@ -12,9 +12,14 @@ export const state = {
   zoom: null,                       // null = cabe na tela
   stop: null,                       // a caixa em que o Tab para
   last: null,                       // o último pulso, mais novo que o documento
+  raised: false,                    // em janela baixa o painel é só as abas: true = aberto por cima do canvas
   held: false,                      // a pessoa parou a animação ao vivo
   replay: null,                     // o BuildDoc tocando por cima do desenho, ver replay.js
+  past: new Map(),                  // conversa → {messages, older}: o que já se leu e o ChatDoc de agora não traz mais, ver chat.js
+  table: null,                      // Data: a tabela que a pessoa escolheu, ou a do documento com mais linhas, ver lists.js
   drafts: new Map(),                // onde se escreve → o que já foi digitado
+  turn: 0,                          // muda quando muda algo que só a coluna do agente mostra: um rascunho, uma lista aberta
+  opened: new Set(),                // listas que a pessoa abriu inteiras, ver agent.js
   menu: null, sheet: null, ask: null, says: [], rail: false,   // o que está por cima, ver over.js
 };
 
@@ -60,7 +65,7 @@ export function go(at, {replace = false} = {}) {
 export function arrive() {
   clearTimeout(waiting);
   waiting = setTimeout(() => set({slow: true}), 500);
-  set({at: read(location.pathname), slow: false, zoom: null, drag: null, last: null, replay: null, menu: null, rail: false});
+  set({at: read(location.pathname), slow: false, zoom: null, drag: null, last: null, replay: null, menu: null, rail: false, raised: false, table: null});
 }
 let waiting = 0;
 
@@ -70,7 +75,12 @@ export function openTopic(topic) {
   if (first === "sign-in") set({sheet: {kind: "sign-in", id: rest[0]}});
   else if (first === "pipeline") go({page: "pipeline", name: rest[0], view: rest[1]});
   else if (first === "agent") go({page: "pipeline", name: rest[0], view: "steps"});
-  else if (first === "chat") go({page: "chat", id: rest[0]});
+  else if (first === "panel") {
+    const at = {page: "pipeline", name: rest[0], view: rest[1]};
+    if (address(at) !== location.pathname) go(at);
+    set({raised: true});
+    choose({node: rest[2], tab: rest[3], run: undefined}, `${rest[0]}/${rest[1]}`);
+  } else if (first === "chat") go({page: "chat", id: rest[0]});
   else go({page: first === "home" ? "pipelines" : first});
 }
 

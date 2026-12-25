@@ -153,7 +153,8 @@ def _account(one: Mapping[str, Any], app: str, id: str, title: str, text: str, n
     another = [act("sign_in", "Add another account", "plain", icon="plus", args={"id": app})] if one["apps"][app]["ours"] else []
     menu = [_who(one["title"], one["account"], names), *another, _leave(one["id"], names)]
     if stopped:
-        return _card(id, mark, title, text, note="It does not accept this sign-in any more.", action=act("sign_in", "Sign in again", args=connection), menu=menu)
+        again = act("sign_in", "Sign in again", args=connection)
+        return _card(id, mark, title, text, note="It does not accept this sign-in any more.", action=again, menu=menu)
     return _card(id, mark, title, text, state=GOOD, menu=menu)
 
 

@@ -6,6 +6,7 @@ O que cria, muda ou apaga recurso passa pela `aws`, para aparecer na aba Termina
 
 from __future__ import annotations
 
+import contextvars
 import json
 import re
 import time
@@ -127,9 +128,10 @@ def _finished(deployment: Deployment) -> None:
 
 
 def together(asks: Sequence[Callable[[], T]]) -> list[T]:
-    """As perguntas ao mesmo tempo, porque cada comando da `aws` leva um segundo só para abrir. As respostas vêm na ordem dos pedidos."""
+    """As perguntas ao mesmo tempo, porque cada comando da `aws` leva um segundo só para abrir. As respostas vêm na ordem dos pedidos, e cada
+    linha leva o contexto de quem pediu (`base.heard`): sem ele o comando não aparece na aba Terminal."""
     with ThreadPoolExecutor(max(1, min(8, len(asks)))) as pool:
-        return [answer.result() for answer in [pool.submit(ask) for ask in asks]]
+        return [answer.result() for answer in [pool.submit(contextvars.copy_context().run, ask) for ask in asks]]
 
 
 def sentence(error: Exception) -> str:

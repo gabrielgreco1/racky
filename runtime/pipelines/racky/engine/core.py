@@ -9,13 +9,14 @@ from __future__ import annotations
 import contextlib
 import math
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from typing import Any
 
 from racky import model
-from racky.engine import clock, hold, trace
+from racky.engine import clock, hold, shape, trace
+from racky.engine.alerts import Alerts
 from racky.engine.away import Away
-from racky.engine.books import Books
+from racky.engine.books import Books, Tally
 from racky.engine.desk import Desk
 from racky.engine.door import Asked, Door, WebRequest, WebResponse
 from racky.engine.flush import Flush
@@ -26,31 +27,32 @@ from racky.engine.kit import Kit, Told
 from racky.engine.landing import Landing
 from racky.engine.limit import Limit
 from racky.engine.live import WAITS, Live
+from racky.engine.newer import Newer
 from racky.engine.poll import Poll
 from racky.engine.runs import Runs
 from racky.engine.swap import Swap
+from racky.engine.trial import Trial
 from racky.engine.turns import Turns
 from racky.ports import Message, Place, PlaceError
 
 __all__ = ["Engine", "WebRequest", "WebResponse"]
 
 STRAY = 10  # entregas até desistir de uma mensagem que não é de nenhuma parte do pipeline
-FREE = ("hook", "flush")  # o que não conta para o teto do dia
 STOPPED = "The engine stopped in the middle of something"
 
 
 class Engine:
     def __init__(self, place: Place, pipeline: model.Pipeline, code: Code, now: Callable[[], float] = time.time):
-        self.place, self.now = place, now
+        self.place, self.code, self.now = place, code, now
         self.kit = Kit(place, now, version=lambda: self.swap.version, zone=lambda: self.pipeline.zone)
         self.swap = Swap(self, pipeline, place.info.get("version") or "")
         self.turns, self.desk = Turns(self.kit), Desk(self.kit)
         self.books = Books(self.kit, self.desk, self.turns)
         self.keep = Keep(self.kit, lambda: self.pipeline)
-        self.hands = Hands(self.kit, code, lambda: self.pipeline, self.keep)
+        self.hands = Hands(self.kit, code, lambda: self.pipeline)
         self.landing, self.live, self.flush = Landing(self), Live(self), Flush(self)
-        self.poll, self.runs, self.clock = Poll(self), Runs(self), clock.Clock(self)
-        self.door, self.hooks, self.away, self.limit = Door(self), Hooks(self), Away(self), Limit(self)
+        self.poll, self.runs, self.clock, self.alerts = Poll(self), Runs(self), clock.Clock(self), Alerts(self)
+        self.door, self.hooks, self.away, self.limit, self.newer = Door(self), Hooks(self), Away(self), Limit(self), Newer(self)
 
     @property
     def pipeline(self) -> model.Pipeline:
@@ -114,9 +116,10 @@ class Engine:
         hold.pause(self.kit, "person") if on else hold.unpause(self.kit)
 
     def test_event(self, source: str, sample: Mapping[str, Any]) -> dict[str, Any]:
-        """Um exemplo pelo caminho inteiro, sem gravar em destino nenhum."""
-        with self.doing():
-            return self.live.rehearse(self.pipeline.node(source), sample)
+        """Um exemplo pelo caminho inteiro, sem deixar nada nem chamar destino nenhum. O que entra e o que sai: `Trial.send`."""
+        self.swap.look(now=True)
+        with self.swap.under():
+            return Trial(self).send(self.pipeline.node(source), sample)
 
     def release(self, incident: str) -> int:
         """Depois do conserto: devolve à fila tudo que este incidente segurou, e diz quantos eventos e linhas são. Um destino que esperava com as
@@ -131,6 +134,70 @@ class Engine:
                     self.flush.wake(node)
                     self.kit.queue.send([{"t": "flush", "to": node.id}])
             return hold.release(self.kit, incident)
+
+    def again(self, incident: str, apps: Collection[str]) -> None:
+        """Depois de código novo em quem lê estes apps: o que veio deles desde que este erro começou foi lido errado, e é lido de novo já. O mesmo desde que
+        sumiu a primeira das colunas que faltam neles: o mesmo conserto costuma trazer todas. Um aviso está guardado como chegou, e só passa outra vez."""
+        self.swap.look(now=True)
+        with self.doing():
+            doc = self.kit.state.get("incident", incident) if incident else None
+            since: dict[str, float] = {}
+            for node in self.pipeline.of("source"):
+                if node.connector not in apps and not (doc and doc.data["node"] == node.id):
+                    continue
+                lost = {id: one.data for id in shape.lost(self.kit, node.id) if (one := self.kit.state.get("incident", id))}
+                for id, about in lost.items():
+                    self._say(about, "mended")
+                    if id != incident:
+                        hold.release(self.kit, id)
+                began = [about["first"] for about in lost.values()]
+                if doc and (node.timing or doc.data["kind"] == "shape"):  # nos outros erros a corrida parou, e continua de onde estava
+                    began.append(doc.data["first"])
+                if began:
+                    since[node.id] = min(began)
+            self._ask(since)
+
+    def _ask(self, since: Mapping[str, float]) -> None:
+        """Pergunta de novo a estas fontes tudo que veio desde então."""
+        nodes = [self.pipeline.node(id) for id in since]
+        for node in nodes:
+            if node.timing:
+                self.poll.again(node, since[node.id])
+        if self.pipeline.mode == "runs":
+            self.runs.again({node.id: since[node.id] for node in nodes if not node.triggers})
+
+    def _back_again(self, node: model.Node, incident: str, since: float) -> None:
+        """O app voltou sozinho a mandar uma coluna. O que veio sem ela nesse meio-tempo ele diz de novo; se só ele manda, fica como chegou, e anotado."""
+        about = self.kit.state.get("incident", incident)
+        self.hands.log(node.id, f"{node.title} sends {about.data['field'] if about else 'a field'} again", "info")
+        if node.timing or self.pipeline.mode == "runs" and not node.triggers:
+            doc = self.kit.state.get("cursor", node.id)
+            if doc and doc.data.get("cursor") is not None:  # quem lê sempre tudo já trouxe tudo
+                self._ask({node.id: since})
+            hold.discard(self.kit, self.desk, incident, self.now() + 60)
+
+    def _say(self, about: Mapping[str, Any], word: str) -> None:
+        tally = Tally(self.kit.day())
+        shape.tell(tally.data, about, word)
+        self.desk.note(tally.data)
+
+    def discard(self, incident: str, by: str = "") -> int:
+        """Joga fora o que este incidente segurou, sem volta, e diz quantos eventos e linhas eram. O de uma coluna que sumiu fecha, e ela pode faltar daí em
+        diante: as linhas já passaram sem ela, e nada se perde. Se ela já voltou, as que vieram sem ficam como estão. `by`: quem mandou, para o registro."""
+        if incident == clock.DEAD_LETTERS:
+            raise ValueError("These can only be sent again.")
+        self.swap.look(now=True)
+        with self.doing():
+            many, about = hold.discard(self.kit, self.desk, incident, self.now() + 60), self.kit.state.get("incident", incident)
+            if about and about.data["kind"] == "shape" and about.data["state"] == "open":
+                if not about.data.get("back"):
+                    self._say(about.data, "fine")
+                self.hands.log(about.data["node"], f"{by or 'Someone'} said it is fine: {about.data['title']}", "warn")
+            elif many:
+                self.newer.forget(incident)
+                self.hands.log(about.data["node"] if about else "", f"{by or 'Someone'} discarded {many} row{'' if many == 1 else 's'}: "
+                               f"{about.data['title'] if about else incident}", "warn")
+            return many
 
     def register(self, source: str, base: str) -> str:
         """Dá ao app o endereço de uma fonte com webhook, e devolve o endereço para mostrar a quem precisa colar à mão. `base`: o endereço público."""
@@ -167,10 +234,10 @@ class Engine:
         """As que andam agora. Pausado, ou no teto do dia, as outras ficam guardadas. Um cadastro de webhook anda sempre: é ele que tira o endereço
         do app quando a pessoa apaga um pipeline que estava pausado."""
         paused = hold.paused(self.kit)
-        left = 0 if paused else self.limit.room(sum(message.body["t"] not in FREE for message in messages))
+        left = 0 if paused else self.limit.room(sum(not _free(message.body) for message in messages))
         go, stay = [], []
         for message in messages:
-            free = message.body["t"] in (FREE[:1] if paused else FREE)
+            free = message.body["t"] == "hook" if paused else _free(message.body)
             (go if free or left > 0 else stay).append(message)
             left -= not free
         self.kit.each(lambda message: hold.park(self.kit, message), stay)
@@ -200,6 +267,9 @@ class Engine:
         if body["t"] == "hook":  # a fonte pode já ter saído do pipeline
             self.hooks.work(first, deadline)
             return set()
+        if body["t"] == "newer":
+            self.newer.work(first, deadline)
+            return set()
         node = next((node for node in self.pipeline.nodes if node.id == (body.get("source") or body.get("to") or body.get("node"))), None)
         if node is None:
             self.swap.look(now=True)
@@ -217,6 +287,9 @@ class Engine:
             case "flush":
                 self.flush.run(node, deadline)
                 self.kit.queue.ack(first)
+            case "again":
+                self._back_again(node, body["incident"], body["since"])
+                self.kit.queue.ack(first)
         return set()
 
     def stray(self, message: Message) -> None:
@@ -229,6 +302,11 @@ class Engine:
         name = message.body.get("source") or message.body.get("to") or message.body.get("node")
         self.hands.log("", f"Left out a message for {name}, which is not in this pipeline any more", "warn")
         self.kit.queue.ack(message)
+
+
+def _free(body: dict[str, Any]) -> bool:
+    """Não conta para o teto do dia: nada de novo chegou."""
+    return body["t"] in ("hook", "flush", "newer", "again") or "probe" in body
 
 
 def _apart(messages: list[Message]) -> list[list[Message]]:

@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import os
 import threading
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from racky import model
-from racky.control.store import Change, Link, Planned, Repair, Version
+from racky.control.server import Problem
+from racky.control.store import Change, Link, Planned, Repair, Version, save
 from racky.model import Node, Pipeline
 from racky.places.base import Deployment
 
@@ -31,6 +32,7 @@ class Seen:
 
     at: float                                                       # quando ele respondeu pela última vez
     problem: str = ""                                               # "", SIGN_IN (o login daqui venceu) ou NO_ANSWER; o resto é da última vez
+    stopped: str = ""                                               # só no Mac: por que não consegue andar agora, na frase da tela; "" = anda
     count: int = 0                                                  # meta/now: só cresce
     code: Mapping[str, Any] = field(default_factory=dict)           # meta/code: a versão que vale
     paused: Mapping[str, Any] | None = None                         # meta/paused: {"why", "at", "until"}
@@ -45,7 +47,10 @@ class Seen:
     sign_ins: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # conexão que parou de valer → {"node", "at"}
     fixes: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)     # fix/<incidente>: conserto feito na nuvem
     notices: tuple[Mapping[str, Any], ...] = ()                     # avisos de `alerts`, o mais novo primeiro; "key" = a chave dele
-    waiting: int = 0                                                # mensagens na fila
+    waiting: int = 0                                                # mensagens na fila; parado, os avisos guardados em `held:paused`
+    # nó → {"rows", "types", "request"}: as 3 primeiras linhas da última corrida, ou do último evento, em que ele terminou (numa fonte, como vieram), e o
+    # último pedido que ela fez {"method", "address", "status"}. Falta um nó = a tela não mostra linha nenhuma dele
+    peeks: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
     @property
     def open(self) -> dict[str, Mapping[str, Any]]:
@@ -75,6 +80,8 @@ class Look:
     positions: Mapping[str, list[int]] = field(default_factory=dict)
     session: Mapping[str, Any] | None = None                        # {"state", "text", "said"}; None = sem sessão
     talk: tuple[Mapping[str, Any], ...] = ()                        # a conversa: {"id", "who": "user"|"agent", "text", "at"}
+    others: tuple[Deployment, ...] = ()                             # o que ainda existe dele em outro lugar, parado: cada um com "Remove from ..."
+    found: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)     # conexão que é uma coisa da conta da nuvem → {"logo", "text"}
 
     @property
     def pipeline(self) -> Pipeline:
@@ -116,7 +123,9 @@ def take(parts: Parts, name: str) -> Look:
     draft, problems = folder(Path(link.folder), name)
     return Look(name, parts.now(), link, draft, problems, parts.changes.live(name) if deployment else None, deployment, parts.watch.seen(name),
                 tuple(shelf.versions), tuple(shelf.plans), tuple(shelf.changes), tuple(shelf.repairs), tuple(shelf.lines("build.jsonl")), parts.agents.stages(name),
-                tuple(parts.signin.missing(name)), shelf.choice, shelf.positions, parts.agents.state(name), tuple(parts.chat.talk(link.session)) if link.session else ())
+                tuple(parts.signin.missing(name)), shelf.choice, shelf.positions, parts.agents.state(name), tuple(parts.chat.talk(link.session)) if link.session else (), shelf.others,
+                {one["id"]: {"logo": one["apps"][one["app"]]["mark"].get("logo", "app"), "text": one["title"]}
+                 for one in parts.connections.saved() if one.get("found")})
 
 
 _known: dict[Path, tuple[str, tuple[Pipeline, tuple[model.Problem, ...]]]] = {}
@@ -137,6 +146,31 @@ def folder(path: Path, name: str) -> tuple[Pipeline, tuple[model.Problem, ...]]:
     with _lock:
         _known[path] = (print_, found)
     return found
+
+
+def questions(lines: Sequence[Mapping[str, Any]]) -> Iterator[tuple[Mapping[str, Any], str | None]]:
+    """Cada pergunta de `build.jsonl` com a última resposta dela."""
+    answers = {line["question"]: line["text"] for line in lines if line["kind"] == "answer"}
+    for line in lines:
+        if line["kind"] == "question":
+            yield line, answers.get(line["id"])
+
+
+def within(folder: Path, relative: str) -> Path | None:
+    """O caminho dentro da pasta, exista ou não. None quando sai dela, ou quando um link no caminho levaria para fora: quem escreveu a pasta foi um agente."""
+    root = folder.resolve()
+    target = Path(os.path.normpath(root / relative))
+    return target if target.is_relative_to(root) and target.resolve() == target else None
+
+
+def private(folder: Path) -> Path:
+    """`.racky/`, na pasta do pipeline: o que o comando guarda ali não entra no pacote, nem no resumo, nem em git nenhum."""
+    place = within(folder, ".racky")
+    if place is None:
+        raise Problem(".racky in this folder is a link to another place. Take it out.")
+    if not (place / ".gitignore").is_file():
+        save(place / ".gitignore", b"*\n")
+    return place
 
 
 def fingerprint(path: Path) -> str:

@@ -82,7 +82,7 @@
   },
   {
    "id": "remove",
-   "label": "Remove from AWS",
+   "label": "Remove from this Mac",
    "style": "danger",
    "icon": "cross"
   }

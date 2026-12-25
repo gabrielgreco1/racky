@@ -93,6 +93,11 @@ class Response:
             return self.body.decode("utf-8", "replace")
 
 
+def near(host: str) -> bool:
+    """Em desenvolvimento (`RACKY_CONTROL_DEV=1`), `*.localhost` vale como o endereço de um app, até sem https. Na nuvem e no Mac de uma pessoa, nunca."""
+    return os.environ.get("RACKY_CONTROL_DEV") == "1" and host.partition(":")[0].lower().endswith(".localhost")
+
+
 def without_query(url: str) -> str:
     parts = urllib.parse.urlsplit(url)
     host = parts.hostname or ""

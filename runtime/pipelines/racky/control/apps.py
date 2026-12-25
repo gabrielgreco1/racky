@@ -23,13 +23,14 @@ from typing import Any
 import racky.http
 from racky import model
 from racky.connect import standard
-from racky.control import store, words
+from racky.control import look, store, words
 from racky.control.parts import Doc, Parts
 from racky.control.server import Problem
 from racky.model import Connector, Invalid
 from racky.places.base import PlaceError
 from racky.places.mac.proxy import Proxy
 
+APP = re.compile(r"[a-z][a-z0-9_]{0,38}")
 OWN = re.compile(r"@?([a-z][a-z0-9-]{1,38}[a-z0-9])/([a-z][a-z0-9_]{0,38})")
 ANY_APP = "webhook"                          # na folha "Add an app" ele é "Any app"
 CLOUDS = ("aws", "gcp", "azure")
@@ -60,23 +61,78 @@ class Apps:
         if found is None or found.folder is None:
             raise Problem(f"There is no connectors/{words.short(app, 40)}/ in this pipeline. A connector from the library already has its logo.", 404)
         domains = _domains(found)
+        folder = _folder(shelf.link.folder, app)
         data = _fetch(address, domains, found.title)
         kind = "png" if data.startswith(_PNG) else "svg"
         if wrong := _not_a_picture(data, kind):
             raise Problem(f"What is at {words.middle(address, 80)} {wrong} Racky needs the logo as an SVG or a PNG of up to 200 KB.")
         with shelf.turn:
             file = f"logo.{kind}"
-            store.save(found.folder / file, data)
-            about = json.loads((found.folder / "connector.json").read_text("utf-8"))
+            store.save(folder / file, data)
+            about = json.loads((folder / "connector.json").read_text("utf-8"))
             about["logo"] = {"file": file, "from": address, "sha256": hashlib.sha256(data).hexdigest()}
-            store.save(found.folder / "connector.json", json.dumps(about, ensure_ascii=False, indent=1).encode())
+            store.save(folder / "connector.json", json.dumps(about, ensure_ascii=False, indent=1).encode())
         self.parts.watch.changed(name)
-        return {"file": f"connectors/{app}/{file}", **about["logo"]}
+        return {**about["logo"], "file": f"connectors/{app}/{file}"}
+
+    # `racky pipeline connector new` e `remove` ---------------------------------------------------------------------------------------------
+    def make(self, name: str, app: str, site: str) -> str:
+        shelf = self.parts.store.of(name)
+        if not APP.fullmatch(app):
+            raise Problem(f"Name it with lowercase letters, numbers and _, like "
+                          f"{re.sub('[^a-z0-9]+', '_', app.lower()).strip('_0123456789')[:39] or 'acme_shop'}.")
+        host = _site(site) if site else ""
+        folder, ready = _folder(shelf.link.folder, app), _library().get(app)
+        node = next((one for one in look.folder(Path(shelf.link.folder), name)[0].nodes if one.connector == app), None)
+        with shelf.turn:
+            if folder.exists():
+                raise Problem(f"connectors/{app}/ is already there. See what it needs: racky pipeline connector check {app}", 409)
+            if ready and ready.folder and not site:
+                for file in sorted(ready.folder.rglob("*")):
+                    if file.is_file() and "__pycache__" not in file.parts and file.name != "connector.json":
+                        store.save(folder / file.relative_to(ready.folder), file.read_bytes())
+                about = json.loads((ready.folder / "connector.json").read_text("utf-8"))
+                about.pop("built", None)   # quem viu dado de verdade foi o que vem com o Racky, não esta cópia
+            else:
+                (folder / "samples").mkdir(parents=True, exist_ok=True)
+                store.save(folder / "connector.py", (_SITE_CODE if site else _CODE).encode())
+                auth = {"session": {"start": site}} if site and (node is None or node.connection) else {}
+                about = {"racky": 1, "app": app, "title": words.sentence(app.replace("_", " ")), "kind": "site" if site else "app", "about": "",
+                         "hosts": [host] if site else [], "auth": auth,
+                         "asks": {"every": "1h"}, "gives": {}, "docs": [site] if site else []}
+            store.save(folder / "connector.json",
+                       json.dumps(about, ensure_ascii=False, indent=1).encode())   # por último: sem ele a pasta ainda não é um conector
+        self.parts.agents.made(name, app)
+        if ready and not site:
+            return (f"Copied the ready {ready.title} connector to connectors/{app}/. "
+                    f"From now on this pipeline uses the copy, so give it to one racky-pipeline-connector and say what is missing.\n"
+                    f"The copy also needs samples/calls.json: racky pipeline guide connector")
+        return (f"Created connectors/{app}/ with connector.json, connector.py and samples/.\nNow fill \"gives\" in connector.json: "
+                f"tables, key, columns and types. "
+                f"How the rest is written: racky pipeline guide {'site' if site else 'connector'}")
+
+    def drop(self, name: str, app: str) -> str:
+        """Sai do pipeline e fica guardado em `.racky/`, que não vai para lugar nenhum: num repositório da pessoa não há outra cópia."""
+        shelf = self.parts.store.of(name)
+        folder = _folder(shelf.link.folder, app) if APP.fullmatch(app) else None
+        if folder is None or not folder.is_dir():
+            raise Problem(f"There is no connectors/{words.short(app, 40)}/ in this pipeline.", 404)
+        kept = look.private(Path(shelf.link.folder)) / f"{app}-{int(self.parts.now() * 1000):x}"
+        with shelf.turn:
+            folder.rename(kept)
+        self.parts.watch.changed(name)
+        users = [node.id for node in look.folder(Path(shelf.link.folder), name)[0].nodes if node.connector == app]
+        then = "" if not users else (f" {words.listed(users)} {'uses' if len(users) == 1 else 'use'} the one that comes with Racky "
+                                     f"now.") if app in _library() else \
+            f" {words.listed(users)} still {'names' if len(users) == 1 else 'name'} it in pipeline.json: change that too."
+        return f"Took connectors/{app}/ out of the pipeline.{then} The files are kept in .racky/{kept.name}/"
 
     # As telas --------------------------------------------------------------------------------------------------------------------------
     def library(self) -> Doc:
-        yours = [{**self._line(one, pipeline), "id": f"@{pipeline}/{app}"} for pipeline in self.parts.store.names() for app, one in self._mine(pipeline).items()]
-        return {"title": "Library", "text": "Connectors Racky already has. Missing one? An agent builds it.", "off": None, "empty": None, "items": [self._line(one) for one in _library().values()],
+        yours = [{**self._line(one, pipeline), "id": f"@{pipeline}/{app}"} for pipeline in self.parts.store.names() for app,
+                 one in self._mine(pipeline).items()]
+        return {"title": "Library", "text": "Connectors Racky already has. Missing one? An agent builds it.", "off": None, "empty": None,
+                "items": [self._line(one) for one in _library().values()],
                 "yours": yours, "action": {"id": "ui.build_connector", "label": "Build a connector", "style": "outline", "icon": "plus"}}
 
     def _line(self, one: Connector, pipeline: str = "") -> Doc:
@@ -103,23 +159,28 @@ class Apps:
         look, asked = self.parts.watch.look(name), words.short(asked, 200)
         node = next((one for one in look.nodes if one.id == after), None)
         agent = words.AGENTS[look.link.agent]
-        ideas = [{"id": line["id"], "mark": {"icon": "bolt"}, "title": words.short(line["title"], 60), "text": f"{agent}'s idea", "action": _add("idea", line["id"], after or None)}
+        ideas = [{"id": line["id"], "mark": {"icon": "bolt"}, "title": words.short(line["title"], 60), "text": f"{agent}'s idea",
+                  "action": _add("idea", line["id"], after or None)}
                  for line in look.lines if line["kind"] == "idea" and line.get("node") in ("", None, after)]
         saved = {one["app"]: one for one in reversed(self.parts.connections.saved())}
         ends = [{"id": one.app, "mark": _mark(one), "title": _end(one), "text": _signed(one, saved.get(one.app)), "action": _add("app", one.app, after or None)}
                 for one in _library().values() if one.writes and (one.app in saved or not one.auth and look.place == "mac")]
         shown = [one for one in [*ideas[-3:], *ends] if asked.lower() in one["title"].lower()]
         start = f"After {node.title}, " if node else ""
-        describe = {"id": "describe", "mark": {"icon": "pencil"}, "title": "Describe it", "text": f"{agent} writes the step", "action": {"id": "ui.write", "label": "Write", "style": "outline", "args": {"text": start + asked}}}
-        return {"title": "Add a step", "items": [*shown, describe], "more": {"text": "All connectors", "action": {"id": "ui.open", "label": "Open", "style": "outline", "args": {"topic": "library"}}}, "ask": None}
+        describe = {"id": "describe", "mark": {"icon": "pencil"}, "title": "Describe it", "text": f"{agent} writes the step",
+                    "action": {"id": "ui.write", "label": "Write", "style": "outline", "args": {"text": start + asked}}}
+        return {"title": "Add a step", "items": [*shown, describe],
+                "more": {"text": "All connectors", "action": {"id": "ui.open", "label": "Open", "style": "outline", "args": {"topic": "library"}}}, "ask": None}
 
     def new(self) -> Doc:
         with ThreadPoolExecutor(len(CLOUDS)) as many:   # cada nuvem responde pelo programa dela: uma por vez passaria de um clique
             signed = dict(zip(CLOUDS, many.map(self._signed_in, CLOUDS), strict=True))
         first = next((place for place in CLOUDS if signed[place]), "mac")
-        places = [{"id": place, "label": label, "logo": place, "text": "Works while this Mac is on" if place == "mac" else "Signed in" if signed[place] else "Sign in first", "selected": place == first, "off": None}
+        places = [{"id": place, "label": label, "logo": place, "text": "Works while this Mac is on" if place == "mac" else "Signed in" if signed[place]
+                   else "Sign in first", "selected": place == first, "off": None}
                   for place, label in words.PLACES.items()]
-        return {"title": "New pipeline", "ask": {"placeholder": "Every order from the shop, in one clean table"}, "name": {"label": "Name", "help": "Optional. Racky makes one from what you write."},
+        return {"title": "New pipeline", "ask": {"placeholder": "Every order from the shop, in one clean table"},
+                "name": {"label": "Name", "help": "Optional. Racky makes one from what you write."},
                 "clients": self._clients(), "places": places, "agents": self._agents(), "action": {"id": "create", "label": "Create", "style": "primary"}}
 
     def _signed_in(self, place: str) -> bool:
@@ -138,7 +199,9 @@ class Apps:
     def _agents(self) -> list[Doc]:
         state = {one["id"]: one["state"] for one in (self.parts.bridge.pushed("status") or {}).get("agents", ())}
         titles = {"claude": "Claude Code", "codex": "Codex"}
-        off = {id: words.OPEN_RACKY if not self.parts.bridge.on else {"out": f"Sign in to {title} first.", "missing": f"{title} is not on this Mac yet."}.get(state.get(id, "in")) for id, title in titles.items()}
+        off = {id: words.OPEN_RACKY if not self.parts.bridge.on
+               else {"out": f"Sign in to {title} first.", "missing": f"{title} is not on this Mac yet."}.get(state.get(id, "in")) for id,
+               title in titles.items()}
         first = next((id for id in titles if off[id] is None), "claude")
         return [{"id": id, "label": title, "logo": id, "selected": id == first, "off": off[id]} for id, title in titles.items()]
 
@@ -159,27 +222,37 @@ class Apps:
         """As conexões que a pessoa já fez, para o agente não pedir de novo. Nunca a chave: só o nome, a conta e o que ela deixa fazer."""
         one = _library().get(app)
         provider = one.auth.get("provider") if one else None
-        lines = [f"- {line['id']}: {_library()[line['app']].title if line['app'] in _library() else line['app']}, {line['account']}" + (f" ({', '.join(line['scopes'])})" if line["scopes"] else "")
+        lines = [f"- {line['id']}: {_library()[line['app']].title if line['app'] in _library() else line['app']}, {line['account']}"
+                 + (f" ({', '.join(line['scopes'])})" if line["scopes"] else "")
                  for line in self.parts.connections.saved() if not app or line["app"] == app or provider and line["provider"] == provider]
-        return ["Accounts the person already signed in to (use the name as \"connection\"):", *lines, ""] if lines else [] if app else ["No account signed in yet.", ""]
+        return ["Accounts the person already signed in to (use the name as \"connection\"):", *lines,
+                ""] if lines else [] if app else ["No account signed in yet.", ""]
 
     def _detail(self, one: Connector, name: str) -> str:
         place = self.parts.watch.look(name).place if name else ""
         config = {ask["name"]: ask.get("example", f"<{ask['title']}>") for ask in one.settings if ask.get("needed") and ask.get("on") != "connection"}
         lines = [f"{one.app} · {one.title}" + ("" if one.ours else f" · written for this pipeline, in connectors/{one.app}/"), one.about, ""]
         if one.gives:
-            lines += ["As a source", *_starts(one, place), f"Tables: {', '.join(one.gives)}. Name the ones you need in \"tables\": what you name is what comes."]
+            sends = one.asks is None and place == "mac"
+            lines += ["As a source",
+                      *_starts(one, place), f"Tables: {', '.join(one.gives)}. Name the ones you need in \"tables\": what you name is what comes."]
             for table, about in one.gives.items():
-                columns = ", ".join(f"{column} ({how.get('type', 'text')}{', always there' if how.get('needed') else ''})" for column, how in (about.get("fields") or {}).items())
-                lines += ["", f"Table {table}: {about.get('about', '')}".rstrip(), f"  key: {', '.join(about.get('key') or ()) or 'none: say it in the node'}", f"  columns: {columns or 'the ones of the table or file it reads'}"]
+                columns = ", ".join(f"{column} ({how.get('type', 'text')}{', always there' if how.get('needed') else ''})"
+                                    for column, how in (about.get("fields") or {}).items())
+                lines += ["", f"Table {table}: {about.get('about', '')}".rstrip(), f"  key: {', '.join(about.get('key') or ()) or 'none: say it in the node'}",
+                          f"  columns: {columns or 'the ones of the table or file it reads'}"]
                 if raw := _raw(one, table):
                     lines.append(f"  one raw row, where \"add\" finds more columns: {raw}")
-            start = {"webhook": True, **({"every": "6h"} if one.asks else {})} if one.receives and place not in ("", "mac") else {"every": one.asks["every"]} if one.asks else {"webhook": True}
-            lines += ["", "In pipeline.json: " + _node(one, {"id": one.app.replace("_", "-"), "kind": "source"}, {"start": start, "tables": [next(iter(one.gives))]}, config)]
+            start = {"webhook": True, **({"every": "6h"} if one.asks else {})} if one.receives and place not in ("",
+                "mac") else {"every": one.asks["every"]} if one.asks else {"webhook": True}
+            lines += [] if sends else ["", "In pipeline.json: " + _node(one, {"id": one.app.replace("_", "-"),
+                                                                              "kind": "source"}, {"start": start, "tables": [next(iter(one.gives))]}, config)]
         if one.writes:
             how = one.writes.get("how") or model.HOW
             lines += ["", "As a destination", f"{one.writes.get('about', '')} how: {', '.join(how)}.".strip(),
-                      "In pipeline.json: " + _node(one, {"id": f"to-{one.app.replace('_', '-')}", "kind": "destination", "after": ["<node before>"]}, {"key": ["<columns that identify a row>"]} if "merge" in how else {"how": how[0]}, config)]
+                      "In pipeline.json: "
+                      + _node(one, {"id": f"to-{one.app.replace('_', '-')}", "kind": "destination",
+                                    "after": ["<node before>"]}, {"key": ["<columns that identify a row>"]} if "merge" in how else {"how": how[0]}, config)]
         if settings := [_setting(ask) for ask in one.settings if ask.get("on") != "connection"]:
             lines += ["", "Settings, in \"config\":", *settings]
         lines += ["", f"Sign-in: {_sign_in(one)}", *self._saved(one.app)]
@@ -197,12 +270,49 @@ class Apps:
         return found
 
 
+_CODE = '''def test(ctx):
+    """One cheap call that proves the sign-in. Returns {"account": "..."}."""
+
+
+def fetch(ctx):
+    """One page per yield, as the app sent it: yield {"orders": [...]}. Set ctx.cursor before each yield."""
+'''
+_SITE_CODE = '''def test(ctx):
+    """One cheap request that proves the sign-in. Returns {"account": "..."}."""
+
+
+def fetch(ctx):
+    """The request behind the page, with ctx.http. A browser (ctx.browser) only when there is none."""
+'''
 NOT_READY = """Racky has no connector ready for "{asked}".
 - It has an API that answers in JSON? http_api may do it with no code: racky pipeline apps http_api
 - It can send a message to an address when something happens, and this pipeline is in a cloud? racky pipeline apps webhook
 - Another app: racky pipeline connector new {app}
 - A website with no API: racky pipeline connector new {app} --site <address>
 All of them: racky pipeline apps"""
+
+
+def _folder(root: str, app: str) -> Path:
+    place = look.within(Path(root), f"connectors/{app}")
+    if place is None:
+        raise Problem("connectors/ has a link to another place. Everything of a pipeline stays in its own folder.")
+    return place
+
+
+def _site(address: str) -> str:
+    """O endereço que o site tem na internet, só o nome."""
+    try:
+        parts = urllib.parse.urlsplit(address)
+        host = (parts.hostname or "").lower()
+        good = parts.scheme == "https" and _HOST.fullmatch(host) and not parts.username and parts.port in (None, 443)
+    except ValueError:
+        good = None
+    if not good:
+        raise Problem("Say the whole address of the site, like --site https://portal.example.com/shipments.")
+    return host
+
+
+_HOST = re.compile(r"(?!localhost$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]")
 
 
 def _library() -> dict[str, Connector]:
@@ -237,7 +347,8 @@ def _starts(one: Connector, place: str) -> list[str]:
     if place == "mac":
         return [asks or "It only sends: it needs a cloud, because no app can reach this Mac."]
     also = " In a cloud only." if not place else ""
-    return [f'It calls Racky when something happens: "start": {{"webhook": true{", " + chr(34) + "every" + chr(34) + ": " + chr(34) + "6h" + chr(34) if one.asks else ""}}}.{also}', *([asks] if asks else [])]
+    return [f'It calls Racky when something happens: "start": {{"webhook": '
+            f'true{", " + chr(34) + "every" + chr(34) + ": " + chr(34) + "6h" + chr(34) if one.asks else ""}}}.{also}', *([asks] if asks else [])]
 
 
 def _end(one: Connector) -> str:
@@ -250,11 +361,13 @@ def _signed(one: Connector, saved: Mapping[str, Any] | None) -> str:
     provider = standard.providers().get(one.auth.get("provider", "")) or {}
     if saved is None:
         return "On this Mac, no sign-in"
-    return f"Signed in as {words.short(saved['account'], 40)}" if provider.get("title", one.title) in (one.title, "Postgres") else f"Signed in with {provider['title']}"
+    return f"Signed in as {words.short(saved['account'], 40)}" if provider.get("title", one.title) in (one.title,
+        "Postgres") else f"Signed in with {provider['title']}"
 
 
 def _sign_in(one: Connector) -> str:
-    asked = [f"{ask['title']} ({ask['name']})" for ask in one.settings if ask.get("on") == "connection"] + [ask["title"] for ask in one.auth.get("fields") or ()]
+    asked = [f"{ask['title']} ({ask['name']})" for ask in one.settings if ask.get("on") == "connection"] + [ask["title"] for ask in one.auth.get("fields")
+        or ()]
     typed = f" The person types there: {', '.join(asked)}." if asked else ""
     if one.auth.get("optional"):
         typed += " Only needed when the data is not public."
@@ -305,8 +418,8 @@ def _word(text: str) -> str:
 
 
 def _fits(one: Connector, asked: str) -> bool:
-    text = " ".join([one.app, one.title, one.about, _kind(one), *one.gives]).lower()
-    return all(word in text for word in asked.lower().split())
+    text = " ".join([one.app, one.title, one.about, _kind(one), *one.gives]).lower().replace("e-mail", "email")
+    return all(word in text for word in asked.lower().replace("e-mail", "email").split())
 
 
 def _add(what: str, id: str, after: str | None) -> Doc:
@@ -332,7 +445,8 @@ def _picture(one: Connector) -> bytes | None:
     if one.logo == "logo.svg":
         return data
     wide, high = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {wide} {high}"><image width="{wide}" height="{high}" href="data:image/png;base64,').encode() + base64.b64encode(data) + b'"/></svg>'
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {wide} {high}"><image width="{wide}" height="{high}" '
+            f'href="data:image/png;base64,').encode() + base64.b64encode(data) + b'"/></svg>'
 
 
 def _not_a_picture(data: bytes, kind: str) -> str:
@@ -340,7 +454,8 @@ def _not_a_picture(data: bytes, kind: str) -> str:
         return "is larger than 200 KB."
     if kind == "png":
         sides = [int.from_bytes(data[at:at + 4], "big") for at in (16, 20)]
-        return "" if data.startswith(_PNG) and data[12:16] == b"IHDR" and all(16 <= side <= 4096 for side in sides) and b"IEND" in data[-16:] else "is not a whole PNG."
+        return "" if data.startswith(_PNG) and data[12:16] == b"IHDR" and all(16 <= side <= 4096
+                                                                              for side in sides) and b"IEND" in data[-16:] else "is not a whole PNG."
     if unsafe := standard.unsafe_svg(data):
         return unsafe[0]
     try:
@@ -367,7 +482,8 @@ def _domain(host: str) -> str:
 
 
 def _fetch(address: str, domains: Iterable[str], title: str) -> bytes:
-    """Cada volta é conferida como a primeira. O túnel do Mac é quem abre a conexão: ele recusa este Mac e a rede dele, e liga no mesmo endereço que conferiu."""
+    """Cada volta é conferida como a primeira. O túnel do Mac é quem abre a conexão:
+    ele recusa este Mac e a rede dele, e liga no mesmo endereço que conferiu."""
     for _ in range(_HOPS):
         parts = urllib.parse.urlsplit(address)
         host = (parts.hostname or "").lower()
@@ -375,7 +491,8 @@ def _fetch(address: str, domains: Iterable[str], title: str) -> bytes:
             raise Problem("A logo comes from an https address, like https://acme.example/brand/logo.svg.")
         if not any(host == domain or host.endswith(f".{domain}") for domain in domains):
             sites = words.listed(list(domains)) or "none yet: fill \"hosts\" and \"docs\" in connector.json first"
-            raise Problem(f"{words.middle(host, 60)} is not a site of {title} (its sites: {sites}). Use its press or brand page, or leave the logo out: the screen shows the first letters.")
+            raise Problem(f"{words.middle(host, 60)} is not a site of {title} (its sites: {sites}). Use its press or brand page, or leave the logo out: "
+                          f"the screen shows the first letters.")
         found = _get(host, parts)
         if isinstance(found, bytes):
             return found
@@ -389,12 +506,14 @@ def _get(host: str, parts: urllib.parse.SplitResult) -> bytes | str:
         line = http.client.HTTPSConnection("127.0.0.1", door.port, timeout=_PATIENCE, context=racky.http.tls())
         line.set_tunnel(host, 443)
         try:
-            line.request("GET", (parts.path or "/") + (f"?{parts.query}" if parts.query else ""), headers={"accept": "image/svg+xml,image/png", "user-agent": "Racky"})
+            line.request("GET", (parts.path or "/") + (f"?{parts.query}" if parts.query else ""),
+                         headers={"accept": "image/svg+xml,image/png", "user-agent": "Racky"})
             answer = line.getresponse()
             if answer.status in (301, 302, 303, 307, 308) and (to := answer.getheader("location")):
                 return to
             if answer.status != 200:
-                raise Problem(f"{words.middle(host, 60)} answered {answer.status} for that address. Open the page, copy the address of the logo file and try again.")
+                raise Problem(f"{words.middle(host, 60)} answered {answer.status} for that address. "
+                              f"Open the page, copy the address of the logo file and try again.")
             return answer.read(standard.MAX_LOGO + 1)
         except (OSError, http.client.HTTPException, UnicodeError) as error:
             why = (door.refusals() or ["it did not answer."])[0]

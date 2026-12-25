@@ -10,6 +10,7 @@ from racky.control.actions import Actions
 from racky.control.approvals import Approvals
 from racky.control.gate import Refused
 from racky.control.jobs import Job
+from racky.control.look import Seen
 from racky.control.parts import Dev, Report
 from racky.control.server import Problem
 from racky.control.store import Change, Planned, Version
@@ -22,8 +23,8 @@ from tests.memory_place import memory_place
 
 NAME = "daily-orders"
 SHA = "c" * 64
-PERSON_ONLY = ("allow.today", "discard", "place.choose", "place.account", "plan.approve", "plan.discard", "fix.approve", "fix.discard", "auto_fix", "rollback", "move", "add",
-               "connector.build", "ask", "answer", "fix.start", "notice.seen")
+PERSON_ONLY = ("allow.today", "discard", "place.choose", "place.account", "place.use", "plan.approve", "plan.discard", "fix.approve", "fix.discard", "fix.keep", "auto_fix",
+               "rollback", "move", "add", "connector.build", "ask", "answer", "fix.start", "notice.seen")
 
 
 class Doing(unittest.TestCase):
@@ -61,7 +62,7 @@ class WhoMay(Doing):
 
     def test_what_is_missing_or_of_another_kind_is_a_sentence_and_not_a_crash(self):
         for id, args in (("replay", {}), ("replay", {"run": "7"}), ("replay", {"run": True}), ("ask", {"text": ["x"]}), ("ask", {"text": " "}), ("ask", {"text": "x" * 30_000}),
-                         ("plan.approve", {"plan": "p-1"}), ("auto_fix", {"on": "yes"}), ("settings.save", {"node": "rates", "values": []}), ("place.choose", {"place": "heroku"}),
+                         ("plan.approve", {"plan": "p-1"}), ("auto_fix", {"on": "yes"}), ("settings.save", {"node": "rates", "values": []}), ("place.choose", {"place": "heroku"}), ("place.use", {"choice": "best"}), ("remove", {"place": "heroku"}),
                          ("move", {"node": "clean", "x": "1", "y": 2}), ("question", {"text": "When?", "options": [1]})):
             self.assertEqual(self.refused(id, **args).status, 400, (id, args))
 
@@ -125,6 +126,25 @@ class TheEngine(Doing):
         self.engine.release = lambda incident: {"i-1": 12}.get(incident, 0)
         self.assertEqual(self.do("release", AGENT, incident="i-1")["say"], "12 rows sent again.")
         self.assertEqual(self.do("release", incident="i-2")["say"], "Nothing is waiting here any more.")
+
+    def test_discarding_and_a_field_that_can_be_empty(self):
+        """Do campo que sumiu nada é jogado fora: as linhas já estão gravadas, e é isso que a pessoa e o agente leem."""
+        gone = []
+        self.engine.discard = lambda incident, by: gone.append((incident, by)) or {"i-1": 12}.get(incident, 0)
+        lost = lambda field, **more: {"kind": "shape", "node": "shop", "field": field, "waiting": 0, "state": "open", **more}
+        seen = lambda **incidents: self.parts.watch.seen.configure_mock(return_value=Seen(self.parts.now(), incidents={f"i-{id[1:]}": one for id, one in incidents.items()}))
+        seen(i1=lost("", kind="needed", waiting=12), i2=lost("total"), i3=lost("note"), i4=lost("eta", node="carrier"))
+        self.assertEqual(self.do("discard", incident="i-1")["say"], "12 rows discarded.")
+        self.assertEqual(self.do("discard", incident="i-9")["say"], "Nothing is waiting here any more.")
+        self.assertEqual(self.do("discard", incident="i-2")["say"], "total can be empty from now on.")
+        self.assertEqual(self.do("discard", incident="i-2", all=True)["say"], "total and note can be empty from now on.")
+        seen(i2=lost("total", waiting=6, back=True))
+        self.assertEqual(self.do("discard", incident="i-2")["say"], "They stay as they are.")
+        self.assertEqual([incident for incident, _ in gone], ["i-1", "i-9", "i-2", "i-2", "i-3", "i-2"])
+        self.assertEqual(self.who(), [{"who": "app", "did": "discard", "incident": "i-1"}, {"who": "app", "did": "discard", "incident": "i-9"},
+                                      {"who": "app", "did": "empty", "node": "shop", "names": ["total"]},
+                                      {"who": "app", "did": "empty", "node": "shop", "names": ["total", "note"]}])
+        self.assertEqual(self.refused("discard", AGENT, incident="i-2").status, 403)
 
 
 class ATestEvent(Doing):
@@ -247,8 +267,32 @@ class ThePlan(Doing):
     def test_removing_makes_a_plan_and_deletes_nothing(self):
         self.parts.plans.removal.return_value = self.planned
         self.do("remove", AGENT, keep_data=False)
-        self.parts.plans.removal.assert_called_once_with(NAME, "agent", keep_data=False)
+        self.parts.plans.removal.assert_called_once_with(NAME, "agent", keep_data=False, place="")
         self.parts.plans.approve.assert_not_called()
+
+    def test_removing_what_stayed_in_the_other_place_never_plans_the_one_that_runs(self):
+        self.parts.plans.removal.return_value = self.planned
+        self.do("remove", place="gcp")
+        self.parts.plans.removal.assert_called_once_with(NAME, "person", keep_data=True, place="gcp")
+        self.assertEqual(self.who(), [{"who": "app", "did": "remove", "place": "gcp"}])
+
+    def test_keeping_the_fix_puts_it_in_the_folder_and_makes_the_plan_again(self):
+        did = unittest.mock.Mock()
+        self.parts.changes.keep.side_effect = did.keep
+        self.parts.plans.make.side_effect = lambda name, by: did.make(name, by) and self.planned
+        self.assertEqual(self.do("fix.keep", plan=self.planned.id)["open"], f"panel/{NAME}/where/rates/plan")
+        self.assertEqual(did.mock_calls[:2], [unittest.mock.call.keep(NAME), unittest.mock.call.make(NAME, "person")])
+        old = self.plan(state="discarded")
+        self.assertEqual(self.refused("fix.keep", plan=old.id).status, 409)
+        self.assertEqual(self.parts.changes.keep.call_count, 1)
+
+    def test_a_file_that_changed_gets_another_plan_even_while_the_first_one_waits_to_be_read(self):
+        self.parts.plans.make.return_value = self.planned
+        self.parts.agents.digest.side_effect = ["one", "two"]
+        with unittest.mock.patch.object(Job, "wait", return_value=False):
+            self.do("plan.make", AGENT)
+            self.do("plan.make", AGENT)
+        self.assertEqual(self.parts.plans.make.call_count, 2)
 
     def test_the_result_of_a_slow_plan_waits_for_the_command_that_asks_again(self):
         self.parts.plans.make.return_value = self.planned

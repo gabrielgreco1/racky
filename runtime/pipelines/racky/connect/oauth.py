@@ -587,7 +587,7 @@ def safe(address: Any, by: str = "") -> bool:
     dela. `by` é o endereço de quem mandou: a própria máquina dele sempre pode, entre programas deste computador nem precisa de https, e quem já
     está na rede da pessoa pode citar outro nome de lá."""
     host, other = _host(address), _host(by)
-    if host in _HERE and other in _HERE:
+    if host in _HERE and other in _HERE or http.near(host):
         return True
     near = bool(other and _INSIDE.fullmatch(host.rstrip(".")) and not _public(other))
     return bool(host) and address.startswith("https:") and (host == other or _public(host) or near and not _here(host))

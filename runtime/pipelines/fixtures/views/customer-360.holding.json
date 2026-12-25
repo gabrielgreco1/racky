@@ -91,14 +91,14 @@
  },
  "notice": {
   "tone": "warn",
-  "text": "12 orders are waiting. Shopify stopped sending total_price.",
+  "text": "Shopify stopped sending total_price. 12 orders were saved without it.",
   "action": {
    "id": "ui.select",
    "label": "See them",
    "style": "outline",
    "args": {
     "node": "shopify",
-    "tab": "held"
+    "tab": "held:i-9"
    }
   }
  },
@@ -1681,6 +1681,6 @@
  },
  "select": {
   "node": "shopify",
-  "tab": "arrives"
+  "tab": "held:i-9"
  }
 }

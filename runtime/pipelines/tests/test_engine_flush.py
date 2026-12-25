@@ -78,7 +78,7 @@ class Refused(unittest.TestCase):
         world.send("shop", {"id": 7, "status": "shipped"}, type="orders/updated")  # a linha recusada mudou enquanto esperava
         world.settle()
         world.code.wrong = lambda job: None
-        self.assertEqual(world.engine.release(incident["id"]), 2)
+        self.assertEqual(world.engine.release(incident["id"]), 1)  # a versão nova já tomou o lugar da outra
         world.minutes(2)
         rows = {row["order_id"]: row["status"] for row in world.box.rows("orders")}
         self.assertEqual((len(rows), rows["7"], rows["23"]), (40, "shipped", "bad"))
@@ -97,6 +97,21 @@ class Refused(unittest.TestCase):
         world.minutes(5)
         self.assertEqual((len(world.box.rows("orders")), world.incidents()), (30, {}))
 
+    def test_the_very_first_row_is_refused_and_the_next_ones_are_not(self):
+        """Enquanto nada tinha dado certo, a culpa podia ser do destino. As outras linhas mostram que não era."""
+        world = World(self, ORDERS)
+        world.code.wrong = lambda job: {"kind": "stop", "text": "Too long."} if job["do"] == "write" and any(row.get("status") == "bad" for row in sent(job)) else None
+        world.send("shop", {"id": 1, "status": "bad"}, type="orders/create")
+        world.settle()
+        world.minutes(3)
+        self.assertEqual((world.held(), [one["text"] for one in world.incidents().values()]), (0, ["Too long."]))
+        for id in (2, 3):
+            world.send("shop", {"id": id, "status": "paid"}, type="orders/create")
+        world.minutes(6)
+        self.assertEqual(([row["order_id"] for row in world.box.rows("orders")], world.held(), [one["waiting"] for one in world.incidents().values()], world.left()),
+                         (["2", "3"], 1, [1], []))
+        self.assertEqual((world.state.dump("node")["orders"]["state"], world.count()), ("ok", {"events": 3, "rows": 3, "held": 1}))
+
     def test_a_destination_that_broke_after_working_gives_the_rows_back(self):
         """Com uma linha só por vez não dá para saber de quem é a culpa: a primeira é separada, a segunda já diz que é o destino."""
         world = self.refusing()
@@ -109,6 +124,36 @@ class Refused(unittest.TestCase):
         world.code.wrong = lambda job: None
         world.minutes(10)
         self.assertEqual((len(world.box.rows("orders")), world.held(), world.incidents()), (5, 0, {}))
+
+
+class Deleted(unittest.TestCase):
+    def test_a_deleted_row_does_not_come_back_with_an_older_change_that_was_slow(self):
+        """O lote da mudança junta a linha e para antes de pô-la na porta. Nisso outro lote apaga a linha, e o destino já a apagou."""
+        world = World(self, ORDERS)
+        world.send("shop", {"id": 7, "status": "paid"}, type="orders/create")
+        world.send("shop", {"id": 8, "status": "paid"}, type="orders/create")
+        world.settle()
+        slow, other, put = world.engine, world.another(), world.place.files.put
+
+        def late(key: str, data: bytes, **more: object) -> None:
+            if key.startswith("stage/"):
+                world.place.files.put, world.engine = put, other
+                world.clock.pass_time(1)
+                world.send("shop", {"id": 7}, type="orders/delete")
+                world.settle()
+                self.assertEqual([row["order_id"] for row in world.box.rows("orders")], ["8"])
+                world.clock.pass_time(1)
+            put(key, data, **more)
+        world.place.files.put = late
+        world.engine = slow
+        for id in (7, 8):
+            world.send("shop", {"id": id, "status": "packed"}, type="orders/updated")
+        world.settle()
+        world.minutes()
+        self.assertEqual([(row["order_id"], row["status"]) for row in world.box.rows("orders")], [("8", "packed")])
+        world.send("shop", {"id": 7, "status": "back"}, type="orders/updated")
+        world.settle()
+        self.assertEqual({row["order_id"]: row["status"] for row in world.box.rows("orders")}, {"7": "back", "8": "packed"})
 
 
 class Rhythm(unittest.TestCase):

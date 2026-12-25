@@ -21,7 +21,7 @@ from racky.control.server import Problem
 from racky.control.store import save
 from racky.control.views import connections as view
 from racky.control.views.connections import WAITING, App, Cloud
-from racky.places.base import Deployment, SignInNeeded, Thing
+from racky.places.base import SignInNeeded, Thing
 from racky.places.mac.ports import Secrets
 from racky.ports import PlaceError
 
@@ -190,7 +190,8 @@ class Connections:
                 "kind": "cloud" if connector and connector.optional else "new", "app": thing.connector,
                 "account": next((one.person for one in self.parts.plans.accounts(place)), ""), "scopes": [], "at": self.parts.now(),
                 "fields": {key: str(value) for key, value in thing.config.items()}, "copies": True, "for": [], "places": [], "found": id,
-                "apps": {thing.connector: {"title": connector.title if connector else thing.text, "mark": {"logo": thing.logo}, "ours": connector is not None}}})
+                "apps": {thing.connector: {
+                    "title": connector.title if connector else thing.text, "mark": {"logo": thing.logo}, "ours": connector is not None}}})
         self.parts.watch.changed()
         if connector and not connector.optional:
             return {"ok": True, "open": f"sign-in/{self.parts.signin.begin(who, connection=name)}"}

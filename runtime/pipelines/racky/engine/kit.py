@@ -12,6 +12,8 @@ import datetime as dt
 import hashlib
 import json
 import math
+import secrets
+import string
 import threading
 import zoneinfo
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -37,6 +39,7 @@ class Kit:
         self.place, self.now, self._zone = place, now, zone
         self.files, self.secrets, self.jobs = place.files, place.secrets, place.jobs
         self.state, self.queue = _State(place), _Queue(place, version)
+        self.person: Callable[[], str] = _person  # o id de quem chega pela primeira vez
         self._inside = threading.local()
         width = int(place.info.get("parallel") or 1)
         self._pool = ThreadPoolExecutor(width, "racky", initializer=lambda: setattr(self._inside, "on", True)) if width > 1 else None
@@ -167,6 +170,10 @@ class _Queue:
 
     def redrive(self, limit: int) -> int:
         return self._place.queue.redrive(limit)
+
+
+def _person() -> str:
+    return "c_" + "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(16))
 
 
 def digest(*parts: str, size: int = 16) -> str:

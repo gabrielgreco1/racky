@@ -15,7 +15,8 @@ export function mark(it, size = 20, kind = "") {
   if (!it) return null;
   if (it.icon) return icon(it.icon, size);
   if (it.letters) return h("span.letters", {style: {"--size": `${size}px`}}, it.letters);
-  const own = it.logo.startsWith("@"), look = {key: it.logo, class: `logo ${kind}`, alt: "", width: size, height: size, draggable: "false"};
+  const own = it.logo.startsWith("@"), look = {key: it.logo, class: `logo ${kind} ${it.logo.startsWith("aws_") ? "aws" : ""}`, alt: "", width: size,
+    height: size, draggable: "false"};
   return h("img", own ? {...look, ref: (img) => borrow(it.logo, img)} : {...look, src: `/api/logos/${encodeURIComponent(it.logo)}.svg?dark=1`});
 }
 
@@ -23,12 +24,13 @@ export function mark(it, size = 20, kind = "") {
 export const badge = (it, big) => h(big ? "span.ico.big" : "span.ico", null, mark(it, it.icon ? 16 : big ? 24 : ROUND.includes(it.logo) ? 19 : 20));
 
 /** A peça da nuvem: o quadrado colorido da AWS já é o próprio; as outras vão no cinza. */
-export const piece = (it) => (it.logo?.startsWith("aws_") ? mark(it, 30, "tile-mark") : badge(it));
+export const piece = (it) => (it.logo?.startsWith("aws_") ? mark(it, 30) : badge(it));
 
 /** O logo de um `@` diz quais apps a pessoa usa: pede chave, então vem por `fetch` e vive como `blob:` enquanto alguém o mostra. */
 const lent = new Map();                // id → {users, url}
 function borrow(id, img) {
-  const one = lent.get(id) ?? {users: 0, url: file(`/api/logos/${id.split("/").map(encodeURIComponent).join("/")}.svg?dark=1`).then(URL.createObjectURL, () => "")};
+  const one = lent.get(id) ?? {users: 0, url: file(`/api/logos/${id.split("/").map(encodeURIComponent).join("/")}.svg?dark=1`).then(URL.createObjectURL,
+    () => "")};
   lent.set(id, one);
   one.users++;
   one.url.then((url) => url && img.isConnected && (img.src = url));
@@ -42,21 +44,31 @@ function borrow(id, img) {
   };
 }
 
-/** Uma `Action` como botão. `to` diz a quem mandar, ver `act`; `bare` = só o ícone, com o nome falado; `before` roda no clique. Id `ui.*` que não conhecemos não vira botão. */
+/** Uma `Action` como botão. `to` diz a quem mandar, ver `act`; `bare` = só o ícone, com o nome falado; `before` roda no clique. Id `ui.*` que não conhecemos
+ *  não vira botão. */
 export function button(action, to, {bare = false, size = 14, before = () => {}, ...more} = {}) {
   if (!action || !known(action.id)) return null;
   const off = action.off || null;
   return h("button", {
-    key: action.id + (action.label ?? ""), ...more, type: "button", class: `do ${bare ? "bare" : action.style} ${more.class ?? ""}`, title: off ?? (bare ? action.label : null), "aria-label": bare ? action.label : null,
-    "aria-disabled": off ? "true" : null, on: {click: () => {
+    key: action.id + (action.label ?? ""), ...more, type: "button", class: `do ${bare ? "bare" : action.style} ${more.class ?? ""}`,
+      title: off ?? (bare ? action.label : null), "aria-label": bare ? action.label : more["aria-label"],
+    "aria-disabled": off ? "true" : null, on: {click: async ({currentTarget}) => {
       if (off) return;
       before();
-      act(action, to);
+      currentTarget.setAttribute("aria-busy", "true");      // fora do desenho: some sozinho, mesmo que nada mais mude na tela
+      await act(action, to).finally(() => currentTarget.removeAttribute("aria-busy"));
     }},
   }, action.icon && icon(action.icon, size), !bare && action.label);
 }
 
 /** Três barrinhas, dez ou trinta: `h` já vem em pixels. */
 export const bars = (list, press) => list.map((bar, i) => h(press ? "button.bar" : "span.bar", {
-  key: bar.run ?? i, class: tone(bar.tone), style: {height: `${bar.h}px`}, ...(press ? {type: "button", title: bar.title, "aria-label": bar.title, tabindex: "-1", on: {click: () => press(bar)}} : {}),
+  key: bar.run ?? i, class: tone(bar.tone), style: {height: `${bar.h}px`},
+  ...(press ? {type: "button", title: bar.title, "aria-label": bar.title, tabindex: i === list.length - 1 ? "0" : "-1",
+    on: {click: () => press(bar), keydown: beside}} : {}),
 }));
+
+/** Trinta barras são uma parada só do Tab, na mais nova; as setas andam entre elas. */
+function beside({key, currentTarget}) {
+  ({ArrowLeft: currentTarget.previousElementSibling, ArrowRight: currentTarget.nextElementSibling})[key]?.focus();
+}

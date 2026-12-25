@@ -2,6 +2,7 @@
   "racky": 1,
   "app": "postgres",
   "title": "PostgreSQL",
+  "short": "Postgres",
   "logo": "postgres",
   "kind": "database",
   "about": "Reads a table or a query and writes rows to a table. Works with RDS, Aurora, Cloud SQL, Azure, Supabase and Neon.",

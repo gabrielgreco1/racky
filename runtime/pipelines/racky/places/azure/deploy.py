@@ -91,12 +91,15 @@ class AzureDeployer:
             known = Deployment(**{**said, "account": account, "things": tuple(said["things"])})
         return known if "app" in have else dataclasses.replace(known, state="removing" if copy else "creating")
 
+    def content(self, pipeline: Pipeline) -> dict[str, bytes]:
+        return planner.content(pipeline)
+
     def plan(self, pipeline: Pipeline, account: Account, current: Deployment | None) -> Plan:
         return planner.plan(self._session, pipeline, account, current)
 
     def create(self, pipeline: Pipeline, plan: Plan, approval: Approval, secrets: Mapping[str, Mapping[str, Any]], say: Say, save: Save
                ) -> Deployment:
-        content = planner.content(pipeline)
+        content = self.content(pipeline)
         if plan.does == "remove" or package.digest(content) != plan.code:
             raise NotApproved("The code changed after this plan was made. Review it again.")
         with self._session.allowed(plan, approval) as session:
