@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
 import time
 import unittest
@@ -747,6 +748,7 @@ class OtherMacTests(PlanCase):
         self.assertEqual(self.refused(self.plans.adopt, "aws", "acme", "gone").status, 404)
 
 
+@unittest.skipUnless(sys.platform == "darwin", "the place is a Mac")
 class ThisMacTests(MoveCase):
     """O lugar de verdade, numa pasta temporária."""
 

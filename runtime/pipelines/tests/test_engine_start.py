@@ -31,7 +31,13 @@ class SweepTests(unittest.TestCase):
 
     def test_two_processes_may_start_together(self):
         self.left(f"{SCRATCH}dead", 60)
-        with mock.patch.object(Path, "stat", side_effect=FileNotFoundError):
+        stat = Path.stat
+
+        def gone(path: Path, **how: bool) -> os.stat_result:
+            if path.name.startswith(SCRATCH):  # o outro apagou entre a lista e a pergunta
+                raise FileNotFoundError(path)
+            return stat(path, **how)
+        with mock.patch.object(Path, "stat", gone):
             start.sweep()
         start.sweep()
         self.assertEqual(list(self.disk.iterdir()), [])

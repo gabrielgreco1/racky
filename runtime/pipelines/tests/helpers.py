@@ -35,6 +35,7 @@ class FakeServer:
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            disable_nagle_algorithm = True  # no Linux, sem isto cada resposta espera 40 ms por uma confirmação da rede
 
             def _run(self) -> None:
                 parts = urllib.parse.urlsplit(self.path)

@@ -92,6 +92,7 @@ class FakeEngine:
         self.said += self.code.run(job)
 
 
+@unittest.skipUnless(sys.platform == "darwin", "the keeper reads the clocks of macOS")
 class OnThisMac(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="Application Support ")).resolve()

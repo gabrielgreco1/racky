@@ -161,6 +161,7 @@ class OfferedTests(ServerCase):
     def test_the_service_knows_which_plan_reached_which_person(self):
         path, key = "/api/panel/hotel-prices/where/hotels/plan", self.web_key()
         hash = self.ask("GET", path, key=key)[1]["body"]["hash"]
+        self.wait_shown()
         self.assertEqual(self.examples.shown, [("web", hash)])
         self.ask("GET", path, key=self.gate.agent_token)
         self.ask("GET", "/api/home", key=key)
@@ -171,10 +172,14 @@ class OfferedTests(ServerCase):
         self.addCleanup(connection.close)
         connection.request("GET", "/api/stream?topic=panel/hotel-prices/where/hotels/plan", headers={"Host": f"localhost:{self.server.port}", "Authorization": f"Bearer {self.gate.app_key}"})
         doc = json.loads(connection.getresponse().readline())["doc"]
+        self.wait_shown()
+        self.assertEqual(self.examples.shown, [("app", doc["body"]["hash"])])
+
+    def wait_shown(self) -> None:
+        """O servidor conta depois que a resposta saiu: quem olha na hora pode chegar antes dele."""
         until = time.monotonic() + 3
         while not self.examples.shown and time.monotonic() < until:
             time.sleep(0.01)
-        self.assertEqual(self.examples.shown, [("app", doc["body"]["hash"])])
 
 
 class PageTests(ServerCase):

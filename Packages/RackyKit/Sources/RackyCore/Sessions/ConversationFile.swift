@@ -110,7 +110,8 @@ struct ConversationFile {
         var at = parser.messages.count, weight = 0
         while at > 0, parser.messages.count - at < most {
             let one = parser.messages[at - 1]
-            weight += 200 + (one.text?.utf8.count ?? 0) + (one.tool.map { $0.title.utf8.count + ($0.text?.utf8.count ?? 0) + ($0.out?.utf8.count ?? 0) } ?? 0)
+            weight += 200
+            for text in [one.text, one.tool?.title, one.tool?.text, one.tool?.out] { weight += text?.utf8.count ?? 0 }
             if weight > heaviest { break }
             at -= 1
         }
