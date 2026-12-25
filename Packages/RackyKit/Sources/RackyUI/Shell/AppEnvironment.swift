@@ -37,6 +37,18 @@ public final class AppEnvironment {
     public let registry: ActionRegistry
     public let overlays = OverlayRouter()
     public let toasts = ToastCenter()
+    public let pipelines = PipelinesController()
+    /// O serviço local dos pipelines e o que ele pede à janela (`PipelineServerWiring.swift`).
+    let pipelineServer: PipelineServer
+    let pipelineWindow: PipelineWindow
+    var pipelineSessionWindow: PipelineSessionWindow?
+    var pipelineChats: PipelineChats?
+    var pipelineComputers: PipelineComputers?
+    var probingForPipelines = false
+    /// "Open Racky when I log in"; nil = esta cópia não mexe nos Itens de Início.
+    var loginItem: (any BackgroundAgentService)?
+    var offeringLogin = false
+    let pipelineServiceEnvironment: @Sendable @concurrent () async -> [String: String]
     /// Avisos do banco na faixa do topo do centro (`window.databaseBanner`).
     let storeNotices = StoreNoticeModel()
     let sidebar = SidebarModel()
@@ -105,7 +117,7 @@ public final class AppEnvironment {
     private var ctl: CtlServer?
     private var hub: AppSockHub?
     var activity: ActivityService?
-    private var store: RackyStore?
+    private(set) var store: RackyStore?
     /// Resultado da reconciliação ao abrir; consumido pela retomada automática (P25) depois que o workspace e as settings carregam.
     private var restoreReport: ReconcileReport?
     /// `session.launch`: sessão com o agente já rodando (P9, M-501).
@@ -204,30 +216,34 @@ public final class AppEnvironment {
             attention = nil
         }
         let loginEnvironment = Self.loginEnvironment(userHome: userHome, runDirectory: storeRoot.appendingPathComponent("run", isDirectory: true))
+        let service = Self.pipelineEnvironment(environment, userHome: userHome, login: loginEnvironment)
+        pipelineServiceEnvironment = service
+        pipelineServer = Self.makePipelineServer(environment: environment, storeRoot: storeRoot, automation: automationEnabled, service: service)
+        pipelineWindow = Self.makePipelineWindow(environment: environment, userHome: userHome, overlays: overlays, automated: automationEnabled || headless)
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1.0 (dev)"
         let agentStore = agents.store
         let agentHelper = slice2 ? Self.helperPath(environment) : nil
-        let runtime = TerminalRuntime(
-            configuration: TerminalRuntime.Configuration(
-                daemonHome: storeRoot, daemonExecutable: environment["RACKY_DAEMON"].map { URL(fileURLWithPath: $0) },
-                stopDaemonOnQuit: automationEnabled || environment["RACKY_STOP_DAEMON_ON_QUIT"] == "1",
-                appSocketPath: socketPath, build: build,
-                backgroundAgent: Self.makeBackgroundAgent(environment: environment, storeRoot: storeRoot),
-                loginEnvironment: loginEnvironment, userHome: userHome, daemonFollowsApp: environment[Self.daemonFollowsAppKey] == "1",
-                slice: slice2 ? .slice2 : .slice1, helperPath: slice2 ? Self.helperPath(environment) : nil,
-                sessionLibrary: { session in
-                    // Itens da Library ligados só nesta sessão: o plugin nasce a cada lançamento e o que ele levou fica registrado.
-                    let refs = await activations.refs(for: session)
-                    await activations.noteLaunched(session: session, ids: Set(refs.map(\.id)))
-                    guard !refs.isEmpty else { return nil }
-                    return await RackyAgentLaunch.build(refs: refs, agentStore: agentStore, helperPath: agentHelper)
-                },
-                prepareOrchestration: { info in
-                    guard let orchestrator = holder.value else { return nil }
-                    return try? await orchestrator.prepareParent(info)
-                },
-                endOrchestration: { parent in await holder.value?.endParent(parent) }),
-            registry: registry, elements: elements)
+        var terminals = TerminalRuntime.Configuration(
+            daemonHome: storeRoot, daemonExecutable: environment["RACKY_DAEMON"].map { URL(fileURLWithPath: $0) },
+            stopDaemonOnQuit: automationEnabled || environment["RACKY_STOP_DAEMON_ON_QUIT"] == "1",
+            appSocketPath: socketPath, build: build,
+            backgroundAgent: Self.makeBackgroundAgent(environment: environment, storeRoot: storeRoot),
+            loginEnvironment: loginEnvironment, userHome: userHome, daemonFollowsApp: environment[Self.daemonFollowsAppKey] == "1",
+            slice: slice2 ? .slice2 : .slice1, helperPath: slice2 ? Self.helperPath(environment) : nil,
+            sessionLibrary: { session in
+                // Itens da Library ligados só nesta sessão: o plugin nasce a cada lançamento e o que ele levou fica registrado.
+                let refs = await activations.refs(for: session)
+                await activations.noteLaunched(session: session, ids: Set(refs.map(\.id)))
+                guard !refs.isEmpty else { return nil }
+                return await RackyAgentLaunch.build(refs: refs, agentStore: agentStore, helperPath: agentHelper)
+            },
+            prepareOrchestration: { info in
+                guard let orchestrator = holder.value else { return nil }
+                return try? await orchestrator.prepareParent(info)
+            },
+            endOrchestration: { parent in await holder.value?.endParent(parent) })
+        terminals.pipeline = Self.pipelineInjection(environment: environment, userHome: userHome, storeRoot: storeRoot)
+        let runtime = TerminalRuntime(configuration: terminals, registry: registry, elements: elements)
         workspace = WorkspaceModel(runtime: runtime)
         files = Self.makeFilesController(workspace: workspace)
         // 45 s com a janela ativa (03/06 §5.5: 30–60 s), 5 min em segundo plano; o serviço só vai à rede quando o cache vence.
@@ -263,6 +279,10 @@ public final class AppEnvironment {
         wireLibrary()
         agentCreate = AgentCreateController(agents: agents)
         wireAgents()
+        wirePipelines()
+        wirePipelineServer()
+        loginItem = Self.makeLoginItem(environment: environment, storeRoot: storeRoot)
+        wirePipelineLifecycle()
         wireRightPanel()
         wireStatusBar()
         wireUpdates()
@@ -704,6 +724,15 @@ public final class AppEnvironment {
     /// registrado como concluído), o Settings e a página do centro saem da frente para o terminal aparecer.
     func openLoginTerminal(_ provider: TerminalProvider, _ argv: [String]) async throws {
         let name = provider.isAgent ? AgentInfo.displayName(provider) : "GitHub"
+        let fromSetup = onboarding.isVisible
+        try await openTerminal(named: String(localized: "Log in to \(name)", bundle: .module), argv)
+        toasts.show(
+            kind: .info, title: String(localized: "Finish logging in to \(name) in the terminal.", bundle: .module),
+            detail: fromSetup ? String(localized: "Open setup again from Racky › Set Up Racky…", bundle: .module) : nil)
+    }
+
+    /// Uma aba com exatamente este comando, à vista: a sessão aberta, ou uma só para ele.
+    func openTerminal(named name: String, _ argv: [String]) async throws {
         if workspace.isLoaded {
             guard workspace.newTab(provider: .custom, customArgv: argv) != nil else {
                 throw ActionError.failed(.accountLogIn, message: "Couldn't open a terminal.")
@@ -713,16 +742,12 @@ public final class AppEnvironment {
             var request = SessionLaunchRequest()
             request.provider = TerminalProvider.custom.rawValue
             request.argv = argv
-            request.name = String(localized: "Log in to \(name)", bundle: .module)
+            request.name = name
             _ = try await launcher.launch(request)
         }
-        let fromSetup = onboarding.isVisible
         onboarding.hide()
         if settings.isOpen { settings.close() }
         if computers.page != .workspace { computers.closePage() }
-        toasts.show(
-            kind: .info, title: String(localized: "Finish logging in to \(name) in the terminal.", bundle: .module),
-            detail: fromSetup ? String(localized: "Open setup again from Racky › Set Up Racky…", bundle: .module) : nil)
     }
 
     /// Diagnostics (T4-04): estado do daemon, versão e modos do app, e as ações `app.checkProblems`, `help.exportDiagnostics` etc.
@@ -988,7 +1013,9 @@ public final class AppEnvironment {
         guard let store else { return lifecycle.cachedCounts }
         let running = (try? await store.terminals(in: .running)) ?? []
         let launching = (try? await store.terminals(in: .launching)) ?? []
-        return LiveProcessCounts(counting: running + launching)
+        var counts = LiveProcessCounts(counting: running + launching)
+        counts.pipelines = lifecycle.cachedCounts.pipelines
+        return counts
     }
 
     private func quitPromptShown() async -> Bool {
@@ -1124,9 +1151,11 @@ public final class AppEnvironment {
             await startActivity(store: opened)
             if autoOnboarding { await onboarding.attach(store: opened, forceVisible: fixture == Self.setupDemoFixture) }
             projects.attach(store: opened)
+            await attachPipelineServer(store: opened)
         } catch {
             log.error("store failed to open: \(error)")
             presentStoreFailure(error)
+            await pipelineServer.refuse(String(localized: "Racky could not open its data, so pipelines cannot start.", bundle: .module))
         }
     }
 
@@ -1260,6 +1289,7 @@ public final class AppEnvironment {
             let enabled = automationEnabled
             var providers: [any AppSockServiceProvider] = [
                 CtlServiceProvider(dispatcher: registry, isEnabled: { enabled }), HookServiceProvider(activity: activity),
+                PipelineServiceProvider(server: pipelineServer, home: StorePaths.default(environment: environmentVariables).root),
             ]
             if let orchestrator = orchestratorHolder.value { providers.append(orchestrator.mcpProvider) }
             let server = AppSockHub(socketPath: socketPath, providers: providers)
@@ -1297,12 +1327,17 @@ public final class AppEnvironment {
 
     /// O que não pode ficar para trás na saída, tudo ao mesmo tempo: as VMs do runtime sem Docker (morrem com este processo de
     /// qualquer jeito; paradas antes, as pastas não sobram) e as máquinas na nuvem (encerradas agora, não ficam cobrando até a
-    /// chave morta agir). Sem nenhuma das duas, volta na hora.
+    /// chave morta agir). Sem nenhuma das duas, volta na hora. O serviço dos pipelines guarda o que fazia e sai em até 5 s.
     public func tearDownComputers() async {
         let provisioning = orchestratorHolder.value?.provisioning
         let cloud = settings.cloudShutdown
-        await withTaskGroup(of: Void.self) { group in
-            if let provisioning { group.addTask { await provisioning.shutdownNative() } }
+        await withTaskGroup(of: Void.self) { [pipelineServer, pipelineComputers] group in
+            group.addTask { await pipelineServer.stop() }
+            group.addTask {
+                // No Docker eles não morrem com o app.
+                await pipelineComputers?.close()
+                await provisioning?.shutdownNative()
+            }
             if let cloud { group.addTask { await cloud() } }
         }
     }
@@ -1310,8 +1345,9 @@ public final class AppEnvironment {
     /// O desligamento passou de um instante: a janela diz o que o app está esperando antes de fechar.
     func showTeardownNotice() {
         let machines = settings.cloudSnapshot.hosts.count
+        let onlyPipelines = machines == 0 && lifecycle.cachedCounts.pipelines > 0
         toasts.show(
-            kind: .progress, title: String(localized: "Turning off computers before quitting…", bundle: .module),
+            kind: .progress, title: onlyPipelines ? String(localized: "Stopping pipelines before quitting…", bundle: .module) : String(localized: "Turning off computers before quitting…", bundle: .module),
             detail: machines == 0 ? nil
                 : machines == 1 ? String(localized: "Stopping 1 AWS machine so it stops billing.", bundle: .module)
                 : String(localized: "Stopping \(machines) AWS machines so they stop billing.", bundle: .module))
@@ -1328,6 +1364,8 @@ public final class AppEnvironment {
         statusBar.stop()
         updates.stop()
         await dataHub?.notebooks.stop()
+        await pipelineServer.stop()
+        await pipelineComputers?.close()
         await ctl?.stop()
         ctl = nil
         await hub?.stop()

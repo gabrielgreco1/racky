@@ -22,6 +22,17 @@ public enum TerminalProcessState: String, Codable, Sendable, CaseIterable {
 
 public enum TitleSource: String, Codable, Sendable { case user, osc, auto }
 
+/// O que um terminal é para um pipeline (`docs/pipelines/spec/07-agentes.md`, "O que a sessão recebe"). Fica no `LaunchSpec` porque cada partida,
+/// também a de depois de reabrir o app, monta de novo o que ele recebe e o que ele não pode.
+public struct PipelineLaunch: Codable, Hashable, Sendable {
+    public enum Mode: String, Codable, Sendable { case build, repair, worker }
+    public var mode: Mode
+    public var pipeline: String
+    /// A pasta do pedido, e a do conserto nunca muda: o `cwd` do terminal anda com o que o programa escreve na tela.
+    public var folder: String
+    public init(mode: Mode, pipeline: String, folder: String) { self.mode = mode; self.pipeline = pipeline; self.folder = folder }
+}
+
 /// Lançamento declarativo (01 §5.7), salvo antes do processo nascer. Fatia 1 sem injeções de app.
 public struct LaunchSpec: Codable, Hashable, Sendable {
     public var provider: TerminalProvider
@@ -40,6 +51,8 @@ public struct LaunchSpec: Codable, Hashable, Sendable {
     public var workerChildID: String?
     /// Terminal do agente que pediu o worker: a sidebar pendura o worker embaixo dele, como subagente.
     public var workerParentTerminalID: UUID?
+    /// Terminal que o serviço dos pipelines pediu. Só estes ele chama de volta e encerra.
+    public var pipeline: PipelineLaunch?
 
     public init(
         provider: TerminalProvider, profileID: UUID? = nil, model: String? = nil, permissionMode: String? = nil,

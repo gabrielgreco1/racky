@@ -108,7 +108,16 @@ public final class AppLifecycleCoordinator {
 
     /// Chamado a cada snapshot do banco com os terminais de todas as sessões.
     public func update(terminals: [Terminal]) {
+        let pipelines = cachedCounts.pipelines
         cachedCounts = LiveProcessCounts(counting: terminals)
+        cachedCounts.pipelines = pipelines
+        refreshMenuBar()
+    }
+
+    /// Quantos pipelines rodam neste Mac agora.
+    func update(pipelines: Int) {
+        guard cachedCounts.pipelines != pipelines else { return }
+        cachedCounts.pipelines = pipelines
         refreshMenuBar()
     }
 
@@ -121,8 +130,8 @@ public final class AppLifecycleCoordinator {
 
     // MARK: Modo accessory
 
-    /// Há agente vivo? Fechar a última janela então não sai do app (06 §1.6).
-    public var shouldStayAfterLastWindowClosed: Bool { cachedCounts.agents > 0 }
+    /// Há agente vivo ou pipeline neste Mac? Fechar a última janela então não sai do app (06 §1.6).
+    public var shouldStayAfterLastWindowClosed: Bool { cachedCounts.needsRacky }
 
     /// Keep Running ou janela fechada com agentes vivos: sem Dock, sem janela; o ícone da barra de menus é a porta de volta.
     public func enterBackground() {
@@ -324,14 +333,14 @@ public final class AppLifecycleCoordinator {
 
     private func present(_ prompt: QuitPrompt, reply: @escaping (Bool) -> Void) {
         if isBackgroundOnly { leaveBackground() } else { dependencies.showWindow() }
-        let model = ConfirmationModel.quitWithAgents(prompt: prompt)
+        let model = prompt.counts.pipelines > 0 ? ConfirmationModel.quitWithPipelines(prompt: prompt) : .quitWithAgents(prompt: prompt)
         pending = Pending(prompt: prompt, model: model, reply: reply)
         guard overlays.present(.confirmation(model), from: nil) else {
             pending = nil
             reply(false)
             return
         }
-        dependencies.markPromptShown()
+        if model.dontAsk != nil { dependencies.markPromptShown() }
     }
 
     /// Botão do overlay (também `ctl ui action dialog.quit.*`).
@@ -356,6 +365,10 @@ public final class AppLifecycleCoordinator {
             } else {
                 finishStopAll()
             }
+        case .quit:
+            overlays.dismiss(.action)
+            self.pending = nil
+            Task { await carryOut(effect.decision ?? .quitNow, reply: pending.reply) }
         case .keepRunning:
             overlays.dismiss(.action)
             self.pending = nil

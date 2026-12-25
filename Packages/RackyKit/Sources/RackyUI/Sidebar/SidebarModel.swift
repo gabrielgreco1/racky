@@ -37,10 +37,11 @@ final class SidebarModel {
     private(set) var collapsedSessions: Set<UUID> = []
     private(set) var expandedSummaries: Set<UUID> = []
     private(set) var collapsedChildren: Set<UUID> = []
-    /// Seções da barra recolhidas pelo cabeçalho: `agents`, `projects`, `sessions`.
+    /// Seções da barra recolhidas pelo cabeçalho: `pipelines`, `agents`, `projects`, `sessions`.
     private(set) var collapsedSections: Set<String> = []
     /// Agentes do Racky (backlog 25): a seção Agents é a primeira da barra.
     var agents: AgentsController?
+    var pipelines: PipelinesController?
     /// v6: subagentes abertos na barra (computador + tabelas dele); chave `<terminal>/<child>`. Só desta execução.
     private(set) var expandedSubagents: Set<String> = []
     /// v6: agentes com a linha "N finished" aberta (subagentes que já terminaram).

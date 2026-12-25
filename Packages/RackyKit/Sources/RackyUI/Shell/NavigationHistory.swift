@@ -12,6 +12,9 @@ enum NavDestination: Equatable, Sendable {
     case datasets
     case dataset(String)
     case agent(String)
+    case pipelines
+    case pipeline(String)
+    case connections
 }
 
 /// Histórico de navegação (⌥⌘←/→ e os botões ←/→ da faixa de topo). Linear: navegar a partir do meio descarta o "futuro".

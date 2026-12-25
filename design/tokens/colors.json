@@ -522,6 +522,259 @@
           "reference": "racky: valor de texto no painel da linha"
         }
       }
+    },
+    {
+      "name": "pipelines",
+      "tokens": {
+        "pipelineHalo": {
+          "dark": "#ffffff1f",
+          "reference": "racky: Pipelines, anel da caixa escolhida"
+        },
+        "pipelineHaloTile": {
+          "dark": "#ffffff24",
+          "reference": "racky: Pipelines, anel do tile escolhido"
+        },
+        "pipelineLit": {
+          "dark": "#ffffff12",
+          "reference": "racky: Pipelines, a caixa por onde um evento passou"
+        },
+        "pipelineShadow": {
+          "dark": "#00000099",
+          "reference": "racky: Pipelines, sombra da caixa na mão"
+        },
+        "pipelineRule": {
+          "dark": "#222429",
+          "reference": "racky: Pipelines, divisória e borda das áreas"
+        },
+        "pipelineOutline": {
+          "dark": "#44474e",
+          "reference": "racky: Pipelines, borda de botão, menu e folha"
+        },
+        "pipelineSegment": {
+          "dark": "#3a3c42",
+          "reference": "racky: Pipelines, escolha marcada e quadrado das letras"
+        },
+        "pipelineHover": {
+          "dark": "#26282d",
+          "reference": "racky: Pipelines, tile com o mouse em cima, risco entre faixas e borda de quem espera"
+        },
+        "pipelineLane": {
+          "dark": "#121316",
+          "reference": "racky: Pipelines, faixa par da vista where"
+        },
+        "pipelineTile": {
+          "dark": "#17181b",
+          "reference": "racky: Pipelines, miolo do tile de um app"
+        },
+        "pipelineSoft": {
+          "dark": "#d6d8dc",
+          "reference": "racky: Pipelines, texto e ícone quase claros"
+        },
+        "pipelineSecond": {
+          "dark": "#b4b7be",
+          "reference": "racky: Pipelines, segundo texto"
+        },
+        "pipelineFourth": {
+          "dark": "#9a9da5",
+          "reference": "racky: Pipelines, quarto texto"
+        },
+        "pipelineOff": {
+          "dark": "#8b8f98",
+          "reference": "racky: Pipelines, texto desligado e borda de quem está rodando"
+        },
+        "pipelineFaint": {
+          "dark": "#80848d",
+          "reference": "racky: Pipelines, ponta de seta e valor apagado"
+        },
+        "pipelineWireDim": {
+          "dark": "#3a3d44",
+          "reference": "racky: Pipelines, fio de um app parado"
+        },
+        "pipelineWire": {
+          "dark": "#555962",
+          "reference": "racky: Pipelines, fio e tracejado"
+        },
+        "pipelineWireStrong": {
+          "dark": "#6b6f78",
+          "reference": "racky: Pipelines, fio forte, porta e ponto de quem espera"
+        },
+        "pipelineDots": {
+          "dark": "#2a2c32",
+          "reference": "racky: Pipelines, pontos do fundo"
+        },
+        "pipelineDotsLive": {
+          "dark": "#24262b",
+          "reference": "racky: Pipelines, pontos do fundo ao vivo"
+        },
+        "pipelineTrack": {
+          "dark": "#34363c",
+          "reference": "racky: Pipelines, o que falta do anel de progresso"
+        },
+        "pipelineBar": {
+          "dark": "#565a64",
+          "reference": "racky: Pipelines, barra de uma corrida"
+        },
+        "pipelineBuildTrack": {
+          "dark": "#3a3150",
+          "reference": "racky: Pipelines, o que falta da roda violeta"
+        },
+        "pipelineNew": {
+          "dark": "#7a63bd",
+          "reference": "racky: Pipelines, borda do que o agente acabou de criar"
+        },
+        "pipelineDraft": {
+          "dark": "#8f78d6",
+          "reference": "racky: Pipelines, borda tracejada do que ainda não existe na nuvem"
+        },
+        "pipelineGoodText": {
+          "dark": "#8fe3b4",
+          "reference": "racky: Pipelines, texto bom"
+        },
+        "pipelineGoodBack": {
+          "dark": "#17301f",
+          "reference": "racky: Pipelines, fundo de selo bom"
+        },
+        "pipelineInfoText": {
+          "dark": "#a9c8ff",
+          "reference": "racky: Pipelines, texto azul: precisa da pessoa"
+        },
+        "pipelineInfoBack": {
+          "dark": "#1d2a40",
+          "reference": "racky: Pipelines, fundo de selo azul e faixa que recebe o passo"
+        },
+        "pipelineInfoInk": {
+          "dark": "#0f1b30",
+          "reference": "racky: Pipelines, letra sobre o azul"
+        },
+        "pipelineAIText": {
+          "dark": "#c9b6ff",
+          "reference": "racky: Pipelines, texto violeta: feito por agente"
+        },
+        "pipelineAIBack": {
+          "dark": "#2b2342",
+          "reference": "racky: Pipelines, fundo de selo violeta"
+        },
+        "pipelineAIInk": {
+          "dark": "#1d1233",
+          "reference": "racky: Pipelines, letra sobre o violeta"
+        },
+        "pipelineWarnText": {
+          "dark": "#f2d38a",
+          "reference": "racky: Pipelines, texto de aviso"
+        },
+        "pipelineWarnBack": {
+          "dark": "#332a14",
+          "reference": "racky: Pipelines, fundo de aviso"
+        },
+        "pipelineBadText": {
+          "dark": "#ffb0b1",
+          "reference": "racky: Pipelines, texto de selo de falha"
+        },
+        "pipelineBadSoft": {
+          "dark": "#ff9a9c",
+          "reference": "racky: Pipelines, texto solto de falha"
+        },
+        "pipelineBadBack": {
+          "dark": "#3d1e20",
+          "reference": "racky: Pipelines, fundo de selo de falha"
+        },
+        "pipelineBadLine": {
+          "dark": "#6b2f32",
+          "reference": "racky: Pipelines, borda de botão que apaga"
+        },
+        "pipelinePage": {
+          "dark": "#f4f5f7",
+          "reference": "racky: Pipelines, miniatura de página: papel"
+        },
+        "pipelinePageBar": {
+          "dark": "#dfe2e7",
+          "reference": "racky: Pipelines, miniatura de página: barra do endereço"
+        },
+        "pipelinePageAddress": {
+          "dark": "#3b3e45",
+          "reference": "racky: Pipelines, miniatura de página: endereço"
+        },
+        "pipelinePageText": {
+          "dark": "#2a2d33",
+          "reference": "racky: Pipelines, miniatura de página: nome"
+        },
+        "pipelinePageValue": {
+          "dark": "#14161a",
+          "reference": "racky: Pipelines, miniatura de página: valor"
+        },
+        "pipelinePageThumb": {
+          "dark": "#c2c9d4",
+          "reference": "racky: Pipelines, miniatura de página: foto"
+        },
+        "pipelinePageLost": {
+          "dark": "#d33a3d",
+          "reference": "racky: Pipelines, miniatura de página: borda do valor que sumiu"
+        },
+        "pipelinePageLostText": {
+          "dark": "#b3261e",
+          "reference": "racky: Pipelines, miniatura de página: o valor que sumiu"
+        },
+        "pipelinePageBadBack": {
+          "dark": "#5a1f20",
+          "reference": "racky: Pipelines, miniatura de página: rodapé de falha"
+        },
+        "pipelinePageBadText": {
+          "dark": "#ffd3d3",
+          "reference": "racky: Pipelines, miniatura de página: letra do rodapé de falha"
+        },
+        "pipelineUsed": {
+          "dark": "#142019",
+          "reference": "racky: Pipelines, linha do pedido que o pipeline aproveita"
+        },
+        "pipelineAddBack": {
+          "dark": "#1c2f24",
+          "reference": "racky: Pipelines, linha que entra num diff"
+        },
+        "pipelineAddText": {
+          "dark": "#b6e3c0",
+          "reference": "racky: Pipelines, letra da linha que entra"
+        },
+        "pipelineCutBack": {
+          "dark": "#3a1f1d",
+          "reference": "racky: Pipelines, linha que sai de um diff"
+        },
+        "pipelineCutText": {
+          "dark": "#f6b9ae",
+          "reference": "racky: Pipelines, letra da linha que sai"
+        },
+        "pipelineLost": {
+          "dark": "#2b1718",
+          "reference": "racky: Pipelines, linha do plano que apaga"
+        },
+        "pipelineSwitch": {
+          "dark": "#7c5cd6",
+          "reference": "racky: Pipelines, interruptor ligado"
+        },
+        "pipelineGoodLine": {
+          "dark": "#24472f",
+          "reference": "racky: Pipelines, borda de conta ligada"
+        },
+        "pipelineWarnLine": {
+          "dark": "#57461a",
+          "reference": "racky: Pipelines, borda de conta com aviso"
+        },
+        "pipelineInfoLine": {
+          "dark": "#3a5480",
+          "reference": "racky: Pipelines, borda de conta que espera a pessoa"
+        },
+        "pipelineFound": {
+          "dark": "#131417",
+          "reference": "racky: Pipelines, fundo do que já existe na nuvem"
+        },
+        "pipelineBuilding": {
+          "dark": "#101113",
+          "reference": "racky: Pipelines, fundo do que está sendo feito agora"
+        },
+        "pipelineLog": {
+          "dark": "#c3c6cc",
+          "reference": "racky: Pipelines, texto de log"
+        }
+      }
     }
   ],
   "terminal": {

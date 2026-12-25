@@ -118,6 +118,15 @@ public struct CodexAdapter: ProviderAdapter {
         warnings += filtered.warnings
         profile += filtered.kept.filter { !($0 == "--dangerously-bypass-approvals-and-sandbox" && profile.contains($0)) }
 
+        let locked = context.injection?.pipeline?.mode == .repair
+        if locked {
+            // Uma chave de `-c` que o Codex não conhece é ignorada sem aviso; `--no-daemon` é a marca da versão em que elas foram vistas.
+            guard ["-c", "--sandbox", "--ask-for-approval", "--no-daemon"].allSatisfy({ capabilities.supports($0) }) else {
+                throw PipelineInjection.Failure.cannotLock(displayName)
+            }
+            profile += PipelineInjection.codexLock
+        }
+
         // Fatia 2 (P18): hooks por `-c` com trust inline; nada gravado em `~/.codex`. `--no-daemon` já está em `profile`.
         let injection = try context.injection?.codexInjection(launchDirectory: context.launchDirectory) ?? (injected: [], files: [])
         let gated = AdapterKit.gateInjected(injection.injected, adapter: self, capabilities: capabilities)
@@ -126,11 +135,13 @@ public struct CodexAdapter: ProviderAdapter {
 
         var prompt: [String] = []
         var files: [LaunchFile] = injection.files
-        if !resuming {
-            let delivery = PromptDelivery.resolve(prompt: launch.initialPrompt, promptFile: launch.initialPromptFile, launchDirectory: context.launchDirectory)
+        if !resuming || launch.resumeMessage != nil {
+            let text = resuming ? launch.resumeMessage : launch.initialPrompt
+            let delivery = locked ? .inline(text) : PromptDelivery.resolve(
+                prompt: text, promptFile: resuming ? nil : launch.initialPromptFile, launchDirectory: context.launchDirectory)
             if let text = delivery.argumentText {
                 // `-i <FILE>...` é variádico: se o usuário o pôs em extraArgs, o `--` protege o prompt.
-                if !filtered.kept.isEmpty { prompt.append("--") }
+                if locked || !filtered.kept.isEmpty { prompt.append("--") }
                 prompt.append(text)
             }
             files += delivery.files

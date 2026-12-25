@@ -113,6 +113,31 @@ public struct ConfirmationModel {
             cancelID: .overlayConfirmQuitCancel, destructive: true, defaultsToCancel: true, symbol: "power")
     }
 
+    /// "Quit Racky?" com pipelines neste Mac: sair os para, e por isso não há "Don't ask again".
+    static func quitWithPipelines(prompt: QuitPrompt) -> ConfirmationModel {
+        let counts = prompt.counts
+        var message = [QuitText.pipelines(counts.pipelines)]
+        if counts.agents > 0 || counts.shells > 0 && !prompt.keepAgentsRunning {
+            message.append(QuitText.running(counts))
+            message.append(prompt.keepAgentsRunning ? String(localized: "What is in the terminals keeps running.", bundle: .module) : String(localized: "Quitting stops them too.", bundle: .module))
+        }
+        var model = ConfirmationModel(
+            name: "confirmQuit", rootID: .overlayConfirmQuit, title: String(localized: "Quit Racky?", bundle: .module), message: message.joined(separator: " "),
+            confirmTitle: "Keep Running", confirmAction: .dialogQuitKeepRunning, confirmID: .overlayConfirmQuitKeepRunning, cancelAction: .dialogQuitCancel,
+            cancelID: .overlayConfirmQuitCancel, destructive: false, symbol: "tray.and.arrow.down")
+        model.extraButton = ExtraButton(title: "Quit", action: .dialogQuitNow, id: .overlayConfirmQuitQuit)
+        return model
+    }
+
+    /// "Open Racky when I log in?", oferecido uma vez, quando o primeiro pipeline deste Mac liga.
+    static func openAtLogin() -> ConfirmationModel {
+        ConfirmationModel(
+            name: "openAtLogin", rootID: .overlayOpenAtLogin, title: String(localized: "Open Racky when I log in?", bundle: .module),
+            message: String(localized: "A pipeline runs on this Mac, so it only runs while Racky is open.", bundle: .module), confirmTitle: "Open at Login",
+            cancelTitle: "Not Now", confirmAction: .dialogOpenAtLoginConfirm, confirmID: .overlayOpenAtLoginConfirm, cancelAction: .dialogOpenAtLoginCancel,
+            cancelID: .overlayOpenAtLoginCancel, destructive: false, symbol: "power")
+    }
+
     /// Segunda confirmação de `Stop All and Quit…` (03 §16.10).
     public static func stopAllAndQuit(counts: LiveProcessCounts) -> ConfirmationModel {
         ConfirmationModel(
@@ -213,6 +238,11 @@ enum QuitText {
 
     static func shells(_ count: Int) -> String {
         count == 1 ? String(localized: "1 shell", bundle: .module) : String(localized: "\(count) shells", bundle: .module)
+    }
+
+    static func pipelines(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 pipeline runs on this Mac. It stops when Racky quits.", bundle: .module)
+            : String(localized: "\(count) pipelines run on this Mac. They stop when Racky quits.", bundle: .module)
     }
 
     /// "3 agents and 2 shells are still running." (06 §1.9).

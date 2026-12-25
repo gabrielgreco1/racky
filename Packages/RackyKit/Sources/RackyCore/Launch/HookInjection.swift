@@ -88,6 +88,8 @@ public struct LaunchInjection: Sendable, Equatable {
     public var openCodeOrchestration: OpenCodeOrchestration?
     /// Codex e OpenCode: agentes do Racky ligados na sessão (`-c agents.<n>.config_file` no Codex, `OPENCODE_CONFIG_DIR` no OpenCode).
     public var rackyAgents: [RackyGeneratedAgent] = []
+    /// Sessão que o serviço dos pipelines pediu: habilidade, tipos, permissões, ambiente e as travas do conserto.
+    public var pipeline: PipelineInjection?
 
     public init(
         helperPath: String, codexHookHashes: [HookEventName: String] = [:], claudeMCPConfig: Data? = nil, claudePluginFiles: [LaunchFile] = [],
@@ -112,7 +114,10 @@ extension LaunchInjection {
     /// Claude: `--settings` sempre; `--mcp-config` e `--plugin-dir` só com conteúdo.
     func claudeInjection(launchDirectory: URL) throws -> (injected: [String], files: [LaunchFile]) {
         let dir = launchDirectory.standardizedFileURL.path
-        var files = [try ClaudeHookSettings.launchFile(helperPath: helperPath, denyRules: claudeDenyRules, spawnGuard: claudeSpawnGuard, allowRules: claudeAllowRules)]
+        // O pedido longo mora na pasta do lançamento, fora da do pipeline: sem a regra uma sessão em segundo plano pararia para perguntar.
+        let rules = pipeline?.claudeRules ?? (allow: [], deny: []), own = pipeline == nil || pipeline?.mode == .repair ? [] : ["Read(/\(dir)/**)"]
+        var files = [try ClaudeHookSettings.launchFile(
+            helperPath: helperPath, denyRules: claudeDenyRules + rules.deny, spawnGuard: claudeSpawnGuard, allowRules: claudeAllowRules + rules.allow + own)]
         var injected = ClaudeHookSettings.injectedArguments(settingsPath: "\(dir)/\(ClaudeHookSettings.fileName)")
         if let mcp = claudeMCPConfig, !mcp.isEmpty {
             files.append(LaunchFile(name: Self.mcpFileName, contents: mcp))
@@ -126,7 +131,12 @@ extension LaunchInjection {
             files += library.pluginFiles
             injected += ["--plugin-dir", "\(dir)/\(SessionLibraryInjection.directoryName)"]
         }
-        let agents = claudeSessionLibrary?.mergedAgentsJSON(into: claudeAgentsJSON) ?? claudeAgentsJSON
+        if let plugin = pipeline?.claudePlugin, !plugin.isEmpty {
+            files += plugin
+            injected += ["--plugin-dir", "\(dir)/\(PipelineInjection.pluginDirectory)"]
+        }
+        var agents = claudeSessionLibrary?.mergedAgentsJSON(into: claudeAgentsJSON) ?? claudeAgentsJSON
+        if let pipeline { agents = try pipeline.claudeAgents(into: agents) }
         if let agents, !agents.isEmpty {
             // `--agents` leva o JSON inline (o arquivo só vale com `--print`); fica no argv como UM argumento.
             injected += ["--agents", String(decoding: agents, as: UTF8.self)]
@@ -139,10 +149,17 @@ extension LaunchInjection {
     func codexInjection(launchDirectory: URL) throws -> (injected: [String], files: [LaunchFile]) {
         var injected = codexActivityHooks ? try CodexHookConfig.arguments(helperPath: helperPath, hashes: codexHookHashes).arguments : []
         var files: [LaunchFile] = []
-        if let orchestration = codexOrchestration {
+        if var orchestration = codexOrchestration {
+            orchestration.instructions = pipeline?.codexInstructions(orchestration.instructions) ?? orchestration.instructions
             let rendered = orchestration.render(launchDirectory: launchDirectory)
             injected += rendered.arguments
             files += rendered.files
+        }
+        if let pipeline {
+            let rendered = try pipeline.codexArguments(launchDirectory: launchDirectory)
+            injected += rendered.arguments
+            files += rendered.files
+            if codexOrchestration == nil, let text = pipeline.codexInstructions(nil) { injected += ["-c", "developer_instructions=\(CodexAdapter.tomlString(text))"] }
         }
         let dir = launchDirectory.standardizedFileURL.path
         var usedKeys = Set<String>()

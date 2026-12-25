@@ -1,6 +1,7 @@
 import RackyCore
 import RackyPlatform
 import RackyProtocol
+import RackyTerminalCore
 import AppKit
 import Darwin
 import Foundation
@@ -76,6 +77,8 @@ final class TerminalRuntime {
         /// F12: gera e registra as peças de orquestração do pai (sessão com "Subagent computers" Ask ou Full).
         var prepareOrchestration: (@Sendable (ParentInfo) async -> OrchestrationBundle?)?
         var endOrchestration: (@Sendable (String) async -> Void)?
+        /// O que a sessão de um pipeline leva, montado de novo a cada partida.
+        var pipeline: (@Sendable @concurrent (PipelineLaunch, TerminalProvider, [String: String]) async throws -> PipelineInjection)?
     }
 
     enum Connection: Equatable { case idle, connecting, connected, unavailable }
@@ -391,39 +394,40 @@ final class TerminalRuntime {
         // O que o CLI instalado aceita (`--version` e `--help`, uma vez por binário): sem isto todo lançamento supunha todas as
         // flags e um CLI antigo morria na largada com "unknown option". Sonda sem resposta: a tabela inteira, como antes.
         let prober = CLIProber(environment: login)
-        return LaunchCoordinator(
-            daemon: gateway,
-            configuration: .init(
-                launchRoot: configuration.daemonHome.appendingPathComponent("run/launch", isDirectory: true),
-                appSocketPath: configuration.appSocketPath, appVersion: configuration.appVersion, loginEnvironment: login,
-                resolveExecutable: { [home = configuration.userHome.cliSearchHome] in CLIExecutableResolver.resolve(name: $0, searchPath: $1, home: home) },
-                capabilities: { provider, executable in
-                    await prober.capabilities(ProviderAdapters.adapter(for: provider), executable: executable)
-                },
-                codexRoot: CodexRolloutScanner.defaultRoot(home: configuration.userHome.url.path),
-                slice: configuration.slice,
-                injection: { [helper = configuration.helperPath] provider in
-                    // Codex entra com os hashes de trust sondados (P18); até lá fica sem hooks e o estado é `Status unavailable`.
-                    guard provider == .claude, let helper else { return nil }
-                    return LaunchInjection(helperPath: helper)
-                },
-                prepareOrchestration: configuration.prepareOrchestration, endOrchestration: configuration.endOrchestration,
-                sessionLibrary: configuration.sessionLibrary))
+        var setup = LaunchCoordinator.Configuration(
+            launchRoot: configuration.daemonHome.appendingPathComponent("run/launch", isDirectory: true),
+            appSocketPath: configuration.appSocketPath, appVersion: configuration.appVersion, loginEnvironment: login,
+            resolveExecutable: { [home = configuration.userHome.cliSearchHome] in CLIExecutableResolver.resolve(name: $0, searchPath: $1, home: home) },
+            capabilities: { provider, executable in
+                await prober.capabilities(ProviderAdapters.adapter(for: provider), executable: executable)
+            },
+            codexRoot: codexRoot,
+            slice: configuration.slice,
+            injection: { [helper = configuration.helperPath] provider in
+                // Codex entra com os hashes de trust sondados (P18); até lá fica sem hooks e o estado é `Status unavailable`.
+                guard provider == .claude, let helper else { return nil }
+                return LaunchInjection(helperPath: helper)
+            },
+            prepareOrchestration: configuration.prepareOrchestration, endOrchestration: configuration.endOrchestration,
+            sessionLibrary: configuration.sessionLibrary)
+        setup.pipeline = configuration.pipeline
+        return LaunchCoordinator(daemon: gateway, configuration: setup)
     }()
 
     /// Lança o terminal pelo `LaunchCoordinator`: resolve o CLI, gera o plano, cria a sessão no daemon e anexa a view.
     /// `onEvent` recebe o progresso real (qualquer thread).
     func launch(
         _ terminal: Terminal, mode: LaunchMode = .automatic, catalog: ProfileCatalog = ProfileCatalog(), subagent: SubagentLaunch? = nil,
-        sessionID: UUID? = nil, workerOf: WorkerLaunch? = nil, onEvent: @escaping @Sendable (LaunchEvent) -> Void
+        sessionID: UUID? = nil, workerOf: WorkerLaunch? = nil, resumeMessage: String? = nil, onEvent: @escaping @Sendable (LaunchEvent) -> Void
     ) async throws -> LaunchResult {
         let entry = entry(for: terminal.id)
         let dims = entry.host.surface.terminalDimensions
         // Pedido -> processo -> primeiro output (08 AR-605): o intervalo fecha no primeiro byte do PTY.
         let perf = Perf.begin(.launch, tags: ["provider": terminal.provider.rawValue])
-        let job = LaunchJob(
+        var job = LaunchJob(
             terminalID: terminal.id, spec: terminal.launchSpec, cwd: terminal.cwd, addDirs: terminal.addDirs, coldLog: terminal.coldLog,
             cols: UInt16(clamping: dims.cols), rows: UInt16(clamping: dims.rows), catalog: catalog, mode: mode, subagent: subagent, sessionID: sessionID, workerOf: workerOf)
+        job.resumeMessage = resumeMessage
         do {
             return try await coordinator.launch(
                 job, onEvent: onEvent,
@@ -472,7 +476,7 @@ final class TerminalRuntime {
         let attachPerf = Perf.begin(.attach, tags: ["mode": "\(mode)"])
         let firstByte = Perf.begin(.firstByte)
         let firstByteSeen = Mutex(false)
-        let binding = TerminalSessionBinding(client: client, sessionID: session, host: entry.host)
+        let binding = TerminalSessionBinding(client: client, sessionID: session, host: entry.host, draft: runID == nil ? .unknown : .empty)
         let terminalID = entry.terminalID
         binding.onEvent = { [weak self] event in self?.onEvent?(terminalID, event) }
         let coordinator = coordinator
@@ -504,6 +508,7 @@ final class TerminalRuntime {
     /// Automação (`ctl ui action terminal.sendText`): escreve no PTY com origem `ctl` (aparece em `inputBytesByOrigin`).
     func sendText(_ text: String, to terminal: Terminal) async throws {
         guard let session = Self.session(of: terminal) else { throw PTYClientError.notConnected }
+        entries[terminal.id]?.binding?.draft.note(Array(text.utf8), origin: .ctl)
         try await client.sendInput(sessionID: session, origin: .ctl, bytes: Data(text.utf8))
     }
 
@@ -512,10 +517,13 @@ final class TerminalRuntime {
     func pasteIntoAgent(_ text: String, terminal: Terminal) async throws -> AgentPasteOutcome {
         guard let session = Self.session(of: terminal), let entry = entries[terminal.id] else { throw PTYClientError.notConnected }
         let surface = entry.host.surface
-        let client = client
+        let client = client, draft = entry.binding?.draft
         let sender = AgentPasteSender(
             bracketedPasteActive: surface.terminalStateSnapshot().bracketedPasteMode,
-            send: { origin, data in try await client.sendInput(sessionID: session, origin: origin, bytes: data) },
+            send: { origin, data in
+                draft?.note([UInt8](data), origin: origin)
+                try await client.sendInput(sessionID: session, origin: origin, bytes: data)
+            },
             copy: { text in
                 Task { @MainActor in
                     NSPasteboard.general.clearContents()
@@ -524,6 +532,41 @@ final class TerminalRuntime {
             })
         return try await sender.paste(text, provider: terminal.provider)
     }
+
+    /// Onde o Codex grava as conversas.
+    var codexRoot: URL { CodexRolloutScanner.defaultRoot(home: configuration.userHome.url.path) }
+
+    /// Um recado do serviço dos pipelines, colado e enviado. Nunca por cima do que a pessoa escreve, e o Enter só vai com o texto à vista no campo: se uma
+    /// pergunta do agente entrou no lugar, ele a responderia. `free` = o agente ainda aceita uma mensagem.
+    func submit(_ text: String, to terminal: Terminal, free: () -> Bool) async -> PipelineTyping {
+        guard let entry = entries[terminal.id], let binding = entry.binding, free(),
+              let bytes = AgentPaste.frame(text, bracketedPasteActive: entry.host.surface.terminalStateSnapshot().bracketedPasteMode) else { return .busy }
+        let before = binding.draft.now
+        if before.state == .unknown {
+            guard let screen = try? await screenText(of: terminal, lines: Self.fieldLines), InputDraft.looksEmpty(screen) else { return .busy }
+        }
+        // Uma pergunta aberta pode não ter avisado ninguém (o Codex não avisa): colar ali escolheria uma resposta.
+        guard let screen = try? await screenText(of: terminal, lines: Self.fieldLines), !InputDraft.choosing(screen),
+              binding.draft.now == before, before.state != .writing, free() else { return .busy }
+        binding.send(bytes, origin: .appPaste)
+        for _ in 0 ..< 60 {
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !Task.isCancelled, binding.draft.now.touches == before.touches, free() else { return .left }
+            guard let screen = try? await screenText(of: terminal, lines: Self.fieldLines), InputDraft.shows(text, on: screen) else { continue }
+            guard binding.draft.now.touches == before.touches, free() else { return .left }
+            binding.send([0x0d], origin: .appPaste)
+            return .sent
+        }
+        return .left
+    }
+    /// Para o que o agente está fazendo: o Esc do Claude Code e do Codex. Numa pergunta aberta o Esc seria uma resposta.
+    func stopTurn(_ terminal: Terminal) async {
+        guard let session = Self.session(of: terminal), let screen = try? await screenText(of: terminal, lines: Self.fieldLines), !InputDraft.choosing(screen) else { return }
+        guard let binding = entries[terminal.id]?.binding else { return _ = try? await client.sendInput(sessionID: session, origin: .appPaste, bytes: Data([0x1b])) }
+        binding.send([0x1b], origin: .appPaste)
+    }
+    /// O campo do agente e o que fica embaixo dele.
+    private static let fieldLines = 40
 
     /// Automação (`ctl ui action terminal.screen`): texto da tela vindo do emulador headless do daemon.
     func screenText(of terminal: Terminal, lines: Int) async throws -> String {

@@ -15,7 +15,15 @@ public struct NotificationTarget: Sendable, Equatable, Codable {
     public var sessionID: UUID
     /// "Lote concluído" (07 CS-326): o clique abre o painel `Batch` desse lote em vez de levar ao pane.
     public var batchID: String?
+    /// Aviso de um pipeline (`PipelineTopic.text`): o clique abre essa tela, e não há terminal nenhum.
+    public var pipeline: String?
     public init(terminalID: UUID, sessionID: UUID, batchID: String? = nil) { self.terminalID = terminalID; self.sessionID = sessionID; self.batchID = batchID }
+
+    public init(pipeline: PipelineTopic) {
+        self.init(terminalID: Self.nobody, sessionID: Self.nobody)
+        self.pipeline = pipeline.text
+    }
+    private static let nobody = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 }
 
 public struct SystemNotification: Sendable, Equatable, Codable {

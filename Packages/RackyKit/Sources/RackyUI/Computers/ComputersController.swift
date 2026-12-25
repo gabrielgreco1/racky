@@ -21,6 +21,11 @@ public enum CenterPage: Equatable, Sendable {
     case agent(String)
     /// Criar agente ou skill: conversa com o Claude ao lado do rascunho.
     case agentCreate
+    /// Pipelines (03 §12.6): todos, e um aberto pelo nome.
+    case pipelines
+    case pipeline(String)
+    /// Contas e apps conectados (03 §12.7).
+    case connections
 }
 
 extension CenterPage {

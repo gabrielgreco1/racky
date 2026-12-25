@@ -125,7 +125,7 @@ let package = Package(
             name: "UISnapshotTests",
             // `racky` e Core: a integração de atenção dispara eventos de hook reais pelo helper contra o app em processo.
             dependencies: ["RackyUI", "RackyDesignSystem", "RackyStore", "RackyCore", "RackyProtocol", "RackyPlatform", "racky", snapshotTesting],
-            exclude: ["__Snapshots__"],  // referências PNG do swift-snapshot-testing, lidas por caminho
+            exclude: ["__Snapshots__", "Pipelines/__Snapshots__"],  // referências PNG do swift-snapshot-testing, lidas por caminho
             swiftSettings: mainActorSettings
         ),
     ],

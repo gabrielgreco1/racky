@@ -208,6 +208,7 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 - `statusBar.usage.codex`
 - `statusBar.agents`
 - `statusBar.computers`
+- `statusBar.pipelines`
 - `statusBar.proxyUsage`
 - `statusBar.docker`
 - `statusBar.background`
@@ -673,6 +674,15 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 - `overlay.confirmStopComputer`
 - `overlay.confirmStopComputer.cancel`
 - `overlay.confirmStopComputer.confirm`
+- `overlay.confirmOnMac`
+- `overlay.confirmOnMac.cancel`
+- `overlay.confirmOnMac.confirm`
+- `signIn`
+- `signIn.address`
+- `signIn.back`
+- `signIn.reload`
+- `signIn.cancel`
+- `signIn.done`
 - `overlay.confirmRestartAgents`
 - `overlay.confirmRestartAgents.cancel`
 - `overlay.confirmRestartAgents.confirm`
@@ -727,8 +737,12 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 - `overlay.confirmQuit.keepRunning`
 - `overlay.confirmQuit.stopAll`
 - `overlay.confirmQuit.stopAllConfirm`
+- `overlay.confirmQuit.quit`
 - `overlay.confirmQuit.cancel`
 - `overlay.confirmQuit.dontAsk`
+- `overlay.openAtLogin`
+- `overlay.openAtLogin.cancel`
+- `overlay.openAtLogin.confirm`
 - `overlay.confirmSkipPermissions.confirm`
 - `overlay.renameBranch`
 - `overlay.renameBranch.name`
@@ -791,6 +805,86 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 - `overlay.update.openRelease`
 - `overlay.update.skip`
 - `overlay.update.close`
+
+### Pipelines
+
+- `sidebar.nav.pipelines`
+- `sidebar.nav.connections`
+- `sidebar.pipelines`
+- `sidebar.pipelines.toggle`
+- `sidebar.pipelines.new`
+- `sidebar.pipeline.<name>`
+- `sidebar.need.<need>`
+- `pipelines.page`
+- `pipelines.empty`
+- `pipelines.new`
+- `pipelines.row.<name>`
+- `pipelines.header`
+- `pipelines.menu`
+- `pipelines.view.<view>`
+- `pipelines.place.<place>`
+- `pipelines.strip`
+- `pipelines.strip.option.<option>`
+- `pipelines.strip.run.<run>`
+- `pipelines.notice`
+- `pipelines.canvas`
+- `pipelines.fit`
+- `pipelines.node.<node>`
+- `pipelines.action.<name>`
+- `pipelines.panel`
+- `pipelines.panel.toggle`
+- `pipelines.agent`
+- `pipelines.agent.toggle`
+- `pipelines.retry`
+- `pipelines.openLog`
+- `connections.page`
+- `overlay.pipelineAsk`
+- `overlay.pipelineAsk.cancel`
+- `overlay.pipelineAsk.confirm`
+- `pipelines.tab.<tab>`
+- `pipelines.more`
+- `pipelines.data.<row>`
+- `pipelines.file.<file>`
+- `pipelines.text`
+- `pipelines.account`
+- `pipelines.option.<option>`
+- `pipelines.keepData`
+- `pipelines.setting.<field>`
+- `pipelines.setting.<field>.<option>`
+- `pipelines.agent.field`
+- `pipelines.agent.send`
+- `pipelines.agent.autoFix`
+- `pipelines.agent.suggestion`
+- `pipelines.agent.job.<node>`
+- `pipelines.agent.others.<list>`
+- `pipelines.agent.option.<question>.<option>`
+- `pipelines.agent.answer.<question>`
+- `pipelines.agent.answer.<question>.send`
+- `connections.card.<card>`
+- `connections.status.<card>`
+- `overlay.pipelineNew`
+- `overlay.pipelineNew.ask`
+- `overlay.pipelineNew.name`
+- `overlay.pipelineNew.client`
+- `overlay.pipelineNew.create`
+- `overlay.pipelineNew.close`
+- `overlay.pipelineNew.clients.<option>`
+- `overlay.pipelineNew.places.<option>`
+- `overlay.pipelineNew.agents.<option>`
+- `overlay.pipelineAdd`
+- `overlay.pipelineAdd.search`
+- `overlay.pipelineAdd.close`
+- `overlay.pipelineAdd.item.<item>`
+- `overlay.pipelineConnector`
+- `overlay.pipelineConnector.app`
+- `overlay.pipelineConnector.pipeline`
+- `overlay.pipelineConnector.build`
+- `overlay.pipelineConnector.close`
+- `overlay.pipelineSignIn`
+- `overlay.pipelineSignIn.close`
+- `overlay.pipelineSignIn.copy`
+- `overlay.pipelineSignIn.field.<field>`
+- `overlay.pipelineSignIn.step.<n>`
 
 ### Agents
 
@@ -1161,6 +1255,36 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 | `library.importSkill` | Import Skill Folder… | — | v11 |
 | `library.edit` | Edit | — | v11 |
 | `sidebar.toggleSection` | Sidebar: recolher seção | — | slice1 |
+| `page.pipelines` | Pipelines | — | slice3 |
+| `page.connections` | Connections | — | slice3 |
+| `pipelines.open` | Open pipeline | — | slice3 |
+| `pipelines.view` | Pipeline view | — | slice3 |
+| `pipelines.select` | Select step | — | slice3 |
+| `pipelines.do` | That action | — | slice3 |
+| `pipelines.confirm` | Confirm | — | slice3 |
+| `pipelines.cancel` | Cancel pipeline action | — | slice3 |
+| `pipelines.move` | Move step | — | slice3 |
+| `pipelines.place` | Move step | — | slice3 |
+| `pipelines.zoomIn` | Zoom pipeline | — | slice3 |
+| `pipelines.zoomOut` | Zoom pipeline | — | slice3 |
+| `pipelines.fit` | Zoom pipeline | — | slice3 |
+| `pipelines.toggleAgent` | Pipeline agent | — | slice3 |
+| `pipelines.togglePanel` | Pipeline details | — | slice3 |
+| `pipelines.retry` | Try again | — | slice3 |
+| `pipelines.openLog` | Open pipelines log | — | slice3 |
+| `pipelines.more` | More of this list | — | slice3 |
+| `pipelines.row` | Open row | — | slice3 |
+| `pipelines.file` | Open file | — | slice3 |
+| `pipelines.setting` | Change setting | — | slice3 |
+| `pipelines.ask` | Send to agent | — | slice3 |
+| `pipelines.answer` | Answer agent | — | slice3 |
+| `pipelines.showAll` | Show the rest | — | slice3 |
+| `pipelines.create` | Create pipeline | — | slice3 |
+| `pipelines.add` | Add to pipeline | — | slice3 |
+| `pipelines.build` | Build connector | — | slice3 |
+| `pipelines.choose` | Choose in sheet | — | slice3 |
+| `pipelines.closeSheet` | Close sheet | — | slice3 |
+| `pipelines.copyCode` | Copy code | — | slice3 |
 | `agents.open` | Agents: abrir | — | slice1 |
 | `agents.new` | Agents: New Agent… | — | slice1 |
 | `agents.newSkill` | New Skill… | — | slice1 |
@@ -1356,6 +1480,12 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 | `dialog.archiveBatch.cancel` | Cancel (confirmação com filhos rodando: `Stop <n> running subagents?`) | Esc | slice3 |
 | `dialog.stopComputer.confirm` | Stop Computer | — | slice3 |
 | `dialog.stopComputer.cancel` | Cancel (§16.3) | Esc | slice3 |
+| `dialog.confirmOnMac.confirm` | Continue | — | slice3 |
+| `dialog.confirmOnMac.cancel` | Cancel (§16.3.1) | Esc | slice3 |
+| `signIn.done` | I'm signed in | — | slice3 |
+| `signIn.cancel` | Cancel (§16.3.2) | — | slice3 |
+| `signIn.back` | Back | — | slice3 |
+| `signIn.reload` | Reload (§16.3.2) | — | slice3 |
 | `dialog.restartAgents.confirm` | Restart Agents | — | slice4 |
 | `dialog.restartAgents.cancel` | Cancel (aba Context, §10.6) | Esc | slice4 |
 | `dialog.deleteComputer.confirm` | Delete Computer (§16.4) | — | slice3 |
@@ -1394,6 +1524,9 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 | `dialog.quit.keepRunning` | Keep Running (§16.10) | ↵ | slice1 |
 | `dialog.quit.stopAll` | Stop All and Quit… (§16.10) | — | slice1 |
 | `dialog.quit.stopAllConfirm` | Stop All and Quit (segunda confirmação, §16.10) | — | slice1 |
+| `dialog.quit.now` | Quit (§16.10) | — | slice3 |
+| `dialog.openAtLogin.confirm` | Open at Login (§16.10) | ↵ | slice3 |
+| `dialog.openAtLogin.cancel` | Not Now (§16.10) | Esc | slice3 |
 | `dialog.quit.cancel` | Cancel (§16.10) | Esc | slice1 |
 | `dialog.quit.dontAsk` | Don't ask again (§16.10) | — | slice1 |
 | `dialog.update.copyCommand` | Copy Install Command | — | slice1 |

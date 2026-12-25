@@ -31,7 +31,7 @@ public struct MenuBarState: Sendable, Equatable {
         if isBackgroundOnly { return true }
         switch visibility {
         case .always: return true
-        case .whenAgentsRunning: return counts.agents > 0
+        case .whenAgentsRunning: return counts.needsRacky
         }
     }
 
@@ -40,10 +40,13 @@ public struct MenuBarState: Sendable, Equatable {
 
     /// Cabeçalho desabilitado do menu.
     public var headerText: String {
-        switch counts.agents {
-        case 0: "No agents running"
-        case 1: "1 agent running"
-        default: "\(counts.agents) agents running"
+        let agents = counts.agents == 1 ? "1 agent running" : "\(counts.agents) agents running"
+        let pipelines = counts.pipelines == 1 ? "1 pipeline on this Mac" : "\(counts.pipelines) pipelines on this Mac"
+        return switch (counts.agents, counts.pipelines) {
+        case (0, 0): "No agents running"
+        case (_, 0): agents
+        case (0, _): pipelines
+        default: "\(agents), \(pipelines)"
         }
     }
 

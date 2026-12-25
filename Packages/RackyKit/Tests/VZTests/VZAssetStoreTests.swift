@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import RackyPlatform
 import Testing
 
 @testable import RackyVZ
@@ -158,10 +159,10 @@ import Testing
     }
 
     @Test func outOfSpaceErrorsAreRecognisedWhateverLayerRaisedThem() {
-        #expect(VZAssetStore.isOutOfSpace(CocoaError(.fileWriteOutOfSpace)))
-        #expect(VZAssetStore.isOutOfSpace(POSIXError(.ENOSPC)))
-        #expect(VZAssetStore.isOutOfSpace(VZAssetError.importFailed("tar: x: Write failed: No space left on device")))
-        #expect(!VZAssetStore.isOutOfSpace(AssetDownloadError.http(500, "u")))
+        #expect(DiskSpace.isFull(CocoaError(.fileWriteOutOfSpace)))
+        #expect(DiskSpace.isFull(POSIXError(.ENOSPC)))
+        #expect(DiskSpace.isFull(VZAssetError.importFailed("tar: x: Write failed: No space left on device")))
+        #expect(!DiskSpace.isFull(AssetDownloadError.http(500, "u")))
         #expect(VZAssetError.notEnoughDiskSpace(needed: 0, available: 300_000_000).errorDescription?.hasPrefix("the disk filled up while installing it (0.3 GB free now).") == true)
     }
 }

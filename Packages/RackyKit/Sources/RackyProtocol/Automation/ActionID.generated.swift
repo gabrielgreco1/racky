@@ -294,6 +294,36 @@ extension ActionID {
     public static let libraryImportSkill = ActionID(unchecked: "library.importSkill")
     public static let libraryEdit = ActionID(unchecked: "library.edit")
     public static let sidebarToggleSection = ActionID(unchecked: "sidebar.toggleSection")
+    public static let pagePipelines = ActionID(unchecked: "page.pipelines")
+    public static let pageConnections = ActionID(unchecked: "page.connections")
+    public static let pipelinesOpen = ActionID(unchecked: "pipelines.open")
+    public static let pipelinesView = ActionID(unchecked: "pipelines.view")
+    public static let pipelinesSelect = ActionID(unchecked: "pipelines.select")
+    public static let pipelinesDo = ActionID(unchecked: "pipelines.do")
+    public static let pipelinesConfirm = ActionID(unchecked: "pipelines.confirm")
+    public static let pipelinesCancel = ActionID(unchecked: "pipelines.cancel")
+    public static let pipelinesMove = ActionID(unchecked: "pipelines.move")
+    public static let pipelinesPlace = ActionID(unchecked: "pipelines.place")
+    public static let pipelinesZoomIn = ActionID(unchecked: "pipelines.zoomIn")
+    public static let pipelinesZoomOut = ActionID(unchecked: "pipelines.zoomOut")
+    public static let pipelinesFit = ActionID(unchecked: "pipelines.fit")
+    public static let pipelinesToggleAgent = ActionID(unchecked: "pipelines.toggleAgent")
+    public static let pipelinesTogglePanel = ActionID(unchecked: "pipelines.togglePanel")
+    public static let pipelinesRetry = ActionID(unchecked: "pipelines.retry")
+    public static let pipelinesOpenLog = ActionID(unchecked: "pipelines.openLog")
+    public static let pipelinesMore = ActionID(unchecked: "pipelines.more")
+    public static let pipelinesRow = ActionID(unchecked: "pipelines.row")
+    public static let pipelinesFile = ActionID(unchecked: "pipelines.file")
+    public static let pipelinesSetting = ActionID(unchecked: "pipelines.setting")
+    public static let pipelinesAsk = ActionID(unchecked: "pipelines.ask")
+    public static let pipelinesAnswer = ActionID(unchecked: "pipelines.answer")
+    public static let pipelinesShowAll = ActionID(unchecked: "pipelines.showAll")
+    public static let pipelinesCreate = ActionID(unchecked: "pipelines.create")
+    public static let pipelinesAdd = ActionID(unchecked: "pipelines.add")
+    public static let pipelinesBuild = ActionID(unchecked: "pipelines.build")
+    public static let pipelinesChoose = ActionID(unchecked: "pipelines.choose")
+    public static let pipelinesCloseSheet = ActionID(unchecked: "pipelines.closeSheet")
+    public static let pipelinesCopyCode = ActionID(unchecked: "pipelines.copyCode")
     public static let agentsOpen = ActionID(unchecked: "agents.open")
     public static let agentsNew = ActionID(unchecked: "agents.new")
     public static let agentsNewSkill = ActionID(unchecked: "agents.newSkill")
@@ -489,6 +519,12 @@ extension ActionID {
     public static let dialogArchiveBatchCancel = ActionID(unchecked: "dialog.archiveBatch.cancel")
     public static let dialogStopComputerConfirm = ActionID(unchecked: "dialog.stopComputer.confirm")
     public static let dialogStopComputerCancel = ActionID(unchecked: "dialog.stopComputer.cancel")
+    public static let dialogConfirmOnMacConfirm = ActionID(unchecked: "dialog.confirmOnMac.confirm")
+    public static let dialogConfirmOnMacCancel = ActionID(unchecked: "dialog.confirmOnMac.cancel")
+    public static let signInDone = ActionID(unchecked: "signIn.done")
+    public static let signInCancel = ActionID(unchecked: "signIn.cancel")
+    public static let signInBack = ActionID(unchecked: "signIn.back")
+    public static let signInReload = ActionID(unchecked: "signIn.reload")
     public static let dialogRestartAgentsConfirm = ActionID(unchecked: "dialog.restartAgents.confirm")
     public static let dialogRestartAgentsCancel = ActionID(unchecked: "dialog.restartAgents.cancel")
     public static let dialogDeleteComputerConfirm = ActionID(unchecked: "dialog.deleteComputer.confirm")
@@ -527,6 +563,9 @@ extension ActionID {
     public static let dialogQuitKeepRunning = ActionID(unchecked: "dialog.quit.keepRunning")
     public static let dialogQuitStopAll = ActionID(unchecked: "dialog.quit.stopAll")
     public static let dialogQuitStopAllConfirm = ActionID(unchecked: "dialog.quit.stopAllConfirm")
+    public static let dialogQuitNow = ActionID(unchecked: "dialog.quit.now")
+    public static let dialogOpenAtLoginConfirm = ActionID(unchecked: "dialog.openAtLogin.confirm")
+    public static let dialogOpenAtLoginCancel = ActionID(unchecked: "dialog.openAtLogin.cancel")
     public static let dialogQuitCancel = ActionID(unchecked: "dialog.quit.cancel")
     public static let dialogQuitDontAsk = ActionID(unchecked: "dialog.quit.dontAsk")
     public static let dialogUpdateCopyCommand = ActionID(unchecked: "dialog.update.copyCommand")
@@ -874,6 +913,36 @@ extension ActionID {
         ActionSpec(id: ActionID(unchecked: "library.importSkill"), label: "Import Skill Folder…", shortcut: "", slice: .v11),
         ActionSpec(id: ActionID(unchecked: "library.edit"), label: "Edit", shortcut: "", slice: .v11),
         ActionSpec(id: ActionID(unchecked: "sidebar.toggleSection"), label: "Sidebar: recolher seção", shortcut: "", slice: .slice1),
+        ActionSpec(id: ActionID(unchecked: "page.pipelines"), label: "Pipelines", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "page.connections"), label: "Connections", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.open"), label: "Open pipeline", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.view"), label: "Pipeline view", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.select"), label: "Select step", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.do"), label: "That action", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.confirm"), label: "Confirm", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.cancel"), label: "Cancel pipeline action", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.move"), label: "Move step", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.place"), label: "Move step", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.zoomIn"), label: "Zoom pipeline", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.zoomOut"), label: "Zoom pipeline", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.fit"), label: "Zoom pipeline", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.toggleAgent"), label: "Pipeline agent", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.togglePanel"), label: "Pipeline details", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.retry"), label: "Try again", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.openLog"), label: "Open pipelines log", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.more"), label: "More of this list", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.row"), label: "Open row", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.file"), label: "Open file", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.setting"), label: "Change setting", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.ask"), label: "Send to agent", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.answer"), label: "Answer agent", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.showAll"), label: "Show the rest", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.create"), label: "Create pipeline", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.add"), label: "Add to pipeline", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.build"), label: "Build connector", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.choose"), label: "Choose in sheet", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.closeSheet"), label: "Close sheet", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "pipelines.copyCode"), label: "Copy code", shortcut: "", slice: .slice3),
         ActionSpec(id: ActionID(unchecked: "agents.open"), label: "Agents: abrir", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "agents.new"), label: "Agents: New Agent…", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "agents.newSkill"), label: "New Skill…", shortcut: "", slice: .slice1),
@@ -1069,6 +1138,12 @@ extension ActionID {
         ActionSpec(id: ActionID(unchecked: "dialog.archiveBatch.cancel"), label: "Cancel (confirmação com filhos rodando: `Stop <n> running subagents?`)", shortcut: "Esc", slice: .slice3),
         ActionSpec(id: ActionID(unchecked: "dialog.stopComputer.confirm"), label: "Stop Computer", shortcut: "", slice: .slice3),
         ActionSpec(id: ActionID(unchecked: "dialog.stopComputer.cancel"), label: "Cancel (§16.3)", shortcut: "Esc", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "dialog.confirmOnMac.confirm"), label: "Continue", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "dialog.confirmOnMac.cancel"), label: "Cancel (§16.3.1)", shortcut: "Esc", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "signIn.done"), label: "I'm signed in", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "signIn.cancel"), label: "Cancel (§16.3.2)", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "signIn.back"), label: "Back", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "signIn.reload"), label: "Reload (§16.3.2)", shortcut: "", slice: .slice3),
         ActionSpec(id: ActionID(unchecked: "dialog.restartAgents.confirm"), label: "Restart Agents", shortcut: "", slice: .slice4),
         ActionSpec(id: ActionID(unchecked: "dialog.restartAgents.cancel"), label: "Cancel (aba Context, §10.6)", shortcut: "Esc", slice: .slice4),
         ActionSpec(id: ActionID(unchecked: "dialog.deleteComputer.confirm"), label: "Delete Computer (§16.4)", shortcut: "", slice: .slice3),
@@ -1107,6 +1182,9 @@ extension ActionID {
         ActionSpec(id: ActionID(unchecked: "dialog.quit.keepRunning"), label: "Keep Running (§16.10)", shortcut: "↵", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "dialog.quit.stopAll"), label: "Stop All and Quit… (§16.10)", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "dialog.quit.stopAllConfirm"), label: "Stop All and Quit (segunda confirmação, §16.10)", shortcut: "", slice: .slice1),
+        ActionSpec(id: ActionID(unchecked: "dialog.quit.now"), label: "Quit (§16.10)", shortcut: "", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "dialog.openAtLogin.confirm"), label: "Open at Login (§16.10)", shortcut: "↵", slice: .slice3),
+        ActionSpec(id: ActionID(unchecked: "dialog.openAtLogin.cancel"), label: "Not Now (§16.10)", shortcut: "Esc", slice: .slice3),
         ActionSpec(id: ActionID(unchecked: "dialog.quit.cancel"), label: "Cancel (§16.10)", shortcut: "Esc", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "dialog.quit.dontAsk"), label: "Don't ask again (§16.10)", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "dialog.update.copyCommand"), label: "Copy Install Command", shortcut: "", slice: .slice1),

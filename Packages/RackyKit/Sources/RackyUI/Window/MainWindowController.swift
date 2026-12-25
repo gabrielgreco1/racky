@@ -185,11 +185,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// Esc numa página do centro (viewer, Computers) volta à sessão. Com o teclado capturado pelo viewer o Esc é do computador.
-    private func closePageOnEscape(_ event: NSEvent) -> Bool {
+    func closePageOnEscape(_ event: NSEvent) -> Bool {
         guard event.keyCode == Self.escapeKeyCode, event.modifierFlags.intersection([.command, .option, .shift, .control]).isEmpty,
             !env.overlays.blocksTerminalInput, settingsHost.isHidden, env.computers.page != .workspace
         else { return false }
         if case .viewer = env.computers.page, env.computers.activeViewer?.model.keyboardCaptured == true { return false }
+        if env.pipelines.escape() { return true }
         env.computers.closePage()
         return true
     }

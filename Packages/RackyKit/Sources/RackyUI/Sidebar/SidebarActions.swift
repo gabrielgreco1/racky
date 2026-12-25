@@ -32,7 +32,7 @@ extension SidebarModel {
         func path(of id: UUID) -> String? { project(id)?.rootPath ?? session(id)?.folderPath }
 
         try registry.register(.sidebarToggleSection) { [unowned self] arg in
-            guard arg.kind == .select, let key = arg.value, ["agents", "projects", "sessions"].contains(key) else {
+            guard arg.kind == .select, let key = arg.value, ["pipelines", "agents", "projects", "sessions"].contains(key) else {
                 throw ActionError.failed(.sidebarToggleSection, message: "expected select(agents|projects|sessions)")
             }
             toggleSection(key)

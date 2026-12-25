@@ -23,12 +23,15 @@ public actor ActivityService {
         public var subtitle: String?
         public var liveChildren: Int
         public var children: [SubagentInfo] = []
+        /// A conversa de agora e o arquivo dela, como o agente contou: um `/clear` troca as duas sem o terminal saber.
+        public var conversation: String?
+        public var transcript: String?
 
         public init(
             runID: UUID, terminalID: UUID?, activity: AgentActivity, lastMessage: String? = nil, statusReason: String? = nil,
-            subtitle: String? = nil, liveChildren: Int = 0, children: [SubagentInfo] = []
+            subtitle: String? = nil, liveChildren: Int = 0, children: [SubagentInfo] = [], conversation: String? = nil, transcript: String? = nil
         ) {
-            self.children = children
+            self.children = children; self.conversation = conversation; self.transcript = transcript
             self.runID = runID; self.terminalID = terminalID; self.activity = activity; self.lastMessage = lastMessage
             self.statusReason = statusReason; self.subtitle = subtitle; self.liveChildren = liveChildren
         }
@@ -309,7 +312,8 @@ public actor ActivityService {
     private func publish(runID: UUID, terminalID: UUID?, state: ActivityState) {
         updateContinuation.yield(Update(
             runID: runID, terminalID: terminalID, activity: state.activity, lastMessage: state.lastMessage,
-            statusReason: state.statusReason, subtitle: state.subtitle, liveChildren: state.liveChildCount, children: state.subagentInfos))
+            statusReason: state.statusReason, subtitle: state.subtitle, liveChildren: state.liveChildCount, children: state.subagentInfos,
+            conversation: state.nativeSessionID, transcript: state.transcriptPath))
     }
 
     /// Exclusão mútua assíncrona: uma ingestão por vez, para que a projeção gravada seja sempre a do estado mais novo.

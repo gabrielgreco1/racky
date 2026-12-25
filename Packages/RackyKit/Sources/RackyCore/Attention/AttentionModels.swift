@@ -117,6 +117,9 @@ public struct TerminalActivity: Sendable, Equatable {
     public var changedAt: Date
     /// Todos os subagentes vistos nos hooks (em ordem de início).
     public var children: [SubagentInfo] = []
+    /// A conversa de agora e o arquivo dela, como o agente contou.
+    public var conversation: String?
+    public var transcript: String?
 
     public init(
         terminalID: UUID, runID: UUID? = nil, activity: AgentActivity, lastMessage: String? = nil, reason: String? = nil,
