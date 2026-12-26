@@ -1,0 +1,7 @@
+[
+ {
+  "id": "912345678901", "order": {"id": "5824360906931"},
+  "total_refunded_set": {"shop_money": {"amount": "196.45", "currency_code": "BRL"}}, "note": "Came with a torn strap",
+  "processed_at": "2026-12-22T13:12:39Z"
+ }
+]

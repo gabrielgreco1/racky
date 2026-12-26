@@ -162,6 +162,8 @@ if [ "$NO_BUILD" = 0 ]; then
   echo "lint: swift build (Swift 6 estrito, warnings como erro)"
   if ! OUT="$(cd "$ROOT" && swift build --package-path Packages/RackyKit --build-tests -Xswiftc -warnings-as-errors 2>&1)"; then
     echo "$OUT" | tail -40 >&2
+    # Com o build em paralelo o erro pode ter saído muito antes do fim.
+    echo "$OUT" | grep -E '(^|[[:space:]])error:' | sort -u | head -20 >&2
     echo "lint: FALHOU (build)" >&2; exit 1
   fi
   if echo "$OUT" | grep -E 'warning:' | grep -vE 'SourcePackages|/checkouts/|\.build/checkouts' >/dev/null; then
@@ -197,17 +199,22 @@ import json, os, re, sys
 if not os.path.exists(sys.argv[1]):
     sys.exit(0)
 keys = json.load(open(sys.argv[1], encoding="utf-8"))["strings"].keys()
-seen, bad = {}, []
+seen, bad, nameless = {}, [], []
 for k in keys:
     # Como o gerador do Xcode: ignora pontuação, aspas e espaços; um especificador de formato vira o TIPO do argumento
     # (objeto, inteiro, decimal), que é o que distingue as chaves (%@ e %lld geram símbolos diferentes).
     def arg(m):
         c = m.group(5)
         return "%o" if c in "@sS" else ("%f" if c in "fFeEgGaA" else "%i")
+    if not re.search(r"[^\W\d_]", re.sub(r"%(\d+\$)?[-+ 0#]*[\d.]*(hh|h|ll|l|q|L|z|t|j)?[@a-zA-Z]", "", k)):
+        nameless.append(f"  {k!r}")
     sym = re.sub(r"[^0-9a-z%]", "", re.sub(r"%(\d+\$)?([-+ 0#]*)(\d*(?:\.\d+)?)(hh|h|ll|l|q|L|z|t|j)?([@dDiuUxXoOfFeEgGcCsSpaA])", arg, k).lower())
     if sym and sym in seen and seen[sym] != k:
         bad.append(f"  {seen[sym]!r} x {k!r}")
     seen.setdefault(sym, k)
+if nameless:  # só pontuação ("%@: %@"): não há o que traduzir, e o xcodebuild não acha nome para o símbolo
+    print("lint: chaves do String Catalog sem nenhuma letra (use Text(verbatim:)):", *nameless, sep="\n", file=sys.stderr)
+    sys.exit(1)
 if bad:
     print("lint: chaves do String Catalog que colidem no símbolo gerado:", *bad, sep="\n", file=sys.stderr)
     sys.exit(1)

@@ -1,0 +1,11 @@
+# steps/<name>.py
+def one_table(row, ctx):       # one row at a time. Return a row, a list of rows, or None to drop it. Name it `rows` to receive the whole batch
+    ...
+- One row at a time is safer: ctx.stop("why") holds only that row and the others go on. With `rows` they are all held together.
+- Every row has `_source` (node id) and `_table`. Names starting with "_" are Racky's: never write a column with them.
+- `ctx.rows("prices")` = the current rows of a source with "keep": true. One of THOSE that you cannot read: leave that column empty and ctx.log it. Never stop an order because of another row.
+- Values arrive typed: Decimal, date, datetime (UTC). Never use float for money. `ctx.config` = the config of this node. `ctx.zone` = the time zone of the pipeline: use it to turn a time into a day, never write one in the code. `ctx.log("...")` shows in `test`.
+- `from racky import clean`: clean.money("R$ 1.249,90", decimal=","), clean.date("23/12/26", day_first=True), clean.time, clean.phone, clean.email, clean.latest(rows, ["sku"], "received_at").
+  A value that can be read in two ways raises clean.Unclear: look at more rows or say it in your report. Do not guess.
+- No network, no files, no other program. Same input twice = same output twice.
+Try it: racky pipeline test --until <node>. It uses samples/story.json for sources that are not ready yet. Your own cases: tests/step-<name>.json, run with --story.

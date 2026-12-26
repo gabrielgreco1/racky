@@ -20,7 +20,7 @@ final class ChromeSplitView: NSSplitView {
 }
 
 /// Hosting view sem safe area: a faixa e o conteúdo desenham sob a titlebar (`fullSizeContentView`).
-final class ChromeHostingView: NSHostingView<AnyView> {
+class ChromeHostingView: NSHostingView<AnyView> {
     /// Enquanto há overlay, estas views recusam o foco: Tab e cliques ficam dentro do overlay (02 §12.17).
     var inputBlocked: () -> Bool = { false }
 

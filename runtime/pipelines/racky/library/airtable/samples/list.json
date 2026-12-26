@@ -1,0 +1,70 @@
+{
+ "records": [
+  {
+   "id": "recOrder1042AAAAA",
+   "createdTime": "2026-12-22T18:02:11.000Z",
+   "fields": {
+    "fldOrderAAAAAAAAA": "1042",
+    "fldStatusAAAAAAAA": "Paid",
+    "fldTotalAAAAAAAAA": 1249.9,
+    "fldDiscountAAAAAA": 0.125,
+    "fldItemsAAAAAAAAA": 2,
+    "fldWeightAAAAAAAA": 1.35,
+    "fldDueAAAAAAAAAAA": "2026-12-28",
+    "fldPaidAAAAAAAAAA": "2026-12-22T21:40:00.000Z",
+    "fldGiftAAAAAAAAAA": true,
+    "fldEmailAAAAAAAAA": "Ana@example.com",
+    "fldNotesAAAAAAAAA": "Ring the bell.\nTwice.",
+    "fldTagsAAAAAAAAAA": [
+     "Gift",
+     "Fragile"
+    ],
+    "fldCustomerAAAAAA": [
+     "recAnaAAAAAAAAAAA"
+    ],
+    "fldCityAAAAAAAAAA": [
+     "Recife"
+    ],
+    "fldSellerAAAAAAAA": {
+     "id": "usrAnaAAAAAAAAAAA",
+     "email": "ana@example.com",
+     "name": "Ana Souza"
+    },
+    "fldFilesAAAAAAAAA": [
+     {
+      "id": "attLabelAAAAAAAAA",
+      "url": "https://v5.airtableusercontent.com/v3/u/48/48/label",
+      "filename": "label.pdf",
+      "size": 20481,
+      "type": "application/pdf"
+     }
+    ],
+    "fldNetAAAAAAAAAAA": 1093.6625,
+    "fldEachAAAAAAAAAA": 624.95,
+    "fldNumberAAAAAAAA": 1,
+    "fldOpenAAAAAAAAAA": {
+     "label": "Open",
+     "url": "https://shop.example.com/orders/1042"
+    }
+   }
+  },
+  {
+   "id": "recOrder1043AAAAA",
+   "createdTime": "2026-12-23T09:14:02.000Z",
+   "fields": {
+    "fldOrderAAAAAAAAA": "1043",
+    "fldTotalAAAAAAAAA": 80,
+    "fldItemsAAAAAAAAA": 0,
+    "fldEachAAAAAAAAAA": {
+     "specialValue": "Infinity"
+    },
+    "fldNetAAAAAAAAAAA": 80,
+    "fldNumberAAAAAAAA": 2,
+    "fldOpenAAAAAAAAAA": {
+     "label": "Open",
+     "url": null
+    }
+   }
+  }
+ ]
+}

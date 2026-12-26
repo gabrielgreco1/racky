@@ -1,0 +1,144 @@
+{
+ "rev": 1,
+ "node": "hotels",
+ "mark": {
+  "logo": "@hotel-prices/hotels_example"
+ },
+ "title": "hotels.example",
+ "tabs": [
+  {
+   "id": "plan",
+   "label": "Plan"
+  },
+  {
+   "id": "code",
+   "label": "Code"
+  },
+  {
+   "id": "terminal",
+   "label": "Terminal"
+  }
+ ],
+ "tab": "plan",
+ "caption": "acme-data, us-east-1. Under US$ 1 a month",
+ "actions": [],
+ "newer": null,
+ "body": {
+  "kind": "plan",
+  "question": null,
+  "does": "create",
+  "columns": [
+   "Creating",
+   "Name",
+   "Detail"
+  ],
+  "rows": [
+   {
+    "mark": {
+     "logo": "aws_eventbridge"
+    },
+    "kind": "EventBridge",
+    "name": "daily",
+    "detail": "Every day at 06:00",
+    "change": "create",
+    "state": "done",
+    "public": false,
+    "keeps": false,
+    "error": null
+   },
+   {
+    "mark": {
+     "logo": "aws_lambda"
+    },
+    "kind": "Lambda",
+    "name": "run",
+    "detail": "Runs the 4 steps, tries 3 times",
+    "change": "create",
+    "state": "done",
+    "public": false,
+    "keeps": false,
+    "error": null
+   },
+   {
+    "mark": {
+     "logo": "aws_sqs"
+    },
+    "kind": "SQS",
+    "name": "work",
+    "detail": "Queue, none lost",
+    "change": "create",
+    "state": "doing",
+    "public": false,
+    "keeps": false,
+    "error": null
+   },
+   {
+    "mark": {
+     "logo": "aws_dynamodb"
+    },
+    "kind": "DynamoDB",
+    "name": "state",
+    "detail": "What already ran",
+    "change": "create",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
+   },
+   {
+    "mark": {
+     "logo": "aws_s3"
+    },
+    "kind": "S3",
+    "name": "files",
+    "detail": "The rows of each run",
+    "change": "create",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
+   },
+   {
+    "mark": {
+     "logo": "aws_iam"
+    },
+    "kind": "IAM role",
+    "name": "run",
+    "detail": "1 table and 1 bucket",
+    "change": "create",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
+   }
+  ],
+  "warnings": [],
+  "keep_data": null,
+  "accounts": [
+   {
+    "id": "acme-data",
+    "label": "acme-data",
+    "text": "Ana, us-east-1",
+    "selected": true
+   },
+   {
+    "id": "acme-dev",
+    "label": "acme-dev",
+    "text": "Ana, us-east-1",
+    "selected": false
+   }
+  ],
+  "files": [
+   {
+    "path": "racky-hotel-prices-app.json",
+    "label": "CloudFormation"
+   },
+   {
+    "path": "racky-hotel-prices-data.json",
+    "label": "CloudFormation, files"
+   }
+  ],
+  "cost": "Under US$ 1 a month",
+  "hash": "5f0c"
+ }
+}

@@ -7,7 +7,7 @@
 #             keychain efêmero de CI: procura e assina por nome nele, sem confiança de usuário), RACKY_BUILD_DIR (padrão build/Racky),
 #             RACKY_MARKETING_VERSION (CFBundleShortVersionString; padrão o MARKETING_VERSION do project.yml), RACKY_BUILD_NUMBER
 #             (CFBundleVersion; padrão a contagem de commits), RACKY_SIGN_TIMESTAMP=1 (carimbo de tempo seguro da Apple no codesign;
-#             necessário para notarizar com Developer ID; padrão --timestamp=none, funciona offline).
+#             necessário para notarizar com Developer ID; padrão --timestamp=none, funciona offline), RACKY_BUILD_JOBS (quantas tarefas ao mesmo tempo; padrão o que o Xcode quiser).
 #   Efeitos : embute o plist do LaunchAgent do daemon (Contents/Library/LaunchAgents); compila o app (xcodebuild Release, Swift 6 estrito, warnings como erro) e os executáveis SPM
 #             racky/rackyd (swift build -c release), embute-os em Contents/MacOS e Contents/Helpers e assina de dentro
 #             para fora (racky, rackyd, app), SEM --deep, com --options runtime. Só o APP leva entitlement
@@ -32,9 +32,9 @@ IDENT_NAME="${RACKY_SIGN_IDENTITY:-Racky Local Signing}"
 cd "$ROOT"
 
 # A Geist é gitignored e vem do bootstrap: num clone novo ela não existe e o app sairia, sem erro nenhum, com a fonte do sistema.
-FONT="$ROOT/Packages/RackyKit/Sources/RackyDesignSystem/Resources/Fonts/Geist[wght].ttf"
-[ -f "$FONT" ] || "$ROOT/scripts/bootstrap.sh" --fonts
-[ -f "$FONT" ] || fail "fonte Geist ausente em ${FONT#"$ROOT"/} (scripts/bootstrap.sh --fonts)"
+FONTS="$ROOT/Packages/RackyKit/Sources/RackyDesignSystem/Resources/Fonts"
+[ -f "$FONTS/Geist[wght].ttf" ] && [ -f "$FONTS/GeistMono[wght].ttf" ] || "$ROOT/scripts/bootstrap.sh" --fonts
+[ -f "$FONTS/Geist[wght].ttf" ] && [ -f "$FONTS/GeistMono[wght].ttf" ] || fail "fontes Geist ausentes em ${FONTS#"$ROOT"/} (scripts/bootstrap.sh --fonts)"
 
 "$ROOT/scripts/gen.sh"
 
@@ -50,7 +50,8 @@ mkdir -p "$OUT"
 echo "build: xcodebuild Release (app)"
 xcodebuild -project Racky.xcodeproj -scheme Racky -configuration Release \
   -derivedDataPath "$DD" -skipPackagePluginValidation -destination 'platform=macOS,arch=arm64' ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-  CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$BUILD_NUMBER" ${VERSION_ARGS[@]+"${VERSION_ARGS[@]}"} SWIFT_ENABLE_EXPLICIT_MODULES=NO build \
+  CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$BUILD_NUMBER" ${VERSION_ARGS[@]+"${VERSION_ARGS[@]}"} SWIFT_ENABLE_EXPLICIT_MODULES=NO \
+  ${RACKY_BUILD_JOBS:+-jobs "$RACKY_BUILD_JOBS"} build \
   | { if command -v xcbeautify >/dev/null 2>&1; then xcbeautify; else cat; fi; } \
   > "$OUT/xcodebuild.log" 2>&1 || { tail -40 "$OUT/xcodebuild.log" >&2; fail "xcodebuild falhou (log: $OUT/xcodebuild.log)"; }
 tail -3 "$OUT/xcodebuild.log"
@@ -82,7 +83,7 @@ if [ "$IDENT" = "-" ]; then SWIFT_EXTRA=(-Xswiftc -DRACKY_ALLOW_ADHOC_PEERS); fi
 
 echo "build: swift build -c release (racky, rackyd, rackyd-launch)"
 for prod in racky rackyd rackyd-launch; do
-  swift build -c release --package-path Packages/RackyKit --product "$prod" ${SWIFT_EXTRA[@]+"${SWIFT_EXTRA[@]}"}
+  swift build -c release --package-path Packages/RackyKit --product "$prod" ${RACKY_BUILD_JOBS:+--jobs "$RACKY_BUILD_JOBS"} ${SWIFT_EXTRA[@]+"${SWIFT_EXTRA[@]}"}
 done
 BIN="$(swift build -c release --package-path Packages/RackyKit --show-bin-path)"
 
@@ -109,17 +110,27 @@ sed "s/__BUILD__/$BUILD_NUMBER/g" "$ROOT/App/LaunchAgents/app.racky.ptyd.v1.plis
 plutil -lint "$APP/Contents/Library/LaunchAgents/app.racky.ptyd.v1.plist" >/dev/null || fail "plist do LaunchAgent inválido"
 
 # Contexto de build da imagem única do computador (F12, P24): a primeira reserva de um computador constrói as imagens a partir daqui
-# (`RuntimeContextLocator`). Dados dentro de Contents/Resources: selados pela assinatura do app.
+# (`RuntimeContextLocator`). `pipelines` é o serviço local em Python, que o app copia para a pasta de dados antes de ligar
+# (`PipelineServiceCopy`). Dados dentro de Contents/Resources: selados pela assinatura do app.
 mkdir -p "$APP/Contents/Resources/runtime"
-for ctx in computer; do
+for ctx in computer pipelines; do
   rm -rf "$APP/Contents/Resources/runtime/$ctx"
   ditto "$ROOT/runtime/$ctx" "$APP/Contents/Resources/runtime/$ctx"
-  # Os testes do runtime ficam no repositório; o app não precisa deles.
-  rm -rf "$APP/Contents/Resources/runtime/$ctx/tests"
+  # Os testes e os exemplos das telas ficam no repositório; o app não precisa deles.
+  rm -rf "$APP/Contents/Resources/runtime/$ctx/tests" "$APP/Contents/Resources/runtime/$ctx/fixtures"
 done
 # Manifesto dos arquivos do runtime sem Docker (kernel, vminit, imagem): URLs e sha256 (placeholders até a publicação).
 cp "$ROOT/runtime/vz-manifest.json" "$APP/Contents/Resources/runtime/vz-manifest.json"
 find "$APP/Contents/Resources/runtime" \( -name .DS_Store -o -name '*.pyc' -o -name __pycache__ \) -prune -exec rm -rf {} + 2>/dev/null || true
+
+# Confere já o serviço dos pipelines: sem estes arquivos a área só falharia na mão da pessoa, na primeira vez que abrisse.
+PIPELINES="$APP/Contents/Resources/runtime/pipelines"
+for f in start.py python.json racky/control/server.py agents/skill/SKILL.md logos/brands.json web; do
+  [ -e "$PIPELINES/$f" ] || fail "runtime/pipelines/$f não está no app"
+done
+LEFT="$(find "$PIPELINES" -name __pycache__ -o -name '*.pyc' -o -path "$PIPELINES/tests" -o -path "$PIPELINES/fixtures")"
+[ -z "$LEFT" ] || fail "teste, exemplo ou cache no app: $LEFT"
+diff -rq -x tests -x fixtures -x __pycache__ -x '*.pyc' -x .DS_Store "$ROOT/runtime/pipelines" "$PIPELINES" || fail "runtime/pipelines do app difere do repositório"
 
 SIGN_REF="$IDENT"; [ -z "$SIGN_KEYCHAIN" ] || SIGN_REF="$IDENT_NAME"
 sign() { # path identifier [entitlements.plist]

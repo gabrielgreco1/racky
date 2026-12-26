@@ -1,0 +1,15 @@
+[
+ {
+  "id": "5824360906931", "name": "#1042", "customer": {"id": "7309412532403"}, "email": "ana.souza@example.com", "phone": null,
+  "financial_status": "partially_refunded", "fulfillment_status": "fulfilled",
+  "total_price_set": {"shop_money": {"amount": "412.9", "currency_code": "BRL"}},
+  "current_total_price_set": {"shop_money": {"amount": "216.45", "currency_code": "BRL"}},
+  "subtotal_price_set": {"shop_money": {"amount": "392.9", "currency_code": "BRL"}},
+  "total_shipping_price_set": {"shop_money": {"amount": "20.0", "currency_code": "BRL"}},
+  "total_tax_set": {"shop_money": {"amount": "0.0", "currency_code": "BRL"}},
+  "total_discounts_set": {"shop_money": {"amount": "0.0", "currency_code": "BRL"}}, "currency": "BRL",
+  "shipping_address": {"country_code": "BR"}, "source_name": "web", "tags": "vip, wholesale", "test": false,
+  "items": [{"sku": "BAG-01", "title": "Canvas bag", "quantity": 2, "price": "196.45"}], "tracking_numbers": ["AA123456785BR"],
+  "processed_at": "2026-12-20T18:00:26Z", "cancelled_at": null, "updated_at": "2026-12-22T13:12:40Z"
+ }
+]

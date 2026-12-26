@@ -1,0 +1,1141 @@
+{
+ "airtable": {
+  "title": "Airtable",
+  "file": "airtable.svg",
+  "source": "https://www.airtable.com/company/trademark-guidelines",
+  "sha256": "a099fa57bd7a3037af6d9bd7f8d3765bfc267efc8f47b415b5bbd77929b39f43",
+  "note": "Airtable allows it to say truthfully that a product works with Airtable. Never modify it.",
+  "hosts": [
+   "airtable.com"
+  ]
+ },
+ "app": {
+  "title": "App",
+  "file": "app.svg",
+  "dark": "app-dark.svg",
+  "source": "Racky",
+  "sha256": "c75d780bca95f04161e22529aac79a8c0e7e5ca1bac8604e81c0a09c9fca48d8",
+  "note": "Neutral drawing made for Racky. It stands in for an id that has no logo.",
+  "anywhere": true
+ },
+ "asana": {
+  "title": "Asana",
+  "file": "asana.svg",
+  "source": "https://asana.com/brand",
+  "sha256": "a0a56bacc39d588155482e4770f672344d1eb615e0ba7ea71c574d8a0c90b4a6",
+  "note": "Asana asks for its name to be beside the symbol. Coral only, never part of another logo.",
+  "hosts": [
+   "asana.com"
+  ]
+ },
+ "aws": {
+  "title": "AWS",
+  "file": "aws.svg",
+  "dark": "aws-dark.svg",
+  "source": "https://aws.amazon.com/",
+  "sha256": "57e990172a5d031db58d0a8c28830923d5ff996edbb18799eb4b3f4e0b34708c",
+  "note": "Needs permission: AWS asks others to name it in plain text and gives its logo only by licence. Do not alter it.",
+  "hosts": [
+   "amazonaws.com"
+  ]
+ },
+ "aws_api_gateway": {
+  "title": "Amazon API Gateway",
+  "file": "aws_api_gateway.svg",
+  "tile": true,
+  "source": "https://aws.amazon.com/architecture/icons/",
+  "sha256": "dbec8705ec70250373f8211e43cb22802d2f6550b23a74ba6d8289dd4b318e62",
+  "note": "AWS allows this icon set in architecture diagrams. Do not alter it.",
+  "hosts": [
+   "amazonaws.com"
+  ]
+ },
+ "aws_athena": {
+  "title": "Amazon Athena",
+  "file": "aws_athena.svg",
+  "tile": true,
+  "source": "https://aws.amazon.com/architecture/icons/",
+  "sha256": "616ab6d3570d903cc76f4af1c19caaa7c2c29ef28b69e81fed682f73a16cc41d",
+  "note": "AWS allows this icon set in architecture diagrams. Do not alter it.",
+  "hosts": [
+   "amazonaws.com"
+  ]
+ },
+ "aws_cloudformation": {
+  "title": "AWS CloudFormation",
+  "file": "aws_cloudformation.svg",
+  "tile": true,
+  "source": "https://aws.amazon.com/architecture/icons/",
+  "sha256": "4f559a88cf40c2433d89534b51d69fedf522ba17917a0d35cd34085abff7c6aa",
+  "note": "AWS allows this icon set in architecture diagrams. Do not alter it.",
+  "hosts": [
+   "amazonaws.com"
+  ]
+ },
+ "aws_cloudwatch": {
+  "title": "Amazon CloudWatch",
+  "file": "aws_cloudwatch.svg",
+  "tile": true,
+  "source": "https://aws.amazon.com/architecture/icons/",
+  "sha256": "8caf373608c266c133c78394134d8b0b8ebdcd44b8b8d6b20f08d63e9fa0b0cb",
+  "note": "AWS allows this icon set in architecture diagrams. Do not alter it.",
+  "hosts": [
+   "amazonaws.com"
+  ]
+ },
+ "aws_dynamodb": {
+  "title": "Amazon DynamoDB",
+  "file": "aws_dynamodb.svg",
+  "tile": true,
+  "source": "https://aws.amazon.com/architecture/icons/",
+  "sha256": "dc679e3f01c46dc230d29549df5b8fbdea1ec32335033435f80600dfb76bf1bd",
+  "note": "AWS allows this icon set in architecture diagrams. Do not alter it.",
+  "hosts": [
+   "amazonaws.com"
+  ]
+ },
+ "aws_ec2": {
+  "title": "Amazon EC2",
+  "file": "aws_ec2.svg",
+  "tile": true,
+  "source": "https://aws.amazon.com/architecture/icons/",
+  "sha256": "8e92a1343fca3753c34c6ddef00f72bfc86002d11971922df27a5203441c0848",
+  "note": "AWS allows this icon set in architecture diagrams. Do not alter it.",
+  "hosts": [
+   "amazonaws.com"
+  ]
+ },
+ "aws_ecr": {
+  "title": "Amazon ECR",
+  "file": "aws_ecr.svg",
+  "tile": true,
+  "source": "https://aws.amazon.com/architecture/icons/",
+  "sha256": "52c33ba22494f9d13f390cfab82545da75e5c03cc9aeb822e4aeb3ede3d9519a",
+  "note": "AWS allows this icon set in architecture diagrams. Do not alter it.",
+  "hosts": [
+   "amazonaws.com"
+  ]
+ },
+ "aws_ecs": {
+  "title": "Amazon ECS",
+  "file": "aws_ecs.svg",
+  "tile": true,
+  "source": "https://aws.amazon.com/architecture/icons/",
+  "sha256": "b89132e9ba6569c625abfcce255a827712ec200930e865a2cee0bafe1cc74cb1",
+  "note": "AWS allows this icon set in architecture diagrams. Do not alter it.",
+  "hosts": [
+   "amazonaws.com"
+  ]
+ },
+ "aws_eventbridge": {
+  "title": "Amazon EventBridge",
+  "file": "aws_eventbridge.svg",
+  "tile": true,
+  "source": "https://aws.amazon.com/architecture/icons/",
+  "sha256": "eaa7e18697e9d47a06fea0e2bb7f1bdefa583d978b1b035437759fecff47a8f8",
+  "note": "AWS allows this icon set in architecture diagrams. Do not alter it.",
+  "hosts": [
+   "amazonaws.com"
+  ]
+ },
+ "aws_fargate": {
+  "title": "AWS Fargate",
+  "file": "aws_fargate.svg",
+  "tile": true,
+  "source": "https://aws.amazon.com/architecture/icons/",
+  "sha256": "c8cc7059fc7806720d6190f69321f6ca8f21f93713b0af9a9d46bb4115b1508a",
+  "note": "AWS allows this icon set in architecture diagrams. Do not alter it.",
+  "hosts": [
+   "amazonaws.com"
+  ]
+ },
+ "aws_iam": {
+  "title": "AWS IAM",
+  "file": "aws_iam.svg",
+  "tile": true,
+  "source": "https://aws.amazon.com/architecture/icons/",
+  "sha256": "e1dbfdc03cc2cfe00cc89c11c643c9a9acbf04021e399f89ccc0f5d809c7db5f",
+  "note": "AWS allows this icon set in architecture diagrams. Do not alter it.",
+  "hosts": [
+   "amazonaws.com"
+  ]
+ },
+ "aws_lambda": {
+  "title": "AWS Lambda",
+  "file": "aws_lambda.svg",
+  "tile": true,
+  "source": "https://aws.amazon.com/architecture/icons/",
+  "sha256": "d42dca4df7d2619d216bc17d1c6dd797c15d834e90eef31267095216a30bfacf",
+  "note": "AWS allows this icon set in architecture diagrams. Do not alter it.",
+  "hosts": [
+   "amazonaws.com"
+  ]
+ },
+ "aws_parameter_store": {
+  "title": "AWS Parameter Store",
+  "file": "aws_parameter_store.svg",
+  "source": "https://aws.amazon.com/architecture/icons/",
+  "sha256": "05b74e78d2e250a32bc7532143ee4e490f9ce4fbde5cc70bbb77da3779b40f82",
+  "note": "AWS draws this one without a square. AWS allows this icon set in architecture diagrams. Do not alter it.",
+  "hosts": [
+   "amazonaws.com"
+  ]
+ },
+ "aws_rds": {
+  "title": "Amazon RDS",
+  "file": "aws_rds.svg",
+  "tile": true,
+  "source": "https://aws.amazon.com/architecture/icons/",
+  "sha256": "1043a799df55d21d719031b4d12bb005102555aae4b5d9b78a7b7f014eeb822f",
+  "note": "AWS allows this icon set in architecture diagrams. Do not alter it.",
+  "hosts": [
+   "amazonaws.com"
+  ]
+ },
+ "aws_redshift": {
+  "title": "Amazon Redshift",
+  "file": "aws_redshift.svg",
+  "tile": true,
+  "source": "https://aws.amazon.com/architecture/icons/",
+  "sha256": "37d02233ea06d6a037c98f7057dafedf0599d7b0aa28eeb4cc046ec8b3455b91",
+  "note": "AWS allows this icon set in architecture diagrams. Do not alter it.",
+  "hosts": [
+   "amazonaws.com"
+  ]
+ },
+ "aws_s3": {
+  "title": "Amazon S3",
+  "file": "aws_s3.svg",
+  "tile": true,
+  "source": "https://aws.amazon.com/architecture/icons/",
+  "sha256": "68a2af53d2d79b050fdfb2205c8253b8b7832957b448b217c94990c1c2b06588",
+  "note": "AWS allows this icon set in architecture diagrams. Do not alter it.",
+  "hosts": [
+   "amazonaws.com"
+  ]
+ },
+ "aws_secrets": {
+  "title": "AWS Secrets Manager",
+  "file": "aws_secrets.svg",
+  "tile": true,
+  "source": "https://aws.amazon.com/architecture/icons/",
+  "sha256": "003231de873224d6e9abab9c5c5fa288168ba2bb1d469a07ff5ab1a1165f8898",
+  "note": "AWS allows this icon set in architecture diagrams. Do not alter it.",
+  "hosts": [
+   "amazonaws.com"
+  ]
+ },
+ "aws_sqs": {
+  "title": "Amazon SQS",
+  "file": "aws_sqs.svg",
+  "tile": true,
+  "source": "https://aws.amazon.com/architecture/icons/",
+  "sha256": "0a6b9077f349e51b0eeb7a9ef8ddc43018eff6229b874a408a9e905853770b90",
+  "note": "AWS allows this icon set in architecture diagrams. Do not alter it.",
+  "hosts": [
+   "amazonaws.com"
+  ]
+ },
+ "azure": {
+  "title": "Microsoft Azure",
+  "file": "azure.svg",
+  "source": "https://learn.microsoft.com/en-us/azure/architecture/icons/",
+  "sha256": "70592faf21ef4b6c3901fc302872b1c91799f816cf259bfe18342c70f14f6ded",
+  "note": "Microsoft allows this icon set in architecture diagrams, training and documentation. Do not crop, flip or distort it.",
+  "hosts": [
+   "azure.com",
+   "azure.net",
+   "windows.net"
+  ]
+ },
+ "azure_container_apps": {
+  "title": "Azure Container Apps",
+  "file": "azure_container_apps.svg",
+  "source": "https://learn.microsoft.com/en-us/azure/architecture/icons/",
+  "sha256": "6417e283af5b04653a6c224c018b30dd5ad58ddd5ea16b8fc31389aea3dfa59e",
+  "note": "Microsoft allows this icon set in architecture diagrams, training and documentation. Do not crop, flip or distort it.",
+  "hosts": [
+   "azure.com",
+   "azure.net",
+   "windows.net"
+  ]
+ },
+ "azure_container_registry": {
+  "title": "Azure Container Registry",
+  "file": "azure_container_registry.svg",
+  "source": "https://learn.microsoft.com/en-us/azure/architecture/icons/",
+  "sha256": "8534f442331d30e9d83fa15fce76aef0af0d5a2cd2df8438957ef16a8340d822",
+  "note": "Microsoft allows this icon set in architecture diagrams, training and documentation. Do not crop, flip or distort it.",
+  "hosts": [
+   "azure.com",
+   "azure.net",
+   "windows.net"
+  ]
+ },
+ "azure_functions": {
+  "title": "Azure Functions",
+  "file": "azure_functions.svg",
+  "source": "https://learn.microsoft.com/en-us/azure/architecture/icons/",
+  "sha256": "eff6b761ec599a1cada277a4276df67506c38049ca8cf47011f9c90671f1ebce",
+  "note": "Microsoft allows this icon set in architecture diagrams, training and documentation. Do not crop, flip or distort it.",
+  "hosts": [
+   "azure.com",
+   "azure.net",
+   "windows.net"
+  ]
+ },
+ "azure_identity": {
+  "title": "Azure managed identity",
+  "file": "azure_identity.svg",
+  "source": "https://learn.microsoft.com/en-us/azure/architecture/icons/",
+  "sha256": "c9c99a58814d4c7fd7956d313eb5b34fa82036a6b66dbc3f339876db364cf056",
+  "note": "Microsoft allows this icon set in architecture diagrams, training and documentation. Do not crop, flip or distort it.",
+  "hosts": [
+   "azure.com",
+   "azure.net",
+   "windows.net"
+  ]
+ },
+ "azure_keyvault": {
+  "title": "Azure Key Vault",
+  "file": "azure_keyvault.svg",
+  "source": "https://learn.microsoft.com/en-us/azure/architecture/icons/",
+  "sha256": "af27f61a523942d08e7834d72c4e93fbd5348b2ab06f1c5d56dea1f37df15339",
+  "note": "Microsoft allows this icon set in architecture diagrams, training and documentation. Do not crop, flip or distort it.",
+  "hosts": [
+   "azure.com",
+   "azure.net",
+   "windows.net"
+  ]
+ },
+ "azure_logs": {
+  "title": "Azure Log Analytics",
+  "file": "azure_logs.svg",
+  "source": "https://learn.microsoft.com/en-us/azure/architecture/icons/",
+  "sha256": "0ad6a9688aeaf21d8c2d61b63ae3d36a7bc8d3f1bae8ab4c1ee0f445f0d14a62",
+  "note": "Microsoft allows this icon set in architecture diagrams, training and documentation. Do not crop, flip or distort it.",
+  "hosts": [
+   "azure.com",
+   "azure.net",
+   "windows.net"
+  ]
+ },
+ "azure_monitor": {
+  "title": "Azure Monitor",
+  "file": "azure_monitor.svg",
+  "source": "https://learn.microsoft.com/en-us/azure/architecture/icons/",
+  "sha256": "ff13e9371ef7b98c71e50ec6c55a43de3636fd6d79625b9210d2e431a51244b0",
+  "note": "Microsoft allows this icon set in architecture diagrams, training and documentation. Do not crop, flip or distort it.",
+  "hosts": [
+   "azure.com",
+   "azure.net",
+   "windows.net"
+  ]
+ },
+ "azure_postgres": {
+  "title": "Azure Database for PostgreSQL",
+  "file": "azure_postgres.svg",
+  "source": "https://learn.microsoft.com/en-us/azure/architecture/icons/",
+  "sha256": "bdab07d6380140731717f7508563ad89f58e65f8faa54e1926f3a21d73dcf632",
+  "note": "Microsoft allows this icon set in architecture diagrams, training and documentation. Do not crop, flip or distort it.",
+  "hosts": [
+   "azure.com",
+   "azure.net",
+   "windows.net"
+  ]
+ },
+ "azure_queue": {
+  "title": "Azure Queue Storage",
+  "file": "azure_queue.svg",
+  "source": "https://learn.microsoft.com/en-us/azure/architecture/icons/",
+  "sha256": "023b237eb077ed2d7101012f69bf87d02dfcafd97b0e257a3e2723bca6bffd43",
+  "note": "Microsoft allows this icon set in architecture diagrams, training and documentation. Do not crop, flip or distort it.",
+  "hosts": [
+   "azure.com",
+   "azure.net",
+   "windows.net"
+  ]
+ },
+ "azure_service_bus": {
+  "title": "Azure Service Bus",
+  "file": "azure_service_bus.svg",
+  "source": "https://learn.microsoft.com/en-us/azure/architecture/icons/",
+  "sha256": "cb8e657c577ecdc0c5e5812d1858312dd83203b88c8370baefa1a96d8b027788",
+  "note": "Microsoft allows this icon set in architecture diagrams, training and documentation. Do not crop, flip or distort it.",
+  "hosts": [
+   "azure.com",
+   "azure.net",
+   "windows.net"
+  ]
+ },
+ "azure_sql": {
+  "title": "Azure SQL Database",
+  "file": "azure_sql.svg",
+  "source": "https://learn.microsoft.com/en-us/azure/architecture/icons/",
+  "sha256": "604cd2d930ac9005f7db7e36464b5f26c6ad0f1cddc8b388ad0e166e4055f968",
+  "note": "Microsoft allows this icon set in architecture diagrams, training and documentation. Do not crop, flip or distort it.",
+  "hosts": [
+   "azure.com",
+   "azure.net",
+   "windows.net"
+  ]
+ },
+ "azure_storage": {
+  "title": "Azure Storage",
+  "file": "azure_storage.svg",
+  "source": "https://learn.microsoft.com/en-us/azure/architecture/icons/",
+  "sha256": "dd3760c6db9f0577933def6ce13eb0410004dc4b05f1209c5a43639f67e98653",
+  "note": "Microsoft allows this icon set in architecture diagrams, training and documentation. Do not crop, flip or distort it.",
+  "hosts": [
+   "azure.com",
+   "azure.net",
+   "windows.net"
+  ]
+ },
+ "azure_table": {
+  "title": "Azure Table Storage",
+  "file": "azure_table.svg",
+  "source": "https://learn.microsoft.com/en-us/azure/architecture/icons/",
+  "sha256": "9bd94a40a4fe019013d60bb73b18c9541ae101d2354050f56e4b42f0d552641c",
+  "note": "Microsoft allows this icon set in architecture diagrams, training and documentation. Do not crop, flip or distort it.",
+  "hosts": [
+   "azure.com",
+   "azure.net",
+   "windows.net"
+  ]
+ },
+ "azure_timer": {
+  "title": "Azure timer trigger",
+  "file": "azure_timer.svg",
+  "source": "https://learn.microsoft.com/en-us/azure/architecture/icons/",
+  "sha256": "cbb05ec1dc854402afd27397d5c143bc2e10b6d5967ea2c2733f1ab00df09a53",
+  "note": "Microsoft has no icon for the timer trigger, so this is its Scheduler icon. Microsoft allows this icon set in architecture diagrams, training and documentation. Do not crop, flip or distort it.",
+  "hosts": [
+   "azure.com",
+   "azure.net",
+   "windows.net"
+  ]
+ },
+ "azure_vm": {
+  "title": "Azure Virtual Machines",
+  "file": "azure_vm.svg",
+  "source": "https://learn.microsoft.com/en-us/azure/architecture/icons/",
+  "sha256": "2027d382a419719776acb6671097f8ea11f40998fab2f580e946cdd72a31375b",
+  "note": "Microsoft allows this icon set in architecture diagrams, training and documentation. Do not crop, flip or distort it.",
+  "hosts": [
+   "azure.com",
+   "azure.net",
+   "windows.net"
+  ]
+ },
+ "bigquery": {
+  "title": "BigQuery",
+  "file": "bigquery.svg",
+  "source": "https://cloud.google.com/icons",
+  "sha256": "f306d0ad3c31533f419023babec42db326968ffa7b2b3bbc4e3ece4912994010",
+  "note": "Google offers it for diagrams and documentation. Do not alter it.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "chromium": {
+  "title": "Chromium",
+  "file": "chromium.svg",
+  "source": "https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/app/theme/chromium/product_logo.svg",
+  "sha256": "61aa1a7866e3bd3a036030a360d3c062166a390ddd65025622a381d2564f8b4a",
+  "note": "From the Chromium source code (BSD licence), unmodified.",
+  "anywhere": true
+ },
+ "claude": {
+  "title": "Claude",
+  "file": "claude.svg",
+  "source": "https://www.anthropic.com/press-kit",
+  "sha256": "c7f20452d7f81e075260dad763fc1a39f4b1c2fd4f4e788ba107d97a2efafce1",
+  "note": "Needs permission: Anthropic asks to approve each use of its marks. The rest of the app already shows this one.",
+  "hosts": [
+   "anthropic.com"
+  ]
+ },
+ "clickup": {
+  "title": "ClickUp",
+  "file": "clickup.svg",
+  "source": "https://clickup.com/brand",
+  "sha256": "d85cb9d2d3888dcc10c611a5c9109e3081860f678e9dfeca8dffe8a458e1c90c",
+  "note": "Needs permission: ClickUp asks for written permission before its logo is used. Do not recolour, stretch, rotate or outline it.",
+  "hosts": [
+   "clickup.com"
+  ]
+ },
+ "codex": {
+  "title": "Codex",
+  "file": "codex.svg",
+  "dark": "codex-dark.svg",
+  "source": "https://openai.com/brand/",
+  "sha256": "4ee3d90e3bd2254a6abe5f3c59e5dd9ceb4b4e4e01ce547e2524e3c113ee9dda",
+  "note": "Needs permission: OpenAI allows its marks only within its usage terms, with wide clear space. For Codex its brand page gives this Blossom and the name, not the cloud of the older app.",
+  "hosts": [
+   "openai.com"
+  ]
+ },
+ "computer": {
+  "title": "Computer",
+  "file": "computer.svg",
+  "dark": "computer-dark.svg",
+  "source": "Racky",
+  "sha256": "0cec1ca4078f5be00cfe892576db213bf998b865f21a84aa56289526205d424c",
+  "note": "Neutral drawing made for Racky.",
+  "anywhere": true
+ },
+ "dbt": {
+  "title": "dbt",
+  "file": "dbt.svg",
+  "source": "https://www.getdbt.com/brand-guidelines",
+  "sha256": "64ae3d2463fb15c55b4fbf6815120ea4f2a23ea1ed74c2033fcf5ab29659e76b",
+  "note": "dbt Labs allows it in graphics that show the tools of a data stack, in the same size as the others. Do not recolour it.",
+  "hosts": [
+   "getdbt.com"
+  ]
+ },
+ "dropbox": {
+  "title": "Dropbox",
+  "file": "dropbox.svg",
+  "source": "https://www.dropbox.com/branding",
+  "sha256": "cf8505a5ddd4989b3413e7b0e18ab7a4645f73c13a02631e10828d9718e1481b",
+  "note": "Dropbox allows its glyph in an app that connects to it. Do not alter it.",
+  "hosts": [
+   "dropboxapi.com",
+   "dropbox.com"
+  ]
+ },
+ "duckdb": {
+  "title": "DuckDB",
+  "file": "duckdb.svg",
+  "dark": "duckdb-dark.svg",
+  "source": "https://duckdb.org/design/",
+  "sha256": "e6107cb9cb38c638e199318cb9d0fe94cb845d39483fe7a7fe63dc6686206a4b",
+  "note": "Use only the files DuckDB provides, unmodified.",
+  "anywhere": true
+ },
+ "email": {
+  "title": "Email",
+  "file": "email.svg",
+  "dark": "email-dark.svg",
+  "source": "Racky",
+  "sha256": "39b3e1171fc83daa0966b906f16c3e50d46cc23fd3794b58c2235ee626163195",
+  "note": "Neutral drawing made for Racky.",
+  "anywhere": true
+ },
+ "exchange_rates": {
+  "title": "Exchange rates",
+  "file": "exchange_rates.svg",
+  "dark": "exchange_rates-dark.svg",
+  "source": "Racky",
+  "sha256": "3276da7d8c348cdc7693dc746230f15ebc617f843e9a0d31b38ccdf4a570053f",
+  "note": "Neutral drawing made for Racky.",
+  "anywhere": true
+ },
+ "gcp": {
+  "title": "Google Cloud",
+  "file": "gcp.svg",
+  "source": "https://www.gstatic.com/images/branding/productlogos/google_cloud_2026/v1/192px.svg",
+  "sha256": "761e28c02b4cff23f9ecc0a97bcc7bd86675cebfc7595788a9d4a4f17c2a6efc",
+  "note": "Google offers it for diagrams and documentation. Do not alter it. The gradient is written as small squares of the same colour, because Google stores it as a bitmap.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "gcp_artifact_registry": {
+  "title": "Artifact Registry",
+  "file": "gcp_artifact_registry.svg",
+  "source": "https://cloud.google.com/icons",
+  "sha256": "dfe4358a68add2597daf2237896b9f91b70dae2faf35b5a393e29b58ba10f1d0",
+  "note": "Google gives Artifact Registry no icon of its own since 2026 and uses the DevOps category icon. Do not alter it.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "gcp_compute": {
+  "title": "Compute Engine",
+  "file": "gcp_compute.svg",
+  "source": "https://cloud.google.com/icons",
+  "sha256": "2820eb1c483bb8621bd0433ea0d2c5c76c39c00a301efb254a126f47171ed921",
+  "note": "Google offers it for diagrams and documentation. Do not alter it.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "gcp_firestore": {
+  "title": "Firestore",
+  "file": "gcp_firestore.svg",
+  "source": "https://cloud.google.com/icons",
+  "sha256": "1270e5b1bd337f83d05d881fd86b6c5b241baa982571ca41c87bced19097cde4",
+  "note": "Google gives Firestore no icon of its own since 2026 and uses the Databases category icon. Do not alter it.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "gcp_functions": {
+  "title": "Cloud Run functions",
+  "file": "gcp_functions.svg",
+  "source": "https://cloud.google.com/icons",
+  "sha256": "0d90a8e98e56ddc9a952309d36a40b498a70d29027bfc00f51630cbcfb387464",
+  "note": "Google gives Cloud Run functions no icon of its own since 2026 and uses the Serverless Computing category icon. Do not alter it.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "gcp_iam": {
+  "title": "Google Cloud IAM",
+  "file": "gcp_iam.svg",
+  "source": "https://cloud.google.com/icons",
+  "sha256": "5d4a8fe860fee0e53f24c382ab16eada7fadfeb22197245026e65c37f73194df",
+  "note": "Google gives Google Cloud IAM no icon of its own since 2026 and uses the Security Identity category icon. Do not alter it.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "gcp_logging": {
+  "title": "Cloud Logging",
+  "file": "gcp_logging.svg",
+  "source": "https://cloud.google.com/icons",
+  "sha256": "8ed0c93a6cd7eb8ce0bd74e2f8d875dc6bd54de4b9448bb8f96218a68ab6d11b",
+  "note": "Google gives Cloud Logging no icon of its own since 2026 and uses the Observability category icon. Do not alter it.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "gcp_pubsub": {
+  "title": "Pub/Sub",
+  "file": "gcp_pubsub.svg",
+  "source": "https://cloud.google.com/icons",
+  "sha256": "0cb0690a1ebacb0370beaaaf29e6b875e337c6820c199a9bf8db48b32c8ff9ee",
+  "note": "Google gives Pub/Sub no icon of its own since 2026 and uses the Data Analytics category icon. Do not alter it.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "gcp_run": {
+  "title": "Cloud Run",
+  "file": "gcp_run.svg",
+  "source": "https://cloud.google.com/icons",
+  "sha256": "10c1ba79e35534d09378d7436a6d66ff75c9a2f36faccf3a9a3849633da5be0b",
+  "note": "Google offers it for diagrams and documentation. Do not alter it.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "gcp_scheduler": {
+  "title": "Cloud Scheduler",
+  "file": "gcp_scheduler.svg",
+  "source": "https://cloud.google.com/icons",
+  "sha256": "3cd0a6dac18f91aae3defad538a577e9ff40fbc0d0a5310c05d850ece4eb7911",
+  "note": "Google gives Cloud Scheduler no icon of its own since 2026 and uses the Developer Tools category icon. Do not alter it.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "gcp_secrets": {
+  "title": "Secret Manager",
+  "file": "gcp_secrets.svg",
+  "source": "https://cloud.google.com/icons",
+  "sha256": "5d4a8fe860fee0e53f24c382ab16eada7fadfeb22197245026e65c37f73194df",
+  "note": "Google gives Secret Manager no icon of its own since 2026 and uses the Security Identity category icon. Do not alter it.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "gcp_sql": {
+  "title": "Cloud SQL",
+  "file": "gcp_sql.svg",
+  "source": "https://cloud.google.com/icons",
+  "sha256": "e21b91060b4456294d485f86a26508f6bfffa75e61b9d4e4d892e59e23448297",
+  "note": "Google offers it for diagrams and documentation. Do not alter it.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "gcp_storage": {
+  "title": "Cloud Storage",
+  "file": "gcp_storage.svg",
+  "source": "https://cloud.google.com/icons",
+  "sha256": "a0afa405173c684109314ec2af5caab00c2ebc3a74c46a413e9859e24473e293",
+  "note": "Google offers it for diagrams and documentation. Do not alter it.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "gcp_tasks": {
+  "title": "Cloud Tasks",
+  "file": "gcp_tasks.svg",
+  "source": "https://cloud.google.com/icons",
+  "sha256": "3cd0a6dac18f91aae3defad538a577e9ff40fbc0d0a5310c05d850ece4eb7911",
+  "note": "Google gives Cloud Tasks no icon of its own since 2026 and uses the Developer Tools category icon. Do not alter it.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "github": {
+  "title": "GitHub",
+  "file": "github.svg",
+  "dark": "github-dark.svg",
+  "source": "https://brand.github.com/foundations/logo",
+  "sha256": "ff6a3240028d8f80ceb563df1b8c2fcb0a8aaf72957707de0c17e8c8cf317894",
+  "note": "GitHub allows this mark to show an integration. Only black or white, no effects.",
+  "hosts": [
+   "github.com"
+  ]
+ },
+ "gmail": {
+  "title": "Gmail",
+  "file": "gmail.svg",
+  "source": "https://www.gstatic.com/images/branding/productlogos/gmail_2026/v2/web/192px.svg",
+  "sha256": "e06571fb43c719559dd500d91f35f2c51879537c8d47cd94e0c91ce3f51586c2",
+  "note": "Needs permission: Google approves its product icons through a form. A grid of compatible products is a good use. Do not alter them.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "google": {
+  "title": "Google",
+  "file": "google.svg",
+  "source": "https://www.gstatic.com/images/branding/productlogos/googleg_gradient/v1/48px.svg",
+  "sha256": "666b15335b2b278df7941a8d0f3017bc7ccab29d136187726f5df276cc69cdf2",
+  "note": "Given by Google for sign-in. The gradient is written as small squares of the same colour, because Google stores it as a bitmap.",
+  "hosts": [
+   "googleapis.com",
+   "google.com"
+  ]
+ },
+ "google_ads": {
+  "title": "Google Ads",
+  "file": "google_ads.svg",
+  "source": "https://www.gstatic.com/images/branding/productlogos/ads/v5/192px.svg",
+  "sha256": "c450090f9afd15e1573f2aff355574091897272c49790ef564a0ce8853ec9e86",
+  "note": "Needs permission: Google approves its product icons through a form. A grid of compatible products is a good use. Do not alter them.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "google_analytics": {
+  "title": "Google Analytics",
+  "file": "google_analytics.svg",
+  "source": "https://www.gstatic.com/images/branding/productlogos/google_analytics/v6/192px.svg",
+  "sha256": "8287db88864bb929d1cb6799ad323cc773874a4e8ae4390b497925aca69d8986",
+  "note": "Needs permission: Google approves its product icons through a form. A grid of compatible products is a good use. Do not alter them.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "google_calendar": {
+  "title": "Google Calendar",
+  "file": "google_calendar.svg",
+  "source": "https://www.gstatic.com/images/branding/productlogos/calendar_2026/v2/web/192px.svg",
+  "sha256": "88861b225bc1ba33f63ea32250ec8093a858d1faebf43f2d1f12a91e93eb9560",
+  "note": "Needs permission: Google approves its product icons through a form. The blur is written as a gradient, because macOS does not draw SVG filters. Do not alter it.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "google_drive": {
+  "title": "Google Drive",
+  "file": "google_drive.svg",
+  "source": "https://www.gstatic.com/images/branding/productlogos/drive_2026/v2/web/192px.svg",
+  "sha256": "efd781cde6c1c6ed6361dab57edb3ae7f682c662042d80809a1de65cc09a1cd4",
+  "note": "Needs permission: Google approves its product icons through a form. A grid of compatible products is a good use. Do not alter them.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "google_sheets": {
+  "title": "Google Sheets",
+  "file": "google_sheets.svg",
+  "source": "https://www.gstatic.com/images/branding/productlogos/sheets_2026q3/v1/web/192px.svg",
+  "sha256": "74e149ba55ec78e5da17724b289821691c09d2a70e62a36661fd9c8be7763eaf",
+  "note": "Needs permission: Google approves its product icons through a form. The blur is written as a gradient, because macOS does not draw SVG filters. Do not alter it.",
+  "hosts": [
+   "googleapis.com"
+  ]
+ },
+ "http_api": {
+  "title": "HTTP API",
+  "file": "http_api.svg",
+  "dark": "http_api-dark.svg",
+  "source": "Racky",
+  "sha256": "ee62bfc8b0d8ca34c4e7e2166d567bea322447c5454dd2b85dddbae9c6df43b7",
+  "note": "Neutral drawing made for Racky.",
+  "anywhere": true
+ },
+ "hubspot": {
+  "title": "HubSpot",
+  "file": "hubspot.svg",
+  "source": "https://www.hubspot.com/",
+  "sha256": "c2016c5b557b100bf309c2eb250af5415a7a9048eff67925396d8ca378fda9eb",
+  "note": "Needs permission: HubSpot asks for written permission before its symbol is used. Do not alter it.",
+  "hosts": [
+   "hubapi.com",
+   "hubspot.com"
+  ]
+ },
+ "intercom": {
+  "title": "Intercom",
+  "file": "intercom.svg",
+  "dark": "intercom-dark.svg",
+  "source": "https://www.intercom.com/",
+  "sha256": "fafc577fa4976e8443b8d666706dcdbfcf8af78dd12f011eec75dced3c189ea6",
+  "note": "Intercom allows it inside a program to show accurately how that program works with Intercom.",
+  "hosts": [
+   "intercom.io",
+   "intercom.com"
+  ]
+ },
+ "jira": {
+  "title": "Jira",
+  "file": "jira.svg",
+  "source": "https://atlassian.design/foundations/logos",
+  "sha256": "4f23282070ad6765dcf68762c4cfe8305c3d709f49f00b3119288fef005edb8a",
+  "note": "Atlassian allows the unmodified logo to say that a product is compatible with its own.",
+  "hosts": [
+   "atlassian.net",
+   "atlassian.com"
+  ]
+ },
+ "linear": {
+  "title": "Linear",
+  "file": "linear.svg",
+  "dark": "linear-dark.svg",
+  "source": "https://linear.app/brand",
+  "sha256": "2aa7e1944e1314b7d9dc73715e831d09b1003acb68e230d3c6d4ea89814ef0d7",
+  "note": "Linear suggests this mark for logo grids. Do not alter it or imply endorsement.",
+  "hosts": [
+   "linear.app"
+  ]
+ },
+ "linkedin": {
+  "title": "LinkedIn",
+  "file": "linkedin.svg",
+  "source": "https://www.linkedin.com/",
+  "sha256": "84b53ffaffa05347e92ad0956134a3e38d6880cc897a46fb80ae50225a8a3489",
+  "note": "Needs permission: LinkedIn lists the allowed uses of this mark, and a list of apps is not one of them. Never recolour it.",
+  "hosts": [
+   "linkedin.com"
+  ]
+ },
+ "looker": {
+  "title": "Looker",
+  "file": "looker.svg",
+  "source": "https://cloud.google.com/icons",
+  "sha256": "908b46962267fbc78e622549f11d57c95a79d5be58d2b4a5b00f483c46e1d540",
+  "note": "Google offers it for diagrams and documentation. Do not alter it.",
+  "hosts": [
+   "looker.com"
+  ]
+ },
+ "mac": {
+  "title": "This Mac",
+  "file": "mac.svg",
+  "dark": "mac-dark.svg",
+  "source": "Racky",
+  "sha256": "3814e09f9c2ec18ed252bc4c8eab060a82a9aa7d86a3dd36fa1882b82cb0a24c",
+  "note": "Neutral drawing made for Racky.",
+  "anywhere": true
+ },
+ "mailchimp": {
+  "title": "Mailchimp",
+  "file": "mailchimp.svg",
+  "source": "https://mailchimp.com/about/brand-assets/",
+  "sha256": "03c4f8abb01f13e03884c6449cbc5ed263e203608acae61baf2fee05573dd44c",
+  "note": "Do not alter it, combine it with other marks or imply endorsement.",
+  "hosts": [
+   "mailchimp.com"
+  ]
+ },
+ "mcp": {
+  "title": "Model Context Protocol",
+  "file": "mcp.svg",
+  "dark": "mcp-dark.svg",
+  "source": "https://github.com/modelcontextprotocol/modelcontextprotocol/tree/main/docs/logo",
+  "sha256": "21c917c609ec302fe151cd3833309cb6420406766bbee8d4000eeabdf80b0087",
+  "note": "Mark of the open source project, black or white.",
+  "anywhere": true
+ },
+ "meta": {
+  "title": "Meta",
+  "file": "meta.svg",
+  "source": "https://www.meta.com/",
+  "sha256": "8138009c3d7b945048e32655cfb48dba85c8eb698a4f096f3f5d2f468b70bb15",
+  "note": "Needs permission: Meta says every use of its logo needs approval. Same outline as the icon of meta.com, in one piece so that no joint shows.",
+  "hosts": [
+   "facebook.com",
+   "instagram.com"
+  ]
+ },
+ "microsoft": {
+  "title": "Microsoft",
+  "file": "microsoft.svg",
+  "source": "https://learn.microsoft.com/en-us/entra/identity-platform/howto-add-branding-in-apps",
+  "sha256": "db0911127ea6f4be9945544bd5af732bb5ff3ee182f5583cf91b397d894a4b73",
+  "note": "Microsoft gives this file for its sign-in button. Other uses need a licence.",
+  "hosts": [
+   "microsoft.com",
+   "sharepoint.com"
+  ]
+ },
+ "mixpanel": {
+  "title": "Mixpanel",
+  "file": "mixpanel.svg",
+  "source": "https://brand.mixpanel.com/",
+  "sha256": "e965251683403c6f4a2770f934f8c34f84b62d605674f6abf027473676af9a83",
+  "note": "Needs permission: Mixpanel asks for written permission before its logo is used. From its brand site, unmodified.",
+  "hosts": [
+   "mixpanel.com"
+  ]
+ },
+ "monday": {
+  "title": "monday.com",
+  "file": "monday.svg",
+  "source": "https://monday.com/",
+  "sha256": "aee70133ea2105b0b89d0124e8f67721006e236dcbef14e772f39ba0e5a21d55",
+  "note": "Needs permission: monday.com asks for written approval before its logo is shown. Its press kit gives it only with the name.",
+  "hosts": [
+   "monday.com"
+  ]
+ },
+ "mongodb": {
+  "title": "MongoDB",
+  "file": "mongodb.svg",
+  "dark": "mongodb-dark.svg",
+  "source": "https://www.mongodb.com/company/newsroom/brand-resources",
+  "sha256": "7962598bd867c770f9c934a1a552041a7e1cfdcebbf72417150cfed895b7c71a",
+  "note": "Dark green on light and bright green on dark, as MongoDB shows it. Never recolour it.",
+  "anywhere": true
+ },
+ "mysql": {
+  "title": "MySQL",
+  "file": "mysql.svg",
+  "dark": "mysql-dark.svg",
+  "source": "https://www.mysql.com/about/legal/logos.html",
+  "sha256": "0f87798f082c3ffabcf39d9d3e8c3ab156a5f75ce47422b25e72c9b5470d1f84",
+  "note": "Needs permission: Oracle allows this mark only with a written agreement. The dark version puts it on white.",
+  "anywhere": true
+ },
+ "notion": {
+  "title": "Notion",
+  "file": "notion.svg",
+  "source": "https://notion.notion.site/Logos-6331ef1fc18241f8bae8a4b923b05ce4",
+  "sha256": "b3dd6350b2dc9cbb440d5c185e652ceb0aa3799869ca12ec16350d640641ee16",
+  "note": "Notion asks for this outlined version on backgrounds that are not light.",
+  "hosts": [
+   "notion.com",
+   "notion.so"
+  ]
+ },
+ "outlook": {
+  "title": "Outlook",
+  "file": "outlook.svg",
+  "dark": "outlook-dark.svg",
+  "source": "Racky",
+  "sha256": "39b3e1171fc83daa0966b906f16c3e50d46cc23fd3794b58c2235ee626163195",
+  "note": "Neutral drawing made for Racky. Microsoft does not allow its app icons without a licence.",
+  "hosts": [
+   "graph.microsoft.com"
+  ]
+ },
+ "playwright": {
+  "title": "Playwright",
+  "file": "playwright.svg",
+  "source": "https://playwright.dev/img/playwright-logo.svg",
+  "sha256": "ccf205d5af80f706292b78186bc5f192b78d58d9e97e5368317578418ed7a063",
+  "note": "Logo of the open source project (Apache 2.0), unmodified.",
+  "anywhere": true
+ },
+ "postgres": {
+  "title": "PostgreSQL",
+  "file": "postgres.svg",
+  "source": "https://wiki.postgresql.org/wiki/Logo",
+  "sha256": "6d1d859ae7b75c866304bcfce96b622b42d188173bed930a47586fae446f8801",
+  "note": "Needs permission: the PostgreSQL policy allows the name in true statements, asks first for most other uses and does not want its marks shown with other logos.",
+  "anywhere": true
+ },
+ "python": {
+  "title": "Python",
+  "file": "python.svg",
+  "source": "https://www.python.org/community/logos/",
+  "sha256": "e94ae7e716a8f114e93761fe49038575a455862020509ccdd1551ee2c5f809a2",
+  "note": "The Python foundation allows the unaltered logo to refer to the language. The soft shadow of the download file is left out.",
+  "anywhere": true
+ },
+ "quickbooks": {
+  "title": "QuickBooks",
+  "file": "quickbooks.svg",
+  "source": "https://www.intuit.com/company/press-room/logos/",
+  "sha256": "d9a5b75d78d6ed9749f14e05dbde44bc716332de195527f9f455535ab61b1273",
+  "note": "Needs permission: Intuit offers this logo for editorial use only. Do not alter it.",
+  "hosts": [
+   "intuit.com"
+  ]
+ },
+ "salesforce": {
+  "title": "Salesforce",
+  "file": "salesforce.svg",
+  "source": "https://brand.salesforce.com/",
+  "sha256": "ff9a8a2a76c6e2a3373ad9d304a422a4ae43823448d7d340d8fbfdf900a22511",
+  "note": "Needs permission: Salesforce allows its logos only under a licence or with written permission.",
+  "hosts": [
+   "salesforce.com",
+   "force.com"
+  ]
+ },
+ "shopify": {
+  "title": "Shopify",
+  "file": "shopify.svg",
+  "source": "https://www.shopify.com/brand-assets",
+  "sha256": "f0ed3facb9b97c9fc0af61e8f262a90ab1e7e06f30bcd437b50c94c8224a82bf",
+  "note": "Needs permission: Shopify asks for written authorization before its logo is used. Do not alter it.",
+  "hosts": [
+   "myshopify.com",
+   "shopify.com"
+  ]
+ },
+ "site": {
+  "title": "Website",
+  "file": "site.svg",
+  "dark": "site-dark.svg",
+  "source": "Racky",
+  "sha256": "586dc9b5c54575d9b6204b41c740984fc4f65d2897fe8c4a85672efa077e8ee0",
+  "note": "Neutral drawing made for Racky.",
+  "anywhere": true
+ },
+ "slack": {
+  "title": "Slack",
+  "file": "slack.svg",
+  "source": "https://slack.com/media-kit",
+  "sha256": "ec67dbfee23ff70b588a7238f6fc560b2f3c8aeb31266251b7c9ccb730983387",
+  "note": "Slack allows its unmodified logo without a separate agreement. Do not imply endorsement.",
+  "hosts": [
+   "slack.com"
+  ]
+ },
+ "snowflake": {
+  "title": "Snowflake",
+  "file": "snowflake.svg",
+  "source": "https://www.snowflake.com/brand-guidelines/",
+  "sha256": "73f6582d2cdd9b2e0f4072a739d15f3d70c63c553edb95557195a12b5ce354c4",
+  "note": "Snowflake asks for the registration mark to stay with the symbol. Do not alter it.",
+  "hosts": [
+   "snowflakecomputing.com"
+  ]
+ },
+ "sql": {
+  "title": "SQL",
+  "file": "sql.svg",
+  "dark": "sql-dark.svg",
+  "source": "Racky",
+  "sha256": "fb70bb031e67fc97f5f5f1387e2b6f1dc636aa48f551ce3092ebd1d59ed4ebb5",
+  "note": "Neutral drawing made for Racky.",
+  "anywhere": true
+ },
+ "sqlite": {
+  "title": "SQLite",
+  "file": "sqlite.svg",
+  "dark": "sqlite-dark.svg",
+  "source": "https://www.sqlite.org/images/sqlite370_banner.svg",
+  "sha256": "e8dc3be30a5df26326f6902357088e333134c0454df923df0ecd2c0b14e0e73f",
+  "note": "Feather from the official banner. The dark version keeps the white ground of that banner.",
+  "anywhere": true
+ },
+ "stripe": {
+  "title": "Stripe",
+  "file": "stripe.svg",
+  "source": "https://stripe.com/legal/marks",
+  "sha256": "fc8894b8f369030790ce5ec4295607b13b9b16fa8aa4844d10fa718941077028",
+  "note": "Stripe allows truthful, unmodified use that implies no endorsement.",
+  "hosts": [
+   "stripe.com"
+  ]
+ },
+ "supabase": {
+  "title": "Supabase",
+  "file": "supabase.svg",
+  "source": "https://supabase.com/brand",
+  "sha256": "f8ddce132194bbc66eb28c857bc675da8e3f6cc98755bbbcf1f9e7f26e5a5240",
+  "note": "Use it only to refer to Supabase. Do not change its colours.",
+  "hosts": [
+   "supabase.co",
+   "supabase.com"
+  ]
+ },
+ "trello": {
+  "title": "Trello",
+  "file": "trello.svg",
+  "source": "https://atlassian.design/foundations/logos",
+  "sha256": "6e37cfcfb428640169a1b4b0f8a11d37c847f8e9a37796a3238f3ba62d494c5b",
+  "note": "Atlassian allows the unmodified logo to say that a product is compatible with its own.",
+  "hosts": [
+   "trello.com"
+  ]
+ },
+ "twilio": {
+  "title": "Twilio",
+  "file": "twilio.svg",
+  "source": "https://www.twilio.com/en-us/legal/trademark",
+  "sha256": "b481f7195c53342764aa862524b2db37f0785b17a7a3ee11187386f3b8680166",
+  "note": "Needs permission: Twilio asks for written permission before its logo is used. Do not alter it.",
+  "hosts": [
+   "twilio.com"
+  ]
+ },
+ "typeform": {
+  "title": "Typeform",
+  "file": "typeform.svg",
+  "dark": "typeform-dark.svg",
+  "source": "https://www.typeform.com/",
+  "sha256": "74455338e6eef4b024a365e99346854aa19c2d645a65405b9d62bc04530a0773",
+  "note": "Typeform allows developers to use its marks as shown at typeform.com, within industry standards.",
+  "hosts": [
+   "typeform.com"
+  ]
+ },
+ "webhook": {
+  "title": "Webhook",
+  "file": "webhook.svg",
+  "dark": "webhook-dark.svg",
+  "source": "https://github.com/gilbarbara/logos/blob/main/logos/webhooks.svg",
+  "sha256": "26c2ae60aaf2a652b182848bdb2d6d7905d08d0aa6a7ee8e26ed4ebba6eb683f",
+  "note": "Community drawing in the public domain (CC0). The dark version uses lighter greys.",
+  "anywhere": true
+ },
+ "whatsapp": {
+  "title": "WhatsApp",
+  "file": "whatsapp.svg",
+  "source": "https://www.whatsapp.com/",
+  "sha256": "04b3e2492d3fa33ab3ff933ed5a1474c33893ec8b1aef4a420243be8d1a1b7a4",
+  "note": "Mark shown by whatsapp.com. Do not change the colour or the design, and do not combine it with other marks.",
+  "hosts": [
+   "facebook.com",
+   "whatsapp.com"
+  ]
+ },
+ "wise": {
+  "title": "Wise",
+  "file": "wise.svg",
+  "dark": "wise-dark.svg",
+  "source": "https://wise.com/",
+  "sha256": "45b5c7a1567b8ddc74214a364ffed4b6cd032e691c83f8941e583cb07ab72c57",
+  "note": "Needs permission: Wise asks for written consent before its marks are used. Green for light and for dark, as on wise.com.",
+  "hosts": [
+   "wise.com",
+   "transferwise.com"
+  ]
+ },
+ "zendesk": {
+  "title": "Zendesk",
+  "file": "zendesk.svg",
+  "dark": "zendesk-dark.svg",
+  "source": "https://www.zendesk.com/",
+  "sha256": "5fc218974ddf8d7e33187df835d9056b087d0ab04ebbbcc0ed28dabf3925e59d",
+  "note": "Needs permission: Zendesk asks for written permission, and its creative team approves each use of the symbol alone.",
+  "hosts": [
+   "zendesk.com"
+  ]
+ }
+}

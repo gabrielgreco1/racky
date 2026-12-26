@@ -43,6 +43,7 @@ nonisolated final class SystemNotificationCenter: NSObject, NotificationCenterin
         content.sound = notification.sound ? .default : nil
         var info = ["terminalID": notification.target.terminalID.uuidString, "sessionID": notification.target.sessionID.uuidString]
         if let batch = notification.target.batchID { info["batchID"] = batch }
+        if let pipeline = notification.target.pipeline { info["pipeline"] = pipeline }
         content.userInfo = info
         try? await center.add(UNNotificationRequest(identifier: notification.id, content: content, trigger: nil))
     }
@@ -73,8 +74,10 @@ nonisolated final class SystemNotificationCenter: NSObject, NotificationCenterin
         let info = response.notification.request.content.userInfo
         guard let terminal = (info["terminalID"] as? String).flatMap(UUID.init(uuidString:)),
               let session = (info["sessionID"] as? String).flatMap(UUID.init(uuidString:)) else { return }
+        var target = NotificationTarget(terminalID: terminal, sessionID: session, batchID: info["batchID"] as? String)
+        target.pipeline = info["pipeline"] as? String
         let handler = handler.withLock { $0 }
-        handler?(NotificationTarget(terminalID: terminal, sessionID: session, batchID: info["batchID"] as? String))
+        handler?(target)
     }
 
     /// Com o app em primeiro plano o coordenador já decidiu (suprime só se o pane está visível): o que chega aqui é de outra sessão.

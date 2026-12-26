@@ -71,7 +71,7 @@ let package = Package(
         lib("RackyCore", ["RackyProtocol", "RackyPlatform", "RackyStore", "RackyDocker", postgresNIO], resources: [.copy("Resources/ModelReferences")]),
         // Backend de computadores sem Docker (VMs via apple/containerization). Isolado: RackyDocker e RackyCore não o importam.
         lib("RackyVZ", ["RackyProtocol", "RackyPlatform", "RackyDocker", "RackyCore", containerization, containerizationOCI, containerizationExtras, containerizationOS, containerizationEXT4]),
-        lib("RackyDesignSystem", ["RackyProtocol"], ui: true, resources: [.copy("Resources/Fonts"), .copy("Resources/AgentLogos")]),
+        lib("RackyDesignSystem", ["RackyProtocol"], ui: true, resources: [.copy("Resources/Fonts"), .copy("Resources/AgentLogos"), .copy("Resources/AppLogos")]),
         // T3-05: viewer noVNC (vendorizado, v1.6.0) num WKWebView isolado, servido por esquema local (07 CS-401, 00 T8).
         lib("RackyViewerKit", [], ui: true, resources: [.copy("Resources/Viewer")]),
         lib(
@@ -125,7 +125,7 @@ let package = Package(
             name: "UISnapshotTests",
             // `racky` e Core: a integração de atenção dispara eventos de hook reais pelo helper contra o app em processo.
             dependencies: ["RackyUI", "RackyDesignSystem", "RackyStore", "RackyCore", "RackyProtocol", "RackyPlatform", "racky", snapshotTesting],
-            exclude: ["__Snapshots__"],  // referências PNG do swift-snapshot-testing, lidas por caminho
+            exclude: ["__Snapshots__", "Pipelines/__Snapshots__"],  // referências PNG do swift-snapshot-testing, lidas por caminho
             swiftSettings: mainActorSettings
         ),
     ],

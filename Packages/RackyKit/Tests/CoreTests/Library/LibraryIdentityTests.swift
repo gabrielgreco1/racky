@@ -342,6 +342,8 @@ private func entities(_ f: CatalogFixture, projects: [URL] = []) -> [LibraryEnti
         #expect(await service.updateProjectRoots([]) == false)
         #expect(await service.scanCount == count, "abrir a Library lê o índice, não varre")
         #expect(await service.updateProjectRoots([f.project]) == true)
+        let end = ContinuousClock.now + .seconds(30)
+        while await service.scanCount == count, .now < end { try await Task.sleep(for: .milliseconds(20)) }
         #expect(try await settle(service, for: .milliseconds(500)) == count + 1, "projeto novo: uma varredura em segundo plano")
         await service.stopWatching()
         try await store.close()

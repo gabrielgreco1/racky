@@ -1,0 +1,49 @@
+{
+ "rev": 1,
+ "node": "mixpanel",
+ "mark": {
+  "logo": "mixpanel"
+ },
+ "title": "Mixpanel",
+ "tabs": [
+  {
+   "id": "build",
+   "label": "Being built"
+  },
+  {
+   "id": "code",
+   "label": "Code"
+  }
+ ],
+ "tab": "build",
+ "caption": null,
+ "actions": [],
+ "newer": null,
+ "body": {
+  "kind": "build",
+  "progress": 0.75,
+  "text": "It goes live when all pass.",
+  "checks": [
+   {
+    "text": "Read the official docs",
+    "state": "ok"
+   },
+   {
+    "text": "Sign-in",
+    "state": "ok"
+   },
+   {
+    "text": "Code",
+    "state": "ok"
+   },
+   {
+    "text": "Sample test",
+    "state": "ok"
+   },
+   {
+    "text": "Real test",
+    "state": "waiting"
+   }
+  ]
+ }
+}

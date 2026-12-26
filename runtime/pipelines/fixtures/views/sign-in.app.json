@@ -1,0 +1,53 @@
+{
+ "rev": 1,
+ "id": "si-1",
+ "mark": {
+  "logo": "slack"
+ },
+ "title": "Sign in to Slack",
+ "state": "app",
+ "text": "Slack asks for an app of your own. You do this once.",
+ "steps": [
+  {
+   "text": "Open this ready form, choose your workspace and click Create.",
+   "url": "https://api.slack.com/apps?new_app=1"
+  },
+  {
+   "text": "In Basic Information, under App Credentials, copy the Client ID.",
+   "url": null
+  }
+ ],
+ "url": null,
+ "code": null,
+ "fields": [
+  {
+   "id": "client_id",
+   "label": "Client ID",
+   "secret": false,
+   "help": null
+  }
+ ],
+ "account": null,
+ "goes_to": {
+  "text": "Goes only to slack.com.",
+  "by": null
+ },
+ "actions": [
+  {
+   "id": "sign_in.cancel",
+   "label": "Cancel",
+   "style": "plain",
+   "args": {
+    "id": "si-1"
+   }
+  },
+  {
+   "id": "sign_in.next",
+   "label": "Continue",
+   "style": "primary",
+   "args": {
+    "id": "si-1"
+   }
+  }
+ ]
+}

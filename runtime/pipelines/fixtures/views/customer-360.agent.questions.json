@@ -1,0 +1,69 @@
+{
+ "rev": 1,
+ "agent": {
+  "id": "claude",
+  "title": "Claude Code",
+  "text": "On your Claude plan",
+  "session": "s-1"
+ },
+ "state": {
+  "text": "Waiting for your answers",
+  "tone": "info"
+ },
+ "building": [],
+ "messages": [
+  {
+   "id": "m1",
+   "kind": "user",
+   "title": null,
+   "text": "Every order from the shop, the price lists our supplier e-mails me and the carrier's website, in one clean table. Tell me when something is late.",
+   "tone": "neutral",
+   "mark": null
+  },
+  {
+   "id": "m2",
+   "kind": "step",
+   "title": "Drew the whole pipeline",
+   "text": "3 sources, 1 step, 1 table. Each part lights up when it is ready.",
+   "tone": "ai",
+   "mark": null
+  }
+ ],
+ "questions": [
+  {
+   "id": "q-1",
+   "mark": {
+    "logo": "shopify"
+   },
+   "text": "Which shop is it? Its name or address.",
+   "options": [],
+   "answer": "acme.myshopify.com"
+  },
+  {
+   "id": "q-2",
+   "mark": {
+    "logo": "email"
+   },
+   "text": "Which mailbox gets the supplier's lists, and from which address?",
+   "options": [],
+   "answer": null
+  },
+  {
+   "id": "q-3",
+   "mark": null,
+   "text": "When is an order late?",
+   "options": [
+    "Not delivered by the promised date",
+    "Not shipped after 2 days"
+   ],
+   "answer": null
+  }
+ ],
+ "needs": [],
+ "auto_fix": null,
+ "suggestion": null,
+ "ask": {
+  "placeholder": "Ask for a change",
+  "off": null
+ }
+}

@@ -1,0 +1,119 @@
+{
+ "title": "Add an app",
+ "items": [
+  {
+   "id": "shopify",
+   "mark": {
+    "logo": "shopify"
+   },
+   "title": "Shopify",
+   "text": "webhook",
+   "action": {
+    "id": "add",
+    "label": "Add",
+    "style": "outline",
+    "args": {
+     "app": "shopify",
+     "after": null
+    }
+   }
+  },
+  {
+   "id": "stripe",
+   "mark": {
+    "logo": "stripe"
+   },
+   "title": "Stripe",
+   "text": "webhook",
+   "action": {
+    "id": "add",
+    "label": "Add",
+    "style": "outline",
+    "args": {
+     "app": "stripe",
+     "after": null
+    }
+   }
+  },
+  {
+   "id": "gmail",
+   "mark": {
+    "logo": "gmail"
+   },
+   "title": "Gmail",
+   "text": "mailbox",
+   "action": {
+    "id": "add",
+    "label": "Add",
+    "style": "outline",
+    "args": {
+     "app": "gmail",
+     "after": null
+    }
+   }
+  },
+  {
+   "id": "google_sheets",
+   "mark": {
+    "logo": "google_sheets"
+   },
+   "title": "Google Sheets",
+   "text": "API",
+   "action": {
+    "id": "add",
+    "label": "Add",
+    "style": "outline",
+    "args": {
+     "app": "google_sheets",
+     "after": null
+    }
+   }
+  },
+  {
+   "id": "postgres",
+   "mark": {
+    "logo": "postgres"
+   },
+   "title": "PostgreSQL",
+   "text": "database",
+   "action": {
+    "id": "add",
+    "label": "Add",
+    "style": "outline",
+    "args": {
+     "app": "postgres",
+     "after": null
+    }
+   }
+  },
+  {
+   "id": "webhook",
+   "mark": {
+    "logo": "webhook"
+   },
+   "title": "Any app",
+   "text": "webhook",
+   "action": {
+    "id": "add",
+    "label": "Add",
+    "style": "outline",
+    "args": {
+     "app": "webhook",
+     "after": null
+    }
+   }
+  }
+ ],
+ "more": null,
+ "ask": {
+  "text": "Build a connector for \"Acme ERP\"",
+  "action": {
+   "id": "connector.build",
+   "label": "Build",
+   "style": "outline",
+   "args": {
+    "name": "Acme ERP"
+   }
+  }
+ }
+}

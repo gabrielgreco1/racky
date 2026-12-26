@@ -37,6 +37,8 @@ public enum ProfileOptions {
     public static func allowedExtraFlags(for provider: TerminalProvider) -> [FlagRule] {
         let controlled: Set<String> = [
             "--session-id", "--resume", "--continue", "--last", "--model", "-m", "--effort", "--permission-mode", "--no-daemon",
+            // As travas do conserto de um pipeline: quem as liga é o app, só naquela sessão.
+            "--restricted", "--strict-mcp-config", "--disable-slash-commands", "--no-chrome", "--tools",
         ]
         return ProviderAdapters.adapter(for: provider).flagRules.filter { !controlled.contains($0.flag) }
     }

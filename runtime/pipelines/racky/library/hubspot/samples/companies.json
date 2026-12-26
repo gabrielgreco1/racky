@@ -1,0 +1,25 @@
+[
+ {
+  "id": "5790939450",
+  "properties": {
+   "name": "Acme Brasil", "domain": "acme.example.com", "phone": "+55 11 5550-0100", "industry": "COMPUTER_SOFTWARE",
+   "numberofemployees": "250", "annualrevenue": "12000000", "lifecyclestage": "customer", "city": "São Paulo", "state": "SP",
+   "country": "Brazil", "hs_parent_company_id": "6675245424", "hubspot_owner_id": "910901",
+   "hs_lastmodifieddate": "2026-12-20T18:00:29.013Z", "hs_merged_object_ids": null, "createdate": "2025-03-11T14:02:33.120Z",
+   "hs_object_id": "5790939450"
+  },
+  "createdAt": "2025-03-11T14:02:33.120Z", "updatedAt": "2026-12-20T18:00:29.013Z", "archived": false,
+  "url": "https://app.hubspot.com/contacts/62515/record/0-2/5790939450"
+ },
+ {
+  "id": "6675245424",
+  "properties": {
+   "name": "Acme Holding", "domain": "holding.example.com", "phone": null, "industry": null, "numberofemployees": null,
+   "annualrevenue": null, "lifecyclestage": "opportunity", "city": "Boston", "state": "MA", "country": "United States",
+   "hs_parent_company_id": null, "hubspot_owner_id": null, "hs_lastmodifieddate": "2026-11-02T10:41:17.502Z", "hs_merged_object_ids": null,
+   "createdate": "2025-03-11T14:05:01.884Z", "hs_object_id": "6675245424"
+  },
+  "createdAt": "2025-03-11T14:05:01.884Z", "updatedAt": "2026-11-02T10:41:17.502Z", "archived": false,
+  "url": "https://app.hubspot.com/contacts/62515/record/0-2/6675245424"
+ }
+]

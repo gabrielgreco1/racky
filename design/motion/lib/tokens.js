@@ -765,6 +765,316 @@ window.DS = {
       "hex": "#a5d6a7",
       "alpha": 1.0,
       "css": "#a5d6a7"
+    },
+    "pipelineHalo": {
+      "hex": "#ffffff",
+      "alpha": 0.12156862745098039,
+      "css": "rgba(255, 255, 255, 0.1216)"
+    },
+    "pipelineHaloTile": {
+      "hex": "#ffffff",
+      "alpha": 0.1411764705882353,
+      "css": "rgba(255, 255, 255, 0.1412)"
+    },
+    "pipelineLit": {
+      "hex": "#ffffff",
+      "alpha": 0.07058823529411765,
+      "css": "rgba(255, 255, 255, 0.0706)"
+    },
+    "pipelineShadow": {
+      "hex": "#000000",
+      "alpha": 0.6,
+      "css": "rgba(0, 0, 0, 0.6)"
+    },
+    "pipelineRule": {
+      "hex": "#222429",
+      "alpha": 1.0,
+      "css": "#222429"
+    },
+    "pipelineOutline": {
+      "hex": "#44474e",
+      "alpha": 1.0,
+      "css": "#44474e"
+    },
+    "pipelineSegment": {
+      "hex": "#3a3c42",
+      "alpha": 1.0,
+      "css": "#3a3c42"
+    },
+    "pipelineHover": {
+      "hex": "#26282d",
+      "alpha": 1.0,
+      "css": "#26282d"
+    },
+    "pipelineLane": {
+      "hex": "#121316",
+      "alpha": 1.0,
+      "css": "#121316"
+    },
+    "pipelineTile": {
+      "hex": "#17181b",
+      "alpha": 1.0,
+      "css": "#17181b"
+    },
+    "pipelineSoft": {
+      "hex": "#d6d8dc",
+      "alpha": 1.0,
+      "css": "#d6d8dc"
+    },
+    "pipelineSecond": {
+      "hex": "#b4b7be",
+      "alpha": 1.0,
+      "css": "#b4b7be"
+    },
+    "pipelineFourth": {
+      "hex": "#9a9da5",
+      "alpha": 1.0,
+      "css": "#9a9da5"
+    },
+    "pipelineOff": {
+      "hex": "#8b8f98",
+      "alpha": 1.0,
+      "css": "#8b8f98"
+    },
+    "pipelineFaint": {
+      "hex": "#80848d",
+      "alpha": 1.0,
+      "css": "#80848d"
+    },
+    "pipelineWireDim": {
+      "hex": "#3a3d44",
+      "alpha": 1.0,
+      "css": "#3a3d44"
+    },
+    "pipelineWire": {
+      "hex": "#555962",
+      "alpha": 1.0,
+      "css": "#555962"
+    },
+    "pipelineWireStrong": {
+      "hex": "#6b6f78",
+      "alpha": 1.0,
+      "css": "#6b6f78"
+    },
+    "pipelineDots": {
+      "hex": "#2a2c32",
+      "alpha": 1.0,
+      "css": "#2a2c32"
+    },
+    "pipelineDotsLive": {
+      "hex": "#24262b",
+      "alpha": 1.0,
+      "css": "#24262b"
+    },
+    "pipelineTrack": {
+      "hex": "#34363c",
+      "alpha": 1.0,
+      "css": "#34363c"
+    },
+    "pipelineBar": {
+      "hex": "#565a64",
+      "alpha": 1.0,
+      "css": "#565a64"
+    },
+    "pipelineBuildTrack": {
+      "hex": "#3a3150",
+      "alpha": 1.0,
+      "css": "#3a3150"
+    },
+    "pipelineNew": {
+      "hex": "#7a63bd",
+      "alpha": 1.0,
+      "css": "#7a63bd"
+    },
+    "pipelineDraft": {
+      "hex": "#8f78d6",
+      "alpha": 1.0,
+      "css": "#8f78d6"
+    },
+    "pipelineGoodText": {
+      "hex": "#8fe3b4",
+      "alpha": 1.0,
+      "css": "#8fe3b4"
+    },
+    "pipelineGoodBack": {
+      "hex": "#17301f",
+      "alpha": 1.0,
+      "css": "#17301f"
+    },
+    "pipelineInfoText": {
+      "hex": "#a9c8ff",
+      "alpha": 1.0,
+      "css": "#a9c8ff"
+    },
+    "pipelineInfoBack": {
+      "hex": "#1d2a40",
+      "alpha": 1.0,
+      "css": "#1d2a40"
+    },
+    "pipelineInfoInk": {
+      "hex": "#0f1b30",
+      "alpha": 1.0,
+      "css": "#0f1b30"
+    },
+    "pipelineAIText": {
+      "hex": "#c9b6ff",
+      "alpha": 1.0,
+      "css": "#c9b6ff"
+    },
+    "pipelineAIBack": {
+      "hex": "#2b2342",
+      "alpha": 1.0,
+      "css": "#2b2342"
+    },
+    "pipelineAIInk": {
+      "hex": "#1d1233",
+      "alpha": 1.0,
+      "css": "#1d1233"
+    },
+    "pipelineWarnText": {
+      "hex": "#f2d38a",
+      "alpha": 1.0,
+      "css": "#f2d38a"
+    },
+    "pipelineWarnBack": {
+      "hex": "#332a14",
+      "alpha": 1.0,
+      "css": "#332a14"
+    },
+    "pipelineBadText": {
+      "hex": "#ffb0b1",
+      "alpha": 1.0,
+      "css": "#ffb0b1"
+    },
+    "pipelineBadSoft": {
+      "hex": "#ff9a9c",
+      "alpha": 1.0,
+      "css": "#ff9a9c"
+    },
+    "pipelineBadBack": {
+      "hex": "#3d1e20",
+      "alpha": 1.0,
+      "css": "#3d1e20"
+    },
+    "pipelineBadLine": {
+      "hex": "#6b2f32",
+      "alpha": 1.0,
+      "css": "#6b2f32"
+    },
+    "pipelinePage": {
+      "hex": "#f4f5f7",
+      "alpha": 1.0,
+      "css": "#f4f5f7"
+    },
+    "pipelinePageBar": {
+      "hex": "#dfe2e7",
+      "alpha": 1.0,
+      "css": "#dfe2e7"
+    },
+    "pipelinePageAddress": {
+      "hex": "#3b3e45",
+      "alpha": 1.0,
+      "css": "#3b3e45"
+    },
+    "pipelinePageText": {
+      "hex": "#2a2d33",
+      "alpha": 1.0,
+      "css": "#2a2d33"
+    },
+    "pipelinePageValue": {
+      "hex": "#14161a",
+      "alpha": 1.0,
+      "css": "#14161a"
+    },
+    "pipelinePageThumb": {
+      "hex": "#c2c9d4",
+      "alpha": 1.0,
+      "css": "#c2c9d4"
+    },
+    "pipelinePageLost": {
+      "hex": "#d33a3d",
+      "alpha": 1.0,
+      "css": "#d33a3d"
+    },
+    "pipelinePageLostText": {
+      "hex": "#b3261e",
+      "alpha": 1.0,
+      "css": "#b3261e"
+    },
+    "pipelinePageBadBack": {
+      "hex": "#5a1f20",
+      "alpha": 1.0,
+      "css": "#5a1f20"
+    },
+    "pipelinePageBadText": {
+      "hex": "#ffd3d3",
+      "alpha": 1.0,
+      "css": "#ffd3d3"
+    },
+    "pipelineUsed": {
+      "hex": "#142019",
+      "alpha": 1.0,
+      "css": "#142019"
+    },
+    "pipelineAddBack": {
+      "hex": "#1c2f24",
+      "alpha": 1.0,
+      "css": "#1c2f24"
+    },
+    "pipelineAddText": {
+      "hex": "#b6e3c0",
+      "alpha": 1.0,
+      "css": "#b6e3c0"
+    },
+    "pipelineCutBack": {
+      "hex": "#3a1f1d",
+      "alpha": 1.0,
+      "css": "#3a1f1d"
+    },
+    "pipelineCutText": {
+      "hex": "#f6b9ae",
+      "alpha": 1.0,
+      "css": "#f6b9ae"
+    },
+    "pipelineLost": {
+      "hex": "#2b1718",
+      "alpha": 1.0,
+      "css": "#2b1718"
+    },
+    "pipelineSwitch": {
+      "hex": "#7c5cd6",
+      "alpha": 1.0,
+      "css": "#7c5cd6"
+    },
+    "pipelineGoodLine": {
+      "hex": "#24472f",
+      "alpha": 1.0,
+      "css": "#24472f"
+    },
+    "pipelineWarnLine": {
+      "hex": "#57461a",
+      "alpha": 1.0,
+      "css": "#57461a"
+    },
+    "pipelineInfoLine": {
+      "hex": "#3a5480",
+      "alpha": 1.0,
+      "css": "#3a5480"
+    },
+    "pipelineFound": {
+      "hex": "#131417",
+      "alpha": 1.0,
+      "css": "#131417"
+    },
+    "pipelineBuilding": {
+      "hex": "#101113",
+      "alpha": 1.0,
+      "css": "#101113"
+    },
+    "pipelineLog": {
+      "hex": "#c3c6cc",
+      "alpha": 1.0,
+      "css": "#c3c6cc"
     }
   },
   "terminal": {

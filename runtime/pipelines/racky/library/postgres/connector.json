@@ -1,0 +1,29 @@
+{
+  "racky": 1,
+  "app": "postgres",
+  "title": "PostgreSQL",
+  "short": "Postgres",
+  "logo": "postgres",
+  "kind": "database",
+  "about": "Reads a table or a query and writes rows to a table. Works with RDS, Aurora, Cloud SQL, Azure, Supabase and Neon.",
+  "hosts": ["{host}"],
+  "auth": {"provider": "postgres"},
+  "settings": [
+    {"name": "table", "title": "Table", "hint": "Like orders or sales.orders."},
+    {"name": "query", "title": "Query", "hint": "To read more than a table, like select id, total, updated_at from orders.", "on": "read"},
+    {"name": "cursor", "title": "What changes", "hint": "The column that says what changed, like updated_at or id. Empty reads all.", "on": "read"}
+  ],
+  "asks": {"every": "5m", "about": "With a column that changes, only new and changed rows. Rows deleted in the database are not noticed."},
+  "gives": {"rows": {"about": "One row per row of the table or query, with its own columns.", "key": [], "fields": {}}},
+  "writes": {"how": ["merge", "append"], "about": "Creates the table and the columns that are missing. Never drops anything."},
+  "docs": [
+    "https://www.postgresql.org/docs/current/protocol.html",
+    "https://www.postgresql.org/docs/current/ddl-system-columns.html",
+    "https://www.postgresql.org/docs/current/functions-info.html#FUNCTIONS-INFO-SNAPSHOT",
+    "https://www.postgresql.org/docs/current/view-pg-locks.html",
+    "https://www.postgresql.org/docs/current/sql-insert.html",
+    "https://www.postgresql.org/docs/current/sql-copy.html",
+    "https://www.postgresql.org/docs/current/errcodes-appendix.html"
+  ],
+  "built": {"by": "racky", "at": "2026-12-23", "tested": "sample"}
+}

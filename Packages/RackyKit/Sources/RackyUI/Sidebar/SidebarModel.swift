@@ -37,10 +37,11 @@ final class SidebarModel {
     private(set) var collapsedSessions: Set<UUID> = []
     private(set) var expandedSummaries: Set<UUID> = []
     private(set) var collapsedChildren: Set<UUID> = []
-    /// Seções da barra recolhidas pelo cabeçalho: `agents`, `projects`, `sessions`.
+    /// Seções da barra recolhidas pelo cabeçalho: `pipelines`, `agents`, `projects`, `sessions`.
     private(set) var collapsedSections: Set<String> = []
     /// Agentes do Racky (backlog 25): a seção Agents é a primeira da barra.
     var agents: AgentsController?
+    var pipelines: PipelinesController?
     /// v6: subagentes abertos na barra (computador + tabelas dele); chave `<terminal>/<child>`. Só desta execução.
     private(set) var expandedSubagents: Set<String> = []
     /// v6: agentes com a linha "N finished" aberta (subagentes que já terminaram).
@@ -301,6 +302,13 @@ final class SidebarModel {
         onSelected?(id)
         onNavigate?()
         return true
+    }
+
+    /// A sessão passa a ser a escolhida sem tirar a pessoa da página em que ela está.
+    func selectBehind(_ id: UUID) {
+        guard session(id) != nil else { return }
+        selectedSession = id
+        persist()
     }
 
     /// Sai da sessão que acabou de ser arquivada ou apagada: vai para a vizinha visível (a seguinte, senão a anterior) ou, sem

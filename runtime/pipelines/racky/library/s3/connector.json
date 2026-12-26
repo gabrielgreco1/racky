@@ -1,0 +1,33 @@
+{
+  "racky": 1, "app": "s3", "title": "Amazon S3", "logo": "aws_s3", "kind": "files",
+  "about": "Writes rows to CSV or JSON Lines files, and reads the new files of a folder.",
+  "hosts": ["{bucket}.s3.{region}.amazonaws.com"],
+  "auth": {"optional": true, "fields": [
+    {"name": "access_key_id", "title": "Access key ID", "hint": "Of a user that can only use this bucket.",
+     "where": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html"},
+    {"name": "secret_access_key", "title": "Secret access key", "hint": "AWS shows it once, when you create the key.", "secret": true}]},
+  "settings": [
+    {"name": "bucket", "title": "Bucket", "hint": "Its name, like acme-archive.", "needed": true, "on": "connection"},
+    {"name": "region", "title": "Region", "hint": "Where the bucket is, like us-east-1.", "needed": true, "on": "connection"},
+    {"name": "path", "title": "File", "hint": "To write: hotels/{date}.csv, or .jsonl. Also {year}, {month}, {day}, {hour} and {run}.", "on": "write"},
+    {"name": "folder", "title": "Folder", "hint": "To read: only files that begin with this, like exports/. Empty reads the whole bucket.", "on": "read"},
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings every file.", "on": "read"}],
+  "asks": {"every": "5m", "about": "Each check lists the folder and opens only the files that are new or were replaced."},
+  "gives": {
+    "rows": {"about": "One row per line of each CSV, Excel or JSON file. The columns of the file are in data.", "key": ["file", "line"], "fields": {
+      "file": {"type": "text", "needed": true},
+      "line": {"type": "integer", "needed": true},
+      "data": {"type": "json", "needed": true}}}},
+  "writes": {"how": ["append", "replace"], "every": "5m",
+             "about": "One file per path, up to 50 MB. Append adds rows, with an _id at the end of each. Replace keeps only the last run. Files Racky did not write stay as they are."},
+  "docs": [
+    "https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html",
+    "https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html",
+    "https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html",
+    "https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html",
+    "https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingMetadata.html",
+    "https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-keys.html",
+    "https://docs.aws.amazon.com/AmazonS3/latest/userguide/VirtualHosting.html",
+    "https://docs.aws.amazon.com/AmazonS3/latest/API/API_Error.html"],
+  "built": {"by": "racky", "at": "2026-12-24", "tested": "sample"}
+}

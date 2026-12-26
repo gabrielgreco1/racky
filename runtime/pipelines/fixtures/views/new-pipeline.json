@@ -1,0 +1,108 @@
+{
+ "rev": 1,
+ "name": "new-pipeline",
+ "client": null,
+ "mode": "live",
+ "place": "mac",
+ "badge": {
+  "text": "Empty",
+  "tone": "neutral"
+ },
+ "views": [
+  {
+   "id": "steps",
+   "label": "Steps"
+  },
+  {
+   "id": "where",
+   "label": "Where it runs"
+  }
+ ],
+ "view": "steps",
+ "places": null,
+ "actions": [],
+ "menu": [
+  {
+   "id": "ui.select",
+   "label": "Versions",
+   "style": "plain",
+   "icon": "replay",
+   "args": {
+    "view": "steps",
+    "node": "pipeline",
+    "tab": "versions"
+   }
+  },
+  {
+   "id": "ui.select",
+   "label": "Settings",
+   "style": "plain",
+   "icon": "gear",
+   "args": {
+    "view": "steps",
+    "node": "pipeline",
+    "tab": "settings"
+   }
+  },
+  {
+   "id": "ui.open_web",
+   "label": "Open in browser",
+   "style": "plain",
+   "icon": "arrow"
+  },
+  {
+   "id": "remove",
+   "label": "Remove",
+   "style": "danger",
+   "icon": "cross",
+   "ask": "Take new-pipeline off the list? It runs nowhere. Its folder stays on this Mac."
+  }
+ ],
+ "strip": {
+  "kind": "live",
+  "on": false,
+  "mark": null,
+  "title": null,
+  "text": "Nothing has arrived yet",
+  "count": "0 events today",
+  "action": null
+ },
+ "notice": null,
+ "canvas": {
+  "kind": "live",
+  "size": [
+   776,
+   420
+  ],
+  "fit": [
+   0.7,
+   1.25
+  ],
+  "dots": true,
+  "titles": [],
+  "lanes": [],
+  "nodes": [
+   {
+    "id": "add",
+    "shape": "ghost",
+    "title": "Add an app",
+    "state": "idle",
+    "drag": false,
+    "action": {
+     "id": "ui.add",
+     "label": "Add an app",
+     "style": "plain",
+     "icon": "plus"
+    },
+    "x": 16,
+    "y": 46,
+    "w": 267,
+    "h": 48
+   }
+  ],
+  "wires": [],
+  "pulses": {},
+  "flow": {}
+ },
+ "select": null
+}

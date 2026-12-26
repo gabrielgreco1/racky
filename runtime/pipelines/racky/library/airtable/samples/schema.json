@@ -1,0 +1,250 @@
+{
+ "tables": [
+  {
+   "id": "tblCustomersAAAAA",
+   "name": "Customers",
+   "primaryFieldId": "fldNameAAAAAAAAAA",
+   "fields": [
+    {
+     "id": "fldNameAAAAAAAAAA",
+     "name": "Name",
+     "type": "singleLineText"
+    },
+    {
+     "id": "fldCityAAAAAAAAAA",
+     "name": "City",
+     "type": "singleLineText"
+    }
+   ],
+   "views": [
+    {
+     "id": "viwCustomersAAAAA",
+     "name": "Grid view",
+     "type": "grid"
+    }
+   ]
+  },
+  {
+   "id": "tblOrdersAAAAAAAA",
+   "name": "Orders",
+   "description": "What the store sold.",
+   "primaryFieldId": "fldOrderAAAAAAAAA",
+   "fields": [
+    {
+     "id": "fldOrderAAAAAAAAA",
+     "name": "Order",
+     "type": "singleLineText"
+    },
+    {
+     "id": "fldStatusAAAAAAAA",
+     "name": "Status",
+     "type": "singleSelect",
+     "options": {
+      "choices": [
+       {
+        "id": "selPaidAAAAAAAAAA",
+        "name": "Paid",
+        "color": "blueLight2"
+       },
+       {
+        "id": "selWaitingAAAAAAA",
+        "name": "Waiting",
+        "color": "blueLight2"
+       }
+      ]
+     }
+    },
+    {
+     "id": "fldTotalAAAAAAAAA",
+     "name": "Order total (R$)",
+     "type": "currency",
+     "options": {
+      "precision": 2,
+      "symbol": "R$"
+     }
+    },
+    {
+     "id": "fldDiscountAAAAAA",
+     "name": "Discount",
+     "type": "percent",
+     "options": {
+      "precision": 1
+     }
+    },
+    {
+     "id": "fldItemsAAAAAAAAA",
+     "name": "Items",
+     "type": "number",
+     "options": {
+      "precision": 0
+     }
+    },
+    {
+     "id": "fldWeightAAAAAAAA",
+     "name": "Weight (kg)",
+     "type": "number",
+     "options": {
+      "precision": 3
+     }
+    },
+    {
+     "id": "fldDueAAAAAAAAAAA",
+     "name": "Due date",
+     "type": "date",
+     "options": {
+      "dateFormat": {
+       "name": "iso",
+       "format": "YYYY-MM-DD"
+      }
+     }
+    },
+    {
+     "id": "fldPaidAAAAAAAAAA",
+     "name": "Paid at",
+     "type": "dateTime",
+     "options": {
+      "dateFormat": {
+       "name": "iso",
+       "format": "YYYY-MM-DD"
+      },
+      "timeFormat": {
+       "name": "24hour",
+       "format": "HH:mm"
+      },
+      "timeZone": "America/Sao_Paulo"
+     }
+    },
+    {
+     "id": "fldGiftAAAAAAAAAA",
+     "name": "Gift",
+     "type": "checkbox",
+     "options": {
+      "icon": "check",
+      "color": "greenBright"
+     }
+    },
+    {
+     "id": "fldEmailAAAAAAAAA",
+     "name": "E-mail",
+     "type": "email"
+    },
+    {
+     "id": "fldNotesAAAAAAAAA",
+     "name": "Notes",
+     "type": "multilineText"
+    },
+    {
+     "id": "fldTagsAAAAAAAAAA",
+     "name": "Tags",
+     "type": "multipleSelects",
+     "options": {
+      "choices": [
+       {
+        "id": "selGiftAAAAAAAAAA",
+        "name": "Gift",
+        "color": "blueLight2"
+       },
+       {
+        "id": "selFragileAAAAAAA",
+        "name": "Fragile",
+        "color": "blueLight2"
+       }
+      ]
+     }
+    },
+    {
+     "id": "fldCustomerAAAAAA",
+     "name": "Customer",
+     "type": "multipleRecordLinks",
+     "options": {
+      "linkedTableId": "tblCustomersAAAAA",
+      "isReversed": false,
+      "prefersSingleRecordLink": true
+     }
+    },
+    {
+     "id": "fldCityAAAAAAAAAA",
+     "name": "Customer city",
+     "type": "multipleLookupValues",
+     "options": {
+      "isValid": true,
+      "recordLinkFieldId": "fldCustomerAAAAAA",
+      "fieldIdInLinkedTable": "fldCityAAAAAAAAAA",
+      "result": {
+       "type": "singleLineText"
+      }
+     }
+    },
+    {
+     "id": "fldSellerAAAAAAAA",
+     "name": "Seller",
+     "type": "singleCollaborator"
+    },
+    {
+     "id": "fldFilesAAAAAAAAA",
+     "name": "Files",
+     "type": "multipleAttachments",
+     "options": {
+      "isReversed": false
+     }
+    },
+    {
+     "id": "fldNetAAAAAAAAAAA",
+     "name": "Net",
+     "type": "formula",
+     "options": {
+      "isValid": true,
+      "formula": "{fldTotalAAAAAAAAA}*(1-{fldDiscountAAAAAA})",
+      "referencedFieldIds": [
+       "fldTotalAAAAAAAAA",
+       "fldDiscountAAAAAA"
+      ],
+      "result": {
+       "type": "currency",
+       "options": {
+        "precision": 2,
+        "symbol": "R$"
+       }
+      }
+     }
+    },
+    {
+     "id": "fldEachAAAAAAAAAA",
+     "name": "Price of each",
+     "type": "formula",
+     "options": {
+      "isValid": true,
+      "formula": "{fldTotalAAAAAAAAA}/{fldItemsAAAAAAAAA}",
+      "referencedFieldIds": [
+       "fldTotalAAAAAAAAA",
+       "fldItemsAAAAAAAAA"
+      ],
+      "result": {
+       "type": "number",
+       "options": {
+        "precision": 2
+       }
+      }
+     }
+    },
+    {
+     "id": "fldNumberAAAAAAAA",
+     "name": "Nº",
+     "type": "autoNumber"
+    },
+    {
+     "id": "fldOpenAAAAAAAAAA",
+     "name": "Open",
+     "type": "button"
+    }
+   ],
+   "views": [
+    {
+     "id": "viwOrdersAAAAAAAA",
+     "name": "Grid view",
+     "type": "grid"
+    }
+   ]
+  }
+ ]
+}

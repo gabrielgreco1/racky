@@ -1,0 +1,15 @@
+{
+ "headers": {"Content-Type": "application/json", "X-HubSpot-Request-Timestamp": "1797789606045"},
+ "body": [
+  {
+   "eventId": 3816279343, "subscriptionId": 28, "portalId": 62515, "appId": 1160452, "occurredAt": 1797789605433,
+   "subscriptionType": "object.propertyChange", "attemptNumber": 0, "objectId": 7891023, "changeSource": "CRM_UI", "objectTypeId": "0-3",
+   "sourceId": "userId:910901", "propertyName": "dealstage", "propertyValue": "contractsent"
+  },
+  {
+   "eventId": 3816279344, "subscriptionId": 29, "portalId": 62515, "appId": 1160452, "occurredAt": 1797789605433,
+   "subscriptionType": "object.propertyChange", "attemptNumber": 0, "objectId": 7891023, "changeSource": "CRM_UI", "objectTypeId": "0-3",
+   "sourceId": "userId:910901", "propertyName": "amount", "propertyValue": "1500.00"
+  }
+ ]
+}

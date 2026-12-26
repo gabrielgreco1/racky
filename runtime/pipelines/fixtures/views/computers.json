@@ -1,0 +1,33 @@
+{
+ "rev": 1,
+ "title": "Computers",
+ "text": "Each agent that opens a website gets its own computer.",
+ "off": null,
+ "empty": null,
+ "items": [
+  {
+   "id": "hotels-1",
+   "title": "hotels-1",
+   "text": "Codex, opening hotels.example",
+   "where": "This Mac",
+   "state": {
+    "text": "Working",
+    "tone": "ai"
+   },
+   "session": "s-3",
+   "picture": null
+  },
+  {
+   "id": "carrier-1",
+   "title": "carrier-1",
+   "text": "Browser, every morning",
+   "where": "AWS, us-east-1",
+   "state": {
+    "text": "Off until 06:00",
+    "tone": "neutral"
+   },
+   "session": null,
+   "picture": null
+  }
+ ]
+}

@@ -83,6 +83,9 @@ public actor PTYClient {
         let backlog = PTYBacklogGauge()
         /// Fim do replay do último snapshot: só quadros ao vivo (`seq` >= isto) contam para o limite de backlog.
         var replayEndSeq: UInt64 = 0
+        /// A saída perguntada depois do attach, à espera do fim do replay.
+        var ended: ExitInfo?
+        var exitTold = false
     }
 
     private var configuration: PTYClientConfiguration
@@ -398,7 +401,23 @@ public actor PTYClient {
             throw error
         }
         guard case .attachSnapshot(_, let snapshot) = reply else { throw PTYClientError.unexpectedReply }
+        Task { await askIfEnded(sessionID) }
         return PTYAttachment(snapshot: snapshot, updates: stream, backlog: routes[sessionID]?.backlog ?? PTYBacklogGauge())
+    }
+
+    /// O daemon só avisa da saída quem já está ligado. A de um programa que terminou antes do attach é perguntada: sem isso o terminal ficava
+    /// "running" para sempre.
+    private func askIfEnded(_ id: SessionID) async {
+        guard let summary = try? await list().first(where: { $0.sessionID == id }), summary.state == .exited, let exit = summary.exit else { return }
+        routes[id]?.ended = exit
+        tellIfEnded(id)
+    }
+
+    /// Depois do que o programa escreveu, e uma vez só.
+    private func tellIfEnded(_ id: SessionID) {
+        guard let route = routes[id], let exit = route.ended, !route.exitTold, !route.awaitingSnapshot, (route.validator.expectedSeq ?? 0) >= route.replayEndSeq else { return }
+        routes[id]?.exitTold = true
+        route.continuation.yield(.event(.exit(exit)))
     }
 
     /// Pede um `snapshot` novo (o consumidor recebe `.snapshot` e refaz o emulador).
@@ -446,6 +465,7 @@ public actor PTYClient {
             route.replayEndSeq = snapshot.endSeq
             routes[snapshot.sessionID] = route
             route.continuation.yield(.snapshot(snapshot))
+            tellIfEnded(snapshot.sessionID)
         }
         pending.removeValue(forKey: id)?.resume(returning: reply)
     }
@@ -463,6 +483,10 @@ public actor PTYClient {
             routes[event.sessionID]?.continuation.yield(.event(.sessionGone))
             routes[event.sessionID]?.continuation.finish()
             routes[event.sessionID] = nil
+        case .exit:
+            guard routes[event.sessionID]?.exitTold == false else { return }
+            routes[event.sessionID]?.exitTold = true
+            routes[event.sessionID]?.continuation.yield(.event(event.payload))
         default:
             routes[event.sessionID]?.continuation.yield(.event(event.payload))
         }
@@ -485,6 +509,7 @@ public actor PTYClient {
             }
             routes[output.sessionID] = route
             route.continuation.yield(.output(output))
+            tellIfEnded(output.sessionID)
         case .gap, .overlap:
             // Buraco ou sobreposição: o stream não é confiável; refaz com snapshot.
             route.awaitingSnapshot = true

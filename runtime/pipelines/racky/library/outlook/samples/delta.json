@@ -1,0 +1,26 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#Collection(message)",
+  "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/mailfolders('inbox')/messages/delta?$deltatoken=GwcBoTmPuoGNlgXgF1nyUNMXY",
+  "value": [
+    {
+      "@odata.type": "#microsoft.graph.message",
+      "@odata.etag": "W/\"CQAAABYAAADmStockDec23AAAnjjuZ\"",
+      "receivedDateTime": "2026-12-23T09:31:07Z",
+      "subject": "Daily stock, Dec 23",
+      "id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AStockDec23AAA=",
+      "from": {
+        "emailAddress": {
+          "name": "José from Supplier",
+          "address": "reports@supplier.example"
+        }
+      }
+    },
+    {
+      "@odata.type": "#microsoft.graph.message",
+      "id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0ADeletedAAA=",
+      "@removed": {
+        "reason": "deleted"
+      }
+    }
+  ]
+}

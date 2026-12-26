@@ -1,0 +1,152 @@
+{
+ "rev": 1,
+ "node": "hotels",
+ "mark": {
+  "logo": "@hotel-prices/hotels_example"
+ },
+ "title": "hotels.example",
+ "tabs": [
+  {
+   "id": "plan",
+   "label": "Plan"
+  },
+  {
+   "id": "code",
+   "label": "Code"
+  },
+  {
+   "id": "terminal",
+   "label": "Terminal"
+  }
+ ],
+ "tab": "plan",
+ "caption": "acme-data, us-east-1. Under US$ 1 a month",
+ "actions": [
+  {
+   "id": "fix.keep",
+   "label": "Keep the fix",
+   "style": "outline",
+   "args": {
+    "plan": "p-2"
+   }
+  },
+  {
+   "id": "plan.approve",
+   "label": "Update AWS",
+   "style": "primary",
+   "args": {
+    "plan": "p-2",
+    "hash": "81aa"
+   }
+  }
+ ],
+ "newer": null,
+ "body": {
+  "kind": "plan",
+  "question": null,
+  "does": "create",
+  "columns": [
+   "Will create",
+   "Name",
+   "Detail"
+  ],
+  "rows": [
+   {
+    "mark": {
+     "logo": "aws_lambda"
+    },
+    "kind": "Lambda",
+    "name": "run",
+    "detail": "Runs the 5 steps, tries 3 times",
+    "change": "update",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
+   },
+   {
+    "mark": {
+     "logo": "aws_lambda"
+    },
+    "kind": "Lambda",
+    "name": "in",
+    "detail": "Receives webhooks",
+    "change": "create",
+    "state": "todo",
+    "public": true,
+    "keeps": false,
+    "error": null
+   },
+   {
+    "mark": {
+     "logo": "aws_dynamodb"
+    },
+    "kind": "DynamoDB",
+    "name": "state",
+    "detail": "Another key",
+    "change": "replace",
+    "state": "todo",
+    "public": false,
+    "keeps": true,
+    "error": null
+   },
+   {
+    "mark": {
+     "logo": "slack"
+    },
+    "kind": "Connection",
+    "name": "Slack (Acme)",
+    "detail": "Your sign-in, goes only to slack.com",
+    "change": "create",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
+   },
+   {
+    "mark": {
+     "logo": "aws_s3"
+    },
+    "kind": "S3",
+    "name": "files",
+    "detail": "The rows of each run",
+    "change": "keep",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
+   }
+  ],
+  "warnings": [
+   "Undoes the fix of Dec 23 to hotels.example",
+   "The table racky-hotel-prices-state has data and will be created again, empty."
+  ],
+  "keep_data": null,
+  "accounts": [
+   {
+    "id": "acme-data",
+    "label": "acme-data",
+    "text": "Ana, us-east-1",
+    "selected": true
+   },
+   {
+    "id": "acme-dev",
+    "label": "acme-dev",
+    "text": "Ana, us-east-1",
+    "selected": false
+   }
+  ],
+  "files": [
+   {
+    "path": "racky-hotel-prices-app.json",
+    "label": "CloudFormation"
+   },
+   {
+    "path": "racky-hotel-prices-data.json",
+    "label": "CloudFormation, files"
+   }
+  ],
+  "cost": "Under US$ 1 a month",
+  "hash": "81aa"
+ }
+}

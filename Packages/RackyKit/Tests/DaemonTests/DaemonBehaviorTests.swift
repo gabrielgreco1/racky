@@ -2,6 +2,7 @@
 import RackyProtocol
 import Darwin
 import Foundation
+import Synchronization
 import Testing
 
 @testable import RackyPlatform
@@ -231,6 +232,35 @@ import Testing
             await #expect(throws: PTYClientError.self) { try await client.resize(sessionID: create.sessionID, cols: 80, rows: 24) }
             try await client.forget(sessionID: create.sessionID)
             #expect(try await client.list().isEmpty)
+            await client.stop()
+        }
+    }
+
+    /// Um programa que termina entre o create e o attach: o daemon só avisa quem já está ligado, e o terminal ficava "running" para sempre.
+    @Test(arguments: [true, false]) func theExitIsToldOnceAndAfterTheOutput(_ endsBeforeTheAttach: Bool) async throws {
+        try await withDaemon { harness in
+            let client = harness.makeClient()
+            try await client.start()
+            let create = makeCreate(["/bin/sh", "-c", endsBeforeTheAttach ? "echo bye-bye; exit 3" : "read line; echo bye-bye; exit 3"])
+            _ = try await client.create(create)
+            if endsBeforeTheAttach { try await eventually("exited") { (try? await client.list().first?.state) == .exited } }
+            let attachment = try await client.attach(sessionID: create.sessionID, cols: 100, rows: 30)
+            let said = Mutex((text: "", exits: [Int32?]()))
+            let reader = Task {
+                for await update in attachment.updates {
+                    switch update {
+                    case .output(let output): said.withLock { $0.text += String(decoding: output.bytes, as: UTF8.self) }
+                    case .event(.exit(let info)): said.withLock { $0.exits.append($0.text.contains("bye-bye") ? info.code : -1) }
+                    default: break
+                    }
+                }
+            }
+            defer { reader.cancel() }
+            if !endsBeforeTheAttach { try await client.sendInput(sessionID: create.sessionID, origin: .key, bytes: data("\n")) }
+            try await eventually("the exit is told") { !said.withLock { $0.exits }.isEmpty }
+            _ = try await client.list()
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(said.withLock { $0.exits } == [3])
             await client.stop()
         }
     }

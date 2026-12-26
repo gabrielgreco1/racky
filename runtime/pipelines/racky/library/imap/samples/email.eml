@@ -1,0 +1,53 @@
+Return-Path: <reports@supplier.example>
+Received: from mail.supplier.example (mail.supplier.example [192.0.2.25])
+	by mx.example.com with ESMTPS id q7si1184402
+	for <ana@example.com>; Wed, 23 Dec 2026 09:31:07 +0000
+Message-ID: <20261223063105.4411@supplier.example>
+Date: Wed, 23 Dec 2026 06:31:05 -0300
+From: =?utf-8?q?Jos=C3=A9_from_Supplier?= <reports@supplier.example>
+To: Ana Souza <ana@example.com>
+Subject: Daily stock, Dec 23
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="outer"
+
+--outer
+Content-Type: multipart/alternative; boundary="inner"
+
+--inner
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Hi Ana,
+
+Here is the stock of today. T-shirt L is sold out.
+
+Jos=C3=A9
+Supplier
+
+--inner
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+<html>
+<head>
+<meta http-equiv=3D"Content-Type" content=3D"text/html; charset=3Dutf-8">
+</head>
+<body>
+<p>Hi Ana,</p>
+<p>Here is the stock of today. T-shirt L is sold out.</p>
+<p>Jos=C3=A9<br>
+Supplier</p>
+</body>
+</html>
+
+--inner--
+
+--outer
+Content-Type: text/csv; name="stock-2026-12-23.csv"
+Content-Disposition: attachment; filename="stock-2026-12-23.csv"
+Content-Transfer-Encoding: base64
+
+c2t1LG5hbWUsc3RvY2sscHJpY2UKVFNISVJULU0sVC1zaGlydCBNLDQyLDU5LjkwClRTSElSVC1M
+LFQtc2hpcnQgTCwwLDU5LjkwCk1VRy0wMSxNdWcsMTM3LDM0LjUwCg==
+
+--outer--

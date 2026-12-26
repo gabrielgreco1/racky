@@ -1,0 +1,27 @@
+{
+  "racky": 1,
+  "app": "sqlite",
+  "title": "SQLite",
+  "logo": "sqlite",
+  "kind": "database",
+  "about": "Tables in one file on this Mac. Nothing to sign in to and nothing to pay. Also reads the file of another app.",
+  "settings": [
+    {"name": "file", "title": "File", "hint": "The full path, like /Users/ana/shop.sqlite3. Empty is the file of this pipeline."},
+    {"name": "table", "title": "Table", "hint": "Like orders."},
+    {"name": "query", "title": "Query", "hint": "To read more than a table, like select id, total, updated_at from orders.", "on": "read"},
+    {"name": "cursor", "title": "What changes", "hint": "The column that says what changed, like updated_at or id. Empty reads all.", "on": "read"}
+  ],
+  "asks": {"every": "1m", "about": "With a column that changes, only new and changed rows. Rows deleted from the file are not noticed."},
+  "gives": {"rows": {"about": "One row per row of the table or query, with its own columns.", "key": [], "fields": {}}},
+  "writes": {"how": ["merge", "append"], "about": "Creates what is missing, and a view of each table for other programs. Never drops any."},
+  "docs": [
+    "https://www.sqlite.org/datatype3.html",
+    "https://www.sqlite.org/lang_datefunc.html",
+    "https://www.sqlite.org/lang_upsert.html",
+    "https://www.sqlite.org/wal.html",
+    "https://www.sqlite.org/lockingv3.html",
+    "https://www.sqlite.org/rowidtable.html",
+    "https://www.sqlite.org/uri.html"
+  ],
+  "built": {"by": "racky", "at": "2026-12-24", "tested": "sample"}
+}

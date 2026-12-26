@@ -1,0 +1,57 @@
+{
+ "rev": 1,
+ "title": "Sessions",
+ "text": "Every agent running on this Mac. Write here or in Racky, it is the same conversation.",
+ "rows": [
+  {
+   "id": "s-1",
+   "mark": {
+    "logo": "claude"
+   },
+   "title": "customer-360",
+   "text": "Claude Code, building 2 apps",
+   "state": {
+    "text": "Working",
+    "tone": "ai"
+   }
+  },
+  {
+   "id": "s-2",
+   "mark": {
+    "logo": "claude"
+   },
+   "title": "hotel-prices",
+   "text": "Claude Code, fix ready",
+   "state": {
+    "text": "Waiting for you",
+    "tone": "info"
+   }
+  },
+  {
+   "id": "s-3",
+   "mark": {
+    "logo": "codex"
+   },
+   "title": "Mixpanel connector",
+   "text": "Codex, started by customer-360",
+   "state": {
+    "text": "Working",
+    "tone": "ai"
+   }
+  },
+  {
+   "id": "s-4",
+   "mark": {
+    "logo": "claude"
+   },
+   "title": "orders-sync",
+   "text": "Claude Code, 2 days ago",
+   "state": {
+    "text": "Finished",
+    "tone": "neutral"
+   }
+  }
+ ],
+ "off": null,
+ "empty": null
+}

@@ -1,0 +1,24 @@
+{
+ "rev": 1,
+ "status": null,
+ "here": [],
+ "new": {
+  "id": "ui.new",
+  "label": "New pipeline",
+  "style": "primary",
+  "icon": "plus"
+ },
+ "needs": [],
+ "pipelines": [],
+ "agents": [],
+ "empty": {
+  "title": "No pipelines yet",
+  "text": "Tell Claude what data you need and where it should end up.",
+  "action": {
+   "id": "ui.new",
+   "label": "New pipeline",
+   "style": "primary",
+   "icon": "plus"
+  }
+ }
+}

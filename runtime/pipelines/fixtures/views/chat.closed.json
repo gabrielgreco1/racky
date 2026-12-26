@@ -1,0 +1,34 @@
+{
+ "rev": 1,
+ "id": "s-1",
+ "title": "customer-360",
+ "mark": {
+  "logo": "claude"
+ },
+ "state": {
+  "text": "Racky is closed",
+  "tone": "neutral"
+ },
+ "messages": [
+  {
+   "id": "m1",
+   "role": "user",
+   "text": "Connect every app Acme uses into one customer table.",
+   "tool": null,
+   "at": "14:02"
+  },
+  {
+   "id": "m2",
+   "role": "assistant",
+   "text": "Acme uses **10 apps**. Five of them can call us the moment something happens, so those come in by webhook:\n\n- Shopify, Stripe, WhatsApp, HubSpot, Google Calendar\n- PostgreSQL, Google Sheets, Mixpanel and LinkedIn Ads are asked every 15 minutes\n- the carrier has no API, so a browser opens its site every morning\n\nI will split this between 3 agents.",
+   "tool": null,
+   "at": "14:02"
+  }
+ ],
+ "older": null,
+ "asks": null,
+ "ask": {
+  "placeholder": "Write to Claude Code",
+  "off": "Open Racky to use this."
+ }
+}

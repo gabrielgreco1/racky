@@ -1,0 +1,612 @@
+{
+ "rev": 1,
+ "name": "hotel-prices",
+ "client": null,
+ "mode": "runs",
+ "place": "aws",
+ "badge": {
+  "text": "Waiting for you",
+  "tone": "info"
+ },
+ "views": [
+  {
+   "id": "steps",
+   "label": "Steps"
+  },
+  {
+   "id": "where",
+   "label": "Where it runs"
+  }
+ ],
+ "view": "steps",
+ "places": null,
+ "actions": [
+  {
+   "id": "run",
+   "label": "Run now",
+   "style": "outline",
+   "icon": "play"
+  }
+ ],
+ "menu": [
+  {
+   "id": "pause",
+   "label": "Pause",
+   "style": "plain",
+   "icon": "pause",
+   "ask": "Pause hotel-prices? Nothing is lost. What arrives waits until you resume."
+  },
+  {
+   "id": "ui.select",
+   "label": "Versions",
+   "style": "plain",
+   "icon": "replay",
+   "args": {
+    "view": "steps",
+    "node": "pipeline",
+    "tab": "versions"
+   }
+  },
+  {
+   "id": "ui.select",
+   "label": "Settings",
+   "style": "plain",
+   "icon": "gear",
+   "args": {
+    "view": "steps",
+    "node": "pipeline",
+    "tab": "settings"
+   }
+  },
+  {
+   "id": "ui.open_web",
+   "label": "Open in browser",
+   "style": "plain",
+   "icon": "arrow"
+  },
+  {
+   "id": "remove",
+   "label": "Remove from AWS",
+   "style": "danger",
+   "icon": "cross"
+  }
+ ],
+ "strip": {
+  "kind": "runs",
+  "label": "Last 30 runs",
+  "bars": [
+   {
+    "h": 13,
+    "tone": "neutral",
+    "run": 184,
+    "title": "Run 184"
+   },
+   {
+    "h": 15,
+    "tone": "neutral",
+    "run": 185,
+    "title": "Run 185"
+   },
+   {
+    "h": 12,
+    "tone": "neutral",
+    "run": 186,
+    "title": "Run 186"
+   },
+   {
+    "h": 14,
+    "tone": "neutral",
+    "run": 187,
+    "title": "Run 187"
+   },
+   {
+    "h": 13,
+    "tone": "neutral",
+    "run": 188,
+    "title": "Run 188"
+   },
+   {
+    "h": 16,
+    "tone": "neutral",
+    "run": 189,
+    "title": "Run 189"
+   },
+   {
+    "h": 14,
+    "tone": "neutral",
+    "run": 190,
+    "title": "Run 190"
+   },
+   {
+    "h": 12,
+    "tone": "neutral",
+    "run": 191,
+    "title": "Run 191"
+   },
+   {
+    "h": 13,
+    "tone": "neutral",
+    "run": 192,
+    "title": "Run 192"
+   },
+   {
+    "h": 15,
+    "tone": "neutral",
+    "run": 193,
+    "title": "Run 193"
+   },
+   {
+    "h": 14,
+    "tone": "neutral",
+    "run": 194,
+    "title": "Run 194"
+   },
+   {
+    "h": 21,
+    "tone": "ai",
+    "run": 195,
+    "title": "Run 195, fixed by Claude"
+   },
+   {
+    "h": 13,
+    "tone": "neutral",
+    "run": 196,
+    "title": "Run 196"
+   },
+   {
+    "h": 12,
+    "tone": "neutral",
+    "run": 197,
+    "title": "Run 197"
+   },
+   {
+    "h": 15,
+    "tone": "neutral",
+    "run": 198,
+    "title": "Run 198"
+   },
+   {
+    "h": 14,
+    "tone": "neutral",
+    "run": 199,
+    "title": "Run 199"
+   },
+   {
+    "h": 13,
+    "tone": "neutral",
+    "run": 200,
+    "title": "Run 200"
+   },
+   {
+    "h": 14,
+    "tone": "neutral",
+    "run": 201,
+    "title": "Run 201"
+   },
+   {
+    "h": 16,
+    "tone": "neutral",
+    "run": 202,
+    "title": "Run 202"
+   },
+   {
+    "h": 13,
+    "tone": "neutral",
+    "run": 203,
+    "title": "Run 203"
+   },
+   {
+    "h": 12,
+    "tone": "neutral",
+    "run": 204,
+    "title": "Run 204"
+   },
+   {
+    "h": 14,
+    "tone": "neutral",
+    "run": 205,
+    "title": "Run 205"
+   },
+   {
+    "h": 15,
+    "tone": "neutral",
+    "run": 206,
+    "title": "Run 206"
+   },
+   {
+    "h": 13,
+    "tone": "neutral",
+    "run": 207,
+    "title": "Run 207"
+   },
+   {
+    "h": 14,
+    "tone": "neutral",
+    "run": 208,
+    "title": "Run 208"
+   },
+   {
+    "h": 12,
+    "tone": "neutral",
+    "run": 209,
+    "title": "Run 209"
+   },
+   {
+    "h": 13,
+    "tone": "neutral",
+    "run": 210,
+    "title": "Run 210"
+   },
+   {
+    "h": 15,
+    "tone": "neutral",
+    "run": 211,
+    "title": "Run 211"
+   },
+   {
+    "h": 14,
+    "tone": "neutral",
+    "run": 212,
+    "title": "Run 212"
+   },
+   {
+    "h": 22,
+    "tone": "info",
+    "run": 213,
+    "title": "Run 213, waiting for you"
+   }
+  ],
+  "text": "28 clean, 1 fixed by Claude, 1 waiting",
+  "action": {
+   "id": "replay",
+   "label": "Replay run 213",
+   "style": "plain",
+   "icon": "replay",
+   "args": {
+    "run": 213
+   },
+   "off": "Run 213 stopped before it read everything."
+  }
+ },
+ "notice": null,
+ "canvas": {
+  "kind": "steps",
+  "size": [
+   860,
+   456
+  ],
+  "fit": [
+   0.7,
+   1.25
+  ],
+  "dots": true,
+  "titles": [],
+  "lanes": [],
+  "nodes": [
+   {
+    "id": "start",
+    "shape": "card",
+    "mark": {
+     "icon": "clock"
+    },
+    "title": "Daily",
+    "text": "06:00",
+    "mono": false,
+    "state": "ok",
+    "drag": true,
+    "body": [],
+    "foot": {
+     "text": "Next: tomorrow",
+     "tone": "neutral"
+    },
+    "w": 120,
+    "h": 92,
+    "x": 14,
+    "y": 176
+   },
+   {
+    "id": "hotels",
+    "shape": "card",
+    "mark": {
+     "logo": "@hotel-prices/hotels_example"
+    },
+    "title": "hotels.example",
+    "text": "Cloud computer",
+    "mono": false,
+    "state": "needs_you",
+    "drag": true,
+    "body": [
+     {
+      "type": "page",
+      "address": "hotels.example/floripa",
+      "lines": [
+       [
+        "Praia Norte",
+        "R$ 412"
+       ],
+       [
+        "Lagoa Inn",
+        "R$ 298"
+       ],
+       [
+        "Casa do Morro",
+        "R$ 530"
+       ]
+      ],
+      "bar": {
+       "text": "GET /api/v2/rates 200",
+       "tone": "neutral"
+      }
+     }
+    ],
+    "foot": {
+     "text": "Fix ready for you",
+     "tone": "info"
+    },
+    "w": 204,
+    "h": 206,
+    "x": 176,
+    "y": 28
+   },
+   {
+    "id": "exchange-rates",
+    "shape": "card",
+    "mark": {
+     "logo": "wise"
+    },
+    "title": "Exchange rates",
+    "text": "GET /v1/rates",
+    "mono": true,
+    "state": "ok",
+    "drag": true,
+    "body": [],
+    "foot": {
+     "text": "3 rows in 0.4 s",
+     "tone": "neutral"
+    },
+    "w": 204,
+    "h": 108,
+    "x": 176,
+    "y": 300
+   },
+   {
+    "id": "clean-prices",
+    "shape": "card",
+    "mark": {
+     "logo": "python"
+    },
+    "title": "Clean prices",
+    "text": "clean_prices()",
+    "mono": true,
+    "state": "waiting",
+    "drag": true,
+    "body": [
+     {
+      "type": "pairs",
+      "dim": true,
+      "lines": [
+       [
+        "Praia Norte",
+        "412.00"
+       ],
+       [
+        "Lagoa Inn",
+        "298.50"
+       ]
+      ]
+     }
+    ],
+    "foot": {
+     "text": "Waiting",
+     "tone": "neutral"
+    },
+    "w": 184,
+    "h": 132,
+    "x": 428,
+    "y": 40
+   },
+   {
+    "id": "prices-look-right",
+    "shape": "card",
+    "mark": {
+     "icon": "shield"
+    },
+    "title": "Prices look right",
+    "text": "3 checks",
+    "mono": false,
+    "state": "waiting",
+    "drag": true,
+    "body": [
+     {
+      "type": "checks",
+      "lines": [
+       {
+        "text": "price above zero",
+        "state": "waiting"
+       },
+       {
+        "text": "no repeated hotel",
+        "state": "waiting"
+       },
+       {
+        "text": "rows within 10%",
+        "state": "waiting"
+       }
+      ]
+     }
+    ],
+    "foot": {
+     "text": "Waiting",
+     "tone": "neutral"
+    },
+    "w": 184,
+    "h": 141,
+    "x": 428,
+    "y": 236
+   },
+   {
+    "id": "postgres",
+    "shape": "card",
+    "mark": {
+     "logo": "postgres"
+    },
+    "title": "Postgres",
+    "text": "hotel_prices",
+    "mono": true,
+    "state": "waiting",
+    "drag": true,
+    "body": [],
+    "foot": {
+     "text": "Waiting",
+     "tone": "neutral"
+    },
+    "w": 184,
+    "h": 104,
+    "x": 660,
+    "y": 40
+   },
+   {
+    "id": "archive",
+    "shape": "card",
+    "mark": {
+     "logo": "aws_s3"
+    },
+    "title": "S3 archive",
+    "text": "hotels/{date}",
+    "mono": true,
+    "state": "waiting",
+    "drag": true,
+    "body": [],
+    "foot": {
+     "text": "Waiting",
+     "tone": "neutral"
+    },
+    "w": 184,
+    "h": 104,
+    "x": 660,
+    "y": 184
+   },
+   {
+    "id": "add",
+    "shape": "ghost",
+    "title": "Add a step",
+    "state": "idle",
+    "drag": false,
+    "action": {
+     "id": "ui.add",
+     "label": "Add a step",
+     "style": "plain",
+     "icon": "plus"
+    },
+    "w": 184,
+    "h": 72,
+    "x": 660,
+    "y": 344
+   }
+  ],
+  "wires": [
+   {
+    "id": "start:hotels",
+    "from": "start",
+    "to": "hotels",
+    "path": null,
+    "curve": "side",
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "start:exchange-rates",
+    "from": "start",
+    "to": "exchange-rates",
+    "path": null,
+    "curve": "side",
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "hotels:clean-prices",
+    "from": "hotels",
+    "to": "clean-prices",
+    "path": null,
+    "curve": "side",
+    "style": "solid",
+    "tone": "dim",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "exchange-rates:clean-prices",
+    "from": "exchange-rates",
+    "to": "clean-prices",
+    "path": null,
+    "curve": "side",
+    "style": "solid",
+    "tone": "dim",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "clean-prices:prices-look-right",
+    "from": "clean-prices",
+    "to": "prices-look-right",
+    "path": null,
+    "curve": "down",
+    "style": "solid",
+    "tone": "dim",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "prices-look-right:postgres",
+    "from": "prices-look-right",
+    "to": "postgres",
+    "path": null,
+    "curve": "side",
+    "style": "solid",
+    "tone": "dim",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "prices-look-right:archive",
+    "from": "prices-look-right",
+    "to": "archive",
+    "path": null,
+    "curve": "side",
+    "style": "solid",
+    "tone": "dim",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "prices-look-right:add",
+    "from": "prices-look-right",
+    "to": "add",
+    "path": null,
+    "curve": "side",
+    "style": "dash",
+    "tone": "dim",
+    "arrow": false,
+    "ports": false,
+    "flow": false
+   }
+  ],
+  "pulses": {},
+  "flow": {}
+ },
+ "select": {
+  "node": "hotels",
+  "tab": "fix"
+ }
+}

@@ -1,0 +1,41 @@
+[
+  {
+    "message_id": "19b4c2f0a1d3e5b7",
+    "from_email": "reports@supplier.example",
+    "received_at": "2026-12-23T09:31:07Z",
+    "file": "stock-2026-12-23.csv",
+    "line": 2,
+    "data": {
+      "sku": "TSHIRT-M",
+      "name": "T-shirt M",
+      "stock": "42",
+      "price": "59.90"
+    }
+  },
+  {
+    "message_id": "19b4c2f0a1d3e5b7",
+    "from_email": "reports@supplier.example",
+    "received_at": "2026-12-23T09:31:07Z",
+    "file": "stock-2026-12-23.csv",
+    "line": 3,
+    "data": {
+      "sku": "TSHIRT-L",
+      "name": "T-shirt L",
+      "stock": "0",
+      "price": "59.90"
+    }
+  },
+  {
+    "message_id": "19b4c2f0a1d3e5b7",
+    "from_email": "reports@supplier.example",
+    "received_at": "2026-12-23T09:31:07Z",
+    "file": "stock-2026-12-23.csv",
+    "line": 4,
+    "data": {
+      "sku": "MUG-01",
+      "name": "Mug",
+      "stock": "137",
+      "price": "34.50"
+    }
+  }
+]

@@ -3,6 +3,7 @@ import RackyDesignSystem
 import RackyProtocol
 import RackyStore
 import Foundation
+import Synchronization
 import Testing
 
 @testable import RackyUI
@@ -349,6 +350,33 @@ import Testing
         system.reveal = { recorder.revealed.append($0.path) }
         rig.env.openIn?.system = system
         return recorder
+    }
+
+    /// "Open in editor" de uma linha do código ou do erro: o editor vai até ela. O programa que não existe não impede de abrir o arquivo.
+    @Test func aFileOpensAtItsLine() async throws {
+        let rig = try await make()
+        defer { Task { await cleanup(rig) } }
+        let editors = ["com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92", "dev.zed.Zed", "com.apple.dt.Xcode", "com.sublimetext.4"]
+        let recorder = install(rig, installed: Set(editors)), controller = try #require(rig.env.openIn), file = URL(fileURLWithPath: "/tmp/x y/clean.py")
+        let ran = Mutex<[[String]]>([]), works = Mutex(true)
+        controller.system.run = { tool, arguments in
+            ran.withLock { $0.append([tool.path] + arguments) }
+            return works.withLock { $0 }
+        }
+        for editor in editors { _ = try await controller.openFile(file, target: "editor:\(editor)", line: 42) }
+        #expect(ran.withLock { $0 } == [
+            ["/Applications/com.microsoft.VSCode.app/Contents/Resources/app/bin/code", "--goto", "/tmp/x y/clean.py:42"],
+            ["/Applications/com.todesktop.230313mzl4w4u92.app/Contents/Resources/app/bin/cursor", "--goto", "/tmp/x y/clean.py:42"],
+            ["/Applications/dev.zed.Zed.app/Contents/MacOS/cli", "/tmp/x y/clean.py:42"],
+            ["/Applications/com.apple.dt.Xcode.app/Contents/Developer/usr/bin/xed", "--line", "42", "/tmp/x y/clean.py"],
+            ["/Applications/com.sublimetext.4.app/Contents/SharedSupport/bin/subl", "/tmp/x y/clean.py:42"],
+        ])
+        #expect(recorder.opened.isEmpty)
+        works.withLock { $0 = false }
+        _ = try await controller.openFile(file, target: "editor:com.microsoft.VSCode", line: 42)
+        _ = try await controller.openFile(file, target: "editor:com.microsoft.VSCode")
+        #expect(recorder.opened.map(\.folder) == ["/tmp/x y/clean.py", "/tmp/x y/clean.py"])
+        #expect(ran.withLock { $0.count } == 6)
     }
 
     @Test func openInListsOnlyInstalledAppsDetectedByBundleID() async throws {

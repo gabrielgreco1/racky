@@ -1,0 +1,30 @@
+<p class="lead">Read the orders and customers of a Northwind Bikes store, and hear about changes as they happen.</p>
+<p>The API speaks JSON over HTTP. Every address starts with:</p>
+<pre>{{base}}/v1</pre>
+<h2>Your first request</h2>
+<p>Create an app and connect it to the store, as in <a href="/docs/authentication">Authentication</a>. Then ask which store the token belongs to:</p>
+<pre>curl {{base}}/v1/shop \
+  -H "Authorization: Bearer ACCESS_TOKEN"</pre>
+<pre>{
+  "name": "Northwind Bikes",
+  "email": "owner@northwindbikes.example",
+  "currency": "BRL",
+  "time_zone": "America/Sao_Paulo",
+  "scopes": ["read_orders", "read_customers"]
+}</pre>
+<h2>What you can read</h2>
+<table>
+<tr><th>Address</th><th>What it gives</th><th>Scope</th></tr>
+<tr><td><code>GET /v1/orders</code></td><td><a href="/docs/orders">Orders</a>, with items and customer</td><td><code>read_orders</code></td></tr>
+<tr><td><code>GET /v1/customers</code></td><td><a href="/docs/customers">Customers</a></td><td><code>read_customers</code></td></tr>
+<tr><td><code>POST /v1/webhooks</code></td><td><a href="/docs/webhooks">Webhooks</a>: we call you when an order changes</td><td><code>manage_webhooks</code></td></tr>
+</table>
+<h2>Good to know</h2>
+<ul>
+<li><b>Times</b> are ISO 8601 in the time zone of the store, with the offset: <code>2026-11-27T21:14:09-03:00</code>.</li>
+<li><b>Money</b> comes as text in Brazilian format, the way the store shows it: <code>R$ 1.249,90</code> is one thousand two hundred forty-nine reais and ninety cents.
+Fields that end in <code>_cents</code> have the same amount as a whole number of cents.</li>
+<li><b>New fields</b> can appear in any answer without notice. Ignore the ones you do not know.</li>
+<li><b>Deliveries</b> are made by carriers. We do not receive tracking from them, so the API does not have it.</li>
+</ul>
+<p>The whole API is also described in an <a href="/openapi.json">OpenAPI file</a>.</p>

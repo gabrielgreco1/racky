@@ -49,6 +49,8 @@ public struct ComputerSpec: Sendable {
     /// VM compartilhada (RackyVZ): `true` enquanto o app precisa da VM deste computador ligada mesmo sem comando em curso (humano no
     /// controle, pedido de ajuda esperando o usuário). `nil` = nada a segurar.
     public var keepAwake: (@Sendable () async -> Bool)?
+    /// Sempre neste Mac, mesmo com "Run computers on" na nuvem.
+    public var onThisMac = false
 
     public init(
         name: String, parent: String, display: ComputerDisplay, profile: String?, proxy: String, proxiesAllowed: [String], allowHosts: [String],
@@ -91,6 +93,10 @@ public struct ProvisionedHandle: Sendable {
 public protocol ComputerProvisioning: Sendable {
     /// Falha rápido (sem Docker) para o pai receber `unavailable` + `docker_unavailable` em vez de um computador que nunca sobe.
     func preflight() async throws
+    /// O mesmo para um computador que só pode subir neste Mac, sem avisar a janela: quem pediu diz o que houve.
+    func preflightOnThisMac() async throws
+    /// A memória deste Mac para computadores, e se os dos agentes também sobem aqui. `nil` = a mesma de sempre.
+    func thisMac() async -> (capacity: VMCapacity, shared: Bool)?
     func provision(_ spec: ComputerSpec) async throws -> ProvisionedHandle
     /// Computadores deste app (owner) que o Docker mostra agora. `nil` = Docker inalcançável (a adoção não faz nada e não incomoda o usuário).
     func liveComputers() async -> [LiveComputer]?
@@ -100,6 +106,8 @@ public protocol ComputerProvisioning: Sendable {
 
 extension ComputerProvisioning {
     public func preflight() async throws {}
+    public func preflightOnThisMac() async throws { try await preflight() }
+    public func thisMac() async -> (capacity: VMCapacity, shared: Bool)? { nil }
     public func liveComputers() async -> [LiveComputer]? { nil }
     public func adopt(_ live: LiveComputer, spec: ComputerSpec) async throws -> AdoptedComputer { throw ToolError(.notSupported, "adoption is not supported") }
 }
@@ -232,6 +240,8 @@ public actor ComputerScheduler: ComputerLifecycle, ParentOrchestrating {
         await persist(computer)
     }
     var queue: [String] = []
+    /// Os computadores que não são de um agente (ver Hóspedes).
+    private var guests: [UUID: ComputerDisplay] = [:]
     private var creating = 0
     private var permits: Int
     private var permitWaiters: [CheckedContinuation<Void, Never>] = []
@@ -436,7 +446,50 @@ public actor ComputerScheduler: ComputerLifecycle, ParentOrchestrating {
     // MARK: Admissão e fila
 
     private func activeDisplays() -> [ComputerDisplay] {
-        entries.values.filter { $0.phase == .creating || $0.phase == .active }.map(\.spec.display)
+        entries.values.filter { $0.phase == .creating || $0.phase == .active }.map(\.spec.display) + guests.values
+    }
+
+    // MARK: Hóspedes: um computador deste Mac que não é de um agente (o navegador de um pipeline)
+
+    /// O `batch` que todo hóspede leva: é por ele que se acha o que um app que morreu deixou no Docker.
+    public static let guestBatch = "racky-guest"
+
+    public enum Refusal: Error, Equatable, Sendable { case full }
+
+    /// Guarda a memória, ou recusa na hora: quem pediu tenta de novo. Um agente que já espera na fila entra antes.
+    public func admit(guest id: UUID, display: ComputerDisplay) async throws {
+        try await provisioning.preflightOnThisMac()
+        let own = await provisioning.thisMac()
+        let vm: VMCapacity
+        if let own { vm = own.capacity } else { vm = await capacity() }
+        let shared = own?.shared ?? true, active = shared ? activeDisplays() : Array(guests.values)
+        guard !shared || queue.isEmpty, active.isEmpty || CapacityPlanner(vm: vm, estimatesGiB: tracker.estimatesGiB).admission(active: active, adding: display) == .admit
+        else { throw Refusal.full }
+        guests[id] = display
+    }
+
+    /// Liga o computador de um hóspede admitido, na vez dele entre os que estão subindo.
+    public func provision(guest spec: ComputerSpec) async throws -> ProvisionedHandle {
+        await acquirePermit()
+        defer { releasePermit() }
+        try Task.checkCancellation()
+        return try await provisioning.provision(spec)
+    }
+
+    /// Ele já não está ligado: a memória volta.
+    public func left(guest id: UUID) async {
+        guests[id] = nil
+        await drain()
+    }
+
+    /// Desliga os hóspedes de um app que morreu. No runtime nativo eles morrem junto; no Docker, não.
+    public func removeLeftGuests() async {
+        for live in await provisioning.liveComputers() ?? [] where live.batch == Self.guestBatch && UUID(uuidString: live.computerID).map({ guests[$0] == nil }) == true {
+            let nowhere = RunFolder(root: FileManager.default.temporaryDirectory)
+            let spec = ComputerSpec(
+                name: live.name, parent: "", display: .headless, profile: nil, proxy: "direct", proxiesAllowed: [], allowHosts: [], batch: live.batch, run: nowhere)
+            do { await (try await provisioning.adopt(live, spec: spec)).handle.teardown() } catch { log.error("a computer left behind could not be removed: \(Self.logKind(error))") }
+        }
     }
 
     /// Admite da frente da fila enquanto couber (FIFO estrito: um pedido grande à frente segura os menores atrás).

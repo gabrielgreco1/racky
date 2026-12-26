@@ -39,8 +39,7 @@ import Testing
 
     @Test func allowedFlagsExcludeIdentityAndStructuredFields() {
         let claude = Set(ProfileOptions.allowedExtraFlags(for: .claude).map(\.flag))
-        #expect(claude.contains("--add-dir"))
-        #expect(claude.contains("--dangerously-skip-permissions"))
+        #expect(claude == ["--add-dir", "--dangerously-skip-permissions"], "the locks of a pipeline fix belong to the app")
         for blocked in ["--session-id", "--resume", "--continue", "--model", "--effort", "--permission-mode"] {
             #expect(!claude.contains(blocked))
         }

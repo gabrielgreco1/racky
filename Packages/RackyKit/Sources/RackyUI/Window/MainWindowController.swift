@@ -185,11 +185,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// Esc numa página do centro (viewer, Computers) volta à sessão. Com o teclado capturado pelo viewer o Esc é do computador.
-    private func closePageOnEscape(_ event: NSEvent) -> Bool {
+    func closePageOnEscape(_ event: NSEvent) -> Bool {
         guard event.keyCode == Self.escapeKeyCode, event.modifierFlags.intersection([.command, .option, .shift, .control]).isEmpty,
             !env.overlays.blocksTerminalInput, settingsHost.isHidden, env.computers.page != .workspace
         else { return false }
         if case .viewer = env.computers.page, env.computers.activeViewer?.model.keyboardCaptured == true { return false }
+        if env.pipelines.escape() { return true }
         env.computers.closePage()
         return true
     }
@@ -243,6 +244,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Testes: a janela nunca aparece para o usuário (transparente, sem mouse, atrás de tudo e fora da tela).
     public static var invisibleForTests = false
 
+    /// Num ensaio: a janela está na tela, e é tratada como vista, mas ninguém a vê nem clica nela.
+    public static var isOutOfSight = false
+
     /// Abre sem ativar o app (o chamador decide se traz para frente).
     /// Testes desligam: a janela nunca é ordenada para a frente (o AppKit puxaria uma janela titulada para dentro da tela).
     public var orderingEnabled = true
@@ -260,7 +264,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
             updateMainFrame()
             return
         }
-        if activate {
+        if Self.isOutOfSight {
+            window.hideInPlainSight()
+            window.orderBack(nil)
+        } else if activate {
             showWindow(nil)
             NSApp.activate()
         } else {

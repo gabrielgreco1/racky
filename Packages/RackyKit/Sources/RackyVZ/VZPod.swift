@@ -486,11 +486,13 @@ public actor VZPodComputer: RunningVM {
 
     /// Ocioso: nada em curso (comando, job, subida, conexão pela ponte: viewer, túnel do Data), o app não pede para segurar (humano no
     /// controle, pedido de ajuda aberto) e a última operação foi há `after` ou mais.
+    var openConnections: Int { bridge?.openConnections ?? 0 }
+
     func isIdle(now: ContinuousClock.Instant, after: Duration, running: Bool) async -> Bool {
         if inFlight > 0 || waking != nil { return false }
         // Sem processos nesta inicialização da VM (ainda não acordou desde que ela dormiu): nada a segurar.
         guard running else { return true }
-        if (bridge?.openConnections ?? 0) > 0 { return false }
+        if openConnections > 0 { return false }
         if let keepAwake, await keepAwake() { return false }
         for job in jobs {
             if let probe = jobProbe, let outcome = try? await probe.execPoll(jobID: job, wait: .zero), outcome.running { return false }

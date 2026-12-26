@@ -1,0 +1,36 @@
+{
+ "rev": 1,
+ "node": "linkedin",
+ "mark": {
+  "logo": "linkedin"
+ },
+ "title": "LinkedIn Ads",
+ "tabs": [
+  {
+   "id": "arrives",
+   "label": "What arrives"
+  },
+  {
+   "id": "settings",
+   "label": "Settings"
+  }
+ ],
+ "tab": "arrives",
+ "caption": null,
+ "actions": [],
+ "newer": null,
+ "body": {
+  "kind": "empty",
+  "title": "LinkedIn Ads needs you once",
+  "text": "Sign in and Racky starts asking for new data.",
+  "action": {
+   "id": "sign_in",
+   "label": "Sign in to LinkedIn Ads",
+   "style": "primary",
+   "args": {
+    "provider": "linkedin",
+    "node": "linkedin"
+   }
+  }
+ }
+}

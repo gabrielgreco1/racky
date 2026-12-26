@@ -1,0 +1,59 @@
+<p class="lead">Instead of asking us all the time, let us call you when an order changes.</p>
+<h2>Create a webhook</h2>
+<pre>curl {{base}}/v1/webhooks \
+  -H "Authorization: Bearer ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"url": "https://example.com/hooks/orders",
+       "events": ["order.created", "order.paid"]}'</pre>
+<pre>{
+  "id": "wh_5d0c1f7a9be24c36",
+  "url": "https://example.com/hooks/orders",
+  "events": ["order.created", "order.paid"],
+  "created_at": "2026-11-30T09:12:45-03:00",
+  "secret": "whsec_..."
+}</pre>
+<p>Save the secret now: it is not shown again. Without <code>events</code> you receive all of them. The url must use <code>https</code>, except for an address of your own computer.
+There is one webhook per url: creating it again answers 409.</p>
+<p><code>GET /v1/webhooks</code> lists them and <code>DELETE /v1/webhooks/{id}</code> removes one. All of them need the scope <code>manage_webhooks</code>.</p>
+<h2>Events</h2>
+<table>
+<tr><th>Event</th><th>When</th></tr>
+<tr><td><code>order.created</code></td><td>A customer placed an order.</td></tr>
+<tr><td><code>order.paid</code></td><td>The payment was confirmed.</td></tr>
+<tr><td><code>order.shipped</code></td><td>The order was handed to the carrier.</td></tr>
+<tr><td><code>order.refunded</code></td><td>The money was returned.</td></tr>
+<tr><td><code>order.updated</code></td><td>Something else in the order was edited by hand.</td></tr>
+<tr><td><code>order.deleted</code></td><td>The order was deleted. <code>data</code> comes in the <a href="/docs/orders#deleted">short form</a>.</td></tr>
+</table>
+<h2>What you receive</h2>
+<pre>POST /hooks/orders HTTP/1.1
+Content-Type: application/json
+X-Northwind-Topic: order.paid
+X-Northwind-Event-Id: evt_3b7e90c2d41f8a6605ce
+X-Northwind-Timestamp: 1796041965
+X-Northwind-Signature: sha256=9f2b6c...
+
+{
+  "id": "evt_3b7e90c2d41f8a6605ce",
+  "type": "order.paid",
+  "created_at": "2026-11-30T09:32:45-03:00",
+  "data": { the order, as it was at that moment }
+}</pre>
+<p>Answer with any status from 200 to 299 within 5 seconds. Do the slow work later.</p>
+<h2>Check the signature</h2>
+<p>Anyone can call your address, so make sure it was us. The signature is an HMAC SHA-256 of the timestamp, a dot and the body exactly as it arrived, with the secret as the key:</p>
+<pre>import hashlib, hmac
+
+def is_ours(secret, headers, body):
+    signed = headers["X-Northwind-Timestamp"].encode() + b"." + body
+    right = "sha256=" + hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(right, headers["X-Northwind-Signature"])</pre>
+<p>The timestamp is the time of this delivery, in seconds. Refuse the ones that are more than five minutes old.</p>
+<h2>Retries, repeats and order</h2>
+<ul>
+<li><b>If you do not answer</b>, or answer with anything outside 200 to 299, we try again after 5 seconds, 30 seconds, 2 minutes, 10 minutes and 1 hour. After that the event is dropped.
+Redirects are not followed.</li>
+<li><b>The same event can arrive more than once.</b> It has the same <code>id</code> each time, so remember the ones you have handled.</li>
+<li><b>Events can arrive out of order.</b> <code>data.updated_at</code> says which one is newer. Do not replace a newer order with an older one.</li>
+</ul>
+<p>Webhooks can be lost if your server is down for long. Read the <a href="/docs/pagination">list of changed orders</a> now and then to catch up.</p>

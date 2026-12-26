@@ -45,6 +45,12 @@ public enum SubagentSpawnGuard {
         (subagentType ?? "").lowercased().hasPrefix("racky-worker")
     }
 
+    /// Os cinco tipos dos pipelines (`runtime/pipelines/agents/types`) leem documentação e abrem sites pelo serviço, que já usa um computador do
+    /// Racky. Só o nome exato passa: um prefixo deixaria qualquer tipo que alguém inventasse escapar.
+    public static let pipelineTypes: Set<String> = [
+        "racky-pipeline-connector", "racky-pipeline-scraper", "racky-pipeline-steps", "racky-pipeline-cloud", "racky-pipeline-tester",
+    ]
+
     private static let keywords: [String] = [
         "site", "sites", "website", "websites", "web site", "web page", "webpage", "portal", "portals", "scrape", "scraping", "scraper",
         "crawl", "crawler", "crawling", "endpoint", "endpoints", "browse", "browsing", "browser", "api", "apis",
@@ -81,7 +87,7 @@ public enum SubagentSpawnGuard {
 
     /// Full bloqueia; Ask pede ao usuário; fora do escopo (worker, sem web) passa.
     public static func decide(mode: SubagentComputersMode, _ input: Input) -> Decision {
-        guard mode.isOn, !isWorker(input.subagentType), involvesWeb(input.text) else { return .allow }
+        guard mode.isOn, !isWorker(input.subagentType), !pipelineTypes.contains(input.subagentType ?? ""), involvesWeb(input.text) else { return .allow }
         return mode == .full ? .block(reason: blockReason) : .askUser
     }
 

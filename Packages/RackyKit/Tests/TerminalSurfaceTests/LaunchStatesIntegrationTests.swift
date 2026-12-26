@@ -138,6 +138,7 @@ import Testing
         let id = rig.launch(["/bin/sh", "-c", "echo hi; exit 2"])
         try await eventually("exited", timeout: .seconds(30)) { if case .exited(2, nil) = rig.model.paneState(id) { true } else { false } }
         #expect(rig.model.terminal(id)?.state == .exited)
+        #expect(rig.runtime.existingEntry(for: id)?.printedBeforeExit == true, "a ordem vem do PTY, não de quando o aviso do primeiro byte chega")
         let first = rig.model.terminal(id)?.currentRunID
         rig.model.restart(id)
         try await eventually("exited again", timeout: .seconds(30)) {

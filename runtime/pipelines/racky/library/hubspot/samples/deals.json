@@ -1,0 +1,28 @@
+[
+ {
+  "id": "7891023",
+  "properties": {
+   "dealname": "Acme Brasil, yearly plan", "amount": "1500.000000", "deal_currency_code": "USD", "amount_in_home_currency": "1500.000000",
+   "pipeline": "default", "dealstage": "contractsent", "hs_deal_stage_probability": "0.900000", "dealtype": "newbusiness",
+   "closedate": "2027-01-15T17:00:00Z", "hs_is_closed": "false", "hs_is_closed_won": "false", "closed_lost_reason": null,
+   "hubspot_owner_id": "910901", "hs_lastmodifieddate": "2026-12-21T19:22:40.101Z", "hs_merged_object_ids": null,
+   "createdate": "2026-12-15T16:50:06.678Z", "hs_object_id": "7891023"
+  },
+  "createdAt": "2026-12-15T16:50:06.678Z", "updatedAt": "2026-12-21T19:22:40.101Z", "archived": false,
+  "url": "https://app.hubspot.com/contacts/62515/record/0-3/7891023", "company_id": 5790939450,
+  "names": {"pipeline": "Sales Pipeline", "dealstage": "Contract Sent"}
+ },
+ {
+  "id": "31284650017",
+  "properties": {
+   "dealname": "Acme Brasil, renewal", "amount": "42000.500000", "deal_currency_code": "BRL", "amount_in_home_currency": "7770.092500",
+   "pipeline": "36573451", "dealstage": "94823791", "hs_deal_stage_probability": "1.000000", "dealtype": "existingbusiness",
+   "closedate": "2026-12-19T13:37:55.212Z", "hs_is_closed": "true", "hs_is_closed_won": "true", "closed_lost_reason": null,
+   "hubspot_owner_id": "910901", "hs_lastmodifieddate": "2026-12-19T13:37:55.940Z", "hs_merged_object_ids": null,
+   "createdate": "2026-10-02T09:00:12.004Z", "hs_object_id": "31284650017"
+  },
+  "createdAt": "2026-10-02T09:00:12.004Z", "updatedAt": "2026-12-19T13:37:55.940Z", "archived": false,
+  "url": "https://app.hubspot.com/contacts/62515/record/0-3/31284650017", "company_id": 5790939450,
+  "names": {"pipeline": "Renewals", "dealstage": "Signed"}
+ }
+]

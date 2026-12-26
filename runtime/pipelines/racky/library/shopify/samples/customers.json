@@ -1,0 +1,7 @@
+[
+ {
+  "id": "7309412532403", "first_name": "Ana", "last_name": "Souza", "defaultEmailAddress": {"emailAddress": "ana.souza@example.com"},
+  "defaultPhoneNumber": {"phoneNumber": "+5511987654321"}, "default_address": {"city": "Campinas", "country_code": "BR"},
+  "created_at": "2026-12-20T17:58:03Z", "updated_at": "2026-12-21T12:10:11Z"
+ }
+]

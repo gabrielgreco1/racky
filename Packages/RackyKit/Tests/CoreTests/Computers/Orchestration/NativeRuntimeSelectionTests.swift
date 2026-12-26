@@ -181,4 +181,20 @@ private func spec() -> ComputerSpec {
         let roundTrip = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
         #expect(roundTrip.computers.forceDocker)
     }
+
+    /// O navegador de um pipeline guarda uma pasta deste Mac: não vai para a nuvem com os computadores dos agentes, nem conta a memória dela.
+    @Test func aComputerOfThisMacStaysHereWhenTheAgentsAreInTheCloud() async throws {
+        let native = FakeNative()
+        let provisioning = makeProvisioning(native: native)
+        guard await provisioning.activeRuntime() == .native else { return }
+        await provisioning.setCloudRoute(CloudComputerRoute(place: { .cloud }, provisioning: nil))
+        try await provisioning.preflightOnThisMac()
+        let mac = try #require(await provisioning.thisMac())
+        #expect(mac.capacity.memTotalBytes == 12 << 30 && !mac.shared)
+        var here = spec()
+        here.onThisMac = true
+        _ = try await provisioning.provision(here)
+        #expect(native.log.last == "provision:scout")
+        await #expect(throws: ComputerSetupError.cloudUnavailable) { try await provisioning.provision(spec()) }
+    }
 }

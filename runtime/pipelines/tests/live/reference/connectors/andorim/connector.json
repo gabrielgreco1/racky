@@ -1,0 +1,27 @@
+{
+  "racky": 1,
+  "app": "andorim",
+  "title": "Andorim Cargas",
+  "short": "Andorim",
+  "kind": "site",
+  "about": "The deliveries of the carrier, as its website lists them to the shop. It only reads.",
+  "hosts": ["portal.andorim.localhost:47101"],
+  "auth": {"session": {"start": "http://portal.andorim.localhost:47101/entrar"}},
+  "asks": {"every": "1h", "about": "Each check reads the list from the newest delivery until every one that was on its way is found."},
+  "gives": {
+    "shipments": {
+      "about": "One row per delivery.",
+      "key": ["order_id"],
+      "fields": {
+        "order_id": {"type": "id", "needed": true},
+        "tracking_code": {"from": "codigo", "type": "id", "needed": true},
+        "delivery": {"from": "situacao", "type": "text", "needed": true},
+        "posted_on": {"from": "postagem", "type": "date", "day_first": true},
+        "promised_on": {"from": "previsao", "type": "date", "day_first": true},
+        "delivered_on": {"from": "entrega", "type": "date", "day_first": true}
+      }
+    }
+  },
+  "says": {"shipments": "Order {order_id}: {delivery}"},
+  "docs": ["http://portal.andorim.localhost:47101/envios"]
+}

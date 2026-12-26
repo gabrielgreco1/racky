@@ -1,0 +1,106 @@
+{
+ "rev": 1,
+ "node": "shop",
+ "mark": {
+  "logo": "shopify"
+ },
+ "title": "Shopify",
+ "tabs": [
+  {
+   "id": "plan",
+   "label": "Plan"
+  },
+  {
+   "id": "code",
+   "label": "Code"
+  },
+  {
+   "id": "terminal",
+   "label": "Terminal"
+  }
+ ],
+ "tab": "plan",
+ "caption": "This Mac. Free",
+ "actions": [
+  {
+   "id": "plan.approve",
+   "label": "Turn on",
+   "style": "primary",
+   "args": {
+    "plan": "p-4",
+    "hash": "0b77"
+   }
+  }
+ ],
+ "newer": null,
+ "body": {
+  "kind": "plan",
+  "question": null,
+  "does": "create",
+  "columns": [
+   "Will turn on",
+   "Name",
+   "Detail"
+  ],
+  "rows": [
+   {
+    "mark": {
+     "logo": "mac"
+    },
+    "kind": "Clock",
+    "name": "every minute",
+    "detail": "Asks the shop every 5 minutes, the site every 30",
+    "change": "create",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
+   },
+   {
+    "mark": {
+     "logo": "shopify"
+    },
+    "kind": "Connection",
+    "name": "acme.myshopify.com",
+    "detail": "Your sign-in, goes only to acme.myshopify.com",
+    "change": "create",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
+   },
+   {
+    "mark": {
+     "logo": "email"
+    },
+    "kind": "Connection",
+    "name": "orders@acme.example",
+    "detail": "Your sign-in, goes only to imap.acme.example",
+    "change": "create",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
+   },
+   {
+    "mark": {
+     "logo": "postgres"
+    },
+    "kind": "Connection",
+    "name": "shop on localhost:5432",
+    "detail": "Writes the table orders",
+    "change": "create",
+    "state": "todo",
+    "public": false,
+    "keeps": false,
+    "error": null
+   }
+  ],
+  "warnings": [],
+  "keep_data": null,
+  "accounts": [],
+  "files": [],
+  "cost": "Free",
+  "hash": "0b77"
+ }
+}

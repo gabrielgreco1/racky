@@ -1,0 +1,137 @@
+{
+ "rev": 1,
+ "node": "hotels",
+ "mark": {
+  "logo": "@hotel-prices/hotels_example"
+ },
+ "title": "hotels.example",
+ "tabs": [
+  {
+   "id": "fix",
+   "label": "Change"
+  },
+  {
+   "id": "data",
+   "label": "Data"
+  },
+  {
+   "id": "code",
+   "label": "Code"
+  },
+  {
+   "id": "logs",
+   "label": "Logs"
+  },
+  {
+   "id": "settings",
+   "label": "Settings"
+  }
+ ],
+ "tab": "fix",
+ "caption": null,
+ "actions": [
+  {
+   "id": "fix.discard",
+   "label": "Discard",
+   "style": "plain",
+   "args": {
+    "fix": "f-2"
+   }
+  },
+  {
+   "id": "fix.approve",
+   "label": "Approve with new address",
+   "style": "primary",
+   "args": {
+    "fix": "f-2",
+    "hash": "77ab"
+   }
+  }
+ ],
+ "newer": null,
+ "body": {
+  "kind": "fix",
+  "why": "The prices left the page. Now they come from the address the page itself asks, with the same columns.",
+  "warnings": [
+   "It changes more than one file"
+  ],
+  "tested": [
+   {
+    "text": "1,291 rows, read for real",
+    "state": "ok"
+   },
+   {
+    "text": "Same 1,284 hotels as yesterday",
+    "state": "ok"
+   },
+   {
+    "text": "3 of 3 checks pass",
+    "state": "ok"
+   }
+  ],
+  "files": [
+   {
+    "mark": {
+     "logo": "python"
+    },
+    "file": "connectors/hotels_example/connector.py",
+    "note": "3 lines changed",
+    "lines": [
+     {
+      "op": " ",
+      "text": "def fetch(ctx):"
+     },
+     {
+      "op": "-",
+      "text": "    page = ctx.http.get(\"https://hotels.example/floripa\")"
+     },
+     {
+      "op": "+",
+      "text": "    page = ctx.http.get(\"https://api.hotels.example/v2/rates\")"
+     },
+     {
+      "op": "+",
+      "text": "    # \\u202e reversed text"
+     }
+    ]
+   },
+   {
+    "mark": {
+     "icon": "file"
+    },
+    "file": "connectors/hotels_example/connector.json",
+    "note": "2 lines changed",
+    "lines": [
+     {
+      "op": " ",
+      "text": " \"hosts\": ["
+     },
+     {
+      "op": "-",
+      "text": "  \"hotels.example\""
+     },
+     {
+      "op": "+",
+      "text": "  \"hotels.example\","
+     },
+     {
+      "op": "+",
+      "text": "  \"api.hotels.example\""
+     },
+     {
+      "op": " ",
+      "text": " ],"
+     }
+    ]
+   }
+  ],
+  "hosts": [
+   {
+    "host": "api.hotels.example",
+    "text": "The code will be able to send data there."
+   }
+  ],
+  "held": "Run 213 is waiting",
+  "hash": "77ab"
+ }
+}

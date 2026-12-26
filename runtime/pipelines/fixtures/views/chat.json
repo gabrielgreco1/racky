@@ -1,0 +1,74 @@
+{
+ "rev": 1,
+ "id": "s-1",
+ "title": "customer-360",
+ "mark": {
+  "logo": "claude"
+ },
+ "state": {
+  "text": "Working",
+  "tone": "ai"
+ },
+ "messages": [
+  {
+   "id": "m1",
+   "role": "user",
+   "text": "Connect every app Acme uses into one customer table.",
+   "tool": null,
+   "at": "14:02"
+  },
+  {
+   "id": "m2",
+   "role": "assistant",
+   "text": "Acme uses **10 apps**. Five of them can call us the moment something happens, so those come in by webhook:\n\n- Shopify, Stripe, WhatsApp, HubSpot, Google Calendar\n- PostgreSQL, Google Sheets, Mixpanel and LinkedIn Ads are asked every 15 minutes\n- the carrier has no API, so a browser opens its site every morning\n\nI will split this between 3 agents.",
+   "tool": null,
+   "at": "14:02"
+  },
+  {
+   "id": "m3",
+   "role": "tool",
+   "text": null,
+   "tool": {
+    "name": "Bash",
+    "title": "Checked the pipeline",
+    "text": "racky pipeline check customer-360",
+    "state": "ok",
+    "out": "10 apps, 2 steps, 2 destinations. No problem found."
+   },
+   "at": "14:02"
+  },
+  {
+   "id": "m4",
+   "role": "tool",
+   "text": null,
+   "tool": {
+    "name": "Task",
+    "title": "Started an agent for Mixpanel",
+    "text": "racky-pipeline-connector",
+    "state": "running",
+    "out": null
+   },
+   "at": "14:02"
+  },
+  {
+   "id": "m5",
+   "role": "assistant",
+   "text": "| App | Rows | Checked with |\n|---|---|---|\n| Shopify | 1,204 | real orders |\n| Stripe | 318 | real invoices |\n\nThe field `total_price` arrives as text, so I read it like this:\n\n```python\ndef rows(ctx, event):\n    return {\"orders\": [event.body]}\n```\n\nDocs: https://shopify.dev/docs/api",
+   "tool": null,
+   "at": "14:02"
+  },
+  {
+   "id": "m6",
+   "role": "note",
+   "text": "Shopify, Stripe and 5 more apps are connected.",
+   "tool": null,
+   "at": "14:02"
+  }
+ ],
+ "older": null,
+ "asks": null,
+ "ask": {
+  "placeholder": "Write to Claude Code",
+  "off": null
+ }
+}

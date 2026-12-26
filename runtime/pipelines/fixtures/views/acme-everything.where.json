@@ -1,0 +1,686 @@
+{
+ "rev": 1,
+ "name": "acme-everything",
+ "client": {
+  "name": "Acme",
+  "letter": "A",
+  "color": "#5b5fd6"
+ },
+ "mode": "live",
+ "place": "gcp",
+ "badge": {
+  "text": "35 of 35 connected",
+  "tone": "good"
+ },
+ "views": [
+  {
+   "id": "steps",
+   "label": "Steps"
+  },
+  {
+   "id": "where",
+   "label": "Where it runs"
+  }
+ ],
+ "view": "where",
+ "places": [
+  {
+   "id": "aws",
+   "label": "AWS",
+   "logo": "aws",
+   "selected": false,
+   "off": null
+  },
+  {
+   "id": "gcp",
+   "label": "Google Cloud",
+   "logo": "gcp",
+   "selected": true,
+   "off": null
+  },
+  {
+   "id": "azure",
+   "label": "Azure",
+   "logo": "azure",
+   "selected": false,
+   "off": null
+  },
+  {
+   "id": "mac",
+   "label": "This Mac",
+   "logo": "mac",
+   "selected": false,
+   "off": "Apps that send events need a cloud: nothing outside can call this Mac."
+  }
+ ],
+ "actions": [],
+ "menu": [
+  {
+   "id": "pause",
+   "label": "Pause",
+   "style": "plain",
+   "icon": "pause",
+   "ask": "Pause acme-everything? Nothing is lost. What arrives waits until you resume."
+  },
+  {
+   "id": "ui.select",
+   "label": "Versions",
+   "style": "plain",
+   "icon": "replay",
+   "args": {
+    "view": "steps",
+    "node": "pipeline",
+    "tab": "versions"
+   }
+  },
+  {
+   "id": "ui.select",
+   "label": "Settings",
+   "style": "plain",
+   "icon": "gear",
+   "args": {
+    "view": "steps",
+    "node": "pipeline",
+    "tab": "settings"
+   }
+  },
+  {
+   "id": "ui.open_web",
+   "label": "Open in browser",
+   "style": "plain",
+   "icon": "arrow"
+  },
+  {
+   "id": "remove",
+   "label": "Remove from Google Cloud",
+   "style": "danger",
+   "icon": "cross"
+  }
+ ],
+ "strip": {
+  "kind": "where",
+  "selected": "today",
+  "text": "Nothing stays on between events. About US$ 4 a month.",
+  "options": [
+   {
+    "id": "today",
+    "label": "Today"
+   },
+   {
+    "id": "claude",
+    "label": "Claude's choice"
+   }
+  ]
+ },
+ "notice": null,
+ "canvas": {
+  "kind": "where",
+  "size": [
+   1036,
+   456
+  ],
+  "fit": [
+   0.7,
+   1.2
+  ],
+  "dots": false,
+  "titles": [],
+  "lanes": [
+   {
+    "id": "clock",
+    "y": 0,
+    "h": 66,
+    "mark": {
+     "logo": "gcp_scheduler"
+    },
+    "title": "Cloud Scheduler",
+    "text": "checks every minute",
+    "empty": null,
+    "drop": null
+   },
+   {
+    "id": "browser",
+    "y": 66,
+    "h": 98,
+    "mark": {
+     "logo": "gcp_run"
+    },
+    "title": "Cloud Run job",
+    "text": "needs a real browser",
+    "empty": null,
+    "drop": "browser"
+   },
+   {
+    "id": "function",
+    "y": 164,
+    "h": 98,
+    "mark": {
+     "logo": "gcp_run"
+    },
+    "title": "Cloud Run",
+    "text": "short steps",
+    "empty": null,
+    "drop": "function"
+   },
+   {
+    "id": "job",
+    "y": 262,
+    "h": 98,
+    "mark": {
+     "logo": "gcp_run"
+    },
+    "title": "Cloud Run job",
+    "text": "long or heavy steps",
+    "empty": {
+     "x": 150,
+     "text": "Empty, costs nothing"
+    },
+    "drop": "job"
+   },
+   {
+    "id": "data",
+    "y": 360,
+    "h": 96,
+    "mark": {
+     "icon": "table"
+    },
+    "title": "Your data",
+    "text": "where it ends up",
+    "empty": null,
+    "drop": null
+   }
+  ],
+  "nodes": [
+   {
+    "id": "clock",
+    "shape": "card",
+    "mark": {
+     "icon": "clock"
+    },
+    "title": "Clock",
+    "text": "every 15 minutes",
+    "mono": false,
+    "state": "ok",
+    "drag": false,
+    "body": [],
+    "foot": null,
+    "x": 150,
+    "y": 10,
+    "w": 160,
+    "h": 46
+   },
+   {
+    "id": "service:webhooks",
+    "shape": "card",
+    "mark": {
+     "logo": "webhook"
+    },
+    "title": "Webhooks",
+    "text": null,
+    "mono": false,
+    "state": "ok",
+    "drag": true,
+    "body": [
+     {
+      "type": "marks",
+      "marks": [
+       {
+        "logo": "shopify"
+       },
+       {
+        "logo": "stripe"
+       },
+       {
+        "logo": "whatsapp"
+       },
+       {
+        "logo": "hubspot"
+       }
+      ],
+      "more": 10
+     }
+    ],
+    "foot": null,
+    "x": 150,
+    "y": 182,
+    "w": 160,
+    "h": 62
+   },
+   {
+    "id": "service:asked",
+    "shape": "card",
+    "mark": {
+     "icon": "clock"
+    },
+    "title": "APIs and databases",
+    "text": null,
+    "mono": false,
+    "state": "ok",
+    "drag": true,
+    "body": [
+     {
+      "type": "marks",
+      "marks": [
+       {
+        "logo": "postgres"
+       },
+       {
+        "logo": "google_sheets"
+       },
+       {
+        "logo": "mixpanel"
+       },
+       {
+        "logo": "linkedin"
+       }
+      ],
+      "more": 15
+     }
+    ],
+    "foot": null,
+    "x": 328,
+    "y": 182,
+    "w": 160,
+    "h": 62
+   },
+   {
+    "id": "service:sites",
+    "shape": "card",
+    "mark": {
+     "icon": "monitor"
+    },
+    "title": "No API",
+    "text": null,
+    "mono": false,
+    "state": "ok",
+    "drag": true,
+    "body": [
+     {
+      "type": "marks",
+      "marks": [
+       {
+        "logo": "site"
+       },
+       {
+        "logo": "site"
+       }
+      ],
+      "more": 0
+     }
+    ],
+    "foot": null,
+    "x": 506,
+    "y": 84,
+    "w": 160,
+    "h": 62
+   },
+   {
+    "id": "clean",
+    "shape": "card",
+    "mark": {
+     "logo": "python"
+    },
+    "title": "Clean",
+    "text": "dates, money, repeats",
+    "mono": false,
+    "state": "ok",
+    "drag": true,
+    "body": [],
+    "foot": null,
+    "x": 684,
+    "y": 182,
+    "w": 160,
+    "h": 62
+   },
+   {
+    "id": "join",
+    "shape": "card",
+    "mark": {
+     "logo": "python"
+    },
+    "title": "Join",
+    "text": "same person, one row",
+    "mono": false,
+    "state": "ok",
+    "drag": true,
+    "body": [],
+    "foot": null,
+    "x": 862,
+    "y": 182,
+    "w": 160,
+    "h": 62
+   },
+   {
+    "id": "bigquery",
+    "shape": "card",
+    "mark": {
+     "logo": "bigquery"
+    },
+    "title": "customers",
+    "text": "BigQuery table",
+    "mono": false,
+    "state": "ok",
+    "drag": false,
+    "body": [],
+    "foot": null,
+    "x": 506,
+    "y": 377,
+    "w": 160,
+    "h": 62
+   },
+   {
+    "id": "postgres-out",
+    "shape": "card",
+    "mark": {
+     "logo": "postgres"
+    },
+    "title": "customers",
+    "text": "Postgres table",
+    "mono": false,
+    "state": "failed",
+    "drag": false,
+    "body": [],
+    "foot": null,
+    "x": 684,
+    "y": 377,
+    "w": 160,
+    "h": 62
+   },
+   {
+    "id": "slack-out",
+    "shape": "card",
+    "mark": {
+     "logo": "slack"
+    },
+    "title": "#sales",
+    "text": "Slack channel",
+    "mono": false,
+    "state": "ok",
+    "drag": false,
+    "body": [],
+    "foot": null,
+    "x": 862,
+    "y": 377,
+    "w": 160,
+    "h": 62
+   }
+  ],
+  "wires": [
+   {
+    "id": "clock:service:asked",
+    "from": "clock",
+    "to": "service:asked",
+    "path": [
+     [
+      "M",
+      310,
+      33
+     ],
+     [
+      "C",
+      408,
+      33,
+      408,
+      33,
+      408,
+      182
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "clock:service:sites",
+    "from": "clock",
+    "to": "service:sites",
+    "path": [
+     [
+      "M",
+      310,
+      33
+     ],
+     [
+      "C",
+      586,
+      33,
+      586,
+      33,
+      586,
+      84
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "service:webhooks:clean",
+    "from": "service:webhooks",
+    "to": "clean",
+    "path": [
+     [
+      "M",
+      230,
+      244
+     ],
+     [
+      "C",
+      230,
+      264,
+      764,
+      264,
+      764,
+      244
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "service:asked:clean",
+    "from": "service:asked",
+    "to": "clean",
+    "path": [
+     [
+      "M",
+      408,
+      244
+     ],
+     [
+      "C",
+      408,
+      264,
+      764,
+      264,
+      764,
+      244
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "service:sites:clean",
+    "from": "service:sites",
+    "to": "clean",
+    "path": [
+     [
+      "M",
+      586,
+      146
+     ],
+     [
+      "C",
+      586,
+      164,
+      764,
+      164,
+      764,
+      182
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "clean:join",
+    "from": "clean",
+    "to": "join",
+    "path": [
+     [
+      "M",
+      844,
+      213
+     ],
+     [
+      "L",
+      862,
+      213
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "join:bigquery",
+    "from": "join",
+    "to": "bigquery",
+    "path": [
+     [
+      "M",
+      942,
+      244
+     ],
+     [
+      "L",
+      942,
+      344
+     ],
+     [
+      "Q",
+      942,
+      360,
+      926,
+      360
+     ],
+     [
+      "L",
+      602,
+      360
+     ],
+     [
+      "Q",
+      586,
+      360,
+      586,
+      377
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "join:postgres-out",
+    "from": "join",
+    "to": "postgres-out",
+    "path": [
+     [
+      "M",
+      942,
+      244
+     ],
+     [
+      "L",
+      942,
+      344
+     ],
+     [
+      "Q",
+      942,
+      360,
+      926,
+      360
+     ],
+     [
+      "L",
+      780,
+      360
+     ],
+     [
+      "Q",
+      764,
+      360,
+      764,
+      377
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   },
+   {
+    "id": "bigquery:slack-out",
+    "from": "bigquery",
+    "to": "slack-out",
+    "path": [
+     [
+      "M",
+      586,
+      439
+     ],
+     [
+      "C",
+      586,
+      459,
+      942,
+      459,
+      942,
+      439
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "strong",
+    "arrow": false,
+    "ports": true,
+    "flow": false
+   }
+  ],
+  "pulses": {},
+  "flow": {}
+ },
+ "select": {
+  "node": "service:webhooks",
+  "tab": "plan"
+ }
+}

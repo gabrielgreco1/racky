@@ -1,0 +1,69 @@
+<p class="lead">Apps connect with OAuth 2.0: the owner of the store signs in with us, sees what your app wants and allows it. Your app never sees the password.</p>
+<p>We support the authorization code flow with PKCE (S256), and PKCE is required.</p>
+<h2>1. Create an app</h2>
+<p>Sign in to the store and open <a href="/admin/apps">Your apps</a>. Give the app a name and its return addresses. You receive a client ID and a client secret.</p>
+<p>An app that runs on someone's computer registers <code>http://127.0.0.1</code>. Any port and any path of that address is accepted, so the app can listen on whatever port is free.</p>
+<h2>2. Send the person to us</h2>
+<pre>{{base}}/oauth/authorize</pre>
+<table>
+<tr><th>Parameter</th><th></th><th>What it is</th></tr>
+<tr><td><code>response_type</code></td><td class="kind">required</td><td><code>code</code></td></tr>
+<tr><td><code>client_id</code></td><td class="kind">required</td><td>The client ID of your app.</td></tr>
+<tr><td><code>redirect_uri</code></td><td class="kind">required</td><td>One of the return addresses of your app.</td></tr>
+<tr><td><code>scope</code></td><td class="kind">required</td><td>What you need, separated by spaces.</td></tr>
+<tr><td><code>code_challenge</code></td><td class="kind">required</td><td>SHA-256 of your <code>code_verifier</code>, in base64url without <code>=</code>. The verifier is a new random text for each sign-in, with 43 to 128 letters, digits, <code>-</code>, <code>.</code>, <code>_</code> or <code>~</code>.</td></tr>
+<tr><td><code>code_challenge_method</code></td><td class="kind">required</td><td><code>S256</code></td></tr>
+<tr><td><code>state</code></td><td class="kind">recommended</td><td>Any text. It comes back unchanged: check it.</td></tr>
+</table>
+<p>After the person allows it, the browser returns to <code>redirect_uri?code=...&amp;state=...</code>. If the person says no, it returns with <code>error=access_denied</code>, and if something in the address is wrong, with another <code>error</code> and an <code>error_description</code>.
+When the wrong part is <code>client_id</code> or <code>redirect_uri</code> we show a page and do not return.</p>
+<h3>Scopes</h3>
+<table>
+<tr><th>Scope</th><th>What it allows</th></tr>
+<tr><td><code>read_orders</code></td><td>Read orders, with the items and the customer of each one.</td></tr>
+<tr><td><code>read_customers</code></td><td>Read the list of customers.</td></tr>
+<tr><td><code>manage_webhooks</code></td><td>Create, list and delete webhooks.</td></tr>
+</table>
+<h2>3. Trade the code for tokens</h2>
+<p>The code works once and lasts one minute. Send it as a form:</p>
+<pre>curl {{base}}/oauth/token \
+  -d grant_type=authorization_code \
+  -d code=CODE \
+  -d redirect_uri=http://127.0.0.1:51004/callback \
+  -d client_id=CLIENT_ID \
+  -d code_verifier=CODE_VERIFIER</pre>
+<pre>{
+  "access_token": "nwa_...",
+  "token_type": "Bearer",
+  "expires_in": 600,
+  "refresh_token": "nwr_...",
+  "scope": "read_orders read_customers"
+}</pre>
+<p>An app that runs on a server also sends its <code>client_secret</code>, in the form or as HTTP Basic. An app on someone's computer cannot keep a secret, so it leaves it out.</p>
+<p>Send the access token in every request:</p>
+<pre>Authorization: Bearer nwa_...</pre>
+<h2>4. Refresh</h2>
+<p>Access tokens last 10 minutes. Get another one with the refresh token:</p>
+<pre>curl {{base}}/oauth/token \
+  -d grant_type=refresh_token \
+  -d refresh_token=nwr_... \
+  -d client_id=CLIENT_ID</pre>
+<p>The answer has the same format, with <b>a new refresh token</b>. The one you sent stops working at once, so save the new one before you do anything else.</p>
+<p class="note"><b>Never use a refresh token twice.</b> When we see an old one again we assume it was stolen and revoke every token of that sign-in. The person then has to connect the app again.
+If several processes share a sign-in, make sure only one of them refreshes at a time.</p>
+<h2>Disconnect</h2>
+<p><code>POST /oauth/revoke</code> with <code>token</code> ends the whole sign-in, whichever of its tokens you send.</p>
+<h2>When it goes wrong</h2>
+<p>The token address answers with status 400 or 401 and the standard OAuth format:</p>
+<pre>{
+  "error": "invalid_grant",
+  "error_description": "This refresh token is not valid. Ask the person to sign in again."
+}</pre>
+<table>
+<tr><th>Error</th><th>What to do</th></tr>
+<tr><td><code>invalid_grant</code></td><td>The code or the refresh token is no longer good. Send the person to connect again.</td></tr>
+<tr><td><code>invalid_client</code></td><td>Check the client ID and the client secret.</td></tr>
+<tr><td><code>invalid_request</code></td><td>Something in the form has the wrong format: <code>error_description</code> says what.</td></tr>
+<tr><td><code>unsupported_grant_type</code></td><td>Only <code>authorization_code</code> and <code>refresh_token</code> exist.</td></tr>
+</table>
+<p>Libraries that support discovery can read <code>{{base}}/.well-known/oauth-authorization-server</code>.</p>

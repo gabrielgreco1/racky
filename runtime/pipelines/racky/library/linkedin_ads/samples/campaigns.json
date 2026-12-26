@@ -1,0 +1,27 @@
+[
+  {
+    "id": 145282384,
+    "name": "Spring launch, Brazil",
+    "status": "ACTIVE",
+    "type": "SPONSORED_UPDATES",
+    "objectiveType": "WEBSITE_CONVERSION",
+    "format": "STANDARD_UPDATE",
+    "costType": "CPC",
+    "account": "urn:li:sponsoredAccount:506333826",
+    "campaignGroup": "urn:li:sponsoredCampaignGroup:603030884",
+    "associatedEntity": "urn:li:organization:2414183",
+    "locale": {"country": "BR", "language": "pt"},
+    "dailyBudget": {"amount": "180.50", "currencyCode": "BRL"},
+    "unitCost": {"amount": "15", "currencyCode": "BRL"},
+    "runSchedule": {"start": 1796083200000, "end": 1799798400000},
+    "changeAuditStamps": {"created": {"time": 1796040000000}, "lastModified": {"time": 1797941000000}},
+    "servingStatuses": ["RUNNABLE"],
+    "creativeSelection": "OPTIMIZED",
+    "offsiteDeliveryEnabled": false,
+    "audienceExpansionEnabled": false,
+    "test": false,
+    "version": {"versionTag": "4"},
+    "group": "603030884",
+    "ad_account": {"id": 506333826, "name": "Acme Brazil", "currency": "BRL"}
+  }
+]

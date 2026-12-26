@@ -1,0 +1,71 @@
+/* A coluna do agente: cabeçalho, o que está sendo feito, a conversa e o campo. As medidas são as das imagens (Web, Main e Apps). */
+
+.agent header { display: flex; align-items: center; gap: 10px; }
+.agent header h2 { font-size: 13px; line-height: 18px; }
+.agent .plan-of { color: var(--ink-3); font-size: 12px; line-height: 16px; }
+.agent .doing { flex: none; font-size: 12px; white-space: nowrap; }
+
+.agent .building { flex: none; display: flex; flex-direction: column; gap: 10px; max-height: 45%; padding: 12px 16px 13px; overflow-y: auto;
+  border-bottom: 1px solid var(--rule); background: #101113; }
+.agent .building h3 { margin: 0; color: var(--ink-2); font-size: 12px; line-height: 16px; font-weight: 600; }
+.agent .job { display: flex; align-items: center; gap: 10px; border-radius: 8px; }
+.agent .job > .logo:first-child { border-radius: 5px; }
+.agent .job:hover { box-shadow: 0 0 0 4px #23252a; }
+.agent .job-words { flex: 1; min-width: 0; }
+.agent .job-line { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; line-height: 16px; }
+.agent .job-name { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.agent .job-stage { flex: none; color: var(--ink-3); }
+.agent .job .track { margin-top: 4px; }
+.agent .others { align-self: flex-start; min-height: 26px; margin: -3px -8px; padding: 0 8px; border-radius: 7px; color: var(--ink-3); font-size: 12px; }
+
+.agent .messages { flex: 1 1 0; display: flex; flex-direction: column; gap: 15px; min-height: 120px; padding: 16px; overflow-y: auto; overflow-anchor: none;
+  overflow-wrap: anywhere; }
+.agent .messages > * { flex: none; }
+.agent .building + .messages { gap: 14px; padding: 15px 16px; }
+.agent .fact { display: flex; gap: 11px; }
+.agent .fact .dot { margin-top: 5px; }
+.agent .fact-mark { flex: none; margin: 1px -4px 0; }
+.agent .fact-mark .logo { border-radius: 4px; }
+.agent .fact > div { min-width: 0; }
+.agent .fact-title { font-weight: 500; }
+.agent .fact-text { color: var(--ink-3); white-space: pre-line; }
+.agent .from-you { align-self: flex-end; max-width: 284px; padding: 8px 12px; border-radius: 12px; background: var(--active); white-space: pre-wrap; }
+.agent .says-it { font-size: 14px; line-height: 21px; }
+.agent .asks-you { display: flex; align-items: center; gap: 10px; padding: 9px 9px 9px 11px; border-radius: 12px; background: #1d2a40; font-weight: 500; }
+.agent .asks-you > span:not(.letters) { flex: 1; min-width: 0; }
+.agent .asks-you .do { min-height: 30px; padding: 0 12px; }
+
+.agent .asked-one { display: flex; flex-direction: column; gap: 6px; padding: 11px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--card); }
+.agent .asks-text { display: flex; gap: 9px; margin-bottom: 3px; font-weight: 500; }
+.agent .asks-text .logo, .agent .answered .logo { margin-top: 1px; }
+.agent .answer { display: flex; align-items: center; justify-content: space-between; gap: 9px; min-height: 32px; padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px; }
+.agent .answer > span:first-child { min-width: 0; }
+.agent .choice-of { flex: none; color: #c9b6ff; font-size: 12px; line-height: 16px; }
+.agent .answered { display: flex; gap: 9px; }
+
+.agent .asking { flex: none; display: flex; flex-direction: column; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--rule); }
+.agent .idea { align-self: flex-start; display: flex; align-items: center; gap: 8px; padding: 7px 12px; border: 1px solid var(--segment); border-radius: 99px;
+  color: #d6d8dc; }
+.agent .writing { display: flex; align-items: flex-end; gap: 8px; padding: 5px 5px 5px 12px; border: 1px solid var(--segment); border-radius: 12px;
+  background: var(--canvas); }
+.agent .writing:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.agent .grows { flex: 1; display: grid; min-width: 0; max-height: 160px; overflow-y: auto; }      /* a cópia escondida do texto dá a altura do campo */
+.agent .grows::after { content: attr(data-text); visibility: hidden; }
+.agent .grows::after, .agent .grows > textarea { grid-area: 1 / 1; min-width: 0; margin: 0; padding: 8px 2px; border: 0; font: inherit; white-space: pre-wrap;
+  overflow-wrap: anywhere; }
+.agent .grows > textarea { outline: 0; resize: none; overflow: hidden; background: none; }
+.agent .send { flex: none; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 9px; background: #e6e8ec;
+  color: #171717; margin: 1px 0; }
+.agent .send:hover { background: #fff; }
+.agent .asked-one .writing { margin-top: 2px; border-radius: 9px; }
+.agent .asked-one .send { width: 28px; height: 28px; margin: 2px; border-radius: 7px; }
+
+@media (max-width: 820px) {
+  .agent { border-top: 1px solid var(--rule); }
+  .agent > .talk { height: auto; }
+  .agent .messages { flex: none; max-height: 420px; }
+  .agent .building { max-height: none; }
+}

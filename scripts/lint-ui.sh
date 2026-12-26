@@ -133,6 +133,14 @@ run_rules() {
       VIOLATIONS=$((VIOLATIONS + 1))
     fi
   fi
+  # Os logos do app são cópia dos da página web (runtime/pipelines/logos).
+  if [ -z "${LINT_ROOT:-}" ] && [ -f "$ROOT/scripts/gen-app-logos.py" ]; then
+    local logos
+    if ! logos="$(python3 "$ROOT/scripts/gen-app-logos.py" --check 2>&1)"; then
+      echo "lint-ui: [logos] $logos" >&2
+      VIOLATIONS=$((VIOLATIONS + 1))
+    fi
+  fi
 }
 
 # --- self-test: um caso que falha e um que passa por regra ------------------------------------------

@@ -22,6 +22,12 @@ public struct ClaudeAdapter: ProviderAdapter {
         FlagRule("--permission-mode", label: "Permission mode"),
         FlagRule("--dangerously-skip-permissions", label: "Skip permissions"),
         FlagRule("--add-dir", label: "Extra directories"),
+        // As travas de um conserto de pipeline. `--restricted` é da 2.1.248 (documentação do Claude Code).
+        FlagRule("--restricted", since: CLIVersion(2, 1, 248), label: "Restricted mode"),
+        FlagRule("--strict-mcp-config", since: CLIVersion(2, 1, 248), label: "Only Racky's tools"),
+        FlagRule("--disable-slash-commands", since: CLIVersion(2, 1, 248), label: "No skills"),
+        FlagRule("--no-chrome", since: CLIVersion(2, 1, 248), label: "No Chrome"),
+        FlagRule("--tools", since: CLIVersion(2, 1, 248), label: "Tool list"),
     ]
 
     public let loginStatusArguments: [String]? = ["auth", "status", "--json"]
@@ -109,6 +115,16 @@ public struct ClaudeAdapter: ProviderAdapter {
             warnings.append(LaunchWarning(.hooksDisabledByFlag, "Activity status is unavailable with \(token)"))
         }
 
+        let locked = context.injection?.pipeline?.mode == .repair
+        if locked {
+            let lock = PipelineInjection.claudeLock
+            // Uma trava que este Claude Code não conhece não pode sumir em silêncio.
+            guard capabilities.supports("--settings") || capabilities.source != .help, lock.filter({ $0.hasPrefix("--") }).allSatisfy({ capabilities.supports($0) }) else {
+                throw PipelineInjection.Failure.cannotLock(displayName)
+            }
+            profile += lock
+        }
+
         // Prompt só no primeiro start (resume nunca repete).
         // Injeções por lançamento (Fatia 2): regeneradas idênticas em start e resume; nunca em `~/.claude`.
         var injected: [String] = []
@@ -122,11 +138,13 @@ public struct ClaudeAdapter: ProviderAdapter {
         }
 
         var prompt: [String] = []
-        if !resuming {
-            let delivery = PromptDelivery.resolve(prompt: launch.initialPrompt, promptFile: launch.initialPromptFile, launchDirectory: context.launchDirectory)
+        if !resuming || launch.resumeMessage != nil {
+            let text = resuming ? launch.resumeMessage : launch.initialPrompt
+            let delivery = locked ? .inline(text) : PromptDelivery.resolve(
+                prompt: text, promptFile: resuming ? nil : launch.initialPromptFile, launchDirectory: context.launchDirectory)
             if let text = delivery.argumentText {
                 // `--add-dir`, `--allowedTools`, `--mcp-config` etc. são variádicos no Claude: sem `--` engoliriam o prompt.
-                if !launch.addDirs.isEmpty || !filtered.kept.isEmpty || injected.contains("--mcp-config") || injected.contains("--plugin-dir") { prompt.append("--") }
+                if locked || !launch.addDirs.isEmpty || !filtered.kept.isEmpty || injected.contains("--mcp-config") || injected.contains("--plugin-dir") { prompt.append("--") }
                 prompt.append(text)
             }
             files += delivery.files

@@ -1097,7 +1097,7 @@ final class WorkspaceModel {
     /// Duração máxima sem primeiro byte antes de mostrar o terminal mesmo assim (comando silencioso).
     static let silentLaunchFallback: Duration = .seconds(10)
 
-    private func launch(_ terminal: Terminal, mode: LaunchMode = .automatic) {
+    private func launch(_ terminal: Terminal, mode: LaunchMode = .automatic, message: String? = nil) {
         let id = terminal.id
         launching.insert(id)
         runStates[id] = .starting
@@ -1126,26 +1126,30 @@ final class WorkspaceModel {
             do {
                 let result = try await runtime.launch(
                     current, mode: mode, catalog: ProfileCatalog(userProfiles: self.snapshot.profiles), subagent: subagent, sessionID: sessionID,
-                    workerOf: self.workerLaunches[id]) { [weak self] event in
+                    workerOf: self.workerLaunches[id], resumeMessage: message) { [weak self] event in
                     Task { @MainActor in self?.apply(launchEvent: event, terminalID: id) }
                 }
                 guard self.terminal(id) != nil else { return }
                 currentRuns[id] = result.runID
                 if current.provider.supportsSubagentComputers { self.subagent?.noteLaunched(terminal: id, mode: subagent?.mode ?? .off) }
                 launchDirectories[id] = result.plan.launchDirectory
+                // Um programa curto pode ter terminado antes de esta resposta chegar aqui: o fim dele é o que vale.
+                let isOver = switch paneState(id) { case .exited, .failed: true; default: false }
                 update(terminal: id) { t in
-                    t.state = .running
                     t.ptySessionID = result.summary.sessionID.description
                     t.resolvedArgv = result.plan.argv
                     t.envKeys = result.plan.envKeys
                     t.launchSpec = result.plan.spec
                     t.nativeConversationID = result.plan.nativeConversationID ?? t.nativeConversationID
                     t.currentRunID = result.runID
-                    t.startedAt = Date()
+                    t.startedAt = isOver ? t.endedAt : Date()
+                    guard !isOver else { return }
+                    t.state = .running
                     t.endedAt = nil
                     t.exitCode = nil
                     t.exitSignal = nil
                 }
+                if isOver { retire(run: id) }
                 // Continua `.starting` até o primeiro byte (`apply(launchEvent:)` → `.running`).
                 save(terminal: id)
             } catch let failure as LaunchFailure {
@@ -1271,10 +1275,37 @@ final class WorkspaceModel {
     }
 
     /// Resume (06 §2.6): relança com o ID nativo e flags regeneradas, sem o prompt inicial. Sem ID: "Continue Last".
-    func resume(_ terminalID: UUID) {
+    /// `message`: um recado que vai junto, uma vez.
+    func resume(_ terminalID: UUID, with message: String? = nil) {
         guard let t = terminal(terminalID), t.provider.isAgent, !launching.contains(terminalID) else { return }
         let plan = RestorePlanner.resume(t)
-        relaunch(terminalID, spec: plan.spec, mode: plan.mode, freshConversation: false)
+        relaunch(terminalID, spec: plan.spec, mode: plan.mode, freshConversation: false, message: message)
+    }
+
+    // MARK: Sessões que o serviço dos pipelines abre
+
+    /// Lança o terminal de uma sessão recém-gravada sem mostrá-la: a pessoa continua onde está. `false` = a sessão não chegou a existir aqui.
+    func startInBackground(_ terminalID: UUID, session sid: UUID) async -> Bool {
+        for _ in 0 ..< 500 {
+            if load(sessionOf: terminalID, sid) != nil { break }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        guard let t = terminal(terminalID) else { return false }
+        if t.state == .notStarted, !launching.contains(terminalID) { launch(t) }
+        return true
+    }
+
+    /// Todos os terminais de agente, também os de sessões que ninguém abriu desde que o app subiu.
+    var agentTerminals: [Terminal] {
+        var all = Dictionary(snapshot.terminals.filter { $0.provider.isAgent && !removedTerminalIDs.contains($0.id) }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for state in states.values { for t in state.terminals.values where t.provider.isAgent { all[t.id] = t } }
+        return Array(all.values)
+    }
+
+    /// O terminal, com a sessão dele carregada.
+    func load(sessionOf terminalID: UUID, _ known: UUID? = nil) -> Terminal? {
+        if let sid = known ?? snapshot.terminals.first(where: { $0.id == terminalID }).flatMap(sessionID(of:)) { load(session: sid) }
+        return terminal(terminalID)
     }
 
     // MARK: Retomada de agentes parados (P25)
@@ -1381,7 +1412,7 @@ final class WorkspaceModel {
         relaunch(terminalID, spec: RestorePlanner.startFresh(t), mode: .automatic, freshConversation: true)
     }
 
-    private func relaunch(_ id: UUID, spec: LaunchSpec, mode: LaunchMode, freshConversation: Bool) {
+    private func relaunch(_ id: UUID, spec: LaunchSpec, mode: LaunchMode, freshConversation: Bool, message: String? = nil) {
         guard let old = terminal(id) else { return }
         let oldSession = old.ptySessionID.flatMap { SessionID(string: $0) }
         runtime.existingEntry(for: id)?.unbind()
@@ -1397,7 +1428,7 @@ final class WorkspaceModel {
         }
         runStates[id] = .starting
         if let oldSession { Task { try? await runtime.client.forget(sessionID: oldSession) } }
-        if let fresh = terminal(id) { launch(fresh, mode: mode) }
+        if let fresh = terminal(id) { launch(fresh, mode: mode, message: message) }
     }
 
     /// Reinicia o terminal no mesmo cwd e no mesmo pane (sem resume).
@@ -1487,7 +1518,8 @@ final class WorkspaceModel {
         if let t = terminal(id), case .starting = paneState(id) {
             // Saída com erro antes de qualquer byte: o processo nunca chegou a funcionar ("Couldn't start", M-505).
             let verdict = LaunchExitClassifier.classify(
-                firstOutputSeen: timeline?.hasSeenFirstOutput ?? false, code: info?.code.map(Int.init), signal: info?.signal.map(Int.init),
+                firstOutputSeen: timeline?.hasSeenFirstOutput == true || runtime.existingEntry(for: id)?.printedBeforeExit == true,
+                code: info?.code.map(Int.init), signal: info?.signal.map(Int.init),
                 agent: ProviderAdapters.name(t.provider))
             if case .failedToStart(let detail) = verdict {
                 retire(run: id)

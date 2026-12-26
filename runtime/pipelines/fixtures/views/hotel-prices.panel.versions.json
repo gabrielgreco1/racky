@@ -1,0 +1,70 @@
+{
+ "rev": 1,
+ "node": "pipeline",
+ "mark": {
+  "logo": "python"
+ },
+ "title": "hotel-prices",
+ "tabs": [
+  {
+   "id": "versions",
+   "label": "Versions"
+  },
+  {
+   "id": "settings",
+   "label": "Settings"
+  }
+ ],
+ "tab": "versions",
+ "caption": null,
+ "actions": [],
+ "newer": null,
+ "body": {
+  "kind": "versions",
+  "rows": [
+   {
+    "version": 7,
+    "at": "Dec 23, 06:41",
+    "by": "You",
+    "why": "Fix for hotels.example: prices moved to an API",
+    "current": true,
+    "text": null,
+    "action": null
+   },
+   {
+    "version": 6,
+    "at": "Dec 20, 14:10",
+    "by": "You",
+    "why": "New check: rows within 10%",
+    "current": false,
+    "text": "Undoes the fix of Dec 23 to hotels.example",
+    "action": {
+     "id": "rollback",
+     "label": "Go back",
+     "style": "outline",
+     "args": {
+      "version": 6
+     },
+     "ask": "Go back to version 6? It goes live right away."
+    }
+   },
+   {
+    "version": 5,
+    "at": "Dec 12, 06:03",
+    "by": "Claude, by itself",
+    "why": "Fix for hotels.example: new class name",
+    "current": false,
+    "text": "Undoes the fix of Dec 23 to hotels.example and 1 more",
+    "action": {
+     "id": "rollback",
+     "label": "Go back",
+     "style": "outline",
+     "args": {
+      "version": 5
+     },
+     "ask": "Go back to version 5? It goes live right away."
+    }
+   }
+  ]
+ }
+}

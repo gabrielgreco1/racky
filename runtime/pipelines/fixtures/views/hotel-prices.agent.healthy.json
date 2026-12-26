@@ -1,0 +1,56 @@
+{
+ "rev": 1,
+ "agent": {
+  "id": "claude",
+  "title": "Claude Code",
+  "text": "On your Claude plan",
+  "session": "s-2"
+ },
+ "state": {
+  "text": "Watching",
+  "tone": "neutral"
+ },
+ "building": [],
+ "messages": [
+  {
+   "id": "m7",
+   "kind": "step",
+   "title": "Fix approved and live",
+   "text": "hotels() reads /api/v2/rates",
+   "tone": "ai",
+   "mark": null
+  },
+  {
+   "id": "m8",
+   "kind": "step",
+   "title": "Run 213 finished",
+   "text": "1,291 rows in Postgres and S3",
+   "tone": "good",
+   "mark": null
+  },
+  {
+   "id": "m9",
+   "kind": "say",
+   "title": null,
+   "text": "All healthy. The next run is tomorrow at 06:00, and it is plain Python: I only come back if something breaks.",
+   "tone": "neutral",
+   "mark": null
+  }
+ ],
+ "questions": [],
+ "needs": [],
+ "auto_fix": {
+  "on": false,
+  "title": "Apply fixes without asking",
+  "text": "Only when every check passes",
+  "ask": "Claude's code will go live before you see it."
+ },
+ "suggestion": {
+  "mark": null,
+  "text": "Alert me if a price drops 20%"
+ },
+ "ask": {
+  "placeholder": "Ask for a change",
+  "off": null
+ }
+}

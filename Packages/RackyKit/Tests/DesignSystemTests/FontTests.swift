@@ -28,6 +28,19 @@ import Testing
         _ = SwiftUI.Font.custom("Geist", size: 13)
     }
 
+    /// As telas de Pipelines pedem a Geist pelo nome, com o peso de cada texto (docs/pipelines/spec/05-telas.md).
+    @Test(arguments: [(false, "Geist"), (true, "Geist Mono")]) func pipelineScreensGetGeistWithTheAskedWeight(mono: Bool, family: String) {
+        let light = DSFonts.geist(size: 13, weight: 400, mono: mono), heavy = DSFonts.geist(size: 13, weight: 600, mono: mono)
+        #expect(light.familyName == family, Comment(rawValue: Self.hint))
+        #expect(CTFontCopyVariation(light) != CTFontCopyVariation(heavy))
+    }
+
+    @Test func aColourFromADocumentIsNeutralWhenItIsNotOne() {
+        let red = NSColor(DS.Color.fromDocument("#5b5bd6")).usingColorSpace(.sRGB)?.redComponent ?? 0
+        #expect((red * 255).rounded() == 0x5b)
+        for bad in ["", "#fff", "5b5bd6", "#5b5bd6ff", "red", "#12345g", "#+12345"] { #expect(DS.Color.fromDocument(bad) == DS.Color.pipelineBar) }
+    }
+
     /// v5 (2026-10-27): a UI usa a fonte do Mac; a Geist era a anterior e só fica no bundle.
     @Test func uiFontIsTheSystemFontWithTheRequestedWeight() throws {
         let regular = DSFonts.uiFont(size: 13, weight: 400)
