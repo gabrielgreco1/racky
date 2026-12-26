@@ -313,6 +313,9 @@ class TheClock(OnThisMac):
     def test_the_real_clocks(self):
         self.assertGreaterEqual(keeper.slept(), 0)
         self.assertLess(abs(keeper.slept() - keeper.slept()), 0.1)
+        raw = {name: time.clock_gettime(getattr(time, name)) for name in ("CLOCK_UPTIME_RAW", "CLOCK_MONOTONIC_RAW")}
+        with unittest.mock.patch.object(keeper.time, "clock_gettime", {getattr(time, name): at for name, at in raw.items()}.__getitem__):
+            self.assertAlmostEqual(keeper.slept(), raw["CLOCK_MONOTONIC_RAW"] - raw["CLOCK_UPTIME_RAW"], msg="a clock set by the network drifts")
 
 
 class LongWork(OnThisMac):

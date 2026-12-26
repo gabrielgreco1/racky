@@ -12,6 +12,7 @@ import re
 import secrets
 import select
 import socket
+import socketserver
 import threading
 import urllib.parse
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -95,6 +96,11 @@ class _Listen(http.server.ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
     request_queue_size = 64
+
+    def server_bind(self) -> None:
+        """Sem perguntar à rede o nome deste computador, como o `HTTPServer` faz: com um DNS ruim cada pergunta leva segundos, e ninguém usa a resposta."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         """Navegador que fecha a aba no meio não é erro nosso."""

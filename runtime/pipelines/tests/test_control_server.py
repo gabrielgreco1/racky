@@ -1,5 +1,6 @@
 """A porta do serviço local, atacada: site de fora, agente que tenta aprovar, link velho, corpo torto, fluxo que não acaba."""
 import http.client
+import http.server
 import json
 import socket
 import tempfile
@@ -210,6 +211,14 @@ class PageTests(ServerCase):
 
 
 class PortTests(unittest.TestCase):
+    def test_it_opens_without_asking_the_network_who_this_computer_is(self):
+        """Com um DNS ruim ou numa VPN, a pergunta que o `HTTPServer` faz leva segundos, e são três por partida."""
+        asked = unittest.mock.Mock(side_effect=AssertionError("it asked the network"))
+        with unittest.mock.patch.multiple(socket, getfqdn=asked, gethostbyaddr=asked):
+            for one in server_module._both(0, http.server.BaseHTTPRequestHandler):
+                self.assertEqual(one.server_port, one.server_address[1])
+                one.server_close()
+
     def test_both_addresses_have_the_same_number(self):
         server = Server(Examples(), Path("/nowhere"))
         self.addCleanup(lambda: [one.server_close() for one in server._servers])

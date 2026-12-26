@@ -1,8 +1,9 @@
 name: pipelines
 
-# O motor dos pipelines roda em Linux nas nuvens e no Mac da pessoa: os dois são provados a cada push, também nos ramos de trabalho.
+# O motor dos pipelines roda em Linux nas nuvens e no Mac da pessoa: os dois são provados a cada push de um pull request, uma vez só: o GitHub tem poucos Macs livres.
 on:
   push:
+    branches: [main]
     paths: ["runtime/pipelines/**", ".github/workflows/pipelines.yml"]
   pull_request:
     paths: ["runtime/pipelines/**", ".github/workflows/pipelines.yml"]

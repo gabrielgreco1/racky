@@ -162,6 +162,8 @@ if [ "$NO_BUILD" = 0 ]; then
   echo "lint: swift build (Swift 6 estrito, warnings como erro)"
   if ! OUT="$(cd "$ROOT" && swift build --package-path Packages/RackyKit --build-tests -Xswiftc -warnings-as-errors 2>&1)"; then
     echo "$OUT" | tail -40 >&2
+    # Com o build em paralelo o erro pode ter saído muito antes do fim.
+    echo "$OUT" | grep -E '(^|[[:space:]])error:' | sort -u | head -20 >&2
     echo "lint: FALHOU (build)" >&2; exit 1
   fi
   if echo "$OUT" | grep -E 'warning:' | grep -vE 'SourcePackages|/checkouts/|\.build/checkouts' >/dev/null; then

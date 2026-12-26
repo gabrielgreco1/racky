@@ -21,6 +21,8 @@ import xml.etree.ElementTree as xml
 from typing import Any
 from xml.sax.saxutils import escape
 
+from tests.helpers import Local
+
 ID, SECRET, TOKEN = "ASIAFAKEFAKEFAKE", "fake/secret+key", "fake-token/with+signs=="
 REGION, ACCOUNT = "us-east-1", "123456789012"
 
@@ -248,8 +250,7 @@ class FakeAws:
 
             def log_message(self, *_: Any) -> None: pass
 
-        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self._server.daemon_threads = True
+        self._server = Local(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self._server.server_port}"
         self.call_it({
             "bucket": "data", "table": "state", "queue": f"{self.url}/{ACCOUNT}/work", "dead": f"{self.url}/{ACCOUNT}/dead",

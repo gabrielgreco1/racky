@@ -305,8 +305,10 @@ def _stop(text: str) -> dict[str, Any]:
 
 
 def slept() -> float:
-    """Segundos que este Mac dormiu desde que foi ligado. Um destes relógios conta o sono e o outro não; mudar a hora não mexe em nenhum."""
-    return time.clock_gettime(time.CLOCK_MONOTONIC) - time.clock_gettime(time.CLOCK_UPTIME_RAW)
+    """Segundos que este Mac dormiu desde que foi ligado. Um destes relógios conta o sono e o outro não. Os dois são crus: o `CLOCK_MONOTONIC` é
+    acertado pela internet e se afasta segundos por mês."""
+    awake = time.clock_gettime(time.CLOCK_UPTIME_RAW)
+    return time.clock_gettime(time.CLOCK_MONOTONIC_RAW) - awake
 
 
 @contextlib.contextmanager

@@ -4,11 +4,22 @@ from __future__ import annotations
 
 import http.server
 import json
+import socketserver
 import threading
 import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+
+
+class Local(http.server.ThreadingHTTPServer):
+    """Um servidor de teste que abre sem perguntar à rede o nome deste computador: no Mac do GitHub cada pergunta leva segundos."""
+
+    daemon_threads = True
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 @dataclass
@@ -62,8 +73,7 @@ class FakeServer:
 
             def log_message(self, *_: Any) -> None: pass
 
-        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self._server.daemon_threads = True
+        self._server = Local(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self._server.server_port}"
         threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         return self

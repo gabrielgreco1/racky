@@ -35,6 +35,7 @@ from tests.fakes.azure.arm import Arm, Logs
 from tests.fakes.azure.storage import Blob, Queue, Table
 from tests.fakes.azure.vault import Vault
 from tests.fakes.azure.wire import Answer, Asked, Refused
+from tests.helpers import Local
 
 PERSON = "11111111-aaaa-4bbb-8ccc-222222222222"    # oid de quem está logado no `az`
 EMAIL = "ana@acme.example"
@@ -194,8 +195,7 @@ class FakeAzure:
 
             def log_message(self, *_: Any) -> None: pass
 
-        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self._server.daemon_threads = True
+        self._server = Local(("127.0.0.1", 0), Handler)
         self.port = self._server.server_port
         self.url = f"http://127.0.0.1:{self.port}"
         threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
