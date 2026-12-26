@@ -13,7 +13,7 @@
   ],
   "receives": {
     "signature": {"scheme": "google_channel"},
-    "id": "header:x-goog-message-number",
+    "id": "header:x-goog-channel-id + header:x-goog-message-number",
     "type": "header:x-goog-resource-state",
     "events": ["exists"],
     "register": "api"

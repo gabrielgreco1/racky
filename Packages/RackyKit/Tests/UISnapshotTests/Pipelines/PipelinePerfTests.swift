@@ -88,24 +88,18 @@ struct PipelinePerfTests {
         #expect(Set(count.bodies.keys) == [doc.canvas.nodes[3].id])
     }
 
-    /// Milhares de linhas: nem abrir, nem rolar, nem chegar mais uma passa de um quadro.
+    /// Milhares de linhas: rolar 5.000 custa o mesmo que rolar 500, porque só o que aparece é desenhado. A conta é entre os dois, e não com o relógio: vale num Mac ocupado.
     @Test func longLogsAndTablesScrollWithoutHitches() async throws {
-        let screen = try PipelineScreen(), page = try screen.open("hotel-prices.review"), many = 5000
-        func changed(_ example: String, _ change: (inout [String: Any]) -> Void) throws -> PanelDoc {
+        let screen = try PipelineScreen(), page = try screen.open("hotel-prices.review")
+        func long(_ example: String, _ list: String, _ many: Int, _ change: (Int) -> [String: Any]) throws -> PanelDoc {
             var doc = try #require(try JSONSerialization.jsonObject(with: PipelineExample.data(example)) as? [String: Any]), body = try #require(doc["body"] as? [String: Any])
-            change(&body)
+            let some = try #require(body[list] as? [[String: Any]])
+            body[list] = (0..<many).map { some[$0 % some.count].merging(change($0)) { $1 } }
             doc["body"] = body
             return try JSONDecoder().decode(PanelDoc.self, from: JSONSerialization.data(withJSONObject: doc))
         }
-        let logs = try changed("hotel-prices.panel.logs") { body in
-            let lines = body["lines"] as? [[String: Any]] ?? []
-            body["lines"] = (0..<many).map { index in lines[index % lines.count].merging(["text": "line \(index) of the run, with some words"]) { $1 } }
-        }
-        let data = try changed("hotel-prices.panel.data") { body in
-            let rows = body["rows"] as? [[String: Any]] ?? []
-            body["rows"] = (0..<many).map { index in rows[index % rows.count].merging(["key": "r\(index)"]) { $1 } }
-        }
-        for (name, doc) in [("logs", logs), ("data", data)] {
+        /// O quadro do meio ao rolar um pouco por vez e ao pular uma tela por vez.
+        func cost(_ doc: PanelDoc, _ many: Int) async throws -> [Double] {
             page.select(doc.node, tab: doc.tab)
             page.panel.heard(try #require(page.panelPlace), doc)
             let area = PipelinePanelArea(controller: screen.controller, page: page, isLow: false)
@@ -114,15 +108,22 @@ struct PipelinePerfTests {
             try await Task.sleep(for: .milliseconds(300))
             func scrolls(_ view: NSView) -> [NSScrollView] { ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrolls) }
             let scroll = try #require(scrolls(host).max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }), whole = scroll.documentView?.frame.height ?? 0
-            #expect(whole > CGFloat(many) * 15, "\(name): \(whole)")
-            // Um gesto rápido anda uns 60 pontos por quadro; arrastar a barra pula telas inteiras.
-            for (gesture, step, most) in [("scroll", CGFloat(60), 16.6), ("bar", whole / 120, 50)] {
-                let time = milliseconds(120, host) { frame in
-                    scroll.contentView.scroll(to: CGPoint(x: 0, y: step * CGFloat(frame)))
+            #expect(whole > CGFloat(many) * 15, "\(doc.tab): \(whole)")
+            return [60, 300].map { step in
+                milliseconds(120, host) { frame in
+                    scroll.contentView.scroll(to: CGPoint(x: 0, y: (step * CGFloat(frame)).truncatingRemainder(dividingBy: whole - 300)))
                     scroll.reflectScrolledClipView(scroll.contentView)
-                }
-                print(String(format: "PIPELINES5000 %@ %@ median=%.2fms p95=%.2fms", name, gesture, time.median, time.worst))
-                #expect(time.median < most && time.worst < most * 2, "\(name) \(gesture)")
+                }.median
+            }
+        }
+        for (example, list, change) in [
+            ("hotel-prices.panel.logs", "lines", { ["text": "line \($0) of the run, with some words"] }),
+            ("hotel-prices.panel.data", "rows", { ["key": "r\($0)"] }),
+        ] as [(String, String, (Int) -> [String: Any])] {
+            let few = try await cost(try long(example, list, 500, change), 500), many = try await cost(try long(example, list, 5000, change), 5000)
+            for (gesture, times) in zip(["scroll", "jump"], zip(few, many)) {
+                print(String(format: "PIPELINES5000 %@ %@ 500=%.2fms 5000=%.2fms", example, gesture, times.0, times.1))
+                #expect(times.1 < times.0 * 4 + 2, "\(example) \(gesture)")
             }
         }
     }

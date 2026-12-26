@@ -68,8 +68,8 @@ def menu(name: str, *, place: str = "AWS", paused: bool = False, running: bool =
     """O nome do pipeline é um botão. O clique direito na lateral abre o mesmo. `place=""`: ainda não existe em lugar nenhum."""
     return [*([] if not place else [act("unpause", "Resume", "plain", icon="play") if paused else act("pause", "Pause", "plain", icon="pause", ask=f"Pause {name}? Nothing is lost. What arrives waits until you resume.")]),
             *([act("stop", "Stop this run", "plain", icon="cross", args={"run": 214}, ask="Stop run 214? The steps that finished are kept.")] if running else []),
-            act("ui.select", "Versions", "plain", icon="replay", args={"node": "pipeline", "tab": "versions"}), act("ui.select", "Settings", "plain", icon="gear", args={"node": "pipeline", "tab": "settings"}),
-            act("ui.open_web", "Open in browser", "plain", icon="arrow"), act("remove", f"Remove from {place}" if place else "Remove", "danger", icon="cross")]
+            act("ui.select", "Versions", "plain", icon="replay", args={"view": "steps", "node": "pipeline", "tab": "versions"}), act("ui.select", "Settings", "plain", icon="gear", args={"view": "steps", "node": "pipeline", "tab": "settings"}),
+            act("ui.open_web", "Open in browser", "plain", icon="arrow"), act("remove", f"Remove from {place}", "danger", icon="cross") if place else act("remove", "Remove", "danger", icon="cross", ask=f"Take {name} off the list? It runs nowhere. Its folder stays on this Mac.")]
 
 
 NEW = act("ui.new", "New pipeline", "primary", icon="plus")
@@ -84,9 +84,9 @@ def home(customer: str, hotel_tone: str, needs: bool) -> dict[str, Any]:
     places = {"ads-spend": "this Mac", "orders-sync": "this Mac"}
     rows = [{"name": "customer-360", "text": customer, "marks": [logo("shopify"), logo("stripe"), logo("whatsapp")], "bars": None},
             {"name": "hotel-prices", "text": "Every day, 06:00", "marks": None, "bars": bars(heights, {6: hotel_tone})}, *PIPES]
-    return {"rev": 1, "status": {"text": "1 cloud computer running"}, "here": 2, "new": NEW,
+    return {"rev": 1, "status": {"text": "1 cloud computer running"}, "here": [row["name"] for row in PIPES if row["name"] in places], "new": NEW,
             "needs": [{"id": "hotel-prices:fix", "pipeline": "hotel-prices", "title": "hotel-prices", "text": "Fix ready", "tone": "info",
-                       "action": act("ui.select", "Review", args={"pipeline": "hotel-prices", "node": "hotels", "tab": "fix"})}] if needs else [],
+                       "action": act("ui.select", "Review", args={"pipeline": "hotel-prices", "view": "steps", "node": "hotels", "tab": "fix"})}] if needs else [],
             "pipelines": [{**row, "dot": None, "menu": menu(row["name"], place=places.get(row["name"], "AWS"))} for row in rows],
             "agents": [{"id": "price-watcher", "mark": logo("claude"), "title": "price-watcher"}, {"id": "schema-keeper", "mark": logo("codex"), "title": "schema-keeper"}], "empty": None}
 
@@ -121,7 +121,7 @@ def customer() -> dict[str, Any]:
             "badge": {"text": "7 of 10 connected", "tone": "ai"}, "views": VIEWS, "view": "steps", "places": None,
             "actions": [act("ui.replay_build", "Watch it being built", icon="replay")], "menu": menu("customer-360"),
             "strip": {"kind": "live", "on": True, "mark": logo("shopify"), "title": "Shopify", "text": "Order of R$ 249.90", "count": "1,285 events today",
-                      "action": act("ui.hold_view", "Pause", "plain", icon="pause")},
+                      "action": act("ui.hold_view", "Freeze this line", "plain", icon="pause")},
             "notice": None, "canvas": customer_canvas(), "select": {"node": "shopify", "tab": "arrives"}}
 
 
@@ -443,7 +443,7 @@ PULSE = {"source": "shopify", "at": "12:04:31", "text": "Order of R$ 249.90", "c
 
 DOCS = {
     "home": lambda: home("10 apps, live", "info", True), "home.apps": lambda: home("7 apps, live", "neutral", False) | {"needs": [linkedin_needs()]}, "home.web": lambda: home("10 apps, live", "ai", False),
-    "home.empty": lambda: {"rev": 1, "status": None, "here": 0, "new": NEW, "needs": [], "pipelines": [], "agents": [], "empty": {"title": "No pipelines yet", "text": "Tell Claude what data you need and where it should end up.", "action": act("ui.new", "New pipeline", "primary", icon="plus")}},
+    "home.empty": lambda: {"rev": 1, "status": None, "here": [], "new": NEW, "needs": [], "pipelines": [], "agents": [], "empty": {"title": "No pipelines yet", "text": "Tell Claude what data you need and where it should end up.", "action": act("ui.new", "New pipeline", "primary", icon="plus")}},
     "customer-360": customer, "customer-360.panel.arrives": arrives, "customer-360.panel.live": happening, "customer-360.panel.code": code, "customer-360.panel.settings": settings, "customer-360.agent": customer_agent,
     "customer-360.build": build_doc, "customer-360.pulse": lambda: PULSE, "hotel-prices.review": lambda: hotel("review"), "hotel-prices.healthy": lambda: hotel("healthy"), "hotel-prices.where": hotel_where,
     "hotel-prices.panel.fix": fix, "hotel-prices.panel.data": data, "hotel-prices.panel.logs": logs, "hotel-prices.panel.plan": plan, "hotel-prices.panel.terminal": terminal,

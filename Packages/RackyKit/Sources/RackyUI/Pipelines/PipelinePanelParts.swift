@@ -61,6 +61,9 @@ enum PipelinePanelMetrics {
     static let dataGap: CGFloat = 24
     static let dataGapV: CGFloat = 14
     static let dataPadding: CGFloat = 9
+    /// Uma coluna com menos que isto já não diz nada; com mais que o outro empurra as vizinhas para longe.
+    static let dataLeast: CGFloat = 72
+    static let dataMost: CGFloat = 260
     static let dataHead: CGFloat = 33
     static let dataRow: CGFloat = 35
     static let dataRowLive: CGFloat = 28

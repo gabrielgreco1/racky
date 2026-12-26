@@ -195,8 +195,8 @@ class Examples:
     def picture(self, computer: str) -> tuple[str, bytes] | None:
         return None
 
-    def offered(self, who: Who, hash: str) -> None:
-        self.shown.append((who.level, hash))
+    def offered(self, who: Who, what: str) -> None:
+        self.shown.append((who.level, what))
 
     def live(self) -> None:
         """Pulsos de mentira, na ordem das fontes do exemplo."""

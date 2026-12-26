@@ -4,6 +4,7 @@ Um `incident` por nó e jeito de errar (arquivo e linha, ou a regra, ou a coluna
 `held:<incidente>/<chave>`, com o endereço do que foi guardado cru:
   {"source", "file", "only", ...}    um evento, ou linhas de uma página
   {"to", "line", ...}                uma linha que o destino recusou
+  {"run", ...}                       uma corrida que parou com o que chegou por aviso: `release` a faz continuar, e a ficha sai quando ela termina
   {"message"}                        a mensagem inteira: o que chegou com o pipeline pausado (`held:paused`), ou um cadastro de webhook
 `release` põe tudo de volta na fila. A ficha só some quando a tarefa de volta termina, então soltar duas vezes não faz nada duas vezes. `discard` joga
 fora: para isso ele termina a mesma tarefa que `release` mandaria fazer, então o que já foi solto ou chega ao destino ou é jogado fora, nunca os dois.
@@ -102,9 +103,10 @@ def many(task: Task) -> int:
 
 
 def thrown(doc: Doc) -> Task:
-    """A tarefa que `release` mandaria fazer com esta ficha. Um cadastro de webhook não tem tarefa, e a ficha dele volta com o mesmo nome."""
+    """A tarefa que `release` mandaria fazer com esta ficha. Um cadastro de webhook e uma corrida não têm tarefa, e a ficha volta com o mesmo
+    nome."""
     data = doc.data
-    part, id = ("slot", f"discard:{doc.key}@{data['at']}") if "message" in data else (f"seen:{data.get('to') or data['source']}", data["id"])
+    part, id = ("slot", f"discard:{doc.key}@{data['at']}") if "message" in data or "run" in data else (f"seen:{data.get('to') or data['source']}", data["id"])
     return Task(Message("", {**data, "key": doc.key}), part, safe_key(id), again=True)
 
 
@@ -158,6 +160,8 @@ def _message(incident: str, doc: Doc) -> dict[str, Any]:
     data = doc.data
     if "message" in data:
         return data["message"]
+    if "run" in data:
+        return {"t": "resume", "run": data["run"], "incident": incident, "rows": data["rows"]}
     held = {"id": data["id"], "held": [incident, doc.key], "rows": data["rows"]}
     if "to" in data:
         return {"t": "stage", "to": data["to"], "line": data["line"], **held}

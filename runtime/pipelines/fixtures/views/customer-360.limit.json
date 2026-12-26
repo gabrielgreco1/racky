@@ -54,6 +54,7 @@
    "style": "plain",
    "icon": "replay",
    "args": {
+    "view": "steps",
     "node": "pipeline",
     "tab": "versions"
    }
@@ -64,6 +65,7 @@
    "style": "plain",
    "icon": "gear",
    "args": {
+    "view": "steps",
     "node": "pipeline",
     "tab": "settings"
    }
@@ -92,7 +94,7 @@
   "count": "20,000 events today",
   "action": {
    "id": "ui.hold_view",
-   "label": "Pause",
+   "label": "Freeze this line",
    "style": "plain",
    "icon": "pause"
   }

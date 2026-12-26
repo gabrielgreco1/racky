@@ -332,6 +332,7 @@ def _save(db: sqlite3.Connection, part: str, key: str, text: str, expires: float
     return version
 
 
+FAR = 86400  # segundos: ninguém marca para tão longe, então foi com a data do Mac adiantada
 DEATHS = 20  # o motor separa bem antes o trabalho que derruba o processo; isto é para quando nem ele chega a rodar
 
 
@@ -361,6 +362,7 @@ class Queue:
             db.executemany("UPDATE messages SET until=? WHERE id=? AND lease=? AND until<?",
                            [(now + lease, *handle, now + lease / 2) for handle in kept])
             self._give_back(db, "until<=?", now)
+            db.execute("UPDATE messages SET due=? WHERE lease IS NULL AND dead=0 AND due>?", (now, now + FAR))
             return db.execute(
                 "UPDATE messages SET lease=?, until=?, deliveries=deliveries+1 WHERE id IN "
                 "(SELECT id FROM messages WHERE lease IS NULL AND dead=0 AND due<=? ORDER BY due, id LIMIT ?) "

@@ -30,7 +30,9 @@ def _badge(look: Look) -> Doc:
         going, where_ = look.plan.state == "creating", "this Mac" if look.plan.plan.place == "mac" else words.PLACES[look.plan.plan.place]
         if look.plan.plan.does == "remove":
             return {"text": f"Removing from {where_}", "tone": "neutral"} if going else {"text": "Removal stopped", "tone": "bad"}
-        return {"text": f"Creating in {where_}".replace("in this Mac", "on this Mac"), "tone": "ai"} if going else {"text": "Creation stopped", "tone": "bad"}
+        return {"text": f"Creating {facts.on(look.plan.plan.place)}", "tone": "ai"} if going else {"text": "Creation stopped", "tone": "bad"}
+    if facts.off(look):
+        return {"text": "Not running", "tone": "bad"}
     if look.pipeline.mode == "live":
         return live.badge(look)
     if facts.running(look):
@@ -86,7 +88,8 @@ def _notice(look: Look) -> Doc | None:
         if one.get("kind") not in (*facts.HELD, "sign_in") and look.pipeline.mode == "live":
             rest = f" {words.many(waiting, 'row')} {'is' if waiting == 1 else 'are'} waiting and nothing was lost." if waiting else " Nothing was lost."
             return warn(f"{title}.{rest}", act("ui.select", "See", args={"node": node, "tab": "logs"}))
-    return None
+    silent = next((doc["text"] for node in look.nodes if facts.arrived(look, node) and (doc := facts.seen(look, node.id)).get("state") == "waiting"), None)
+    return {"tone": "neutral", "text": f"{silent}. Racky keeps trying, and nothing is lost.", "action": None} if silent and look.pipeline.mode == "live" else None
 
 
 def _select(look: Look, view: str) -> Doc | None:

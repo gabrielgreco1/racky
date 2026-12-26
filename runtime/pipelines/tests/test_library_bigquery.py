@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import random
 import unittest
 from decimal import Decimal
 from typing import Any
 from unittest import mock
 
-from racky import values
+from racky import model, values
+from racky.connect import auth
 from racky.engine import worker
 from tests.fakes.bigquery import BigQuery
 from tests.helpers import FakeServer
@@ -359,6 +361,26 @@ class Reading(Case):
         again = self.fetch(first.cursor, cursor="ID")
         self.assertIn(5001, self.ids(again))
         self.assertNotIn(1, self.ids(again))
+
+    def test_the_permission_to_read_is_enough(self):
+        self.make((1, "a", at(-60)), (2, "b", at(-30)))
+        self.google.only_reads = True
+        first = self.fetch()
+        self.assertEqual(self.ids(first), [1, 2])
+        self.google.insert("shop.orders", (3, "c", at(-10)))
+        self.assertIn(3, self.ids(self.fetch(first.cursor)))
+        self.assertEqual(self.ids(self.fetch(table="", query="select id, updated_at from shop.orders")), [1, 2, 3])
+        connector = model.connector(json.loads((self.folder / "connector.json").read_text()), self.folder)
+        self.assertEqual([auth.scopes(connector, tables) for tables in (("rows",), ("write",))],
+                         [["https://www.googleapis.com/auth/bigquery.readonly"], ["https://www.googleapis.com/auth/bigquery"]])
+
+    def test_an_answer_that_gets_lost_does_not_ask_twice(self):
+        self.make((1, "a", at(-60)))
+        lost = []
+        self.google.lost = lambda seen: seen.path.endswith("/queries") and b"dryRun" not in seen.body and not lost and not lost.append(1)
+        with mock.patch("time.sleep"):
+            self.assertEqual(self.ids(self.fetch()), [1])
+        self.assertEqual((len(lost), len(self.google.ran)), (1, 1))
 
     def test_a_long_result_goes_on_from_where_it_stopped(self):
         self.make(*((n, "x", at(-n)) for n in range(25)))

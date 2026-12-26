@@ -94,7 +94,8 @@ class Measured(Running):
 
     def test_a_question(self) -> None:
         self.start(nodes={"shop": {"start": {"every": "10m"}}})
-        self.host.minutes(20)
+        self.outside.orders.append(order(6))
+        self.host.minutes(20)                    # a primeira boa do dia também guarda as respostas: uma vez por dia, não por busca
         self.outside.orders.append(order(7))
         with self.spending(cost._tick(0.5) * 10 + cost._once(self.pipeline.node("shop"), 3, 0.5)):
             self.host.minutes(10)

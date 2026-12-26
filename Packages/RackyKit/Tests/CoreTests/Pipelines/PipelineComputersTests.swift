@@ -278,6 +278,22 @@ private actor LocalComputers: ComputerProvisioning {
         #expect(await rig.part.answer(.computersList, port: 1) == .computers([mine]))
     }
 
+    /// O app muda a lista a cada foto de um computador: sem o serviço ouvindo, ninguém a monta.
+    @Test func withoutTheServiceNobodyListsThem() async throws {
+        let asked = Box(0), part = PipelineComputers(home: URL(fileURLWithPath: "/nowhere"), scheduler: { nil }, agents: { asked.value += 1; return [] }, push: { _ in })
+        await part.changed()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(asked.value == 0)
+        _ = await part.current()
+        #expect(asked.value == 1)
+        await part.changed()
+        try await eventually("a change is looked at") { asked.value == 2 }
+        await part.rest()
+        await part.changed()
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(asked.value == 2)
+    }
+
     // MARK: A saída
 
     @Test func theOutputComesInPiecesAndALostPieceComesAgain() {

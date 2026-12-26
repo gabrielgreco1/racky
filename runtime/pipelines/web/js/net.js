@@ -16,7 +16,8 @@ export class Refusal extends Error {
 }
 
 let hear = {doc() {}, pulse() {}, gone() {}, refused() {}, down() {}, locked() {}};
-const streams = new Map();          // lugar → {topics, stop, fell}
+const places = new Map();           // lugar → os tópicos que ele acompanha
+let line = {topics: [], stop: new AbortController(), fell: ""}, stale = false;      // a ligação de agora
 
 /** Tira o código do endereço antes de qualquer outra coisa e troca por uma sessão. Devolve falso quando não há sessão. */
 export async function start(handlers) {
@@ -48,34 +49,29 @@ async function ask(path, more = {}) {
   const {error} = await answer.json().catch(() => ({}));
   if (answer.status === 401 && path !== "/api/session") {
     sessionStorage.removeItem(KEEP);
-    for (const place of streams.keys()) follow(place, []);
+    places.clear();
+    reopen();
     hear.locked();
   }
   throw new Refusal(error?.text ?? "Racky stopped answering.", answer.status, error?.action);
 }
 
-/** O que cada lugar da página acompanha: `home` a lateral, `page` a tela, `panel` o painel, `sheet` a folha. Lista vazia fecha a ligação. */
+/** O que cada lugar da página acompanha: `home` a lateral, `page` a tela, `panel` o painel, `sheet` a folha. O que mudou agora vem primeiro. */
 export function follow(place, topics) {
-  const now = streams.get(place);
-  if ((now?.topics ?? []).join(" ") === topics.join(" ")) return;
-  now?.stop.abort();
-  streams.delete(place);
-  if (topics.length) open(place, topics);
-  tell();
+  if ((places.get(place) ?? []).join(" ") === topics.join(" ")) return;
+  places.delete(place);
+  if (topics.length) places.set(place, topics);
+  if (!stale) queueMicrotask(reopen);      // trocar de tela muda vários lugares de uma vez
+  stale = true;
 }
 
-function open(place, topics) {
-  const one = {topics, stop: new AbortController(), fell: ""};
-  streams.set(place, one);
-  if (!document.hidden) keep(one);
-}
-
-/** O navegador só abre 6 ligações com o mesmo endereço, somando todas as abas: aba escondida solta as dela. */
+/** O navegador só abre 6 ligações com o mesmo endereço, somando todas as janelas: esta página usa uma só, e nenhuma enquanto está escondida. */
 function reopen() {
-  for (const [place, one] of [...streams]) {
-    one.stop.abort();
-    open(place, one.topics);
-  }
+  stale = false;
+  line.stop.abort();
+  const topics = [...new Set([...places.values()].reverse().flat())];
+  line = {topics, stop: new AbortController(), fell: topics.length ? line.fell : ""};
+  if (topics.length && !document.hidden) keep(line);
   tell();
 }
 
@@ -132,4 +128,4 @@ function take({topic, doc, pulse, gone, error}) {
   else if (error) hear.refused(topic, error);
 }
 
-const tell = () => hear.down([...streams.values()].map((one) => one.fell).find(Boolean) ?? "");
+const tell = () => hear.down(line.fell);

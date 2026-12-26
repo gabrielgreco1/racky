@@ -16,7 +16,7 @@ final class PipelineSessionWindow: PipelineSessionHost, PipelineChatHost {
     /// O perfil de quem abriria a sessão à mão.
     var profile: (TerminalProvider) -> UUID? = { _ in nil }
     /// O pedido veio de um clique de agora há pouco no app: a sessão abre na frente.
-    var wasClicked: (_ pipeline: String) -> Bool = { _ in false }
+    var wasClicked: (BridgeRequest.SessionStart) -> Bool = { _ in false }
     /// Fecha a página que estiver por cima do terminal.
     var uncover: () -> Void = {}
     var bringForward: () -> Void = { NSApp?.activate() }
@@ -25,14 +25,17 @@ final class PipelineSessionWindow: PipelineSessionHost, PipelineChatHost {
 
     private var codex: [UUID: (conversation: String, reading: Task<Void, Never>)] = [:]
     private var turns: [UUID: CodexTurn] = [:]
-    /// O Codex parado numa pergunta que só a tela mostra.
+    /// O Codex parado numa pergunta que só a tela mostra, e quem olha a tela.
     private var asked: Set<UUID> = []
+    private var watching: [UUID: Task<Void, Never>] = [:]
+    /// O que já foi lido de cada conversa quando o serviço ligou.
+    private var woken: [UUID: CodexTurn.Reader] = [:]
 
     init(workspace: WorkspaceModel, sidebar: SidebarModel, store: RackyStore, attention: AttentionCoordinator?) {
         self.workspace = workspace; self.sidebar = sidebar; self.store = store; self.attention = attention
     }
 
-    isolated deinit { codex.values.forEach { $0.reading.cancel() } }
+    isolated deinit { rest() }
 
     // MARK: Abrir
 
@@ -52,13 +55,14 @@ final class PipelineSessionWindow: PipelineSessionHost, PipelineChatHost {
         var terminal = Terminal(id: terminalID, tabID: tabID, provider: provider, title: start.title, cwd: start.folder, launchSpec: spec)
         terminal.titleSource = .user
         let tab = Tab(id: tabID, sessionID: sessionID, title: start.title, layout: .leaf(Pane(content: .terminal(terminalID))), focusedTerminalID: terminalID)
-        let clicked = wasClicked(start.pipeline)
+        let clicked = wasClicked(start)
         try await store.saveBundle(session: session, tabs: [tab], terminals: [terminal])
         guard await workspace.startInBackground(terminalID, session: sessionID) else {
             throw PipelineMac.Refusal(String(localized: "Racky could not open a terminal. Try again.", bundle: .module))
         }
         let id = terminalID.uuidString.lowercased()
-        if clicked { _ = show(id) }
+        // Quem acabou de criar um pipeline está na página dele, com a conversa ao lado: a sessão fica escolhida, e a página não sai.
+        if clicked { if start.mode == .build { sidebar.selectBehind(sessionID) } else { _ = show(id) } }
         return id
     }
 
@@ -128,7 +132,8 @@ final class PipelineSessionWindow: PipelineSessionHost, PipelineChatHost {
         return PipelineChatLook(
             id: terminal.id.uuidString.lowercased(), title: terminal.title.isEmpty ? (folder as NSString).lastPathComponent : terminal.title,
             text: PipelineChatLook.text(agent: look.agent, launch: launch, folder: folder), session: look, question: look.state == .asks ? status?.reason ?? "" : "",
-            place: ConversationPlace(provider: terminal.provider, id: status?.conversation ?? terminal.nativeConversationID, transcript: status?.transcript, folder: folder))
+            place: ConversationPlace(provider: terminal.provider, id: status?.conversation ?? terminal.nativeConversationID, transcript: status?.transcript, folder: folder),
+            since: status?.changedAt)
     }
 
     func screen(of id: String) async -> String? {
@@ -150,41 +155,85 @@ final class PipelineSessionWindow: PipelineSessionHost, PipelineChatHost {
         chats().filter { !$0.session.ours }.map { .init(id: $0.id, mark: PipelineChats.mark($0.place.provider), title: $0.title) }
     }
 
-    /// Um leitor por conversa do Codex com o programa rodando.
+    /// Os Codex com o programa rodando, e a conversa de cada um.
+    private static func followed(_ all: [Terminal]) -> [Terminal] {
+        all.filter { $0.provider == .codex && $0.state == .running && $0.nativeConversationID != nil }
+    }
+
+    func wake() async {
+        let root = workspace.runtime.codexRoot
+        for terminal in Self.followed(workspace.agentTerminals) {
+            guard let conversation = terminal.nativeConversationID else { continue }
+            let reader = await BlockingIOBridge.run {
+                var reader = CodexTurn.Reader(conversation, in: root)
+                _ = reader.read()
+                return reader
+            }
+            woken[terminal.id] = reader
+            if reader.turn.working, await isChoosing(terminal.id) == true { asked.insert(terminal.id) }
+        }
+    }
+
+    /// Alguma conversa ou tela está sendo acompanhada.
+    var isReading: Bool { !codex.isEmpty || !watching.isEmpty }
+
+    func rest() {
+        codex.values.forEach { $0.reading.cancel() }
+        watching.values.forEach { $0.cancel() }
+        codex = [:]
+        watching = [:]
+        turns = [:]
+        woken = [:]
+        asked = []
+    }
+
+    /// Um leitor por conversa.
     private func follow(_ all: [Terminal]) {
-        let live = all.filter { $0.provider == .codex && $0.state == .running && $0.nativeConversationID != nil }
+        let live = Self.followed(all)
         for (id, one) in codex where !live.contains(where: { $0.id == id && $0.nativeConversationID == one.conversation }) {
             one.reading.cancel()
+            watching.removeValue(forKey: id)?.cancel()
             codex[id] = nil
             turns[id] = nil
             asked.remove(id)
         }
         for terminal in live where codex[terminal.id] == nil {
             guard let conversation = terminal.nativeConversationID else { continue }
-            let id = terminal.id, root = workspace.runtime.codexRoot
+            let id = terminal.id, reader = woken.removeValue(forKey: id) ?? CodexTurn.Reader(conversation, in: workspace.runtime.codexRoot)
+            if reader.hasRead { hear(reader.turn, of: id) }
             codex[id] = (conversation, Task { [weak self] in
-                for await turn in CodexTurn.follow(conversation, in: root) {
-                    guard let self else { return }
-                    turns[id] = turn
+                for await turn in CodexTurn.follow(reader) {
+                    guard let self, !Task.isCancelled else { return }
                     asked.remove(id)
+                    hear(turn, of: id)
                     changed()
-                    if turn.working { Task { await self.watch(id, since: turn) } }
                 }
             })
         }
     }
 
+    private func hear(_ turn: CodexTurn, of id: UUID) {
+        turns[id] = turn
+        watching.removeValue(forKey: id)?.cancel()
+        if turn.working { watching[id] = Task { [weak self] in await self?.watch(id) } }
+    }
+
     private static let screen = 60
 
     /// Trabalhando e calado: pode ser um comando demorado ou uma pergunta aberta.
-    private func watch(_ id: UUID, since turn: CodexTurn) async {
-        while turns[id] == turn {
-            try? await Task.sleep(for: .seconds(2))
-            guard turns[id] == turn, let terminal = workspace.terminal(id), let screen = try? await workspace.runtime.screenText(of: terminal, lines: Self.screen) else { return }
-            guard turns[id] == turn, InputDraft.choosing(screen) != asked.contains(id) else { continue }
+    private func watch(_ id: UUID) async {
+        while (try? await Task.sleep(for: .seconds(2))) != nil {
+            guard let choosing = await isChoosing(id), !Task.isCancelled else { return }
+            guard choosing != asked.contains(id) else { continue }
             if asked.remove(id) == nil { asked.insert(id) }
             changed()
         }
+    }
+
+    /// A tela do terminal mostra uma pergunta. nil = não há tela para olhar.
+    private func isChoosing(_ id: UUID) async -> Bool? {
+        guard let terminal = workspace.terminal(id), let screen = try? await workspace.runtime.screenText(of: terminal, lines: Self.screen) else { return nil }
+        return InputDraft.choosing(screen)
     }
 
     // MARK: Falar, mostrar e encerrar
@@ -196,6 +245,11 @@ final class PipelineSessionWindow: PipelineSessionHost, PipelineChatHost {
             guard let state = self?.look(id)?.state else { return false }
             return [.idle, .working, .failed].contains(state)
         }
+    }
+
+    func isFree(_ id: String) async -> Bool {
+        guard let found = find(id), [.idle, .working, .failed].contains(look(found).state), let terminal = workspace.load(sessionOf: found.id) else { return false }
+        return await workspace.runtime.takesText(terminal)
     }
 
     func resume(_ id: String, with text: String) {
@@ -250,14 +304,13 @@ extension AppEnvironment {
         let server = pipelineServer
         let part = PipelineChats(
             host: window, sessions: sessions, claudeProjects: userHome.url.appendingPathComponent(".claude/projects", isDirectory: true), codexSessions: workspace.runtime.codexRoot,
-            status: { [weak self] in await self?.pipelineStatus() ?? .init(computers: 0, agents: [], rows: []) },
-            wanted: { await server.bridge.linked }) { await server.bridge.push($0) }
+            status: { [weak self] in await self?.pipelineStatus() ?? .init(computers: 0, agents: [], rows: []) }) { await server.bridge.push($0) }
         pipelineChats = part
         watch { [weak self] in _ = self?.settings.agents } then: { [weak part] in part?.changed() }
         return [part]
     }
 
-    private func pipelineStatus() async -> BridgePush.AppStatus {
+    func pipelineStatus() async -> BridgePush.AppStatus {
         let agents: [BridgePush.AppStatus.Agent] = settings.agents.compactMap { one in
             guard let id: DocAgent = one.provider == .claude ? .claude : one.provider == .codex ? .codex : nil else { return nil }
             return switch one.phase {
@@ -272,7 +325,8 @@ extension AppEnvironment {
             probingForPipelines = true
             Task { await settings.refreshAgents(force: false) }
         }
-        return await .init(computers: pipelineComputerLooks().count + (pipelineComputers?.count ?? 0), agents: agents, rows: pipelineSessionWindow?.others ?? [])
+        // O rodapé diz "cloud computer": é o que custa. Os deste Mac, com os das corridas, só aparecem na lista.
+        return .init(computers: settings.cloudActive ? pipelineComputerLooks().count : 0, agents: agents, rows: pipelineSessionWindow?.others ?? [])
     }
 
     // MARK: Os computadores
@@ -286,7 +340,10 @@ extension AppEnvironment {
         }
         pipelineComputers = part
         watch { [weak self] in _ = self?.computers.model.rows } then: { [weak part] in Task { await part?.changed() } }
-        if let scheduler = holder.value?.scheduler { Task { await scheduler.removeLeftGuests() } }
+        // Só quem já usou Pipelines pode ter deixado um para trás: para os outros é uma pergunta a mais ao Docker em toda partida.
+        if let scheduler = holder.value?.scheduler {
+            Task { if await BlockingIOBridge.run({ PipelineServer.isUsed(home) }) { await scheduler.removeLeftGuests() } }
+        }
         return part
     }
 

@@ -41,7 +41,7 @@ As de id `ui.*` são do próprio cliente:
 
 ## HomeDoc, tópico `home`
 ```
-{"rev", "status": {"text": "1 cloud computer running"} | null, "here": 2,                      here = pipelines ligados neste Mac: fecham junto com o app
+{"rev", "status": {"text": "1 cloud computer running"} | null, "here": ["orders-sync", "ads-spend"],      here = pipelines ligados neste Mac: fecham junto com o app
  "needs": [{"id", "pipeline": "hotel-prices"|null, "title": "hotel-prices", "text": "Fix ready", "tone": "info", "action": Action}],
  "new": Action(ui.new, "New pipeline"),
  "pipelines": [{"name", "text": "7 apps, live", "marks": [Mark x3], "bars": null, "dot": Tone|null, "menu": [Action]}, {"name", "text": "Every day, 06:00", "marks": null, "bars": [{"h": 11, "tone"}, x7]}],
@@ -66,9 +66,9 @@ Ordem: frase (já com foco), nome e cliente (opcionais), lugar em 4 cartões, ag
 - `select` é a sugestão de abertura: primeiro um conserto, linhas esperando ou um passo que falhou. Sem nada disso: ao vivo, o primeiro app (aba `arrives`); em `runs`, o primeiro destino (aba `data`); na
   vista `where`, a primeira caixa (aba `plan`). O cliente respeita a escolha da pessoa depois disso. Pipeline que acabou de nascer, sem caixa nenhuma: o painel fica vazio até a primeira.
 - `menu`: o nome do pipeline no cabeçalho é um botão (fundo `#23252a` com o mouse em cima) e abre: Pause ou Resume · Stop this run · Versions · Settings · Open in browser · Remove. O clique
-  direito na linha da lateral abre o mesmo. `pause` leva `ask`: "Pause customer-360? Nothing is lost. What arrives waits until you resume."
+  direito na linha da lateral abre o mesmo. O que não existe em lugar nenhum tem "Remove" com `ask`: "Take new-pipeline off the list? It runs nowhere. Its folder stays on this Mac." `pause` leva `ask`: "Pause customer-360? Nothing is lost. What arrives waits until you resume."
 - Pausado: `strip.on` false, selo neutral "Paused", botão cheio "Resume" no cabeçalho. Limite do dia: "Daily limit reached", botões "Allow more today" e "Settings".
-- `notice` fica entre a faixa e o canvas, uma linha: "12 orders are waiting", com "See them" (painel `held`) · "No answer from AWS since 14:02. The pipeline keeps running there."
+- `notice` fica entre a faixa e o canvas, uma linha: "12 orders are waiting", com "See them" (painel `held`) · "No answer from AWS since 14:02. The pipeline keeps running there." · neutral "Shopify is not answering. Racky keeps trying, and nothing is lost."
 
 **Strip**
 ```
@@ -80,7 +80,7 @@ Ordem: frase (já com foco), nome e cliente (opcionais), lugar em 4 cartões, ag
 **Canvas**
 ```
 {"kind": "live"|"steps"|"where", "size": [w, h], "fit": [0.7, 1.25], "dots": true, "titles": [{"x", "y", "mark", "text"}],
- "lanes": [{"id", "y", "h", "mark", "title": "Lambda", "text": "short steps", "empty": {"x", "text": "Empty, costs nothing"} | null, "drop": "function"|null}],
+ "lanes": [{"id", "y", "h", "mark", "title": "Lambda", "text": "short steps", "empty": {"x", "text": "Empty, costs nothing"} | null, "drop": "function"|"job"|"browser"|null}],
  "nodes": [Node], "wires": [Wire], "pulses": {"<fonte>": {"color", "ms", "path": Path}}, "flow": {"<serviço>": [{"path": Path, "ms": 420, "flash": "<nó>"}]}}
 ```
 O cliente escala o desenho para caber (`k = clamp(min(largura/w, altura/h))`), centraliza e deixa rolar e dar zoom. Faixas (`lanes`) se estendem pela largura toda.
@@ -141,7 +141,7 @@ Com "reduzir movimento": só acende. Sem evento, nada se mexe: a tela nunca inve
 | `arrives` | `way`: [{mark, title, text}] · `request`: {method, address, lines: [{text, used}]} · `fields`: {columns: ["Field","Column","Value"], rows: [[t, t, t]]} · `proof`: {icon, text, tone} |
 | `live` | `rows`: [{id, mark, title, event, text, at, took, tone, mark_text}] últimos 50, novos em cima · `more` |
 | `data` | `columns`: [{id, label, align, mono}] · `rows`: [{key, cells}] · `selected` · `source`: {title: "Where this row came from", items: [{label, marks, text, mono}]} · `more` |
-| `code` | `files`: [{path, label}] · `file` · `lines`: [{n, text, op}] · `editable`: false |
+| `code` | `files`: [{path, label}] · `file` · `lines`: [{n, text, op}] · `editable`: false. Com um plano aberto, o que o plano leva: `op` contra o que roda, e `n` de uma linha que sai é o do arquivo de antes |
 | `logs` | `lines`: [{at, text, tone}] · `more` |
 | `fix` | `why`: o que mudou lá fora e o que foi feito, nas palavras de quem consertou \| null · `warnings`: ["It asks at another address: …"], o que a pessoa precisa ler antes do sim · `tested`: [{text, state}] · `files`: [{mark, file, note: "3 lines changed", lines: [{op: " "\|"-"\|"+", text}]}], TODOS os arquivos diferentes do que está rodando, o principal primeiro · `hosts`: [{host, text}] \| null · `held`: "3 orders are waiting" · `hash` |
 | `plan` | `question`: {title: "Where hotels.example runs", options: [{id, mark, title, text, selected}], text} \| null · `does`: create\|code\|remove · `columns: ["Will create","Name","Detail"]` · `rows`: [{mark, kind, name, detail, change: create\|update\|replace\|delete\|keep, state: todo\|doing\|done\|failed, public, keeps, error}] · `warnings`: [texto] · `accounts`: [{id, label, text, selected, off?}] · `files`: [{path, label}] · `keep_data`: {on, label: "Keep my tables and files"} \| null (só ao apagar) · `cost` · `hash` |
@@ -180,13 +180,13 @@ primeiro · vista where = Plan, Code, Terminal.
 | barra de uma corrida | Logs daquela corrida |
 | sugestão do agente | manda o texto como mensagem da pessoa |
 | "+12" | a folha Add an app, com os apps do pipeline no topo |
-| Settings do menu | painel `settings` do pipeline (nó `pipeline`): fuso, eventos por dia, consertos com o Mac fechado e teto por dia |
+| Settings do menu | painel `settings` do pipeline (nó `pipeline`): fuso, eventos por dia, quem conserta e, numa nuvem, o teto por dia do conserto com o Mac fechado (`08`: ainda não escrito) |
 
 ## AgentDoc, tópico `agent/<name>`
 ```
 {"rev", "agent": {"id": "claude", "title": "Claude Code", "text": "On your Claude plan", "session": "<id>"|null}, "state": {"text": "Building 2 apps", "tone": "ai"},
  "building": [{"node", "mark", "title": "PostgreSQL", "stage": "sign-in", "progress": 0.5, "by": "claude"}],
- "messages": [{"id", "kind": "user"|"step"|"say", "title", "text", "tone", "mark"}],
+ "messages": [{"id", "kind": "user"|"step"|"say", "title", "text", "tone", "mark"}],      // o `text` de "say" é o Markdown pequeno do ChatDoc
  "questions": [{"id", "mark", "text": "When is an order late?", "options": ["Not delivered by the promised date", "Not shipped after 2 days"], "answer": null}],
  "needs": [{"id", "mark", "text": "LinkedIn Ads needs you", "action"}],
  "auto_fix": {"on": false, "title": "Apply fixes without asking", "text": "Only when every check passes", "ask": "Claude's code will go live before you see it."} | null,
@@ -240,9 +240,9 @@ Endereços da página: `/`, `/<pipeline>`, `/<pipeline>/where`, `/connections`, 
 | Situação | Tela |
 |---|---|
 | documento ainda não chegou | divisórias e fundo, sem caixas; depois de 0,5 s, "Opening hotel-prices" no centro, tom 3 |
-| primeira vez (app) | "Getting pipelines ready, 23 MB" com barra; sem internet: "Connect to the internet once to set up pipelines", botão "Try again" |
+| primeira vez (app) | "Getting pipelines ready, 23 MB" com barra; sem internet, sem espaço, download estragado: "Pipelines did not start", uma frase que diz o que houve e o que fazer ("Racky couldn't reach github.com to get Python. Check the internet connection and try again."), botão "Try again" |
 | serviço ligando (app) | "Starting pipelines" |
-| serviço não ligou (app) | "Pipelines did not start", a frase do erro, botões "Try again" e "Open log" |
+| serviço não ligou (app) | "Pipelines did not start", a frase do erro, botões "Try again" e, se já há registro, "Open log" |
 | serviço caiu | último desenho a 50%, nada se mexe, `notice` warn "Pipelines stopped. Starting again." (web: "Racky stopped answering. Trying again."); tenta em 1, 2, 4, 8 e 15 s |
 | web sem sessão ou vencida | página inteira: "Open this page from Racky" e onde fica o botão |
 
@@ -256,7 +256,7 @@ Palavras fixas do cliente, iguais nos dois:
 Campo `sign_in` de `settings`: o cliente manda `sign_in {node}` com o nó daquele painel.
 
 ## Teclado e leitor de tela
-Tudo se usa só com teclado; cada caixa é um botão com nome falado ("Shopify, webhook, connected"). Ordem do Tab: lateral, cabeçalho, faixa, canvas (uma parada só), painel, agente. No canvas, as setas vão
+Tudo se usa só com teclado; cada caixa é um botão com nome falado ("Shopify, webhook, connected"). No app o VoiceOver fala o nome, o estado e tudo que está escrito nela; os fios não são lidos. Ordem do Tab: lateral, cabeçalho, faixa, canvas (uma parada só), painel, agente. No canvas, as setas vão
 para a caixa mais próxima naquela direção, Enter abre o painel, Esc volta ao canvas e depois tira a seleção. Folha prende o foco e Esc fecha. `⌘⏎` (web também `Ctrl+Enter`) manda a mensagem ao agente. Aprovar
 nunca tem atalho.
 
@@ -287,7 +287,7 @@ colorido da AWS) só nos 17 ícones da AWS.
 
 ## Larguras
 - **App** (mínimo 760x480): a lateral é a do Racky (220 a 500, ou escondida) e nunca vira ícones. Abaixo de 1100 de largura a coluna do agente fecha e vira um botão com o logo dele no cabeçalho, com ponto azul se
-  ele espera a pessoa; abre por cima do canvas, com 340.
+  ele espera a pessoa; abre por cima do canvas, com 340. O cabeçalho que não cabe numa linha deixa só o logo dos lugares que não estão marcados, depois só a letra do cliente, e só então desce para a segunda linha.
 - **Web**: lateral 228, agente 340. Até 1240, inclusive, a lateral vira ícones (58) e a coluna do agente vai a 310; o ícone Pipelines ganha ponto azul quando há `needs`, e clicar abre por cima a lista inteira, com 228.
   Abaixo de 820 empilha: Needs You, cabeçalho, canvas (360 de altura), painel, agente.
 - **Os dois**: abaixo de 700 de altura o painel começa fechado, só com as abas, e clicar numa aba o abre por cima do canvas.

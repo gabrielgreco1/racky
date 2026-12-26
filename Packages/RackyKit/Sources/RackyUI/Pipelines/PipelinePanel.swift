@@ -59,6 +59,12 @@ final class PipelinePanel {
     /// O que está na tela é de antes: não se clica nele.
     var isStill: Bool { doc == nil }
 
+    /// A aba marcada em `doc`: a que o serviço diz, ou a que a pessoa acabou de clicar. "held:i-9" de um incidente que já acabou é a "held" que ficou.
+    func tab(of doc: PanelDoc) -> String {
+        guard isStill, let asked = place?.tab else { return doc.tab }
+        return [asked, String(asked.prefix { $0 != ":" })].first { id in doc.tabs.contains { $0.id == id } } ?? asked
+    }
+
     // MARK: Para onde a pessoa foi
 
     func watch(_ next: Place?, run: Int?) {

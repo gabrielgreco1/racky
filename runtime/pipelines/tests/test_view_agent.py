@@ -100,10 +100,23 @@ class StateTests(Case):
                 ("Building 1 app", looks.customer(stages={"mixpanel": Stage("code", 0.65, "codex")}, missing=()))):
             self.assertEqual(agent.document(look)["state"]["text"], text)
 
+    def test_a_tested_step_is_not_being_built_while_the_plan_waits(self):
+        """Um passo não tem teste com dado de verdade antes de rodar: com o plano aberto, o que falta é o sim da pessoa."""
+        tested = {"mixpanel": Stage("sample test", 0.75, "codex")}
+        building, waiting = (agent.document(looks.customer(stages=tested, missing=(), plans=plans, session=None)) for plans in ((), (looks.plan("customer-360"),)))
+        self.assertEqual((building["state"]["text"], len(building["building"])), ("Building 1 app", 1))
+        self.assertEqual((waiting["state"]["text"], waiting["building"]), ("Waiting for you", []))
+
     def test_what_anyone_wrote_stays_text(self):
         look = looks.customer(talk=talk(("user", "a\u202eb <script>", 1), ("agent", "x" * 9000, 2)), lines=told(("fact", "t" * 300, "\u200bhidden", 3, {})))
         first, long, step = agent.document(look)["messages"]
         self.assertEqual((first["text"], len(long["text"]), len(step["title"]), step["text"]), ("a\\u202eb <script>", 4001, 120, "\\u200bhidden"))
+
+    def test_the_same_note_twice_in_a_row_is_one(self):
+        """Clicar três vezes numa nuvem sem a ferramenta dela não enche a conversa com a mesma frase."""
+        lines = told(fact("No plan", "The AWS tool is not installed.", 3, "warn"), fact("No plan", "The AWS tool is not installed.", 4, "warn"),
+                     fact("No plan", "The Azure tool is not installed.", 5, "warn"), fact("No plan", "The AWS tool is not installed.", 6, "warn"))
+        self.assertEqual([one["text"][4:9] for one in agent.document(looks.customer(talk=(), lines=lines))["messages"]], ["AWS t", "Azure", "AWS t"])
 
     def test_the_last_hundred_messages(self):
         self.assertEqual([one["text"] for one in agent.document(looks.customer(talk=talk(*(("user", str(n), n) for n in range(150))), lines=()))["messages"]],

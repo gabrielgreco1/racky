@@ -148,8 +148,8 @@ class Service:
     def picture(self, computer: str) -> tuple[str, bytes] | None:
         return self.parts.chat.picture(computer)
 
-    def offered(self, who: Who, hash: str) -> None:
-        self.parts.approvals.offered(who, hash)
+    def offered(self, who: Who, what: str) -> None:
+        self.parts.approvals.offered(who, what)
 
     # Documentos -----------------------------------------------------------------------------------------------------------------------------
     def _numbered(self, topic: str, query: Mapping[str, str]) -> tuple[Doc | None, _Page]:

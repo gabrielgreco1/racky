@@ -97,6 +97,7 @@ class Intake:
         self._connector = engine.pipeline.connectors[source.connector or ""]
         self._gives = gives(engine.pipeline, source)
         self.reading = shape.Reading(self._gives)  # o que as páginas de uma corrida trouxeram, somadas
+        self.short = False  # algum aviso veio sem um campo que podia trazer
         self.changes: list[dict[str, Any]] = []  # os últimos antes e depois da limpeza, para a tela
         self._look: Look | None = None  # o que está esperando conserto, por registro
 
@@ -168,6 +169,15 @@ class Intake:
             unit.fail(self._source, wrong[0])
             unit.read, rows = wrong[1], []
         return ([unit], rows) if given else ([], [])
+
+    def brings(self, event: dict[str, Any]) -> list[Any]:
+        """O que este aviso diz às tabelas do pipeline, já limpo. O número da tentativa e a hora do envio, que mudam quando o app repete, não estão aí."""
+        found = []
+        for table, batch in self._tables(event).items():
+            fields = self._connector.gives[table].get("fields") and self._gives[table].get("fields") if table in self._gives else None
+            found += [[table, clean.item(raw, fields)[0] if fields else raw, bool(raw.get("_deleted"))]
+                      for raw in (values.decode(batch) if table in self._gives else ())]
+        return found
 
     def _tables(self, event: dict[str, Any]) -> dict[str, Any]:
         if "tables" in event:  # um exemplo do que uma busca traz (`Trial.send`)
@@ -249,6 +259,7 @@ class Intake:
             for one in (one for unit in units for one in unit.came):
                 reading.add(one.table, one.raw, body["file"], lambda one=one: named(self._connector, one))
             if not page:
+                self.short = self.short or reading.short()
                 reading.into(self._tally.data, self._source.id, self._connector.title, body.get("got") or self._engine.now(), event=True, hold=self._hold)
 
     def _new(self, row: Row) -> bool:

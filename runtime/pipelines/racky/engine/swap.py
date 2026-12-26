@@ -113,6 +113,11 @@ class Swap:
             with self._one:
                 self._look()
 
+    def old(self) -> bool:
+        """Enquanto este trabalho andava, outra versão passou a valer? O que ele errou pode ser justamente o que foi consertado."""
+        self.look(now=True)
+        return self._using.get() not in (None, self.version)
+
     def _look(self) -> None:
         self._looked = self._kit.now()
         doc = self._kit.state.get("meta", "code")

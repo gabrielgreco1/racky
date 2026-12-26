@@ -9,7 +9,7 @@ from racky.connect import auth
 from racky.engine.desk import MINE
 from racky.engine.poll import _dated
 from racky.ports import Unavailable
-from tests.test_engine_world import AT, ORDERS, PEOPLE, World, box, check, source, step, without
+from tests.test_engine_world import AT, FILES, ORDERS, PEOPLE, World, box, check, source, step, without
 
 SHEET = [source("sheet", start={"every": "5m"}), box("plans", "sheet", key=["email"])]
 ANA, BIA = {"email": "ana@x.com", "plan": "gold"}, {"email": "bia@x.com", "plan": "free"}
@@ -26,6 +26,43 @@ class Events(unittest.TestCase):
         self.assertEqual((len(world.box.rows("orders")), len(world.box.rows("log"))), (1, 1))
         self.assertEqual(world.count(), {"events": 1, "repeated": 5, "rows": 1})
         self.assertEqual(len(world.feed()), 1)
+
+    def test_the_live_line_ends_well_when_a_value_cannot_be_read(self):
+        """A frase do conector termina no valor que não deu para ler: a vírgula dele não fica."""
+        name = "connectors/shop/connector.json"
+        world = World(self, [source("shop"), box("people", "shop", key=["shop_id"])], files={name: FILES[name].replace("spent {total", "is here, {total")})
+        for id, total in ((1, "19.90"), (2, "to be agreed")):
+            world.send("shop", {"id": id, "name": "Ana", "total_spent": total})
+        world.minutes()
+        self.assertEqual({one["text"] for one in world.feed()}, {"Ana is here, 19.90", "Ana is here"})
+
+    def test_the_same_id_with_something_else_to_say(self):
+        """Quem escolheu o número do pedido como id do aviso, ou um app que repete o número: a segunda notícia não é a primeira de novo. Mas o app que só
+        contou mais uma tentativa no corpo do aviso está dizendo a mesma coisa."""
+        for mode in ("live", "runs"):
+            world = World(self, [source("shop"), box("log", "shop", how="append"), box("orders", "shop", key=["order_id"])], mode=mode)
+            for _ in range(2):
+                world.send("shop", {"id": 7, "status": "new", "attempt": 1}, type="orders/create", id="7")
+                world.settle(90)
+                world.send("shop", {"id": 7, "status": "new", "attempt": 2}, type="orders/create", id="7")
+                world.settle(90)
+                world.send("shop", {"id": 7, "status": "paid", "attempt": 1}, type="orders/create", id="7")
+                world.settle(90)
+            world.minutes(2)
+            self.assertEqual([row["status"] for row in world.box.rows("orders")], ["paid"], mode)
+            self.assertEqual(sorted(row["status"] for row in world.box.rows("log")), ["new", "paid"], mode)
+            self.assertEqual((world.count()["events"], world.count()["repeated"], world.held()), (2, 4, 0), mode)
+            self.assertEqual({one["body"]["status"] for name, (saved, _) in world.place.files.all.items() if name.startswith("raw/") for one in [json.loads(saved)]},
+                             {"new", "paid"}, mode)
+            world.close()
+
+    def test_two_that_differ_arrive_together(self):
+        """Os dois no mesmo lote, ou o segundo quando quem fazia o primeiro morreu antes de guardar: espera para saber o que o primeiro dizia."""
+        world = World(self, [source("shop"), box("log", "shop", how="append")])
+        for status in ("new", "paid"):
+            world.send("shop", {"id": 7, "status": status}, type="orders/create", id="7")
+        world.minutes(3)
+        self.assertEqual((sorted(row["status"] for row in world.box.rows("log")), world.count()), (["new", "paid"], {"events": 2, "rows": 2}))
 
     def test_a_queue_that_delivers_twice(self):
         world = World(self, ORDERS)

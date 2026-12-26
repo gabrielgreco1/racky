@@ -7,12 +7,16 @@ public protocol PipelineBridgePart: Sendable {
     /// nil = este pedido não é meu. `port` é a do serviço: a única página deste Mac que alguém pode abrir. A tarefa é cancelada quando o serviço
     /// deixa de esperar (o prazo dele passou, a ligação caiu): feche o que abriu.
     func answer(_ operation: BridgeRequest.Operation, port: Int) async -> BridgeAnswer?
-    /// O que o serviço precisa saber agora. Perguntado a cada ligação: ele pode ter reiniciado, e não guarda nada disso.
+    /// O que o serviço precisa saber agora. Perguntado a cada ligação: ele pode ter reiniciado, e não guarda nada disso. Só daqui até `rest()` uma
+    /// parte olha, lê ou espera alguma coisa por conta própria: quem nunca abriu Pipelines não paga nada por eles.
     func current() async -> [BridgePush]
+    /// O serviço foi embora: ninguém mais ouve.
+    func rest() async
 }
 
 extension PipelineBridgePart {
     public func current() async -> [BridgePush] { [] }
+    public func rest() async {}
 }
 
 /// O lado do app na ponte: entrega cada pedido à parte que o conhece, responde, e manda o que mudou.
@@ -29,7 +33,7 @@ public actor PipelineBridgeHost {
 
     private var parts: [any PipelineBridgePart] = []
     private var link: Link?
-    /// Um por tópico, na ordem em que mudaram.
+    /// Um por tópico, na ordem em que mudaram. De uma sessão vão todos: trabalhar e parar logo é diferente de não ter começado.
     private var waiting: [BridgePush] = []
     private let log = LogFacade(.app, category: "pipelines")
 
@@ -41,7 +45,7 @@ public actor PipelineBridgeHost {
     /// O estado de alguma coisa mudou. Sem serviço de pé não há a quem contar: a próxima ligação pergunta tudo.
     public func push(_ push: BridgePush) {
         guard link != nil else { return }
-        waiting.removeAll { $0.topic == push.topic }
+        if case .session = push {} else { waiting.removeAll { $0.topic == push.topic } }
         waiting.append(push)
         link?.told.insert(push.topic)
         send()
@@ -60,7 +64,7 @@ public actor PipelineBridgeHost {
                 }
             } catch is CancellationError {
             } catch { log.error("bridge: \(error)") }
-            end(new.id)
+            await end(new.id)
             try? await Task.sleep(for: .seconds(1))
         }
     }
@@ -72,16 +76,20 @@ public actor PipelineBridgeHost {
         // À parte: um retrato demorado não segura os pedidos nem o "está ligado".
         for part in parts {
             Task {
-                for push in await part.current() where link?.id == new.id && link?.told.contains(push.topic) == false { self.push(push) }
+                guard link?.id == new.id else { return }
+                let now = await part.current()
+                guard link != nil else { return await part.rest() }  // caiu enquanto ela olhava
+                for push in now where link?.id == new.id && link?.told.contains(push.topic) == false { self.push(push) }
             }
         }
     }
 
-    private func end(_ id: UUID) {
+    private func end(_ id: UUID) async {
         guard let old = link, old.id == id else { return }
         old.work.values.forEach { $0.cancel() }
         old.sending?.cancel()
         link = nil
+        for part in parts { await part.rest() }
     }
 
     private func take(_ request: BridgeRequest, _ id: UUID) {

@@ -158,7 +158,7 @@ class MemoryState:
         return row if row and (row.expires is None or row.expires > self._clock()) else None
 
     def _save(self, part: str, key: str, data: Mapping[str, Any], ttl: int | None, how: str) -> str:
-        text = json.dumps(data, allow_nan=False, ensure_ascii=False)
+        text = json.dumps(data, allow_nan=False, ensure_ascii=False, separators=(",", ":"))  # como os lugares de verdade gravam e contam
         if len(text.encode()) > MAX_DOC:
             raise PlaceError(f"{part}/{key} has {len(text.encode())} bytes")
         self._versions += 1

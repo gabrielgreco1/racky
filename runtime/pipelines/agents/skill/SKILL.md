@@ -80,12 +80,12 @@ In a cloud, one `racky-pipeline-cloud` first says where each part runs. Then `ra
 - An error: read it, fix that one thing, test, new plan if needed.
 
 ## Repair
-For when the person asks you here to fix something that stopped (Racky also repairs by itself, in a session of its own). `racky pipeline show <name>` gives the id of what broke. Nothing else changes, and you do it yourself, with no subagent.
+For when the person asks you here to fix something that stopped (Racky also repairs by itself, in a session of its own). `racky pipeline show`, outside the folder of a pipeline, lists them all and how many things are broken in each; `racky pipeline show <name>` lists under "Broken:" the id of each thing that stopped, and `racky pipeline incident <name> <id>` shows it with the rows that wait. Nothing else changes, and you do it yourself, with no subagent.
 1. `racky pipeline fix start <id>`: gives you a copy of the code that is running and a folder with the evidence. Read the error, the last good answer and the new one. For a site, `racky pipeline site <node> <address>` shows the page as it is now.
 2. Find what changed. Edit only the copy, as little as possible. The rest of the pipeline must not notice: same columns, same words (a site that now says "Handed over" still gives `DELIVERED`). `ctx.cursor` was saved by the old code: accept it or start again.
 3. `racky pipeline fix try <id>` until it passes: the held rows, the good rows and, for a source, a real reading compared with the last good run.
 4. `racky pipeline fix propose <id> --says "<one sentence for the person: what changed and what you did>"`. End your turn.
-Never make it pass by skipping rows, taking out or loosening a check, or changing `key`, `needed` or `auth`. A new address in `hosts` is allowed when the data moved there: the person sees it. If it cannot be fixed (the site now asks for a captcha, the app closed the API), say it with `racky pipeline note` and stop.
+Never make it pass by skipping rows, taking out or loosening a check, or changing `key`, `needed` or `auth`. A new address in `hosts` is allowed when the data moved there: the person sees it. If code cannot fix it (one value is wrong in the app itself, the site now asks for a captcha, the app closed the API), change nothing, say it with `racky pipeline note "Cannot fix: ..."`, with what the person has to correct and where, and stop.
 
 ## How you finish
 Three lines, in the person's language: what runs and when, where the table is, what is still missing and who has to do it.

@@ -10,6 +10,7 @@ from typing import Any
 
 from racky import http
 from racky.connect import pg
+from tests.fake_imap import OPENSSL, certificate
 from tests.test_library_postgres import READY, Liar, message
 
 ID = message(b"T", struct.pack("!H", 1) + b"id\0" + struct.pack("!IhIhih", 0, 0, 25, -1, -1, 0))
@@ -45,6 +46,15 @@ class HostileServer(unittest.TestCase):
                 self.ask(answer + DONE)
             self.assertEqual((caught.exception.why, str(caught.exception)), ("server", "The database sent an answer Racky does not understand."))
             self.assertTrue(self.db.closed)  # no meio de uma resposta, não serve para a próxima pergunta
+
+    @unittest.skipIf(OPENSSL is None, "needs the openssl program to make a certificate")
+    def test_a_certificate_pasted_in_a_field_of_one_line(self) -> None:
+        whole = certificate()[0].read_text()
+        for name, text in {"whole": whole, "with spaces": whole.replace("\n", " "), "without anything": whole.replace("\n", ""), "two": whole.replace("\n", " ") * 2}.items():
+            with self.subTest(name):
+                self.assertEqual(len(pg._trust(text, name=True, checked=True).get_ca_certs()), 1)
+        with self.assertRaises(pg.Refused):
+            pg._trust("not a certificate", name=True, checked=True)
 
     def test_a_sign_in_that_never_ends(self) -> None:
         def talk(sock: Any) -> None:

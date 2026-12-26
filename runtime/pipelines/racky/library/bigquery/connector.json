@@ -6,17 +6,19 @@
   "kind": "database",
   "about": "Writes rows to a table and reads a table or a query. Writing to a dataset keeps to what Google gives free unless you set a budget.",
   "hosts": ["bigquery.googleapis.com"],
-  "auth": {"provider": "google", "scopes": ["https://www.googleapis.com/auth/bigquery"]},
+  "auth": {"provider": "google", "scopes": {
+    "rows": ["https://www.googleapis.com/auth/bigquery.readonly"], "write": ["https://www.googleapis.com/auth/bigquery"]
+  }},
   "settings": [
     {"name": "project", "title": "Project", "hint": "The project that pays, like acme-data. Can be empty if this sign-in sees only one."},
     {"name": "dataset", "title": "Dataset", "hint": "Like shop."},
     {"name": "table", "title": "Table", "hint": "Like orders."},
-    {"name": "query", "title": "Query", "hint": "To read more than a table, like select id, total, updated_at from shop.orders."},
-    {"name": "cursor", "title": "What changes", "hint": "The column that says what changed, like updated_at or id. Empty reads all."},
-    {"name": "max_gb", "title": "Most to read", "type": "number", "hint": "In GB, each time. Empty is 1. Google charges about $6.25 for 1,000 GB."},
-    {"name": "monthly_usd", "title": "Monthly budget", "type": "number", "hint": "In dollars, for this table, to write more often than the free 1 TB a month allows. Empty is 0."},
-    {"name": "partition", "title": "Split by", "hint": "For a new table: the date people filter by, like ordered_at. Empty picks one."},
-    {"name": "location", "title": "Location", "hint": "Only to create a dataset, like US, EU or southamerica-east1."}
+    {"name": "query", "title": "Query", "hint": "To read more than a table, like select id, total, updated_at from shop.orders.", "on": "read"},
+    {"name": "cursor", "title": "What changes", "hint": "The column that says what changed, like updated_at or id. Empty reads all.", "on": "read"},
+    {"name": "max_gb", "title": "Most to read", "type": "number", "hint": "In GB, each time. Empty is 1. Google charges about $6.25 for 1,000 GB.", "on": "read"},
+    {"name": "monthly_usd", "title": "Monthly budget", "type": "number", "hint": "In dollars, for this table, to write more often than the free 1 TB a month allows. Empty is 0.", "on": "write"},
+    {"name": "partition", "title": "Split by", "hint": "For a new table: the date people filter by, like ordered_at. Empty picks one.", "on": "write"},
+    {"name": "location", "title": "Location", "hint": "Only to create a dataset, like US, EU or southamerica-east1.", "on": "write"}
   ],
   "asks": {"every": "1h", "about": "With a column that changes, only new and changed rows. Free while the table stays the same."},
   "gives": {"rows": {"about": "One row per row of the table or query, with its own columns.", "key": [], "fields": {}}},
@@ -27,6 +29,7 @@
   },
   "docs": [
     "https://docs.cloud.google.com/bigquery/docs/reference/rest/v2/jobs/insert",
+    "https://docs.cloud.google.com/bigquery/docs/reference/rest/v2/jobs/query",
     "https://docs.cloud.google.com/bigquery/docs/reference/rest/v2/jobs/getQueryResults",
     "https://docs.cloud.google.com/bigquery/docs/reference/rest/v2/tables",
     "https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/dml-syntax",

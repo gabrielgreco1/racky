@@ -150,9 +150,10 @@ struct PipelineDocumentsTests {
 
     @Test func theOtherScreensHaveTheirParts() throws {
         let home: HomeDoc = try PipelineExamples.read("home.late")
-        #expect(home.status == "1 cloud computer running" && home.here == 2 && home.new?.client == .new && home.empty == nil)
-        #expect(home.needs.first?.action?.client == .select(pipeline: "orders-sync", view: nil, node: "orders", tab: "data", run: nil))
-        #expect(home.needs.last?.pipeline == nil && home.needs.last?.action?.id == "vault.unlock" && home.needs.last?.action?.client == nil)
+        #expect(home.status == "1 cloud computer running" && home.here == ["orders-sync", "ads-spend"] && home.new?.client == .new && home.empty == nil)
+        // O que trava tudo vem antes: sem o Keychain nada mais anda.
+        #expect(home.needs.first?.pipeline == nil && home.needs.first?.action?.id == "vault.unlock" && home.needs.first?.action?.client == nil)
+        #expect(home.needs.last?.pipeline == "orders-sync" && home.needs.last?.action?.args["node"]?.text?.isEmpty == false)
         #expect(home.pipelines.map(\.marks.count) == [3, 0, 0, 0, 0] && home.pipelines.map(\.bars.count) == [0, 7, 7, 7, 7])
         #expect(home.pipelines.map(\.dot) == [nil, nil, .warn, nil, nil])
         #expect(home.pipelines.first?.menu.first?.ask?.hasPrefix("Pause customer-360?") == true)

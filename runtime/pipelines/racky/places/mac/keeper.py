@@ -184,6 +184,8 @@ class Local:
                 raise
             finally:
                 del self._hands[message.id]
+            if not self._hands and self.place.queue.pause(1):  # o último não deixa a soma para o relógio: a tela diria por um minuto que ainda falta
+                self.engine.books.settle()
         return 0
 
     def _take(self) -> Message | None:

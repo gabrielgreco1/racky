@@ -308,6 +308,9 @@ class Causes(WatchCase):
     def told(self):
         return [call.args[1]["text"] for call in self.parts.bridge.ask.call_args_list if call.args[0] == "notify"]
 
+    def opens(self):
+        return [call.args[1]["open"] for call in self.parts.bridge.ask.call_args_list if call.args[0] == "notify"]
+
     def test_each_alert_reaches_the_mac_once_and_waits_until_it_is_opened(self):
         eye = self.cloud()
         self.parts.bridge.on = True
@@ -343,6 +346,7 @@ class Causes(WatchCase):
             self.parts.now.pass_(1)
         eye.look()
         self.assertEqual(self.told()[1:], [f"{AT_ONCE + 1} new alerts. The last one: Late {AT_ONCE}"])
+        self.assertEqual(self.opens(), [f"panel/{NAME}/steps/rates/data"] * 2)
 
     def test_the_person_is_called_once_for_what_only_they_can_solve(self):
         eye = self.cloud()
@@ -360,6 +364,7 @@ class Causes(WatchCase):
         self.assertEqual((after(0, gone), after(30, gone), after(60, gone)), ([], [], [says]))
         eye = self.again()                                                                              # o Racky fechou e abriu
         self.assertEqual((after(60, gone), after(3600, gone)), ([says], [says]))
+        self.assertEqual(self.opens(), [f"panel/{NAME}/steps/rates/arrives"])
         self.assertEqual((after(20, ()), after(20, gone), after(70, gone)), ([says], [says], [says, says]))      # resolveu, e parou outra vez
 
     def test_what_solves_itself_calls_nobody(self):

@@ -14,7 +14,7 @@ import select
 import socket
 import threading
 import urllib.parse
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -62,7 +62,7 @@ class Service(Protocol):
     def post(self, path: list[str], body: dict[str, Any], who: Who) -> dict[str, Any]: ...            # caminho depois de /api/
     def logo(self, name: str, dark: bool) -> bytes | None: ...
     def picture(self, computer: str) -> tuple[str, bytes] | None: ...                                # foto de computador: (tipo, bytes)
-    def offered(self, who: Who, hash: str) -> None: ...                                              # a pessoa recebeu o documento com este `hash`: só agora o sim dela vale
+    def offered(self, who: Who, what: str) -> None: ...                                              # a pessoa recebeu esta tela, `<id>/<hash>`: só agora o sim dela vale
 
 
 class Server:
@@ -257,7 +257,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         try:
             self._head(200, "application/x-ndjson", {"transfer-encoding": "chunked"})
             for topic in listener.topics:
-                if topic.startswith("pulse/"):
+                if topic.startswith("pulse/") or self._left():
                     continue
                 try:
                     doc = service.document(topic, {}, who)
@@ -267,14 +267,18 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     self._chunk(line({"topic": topic, **self._broke("GET", f"/api/stream {topic}", error)}))
                 else:
                     listener.put(topic, doc) if doc is not None else self._chunk(line({"topic": topic, "gone": True}))
-            for message in listener.messages(lambda: self.server_.gate.alive(who) and not self._left()):
-                self._chunk(line(message))
-                self._offered(message.get("doc") or {}, who)
+                    self._tell(listener.ready()[0], who)          # a caixa clicada vem primeiro, e não espera as contas das outras
+            self._tell(listener.messages(lambda: self.server_.gate.alive(who) and not self._left()), who)
             self._chunk(b"")
         finally:
             service.hub.leave(listener)
             self.server_.streams.release()
             self.close_connection = True
+
+    def _tell(self, messages: Iterable[dict[str, Any]], who: Who) -> None:
+        for message in messages:
+            self._chunk(line(message))
+            self._offered(message.get("doc") or {}, who)
 
     def _left(self) -> bool:
         """O outro lado fechou. Quem clica depressa abre um fluxo por caixa: sem isto cada um guarda o lugar até o próximo sinal, 15 s depois."""
@@ -296,9 +300,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
 
     def _offered(self, doc: Mapping[str, Any], who: Who) -> None:
-        hash = (doc.get("body") or {}).get("hash")
-        if hash and who.person:
-            self.server_.service.offered(who, hash)
+        """O que a pessoa pode aprovar nesta tela. O `id` conta: dois planos podem criar o mesmo e só um deles desfazer um conserto."""
+        for one in doc.get("actions") or () if who.person else ():
+            args = one.get("args") or {}
+            if "hash" in args:
+                self.server_.service.offered(who, f"{args.get('plan') or args.get('fix')}/{args['hash']}")
 
     def _chunk(self, data: bytes) -> None:
         self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")

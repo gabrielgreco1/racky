@@ -24,6 +24,9 @@ final class TerminalEntry {
     private(set) var sessionID: SessionID?
     /// Tamanho do PTY já aplicado por bindings anteriores deste pane (restart cria outro binding).
     private(set) var retiredResizes = 0
+    /// O programa ligado agora escreveu algo antes de terminar. Vale na ordem do PTY: o aviso do primeiro byte vai por outro caminho e pode
+    /// chegar depois do da saída.
+    var printedBeforeExit = false
 
     init(terminalID: UUID, host: TerminalHostView) {
         self.terminalID = terminalID
@@ -478,7 +481,11 @@ final class TerminalRuntime {
         let firstByteSeen = Mutex(false)
         let binding = TerminalSessionBinding(client: client, sessionID: session, host: entry.host, draft: runID == nil ? .unknown : .empty)
         let terminalID = entry.terminalID
-        binding.onEvent = { [weak self] event in self?.onEvent?(terminalID, event) }
+        entry.printedBeforeExit = false
+        binding.onEvent = { [weak self, weak entry] event in
+            if case .exit = event { entry?.printedBeforeExit = firstByteSeen.withLock { $0 } }
+            self?.onEvent?(terminalID, event)
+        }
         let coordinator = coordinator
         // Primeiro byte do PTY: fecha a ignição (M-504) e os intervalos de lançamento e primeiro byte. Uma vez só; o observador roda
         // na thread de parse.
@@ -542,12 +549,7 @@ final class TerminalRuntime {
         guard let entry = entries[terminal.id], let binding = entry.binding, free(),
               let bytes = AgentPaste.frame(text, bracketedPasteActive: entry.host.surface.terminalStateSnapshot().bracketedPasteMode) else { return .busy }
         let before = binding.draft.now
-        if before.state == .unknown {
-            guard let screen = try? await screenText(of: terminal, lines: Self.fieldLines), InputDraft.looksEmpty(screen) else { return .busy }
-        }
-        // Uma pergunta aberta pode não ter avisado ninguém (o Codex não avisa): colar ali escolheria uma resposta.
-        guard let screen = try? await screenText(of: terminal, lines: Self.fieldLines), !InputDraft.choosing(screen),
-              binding.draft.now == before, before.state != .writing, free() else { return .busy }
+        guard await takesText(terminal), binding.draft.now == before, free() else { return .busy }
         binding.send(bytes, origin: .appPaste)
         for _ in 0 ..< 60 {
             try? await Task.sleep(for: .milliseconds(50))
@@ -559,6 +561,13 @@ final class TerminalRuntime {
         }
         return .left
     }
+    /// O campo do agente está livre. Uma pergunta aberta pode não ter avisado ninguém (o Codex não avisa), e só a tela a mostra: colar ali escolheria uma
+    /// resposta.
+    func takesText(_ terminal: Terminal) async -> Bool {
+        guard let draft = entries[terminal.id]?.binding?.draft, draft.now.state != .writing, let screen = try? await screenText(of: terminal, lines: Self.fieldLines) else { return false }
+        return !InputDraft.choosing(screen) && (draft.now.state != .unknown || InputDraft.looksEmpty(screen))
+    }
+
     /// Para o que o agente está fazendo: o Esc do Claude Code e do Codex. Numa pergunta aberta o Esc seria uma resposta.
     func stopTurn(_ terminal: Terminal) async {
         guard let session = Self.session(of: terminal), let screen = try? await screenText(of: terminal, lines: Self.fieldLines), !InputDraft.choosing(screen) else { return }

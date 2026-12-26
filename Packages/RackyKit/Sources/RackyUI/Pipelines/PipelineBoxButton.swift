@@ -29,7 +29,7 @@ struct PipelineBoxButton: View {
         .onHover { isHovered = $0 }
         .pointerStyle(node.drag ? (box.isHeld ? .grabActive : .grabIdle) : nil)
         .accessibilityLabel(Text(verbatim: node.name))
-        .accessibilityValue(Text(verbatim: node.foot?.text ?? ""))
+        .accessibilityValue(Text(verbatim: PipelineSpoken.value(node)))
         .accessibilityAddTraits(box.isSelected ? .isSelected : [])
     }
 

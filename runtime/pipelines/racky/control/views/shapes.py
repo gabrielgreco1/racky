@@ -152,7 +152,7 @@ pipeline = {**rev, "name": text, "client": Maybe({"name": text, "letter": text, 
             "views": each({"id": view, "label": text}), "view": view, "places": Maybe(each({"id": place, "label": text, "logo": text, "selected": yes_no, "off": Maybe(text)})),
             "actions": each(action), "menu": each(action), "strip": strip, "notice": Maybe({"tone": tone, "text": text, "action": Maybe(action)}), "canvas": canvas, "select": Maybe({"node": text, "tab": text})}
 
-home = {**rev, "status": Maybe({"text": text}), "here": number, "needs": each({"id": text, "pipeline": Maybe(text), "title": text, "text": text, "tone": tone, "action": action}), "new": action,
+home = {**rev, "status": Maybe({"text": text}), "here": each(text), "needs": each({"id": text, "pipeline": Maybe(text), "title": text, "text": text, "tone": tone, "action": action}), "new": action,
         "pipelines": each({"name": text, "text": text, "marks": Maybe(each(mark)), "bars": Maybe(each({"h": number, "tone": tone})), "dot": Maybe(tone), "menu": each(action)}),
         "agents": each({"id": text, "mark": mark, "title": text}), "empty": Maybe({"title": text, "text": text, "action": Maybe(action)})}
 

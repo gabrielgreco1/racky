@@ -34,7 +34,7 @@ class Turns:
         state = self._kit.state
         doc = state.get("lock", name)
         kept = dict(doc.data) if doc else {}
-        if max(kept.pop("until", 0), kept.pop("wait", 0)) > self._kit.now():
+        if self._kit.ahead(max(kept.pop("until", 0), kept.pop("wait", 0))):
             return None
         number, left = kept.pop("turn", 0), kept.pop("items", None)
         items = left or find(kept)

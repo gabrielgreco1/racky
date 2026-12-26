@@ -28,6 +28,7 @@
    "style": "plain",
    "icon": "replay",
    "args": {
+    "view": "steps",
     "node": "pipeline",
     "tab": "versions"
    }
@@ -38,6 +39,7 @@
    "style": "plain",
    "icon": "gear",
    "args": {
+    "view": "steps",
     "node": "pipeline",
     "tab": "settings"
    }
@@ -52,7 +54,8 @@
    "id": "remove",
    "label": "Remove",
    "style": "danger",
-   "icon": "cross"
+   "icon": "cross",
+   "ask": "Take new-pipeline off the list? It runs nowhere. Its folder stays on this Mac."
   }
  ],
  "strip": {

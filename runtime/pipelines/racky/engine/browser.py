@@ -191,11 +191,23 @@ class _Visit:
     def _fetched(self, url: str) -> http.Response | None:
         """Uma vez por endereço: nem quantas vezes ele foi pedido se conta para fora."""
         if url not in self._outside:
-            try:
-                self._outside[url] = self._plain.get(url)
-            except (http.HTTPError, http.Unreachable, ValueError):
-                self._outside[url] = None
+            self._outside[url] = None
+            with contextlib.suppress(http.HTTPError, http.Unreachable, ValueError):
+                self._outside[url] = self._public(url)
         return self._outside[url]
+
+    def _public(self, url: str) -> http.Response | None:
+        """Só com https, também depois de um redirecionamento: o roteador da casa, o painel de outro programa e o endereço que dá credencial numa nuvem não têm
+        um certificado que valha para o nome pedido."""
+        for _ in range(5):
+            parts = urllib.parse.urlsplit(url)
+            if parts.scheme != "https" and not http.near(parts.netloc):
+                return None
+            answer = self._plain.get(url, redirects=0, ok=range(200, 400))
+            if answer.status < 300 or "location" not in answer.headers:
+                return answer
+            url = urllib.parse.urljoin(url, answer.headers["location"])
+        return None
 
     # O que aconteceu ----------------------------------------------------------------------------------------------------------------------
     def _asked(self, request: Any) -> None:

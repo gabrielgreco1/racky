@@ -15,6 +15,8 @@ import Testing
     var ended: [String] = []
     var refusal: PipelineMac.Refusal?
     var typing = PipelineTyping.sent
+    /// Quantas vezes alguém olhou uma sessão, e quantas vezes o serviço foi embora.
+    var looked = 0, rested = 0
     /// O que o terminal vira ao abrir e ao retomar.
     var next = PipelineSessionLook(state: .working, agent: "Claude Code", live: true)
 
@@ -25,11 +27,14 @@ import Testing
         return "t1"
     }
     func look(_ id: String) -> PipelineSessionLook? { all[id] }
-    func looks() -> [String: PipelineSessionLook] { all }
+    func looks() -> [String: PipelineSessionLook] { looked += 1; return all }
+    func wake() async { looked += 1 }
+    func rest() { rested += 1 }
     func type(_ text: String, into id: String) async -> PipelineTyping {
         if typing == .sent { typed.append(text) }
         return typing
     }
+    func isFree(_ id: String) async -> Bool { all[id].map { [.idle, .working, .failed].contains($0.state) && !$0.writing } ?? false && typing == .sent }
     func resume(_ id: String, with text: String) { resumed.append(text); all[id] = next }
     func show(_ id: String) -> Bool { shown.append(id); return all[id] != nil }
     func end(_ id: String) async { ended.append(id); all[id]?.state = .ended }
@@ -47,7 +52,13 @@ import Testing
     private let desk = NotedSessions()
     private let told = Told()
     private func sessions(patience: Duration = .milliseconds(400)) -> PipelineSessions {
-        PipelineSessions(host: desk, patience: patience) { [told] in told.add($0) }
+        PipelineSessions(host: desk, patience: patience, pause: .milliseconds(20)) { [told] in told.add($0) }
+    }
+    /// Com o serviço ouvindo.
+    private func heard() async -> PipelineSessions {
+        let part = sessions()
+        _ = await part.current()
+        return part
     }
     private let start = BridgeRequest.Operation.sessionStart(.init(pipeline: "hotel-prices", mode: .build, folder: "/tmp/x", title: "hotel-prices", provider: .claude, prompt: "Build it"))
     private func look(_ state: BridgePush.SessionState.State, live: Bool = true, writing: Bool = false, ours: Bool = true) -> PipelineSessionLook {
@@ -81,7 +92,7 @@ import Testing
     }
 
     @Test func eachChangeIsToldOnceWithTheLastWords() async throws {
-        let part = sessions()
+        let part = await heard()
         desk.all["t1"] = look(.working)
         part.changed()
         part.changed()
@@ -106,28 +117,53 @@ import Testing
         #expect(await part.answer(.sessionTell(session: "gone", text: "x"), port: 1) == .failed("This session is not in Racky any more."))
     }
 
-    /// Nem por cima do que a pessoa escreve, nem no lugar da resposta dela; e o serviço fica sabendo, para guardar o recado.
-    @Test func theAppNeverTypesOverThePersonNorAnswersForThem() async {
+    private enum Hold: CaseIterable { case writing, asks, starting, hidden }
+
+    /// Nem por cima do que a pessoa escreve, nem no lugar da resposta dela. O recado não falha: a tela diz o que o segura, e quando o terminal fica livre o
+    /// serviço ouve, e manda de novo.
+    @Test(arguments: Hold.allCases) private func aBusyTerminalHoldsTheMessageUntilItIsFree(_ hold: Hold) async throws {
+        let part = await heard()
+        desk.all["t1"] = look(.idle)
+        part.changed()
+        var why = "There is a message you did not finish in the terminal of Claude Code. Send it or clear it first."
+        switch hold {
+        case .writing: desk.all["t1"] = look(.idle, writing: true)
+        case .asks: desk.all["t1"] = look(.asks); why = "Claude Code is waiting for your answer in its terminal. Answer it first."
+        case .starting: desk.all["t1"] = look(.starting); why = "Claude Code is not ready for a message yet. Open its terminal to see why."
+        // Uma pergunta que só a tela mostra: o estado diz que está livre.
+        case .hidden: desk.typing = .busy; why = "Claude Code is not ready for a message yet. Open its terminal to see why."
+        }
+        #expect(await part.answer(.sessionTell(session: "t1", text: "x"), port: 1) == .told(.waits))
+        try await until { told.all.last == .session("t1", .init(state: .asks, text: why, said: "", terminal: "t1")) }
+        try await Task.sleep(for: .milliseconds(100))
+        part.changed()
+        #expect(told.all.count == 2 && desk.typed.isEmpty && desk.resumed.isEmpty, "it waits, and says so once")
+        #expect(await part.current() == [.session("t1", .init(state: .asks, text: why, said: "", terminal: "t1"))], "a service that opens now also knows")
+        desk.all["t1"] = look(.idle)
+        desk.typing = .sent
+        try await until { told.all.last == .session("t1", .init(state: .idle, text: "", said: "", terminal: "t1")) }
+        #expect(await part.answer(.sessionTell(session: "t1", text: "x"), port: 1) == .told(.typed))
+        #expect(desk.typed == ["x"])
+    }
+
+    @Test func aMessageThatWasLeftInTheFieldIsNotSentAgain() async {
         let part = sessions()
-        desk.all["t1"] = look(.idle, writing: true)
-        #expect(await part.answer(.sessionTell(session: "t1", text: "x"), port: 1)
-            == .failed("There is a message you did not finish in the terminal of Claude Code. Send it or clear it first."))
-        desk.all["t1"] = look(.asks)
-        #expect(await part.answer(.sessionTell(session: "t1", text: "x"), port: 1) == .failed("Claude Code is waiting for your answer in its terminal. Answer it first."))
         desk.all["t1"] = look(.idle)
         desk.typing = .left
         #expect(await part.answer(.sessionTell(session: "t1", text: "x"), port: 1) == .failed("The message is in the terminal of Claude Code, not sent. Read it and press Return."))
-        #expect(desk.typed.isEmpty && desk.resumed.isEmpty)
     }
 
-    @Test func aMessageWaitsForThePersonToFinish() async {
-        let part = sessions(patience: .seconds(20))
-        desk.all["t1"] = look(.idle, writing: true)
-        async let answer = part.answer(.sessionTell(session: "t1", text: "x"), port: 1)
-        try? await Task.sleep(for: .milliseconds(150))
-        #expect(desk.typed.isEmpty)
-        desk.all["t1"] = look(.idle)
-        #expect(await answer == .told(.typed))
+    /// Quem espera o fim da vez, como um conserto, só conta o fim depois do começo.
+    @Test func aTurnThatIsOverBeforeAnyoneLooksStillBegan() async throws {
+        let part = await heard()
+        desk.all["t1"] = look(.starting)
+        part.changed()
+        desk.all["t1"] = PipelineSessionLook(state: .idle, said: "Fixed.", agent: "Claude Code", live: true)
+        part.changed()
+        try await until { told.all.count == 3 }
+        #expect(told.all.suffix(2) == [
+            .session("t1", .init(state: .working, text: "", said: "", terminal: "t1")), .session("t1", .init(state: .idle, text: "", said: "Fixed.", terminal: "t1")),
+        ])
     }
 
     @Test func onlySessionsOfTheServiceAreClosed() async {
@@ -172,13 +208,18 @@ import Testing
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appendingPathComponent("rollout-2026-12-24T10-00-00-\(id).jsonl")
         try Data("{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n".utf8).write(to: file)
-        var turns = CodexTurn.follow(id, in: root, every: .milliseconds(20)).makeAsyncIterator()
+        var reader = CodexTurn.Reader(id, in: root)
+        var turns = CodexTurn.follow(reader, every: .milliseconds(20)).makeAsyncIterator()
         #expect(await turns.next() == turn(true, ""))
+        let isNew = reader.read()
+        #expect(isNew && reader.hasRead && reader.turn == turn(true, ""))
+        var rest = CodexTurn.follow(reader, every: .milliseconds(20)).makeAsyncIterator()
         let handle = try FileHandle(forWritingTo: file)
         try handle.seekToEnd()
         try handle.write(contentsOf: Data("{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\"last_agent_message\":\"Done.\"}}\n".utf8))
         try handle.close()
         #expect(await turns.next() == turn(false, "Done."))
+        #expect(await rest.next() == turn(false, "Done."), "what was read before is not told again")
     }
 
     private func turn(_ working: Bool, _ said: String) -> CodexTurn {

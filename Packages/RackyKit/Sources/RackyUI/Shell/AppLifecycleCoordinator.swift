@@ -90,6 +90,7 @@ public final class AppLifecycleCoordinator {
     /// Até quando o desligamento em curso pode ir (`nil` = nenhum em curso). Lido fora do main actor pela saída forçada do sinal.
     private let teardownHold = TeardownHold()
     private var cleanExitMarked = false
+    private var isDeciding = false
     /// Aplica a política de activation do AppKit; trocado nos testes (não mexer na política do processo de teste).
     var applyActivationPolicy: (NSApplication.ActivationPolicy) -> Void = { NSApp.setActivationPolicy($0) }
 
@@ -114,8 +115,8 @@ public final class AppLifecycleCoordinator {
         refreshMenuBar()
     }
 
-    /// Quantos pipelines rodam neste Mac agora.
-    func update(pipelines: Int) {
+    /// Os pipelines que rodam neste Mac agora.
+    func update(pipelines: [String]) {
         guard cachedCounts.pipelines != pipelines else { return }
         cachedCounts.pipelines = pipelines
         refreshMenuBar()
@@ -152,10 +153,11 @@ public final class AppLifecycleCoordinator {
 
     // MARK: Encerrar
 
-    /// `Quit Racky Completely`: encerra o processo e tira o ícone; os agentes seguem no daemon.
+    /// `Quit Racky Completely`: encerra o processo e tira o ícone; os agentes seguem no daemon. Com pipelines neste Mac pergunta antes, e o ícone fica.
     public func quitCompletely() {
+        guard !isDeciding else { return }
         pendingReason = .completely
-        quittingCompletely = true
+        quittingCompletely = cachedCounts.pipelines.isEmpty
         refreshMenuBar()
         dependencies.terminate()
     }
@@ -294,13 +296,21 @@ public final class AppLifecycleCoordinator {
     }
 
     /// `applicationShouldTerminate`: decide e responde por `reply(true)` (sai) ou `reply(false)` (fica).
-    public func shouldTerminate(reply: @escaping (Bool) -> Void) {
+    /// `false`: já há um pedido esperando resposta, e a dele é a que vale. Um sinal, logout ou desligamento passa na frente da pergunta.
+    public var mayTerminate: Bool { !isDeciding || (pendingReason ?? Self.reason(fromAppleEvent: NSAppleEventManager.shared().currentAppleEvent)) == .system }
+
+    public func shouldTerminate(reply answer: @escaping (Bool) -> Void) {
         let reason = pendingReason ?? Self.reason(fromAppleEvent: NSAppleEventManager.shared().currentAppleEvent)
         pendingReason = nil
+        isDeciding = true
+        let reply = { [weak self] (quits: Bool) in
+            self?.isDeciding = false
+            answer(quits)
+        }
         Task { @MainActor in
-            // Sinal, logout ou "Quit Completely" nunca perguntam: não consulta o banco (cada consulta pode esperar o busy timeout).
+            // Sinal, logout ou "Quit Completely" não esperam o banco (cada consulta pode levar o busy timeout): os pipelines já estão na memória.
             if reason != .user {
-                await carryOut(.quitNow, reply: reply)
+                await carryOut(QuitPolicy.decide(reason: reason, counts: cachedCounts, preferences: dependencies.preferences()), reply: reply)
                 return
             }
             let counts = await dependencies.countLive()
@@ -333,7 +343,7 @@ public final class AppLifecycleCoordinator {
 
     private func present(_ prompt: QuitPrompt, reply: @escaping (Bool) -> Void) {
         if isBackgroundOnly { leaveBackground() } else { dependencies.showWindow() }
-        let model = prompt.counts.pipelines > 0 ? ConfirmationModel.quitWithPipelines(prompt: prompt) : .quitWithAgents(prompt: prompt)
+        let model = !prompt.counts.pipelines.isEmpty ? ConfirmationModel.quitWithPipelines(prompt: prompt) : .quitWithAgents(prompt: prompt)
         pending = Pending(prompt: prompt, model: model, reply: reply)
         guard overlays.present(.confirmation(model), from: nil) else {
             pending = nil
@@ -395,7 +405,7 @@ public final class AppLifecycleCoordinator {
             if let reply {
                 reply(true)
             } else {
-                pendingReason = .completely
+                pendingReason = .system  // a pessoa já respondeu
                 quittingCompletely = true
                 dependencies.terminate()
             }

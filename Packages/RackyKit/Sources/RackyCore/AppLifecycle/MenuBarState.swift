@@ -41,8 +41,8 @@ public struct MenuBarState: Sendable, Equatable {
     /// Cabeçalho desabilitado do menu.
     public var headerText: String {
         let agents = counts.agents == 1 ? "1 agent running" : "\(counts.agents) agents running"
-        let pipelines = counts.pipelines == 1 ? "1 pipeline on this Mac" : "\(counts.pipelines) pipelines on this Mac"
-        return switch (counts.agents, counts.pipelines) {
+        let pipelines = counts.pipelines.count == 1 ? "1 pipeline on this Mac" : "\(counts.pipelines.count) pipelines on this Mac"
+        return switch (counts.agents, counts.pipelines.count) {
         case (0, 0): "No agents running"
         case (_, 0): agents
         case (0, _): pipelines

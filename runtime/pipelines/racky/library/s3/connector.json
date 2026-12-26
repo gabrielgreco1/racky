@@ -9,9 +9,9 @@
   "settings": [
     {"name": "bucket", "title": "Bucket", "hint": "Its name, like acme-archive.", "needed": true, "on": "connection"},
     {"name": "region", "title": "Region", "hint": "Where the bucket is, like us-east-1.", "needed": true, "on": "connection"},
-    {"name": "path", "title": "File", "hint": "To write: hotels/{date}.csv, or .jsonl. Also {year}, {month}, {day}, {hour} and {run}."},
-    {"name": "folder", "title": "Folder", "hint": "To read: only files that begin with this, like exports/. Empty reads the whole bucket."},
-    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings every file."}],
+    {"name": "path", "title": "File", "hint": "To write: hotels/{date}.csv, or .jsonl. Also {year}, {month}, {day}, {hour} and {run}.", "on": "write"},
+    {"name": "folder", "title": "Folder", "hint": "To read: only files that begin with this, like exports/. Empty reads the whole bucket.", "on": "read"},
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings every file.", "on": "read"}],
   "asks": {"every": "5m", "about": "Each check lists the folder and opens only the files that are new or were replaced."},
   "gives": {
     "rows": {"about": "One row per line of each CSV, Excel or JSON file. The columns of the file are in data.", "key": ["file", "line"], "fields": {

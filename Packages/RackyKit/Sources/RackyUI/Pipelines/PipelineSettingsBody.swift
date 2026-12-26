@@ -117,7 +117,7 @@ private struct PipelineSettingField: View {
             .padding(.horizontal, P.optionPadding).frame(height: P.field)
         }
         .buttonStyle(PipelineQuietStyle(line: DS.Color.pipelineSegment))
-        .accessibilityLabel(Text("\(field.label): \(account)", bundle: .module))
+        .accessibilityLabel(Text(verbatim: "\(field.label): \(account)"))
     }
 }
 
@@ -171,6 +171,8 @@ struct PipelineEntry: View {
     /// Sobe quando o foco deve vir para cá.
     var focus = 0
     var submit: () -> Void = {}
+    /// Tab (1) e Shift-Tab (-1), quando quem leva o foco é a folha: entre um campo do SwiftUI e um do AppKit o sistema se perde. nil = o sistema leva.
+    var move: ((Int) -> Void)?
     @FocusState private var isFocused: Bool
     /// O campo de segredo é do AppKit: o foco dele é dito por ele.
     @State private var isTyping = false
@@ -184,10 +186,15 @@ struct PipelineEntry: View {
                 if text.isEmpty, !placeholder.isEmpty { PipelineLine(placeholder, .body, DS.Color.pipelineFourth).accessibilityHidden(true).allowsHitTesting(false) }
                 Group {
                     if isSecret {
-                        PipelineSecretField(text: $text, asked: focus + clicks, submit: submit) { isTyping = $0 }
+                        PipelineSecretField(text: $text, asked: focus + clicks, submit: submit, move: move) { isTyping = $0 }
                     } else {
                         TextField(text: $text) { EmptyView() }.labelsHidden().textFieldStyle(.plain).pipelineFont(.body).foregroundStyle(DS.Color.textPrimary)
                             .autocorrectionDisabled().focused($isFocused).onSubmit(submit)
+                            .onKeyPress(keys: ["\t", "\u{19}"], phases: .down) { press in
+                                guard let move else { return .ignored }
+                                move(press.key == "\u{19}" || press.modifiers.contains(.shift) ? -1 : 1)
+                                return .handled
+                            }
                     }
                 }
                 .accessibilityLabel(Text(verbatim: label))
@@ -196,11 +203,11 @@ struct PipelineEntry: View {
         }
         .padding(.horizontal, P.optionPadding)
         .frame(height: height)
-        .background(DS.Color.canvas, in: shape)
+        // Atrás do campo, e não por cima: o campo fica com o fim do clique dele, e um toque à espera desse fim engolia o próximo clique da folha.
+        // lint-ui: allow buttons o toque só põe o foco no campo, nenhuma ação do app
+        .background { shape.fill(DS.Color.canvas).contentShape(shape).onTapGesture { if isSecret { clicks += 1 } else { isFocused = true } } }
         .overlay { shape.strokeBorder(isWrong ? DS.Color.pipelineBadLine : DS.Color.pipelineSegment, lineWidth: DSMetrics.hairline) }
         .pipelineFocusRing(isFocused || isTyping, radius: radius)
-        .contentShape(shape)
-        .simultaneousGesture(TapGesture().onEnded { if isSecret { clicks += 1 } else { isFocused = true } })
         .task(id: focus) { if focus > 0, !isSecret { isFocused = true } }  // depois da janela: antes dela o foco se perde
     }
 }
@@ -211,6 +218,7 @@ private struct PipelineSecretField: NSViewRepresentable {
     /// Sobe quando o foco deve vir para cá.
     let asked: Int
     let submit: () -> Void
+    let move: ((Int) -> Void)?
     let focused: (Bool) -> Void
 
     final class Field: NSSecureTextField {
@@ -245,8 +253,12 @@ private struct PipelineSecretField: NSViewRepresentable {
         func controlTextDidChange(_ note: Notification) { (note.object as? NSTextField).map { field.text = $0.stringValue } }
         func controlTextDidEndEditing(_ note: Notification) { field.focused(false) }
         func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
-            guard command == #selector(NSResponder.insertNewline(_:)) else { return false }
-            field.submit()
+            switch command {
+            case #selector(NSResponder.insertNewline(_:)): field.submit()
+            case #selector(NSResponder.insertTab(_:)): if let move = field.move { move(1) } else { return false }
+            case #selector(NSResponder.insertBacktab(_:)): if let move = field.move { move(-1) } else { return false }
+            default: return false
+            }
             return true
         }
     }

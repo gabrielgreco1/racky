@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import collections
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from racky import model, values
 from racky.engine.desk import Batch
 from racky.engine.hands import Trouble
-from racky.engine.intake import Row, keyless
+from racky.engine.intake import Row, gives, keyless
 from racky.engine.kit import digest, pieces
 from racky.engine.rows import Rows, Table, TooBig, Word, line, row_key, tell
 from racky.engine.walk import Walk
@@ -37,7 +38,7 @@ class Landing:
         for id, rows in walk.out.items():
             node = walk.pipeline.node(id)
             self.learn(id, _types(row.data for row in rows))
-            lines[id] += self.merge(node, rows, walk.source.id, seen=walk.seen) if merges(node) else self._append(node, rows)
+            lines[id] += self.merge(node, rows, walk.source.id, seen=walk.seen, makers=lambda _: walk.makers(node)) if merges(node) else self._append(node, rows)
         for id, some in lines.items():
             self.stage(id, batch.id, some)
         for match in walk.matches:
@@ -69,23 +70,26 @@ class Landing:
         return known
 
     def merge(self, node: model.Node, rows: list[Row], source: str, *, v: int | None = None,
-              seen: Callable[[Row], int] = lambda row: 0) -> list[dict[str, Any]]:
+              seen: Callable[[Row], int] = lambda row: 0, makers: Callable[[Row], Mapping[str, float | None]] = lambda row: {}) -> list[dict[str, Any]]:
         """O que gravar, uma linha por chave. Com `v` (a versão de uma corrida) só se juntam estas linhas, sem ler nem guardar nenhuma.
 
         A hora do que se diz é a da linha (`_at`): a que saiu de uma fonte guardada continua com a dela, mesmo quando foi outra que acordou o passo. O
-        telefone que a loja deu no mês passado não passa por cima do de ontem só porque chegou uma tabela de preços."""
+        telefone que a loja deu no mês passado não passa por cima do de ontem só porque chegou uma tabela de preços. `makers`: `Walk.makers`."""
         table = self.table(node)
         groups: dict[str, list[tuple[Word, Row]]] = {}
         for row in rows:
             lost = [column for column in node.key if row.data.get(column) in (None, "")]
             if lost:
-                row.fail(node, keyless(node, lost))
+                if not (row.data.get("_deleted") and self._of_another(node, row.data, lost)):
+                    row.fail(node, keyless(node, lost))
                 continue
             said, record = _plain(row), row.record.partition(":")[2]
             key = row_key(said[column] for column in node.key)
             word = Word(row.data.get("_source") or source, row.data.get("_table") or "", moment(row.data, max(unit.at for unit in row.units)), said,
                         bool(row.data.get("_deleted")), row.units[0].trace, record if record != key else "", seen(row))
             groups.setdefault(key, []).append((word, row))
+            if word.deleted and not row.late and self._alone(node, word, set(made := makers(row))):
+                groups[key] += [(replace(word, source=who, table="", record="", at=word.at if at is None else at, seen=0), row) for who, at in made.items()]
         if v is not None:
             return [line(key, {**tell({}, [word for word, _ in told], node.key), "v": v}) for key, told in groups.items()]
 
@@ -95,9 +99,26 @@ class Landing:
                 return self._rows.merge(table, key, [word for word, _ in told], again=any(unit.task.again for _, row in told for unit in row.units))
             except TooBig:
                 for _, row in told:
-                    row.fail(node, Trouble("stop", "This row is over 256 KB.", mark="size", title=f"{node.title}: a row is too big"))
+                    row.fail(node, Trouble("stop", "This row is over 290 KB.", mark="size", title=f"{node.title}: a row is too big"))
                 return None
         return [made for made in self._kit.each(one, groups) if made]
+
+    def _of_another(self, node: model.Node, gone: Mapping[str, Any], lost: list[str]) -> bool:
+        """Uma pessoa apagada, num destino de pedidos: a tabela dela não tem esta chave e a de outra fonte tem. Aqui não há nada dela para apagar."""
+        given = self._given(node)
+        mine = given.get((gone.get("_source", ""), gone.get("_table", "")))
+        return bool(mine) and not {*lost} & {*mine} and any({*lost} <= {*fields} for fields in given.values())
+
+    def _alone(self, node: model.Node, gone: Word, makers: set[str]) -> bool:
+        """A linha que um passo montou é deste registro que foi apagado? Só se nenhuma outra tabela de onde ele pode tê-la tirado tem a mesma chave."""
+        homes = [home for home, fields in self._given(node).items() if {*node.key} <= {*fields} and ({*makers} != {gone.source} or home[0] == gone.source)]
+        return homes == [(gone.source, gone.table)]
+
+    def _given(self, node: model.Node) -> dict[tuple[str, str], Mapping[str, Any]]:
+        """{(fonte, tabela): as colunas dela}, de tudo que chega a este destino."""
+        pipeline = self._engine.pipeline
+        return {(id, table): what["fields"] for id in pipeline.upstream(node.id) if pipeline.node(id).kind == "source"
+                for table, what in gives(pipeline, pipeline.node(id)).items()}
 
     def _append(self, node: model.Node, rows: list[Row]) -> list[dict[str, Any]]:
         return [{"k": digest(node.id, row.name, size=32), "v": int(max(unit.at for unit in row.units) * 1000) + (row.units[0].line or 0), "row": _plain(row),

@@ -143,7 +143,9 @@ public struct ConfirmationModel {
         ConfirmationModel(
             name: "confirmQuitStop", rootID: .overlayConfirmQuit,
             title: String(localized: "Stop \(QuitText.agents(counts.agents))?", bundle: .module),
-            message: String(localized: "Unsaved work in those terminals is lost.", bundle: .module), confirmTitle: "Stop and Quit",
+            message: ([String(localized: "Unsaved work in those terminals is lost.", bundle: .module)] + (counts.pipelines.isEmpty ? [] : [QuitText.pipelines(counts.pipelines)]))
+                .joined(separator: " "),
+            confirmTitle: "Stop and Quit",
             confirmAction: .dialogQuitStopAllConfirm, confirmID: .overlayConfirmQuitStopAllConfirm, cancelAction: .dialogQuitCancel,
             cancelID: .overlayConfirmQuitCancel, defaultsToCancel: true, symbol: "power")
     }
@@ -240,9 +242,14 @@ enum QuitText {
         count == 1 ? String(localized: "1 shell", bundle: .module) : String(localized: "\(count) shells", bundle: .module)
     }
 
-    static func pipelines(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 pipeline runs on this Mac. It stops when Racky quits.", bundle: .module)
-            : String(localized: "\(count) pipelines run on this Mac. They stop when Racky quits.", bundle: .module)
+    /// "a, b, c and 2 others run on this Mac."
+    static func pipelines(_ names: [String]) -> String {
+        guard let last = names.last, names.count > 1 else {
+            return String(localized: "\(names.first ?? "") runs on this Mac. It stops when Racky quits.", bundle: .module)
+        }
+        let shown = names.count > 4 ? names.prefix(3) : names.dropLast(), more = names.count - shown.count
+        let rest = more > 1 ? String(localized: "\(more) others", bundle: .module) : last
+        return String(localized: "\(shown.joined(separator: ", ")) and \(rest) run on this Mac. They stop when Racky quits.", bundle: .module)
     }
 
     /// "3 agents and 2 shells are still running." (06 §1.9).

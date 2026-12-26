@@ -35,7 +35,9 @@ actor PipelineTeller {
         return true
     }
 
-    /// O serviço acabou de ligar e recebeu isto por outro caminho.
-    func told(_ push: BridgePush) { last[push.topic] = push }
+    /// O serviço acabou de ligar e recebe isto por outro caminho. O que mudou enquanto o retrato era feito já foi contado, e vale mais.
+    func told(_ push: BridgePush) { if last[push.topic] == nil { last[push.topic] = push } }
     func forget(_ topic: String) { last[topic] = nil; waiting[topic] = nil }
+    /// Ninguém mais ouve: a próxima ligação começa do zero.
+    func rest() { last = [:]; waiting = [:] }
 }

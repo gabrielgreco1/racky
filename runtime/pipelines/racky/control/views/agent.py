@@ -75,7 +75,12 @@ def messages(look: Look) -> list[Doc]:
     """A conversa de verdade e o que o serviço e os agentes registraram, na ordem em que aconteceram."""
     said = [(one["at"], _message(one["id"], "user" if one["who"] == "user" else "say", text=words.said(one["text"], 4000))) for one in look.talk]
     steps = [(line["at"], step(look, line)) for line in look.lines if line["kind"] in ("note", "fact")]
-    return [one for _, one in sorted([*said, *steps], key=lambda pair: pair[0])]
+    found: list[Doc] = []
+    for _, one in sorted([*said, *steps], key=lambda pair: pair[0]):
+        if found and one["kind"] == "step" and {**found[-1], "id": ""} == {**one, "id": ""}:
+            found.pop()                                     # o mesmo recado de novo, sem nada no meio: um só, o mais novo
+        found.append(one)
+    return found
 
 
 def _message(id: str, kind: str, *, title: str | None = None, text: str | None = None, tone: str = "neutral", mark: Doc | None = None) -> Doc:
@@ -114,8 +119,8 @@ def _needs(look: Look) -> list[Doc]:
     who, found = facts.agent(look), []
     if _asks(look) and look.session:
         found.append({"id": f"asks:{look.session['session']}", "mark": logo("codex" if home.asking(look) == "Codex" else "claude"),
-                      "text": f"{home.asking(look)} is asking something",
-                      "action": act("ui.open", "Answer", "primary", args={"topic": f"chat/{look.session['session']}"})})
+                      "text": words.short(home.held(look), 200) or f"{home.asking(look)} is asking something",
+                      "action": act("ui.open", "Open" if home.held(look) else "Answer", "primary", args={"topic": f"chat/{look.session['session']}"})})
     if home.gone(look):
         found.append({"id": "stopped", "mark": logo(look.link.agent), "text": f"{who} stopped before the end", "action": home.CONTINUE | {"style": "primary"}})
     if look.seen and look.seen.problem == SIGN_IN:

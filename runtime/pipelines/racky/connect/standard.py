@@ -17,7 +17,8 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from racky import clean, model
+from racky import clean, model, values
+from racky.connect.cookies import within
 from racky.http import near
 from racky.model import Connector, Invalid, Pipeline, Problem
 
@@ -82,13 +83,19 @@ def check_pipeline(folder: Path) -> tuple[Pipeline, list[Problem]]:
 def _step(node: model.Node, file: Path) -> list[Problem]:
     name, function = node.code or "", node.function or node.id.replace("-", "_")
     try:
-        tree = ast.parse(file.read_text("utf-8"))
+        tree = _tree(file)
     except (SyntaxError, ValueError) as error:
         return [Problem(name, f"is not valid Python ({error}).")]
     found = _barred(tree, name, STEP)
     if function not in {one.name for one in tree.body if isinstance(one, ast.FunctionDef)}:
         found.append(Problem(name, f'has no "{function}" function.', 'Name it like the node, or say which in "function".', kind="build"))
     return found
+
+
+def _tree(file: Path) -> ast.Module:
+    if values.disguised(data := file.read_bytes()):
+        raise ValueError("it is not written in UTF-8, so what it shows is not what would run")
+    return ast.parse(data.decode())
 
 
 def _python(folder: Path) -> list[tuple[str, Path]]:
@@ -99,7 +106,7 @@ def _python(folder: Path) -> list[tuple[str, Path]]:
 
 def _helper(name: str, file: Path, instead: str) -> tuple[ast.Module | None, list[Problem]]:
     try:
-        tree = ast.parse(file.read_text("utf-8"))
+        tree = _tree(file)
     except (SyntaxError, ValueError) as error:
         return None, [Problem(name, f"is not valid Python ({error}).")]
     return tree, _barred(tree, name, instead)
@@ -140,7 +147,7 @@ def _code(connector: Connector, folder: Path) -> list[Problem]:
     if not file.is_file():
         return [Problem("connector.py", "does not exist.", f"It needs: {', '.join(needs)}.")] if needs else []
     try:
-        tree = ast.parse(file.read_text("utf-8"))
+        tree = _tree(file)
     except (SyntaxError, ValueError) as error:
         return [Problem("connector.py", f"is not valid Python ({error}).")]
     has = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
@@ -265,6 +272,8 @@ def _settings(connector: Connector) -> list[Problem]:
             problems.append(Problem(where, 'needs a "name" and a "title".'))
         if one.get("type", "text") not in SETTINGS:
             problems.append(Problem(f"{where}.type", "is not valid.", f"Use one of: {', '.join(SETTINGS)}."))
+        if one.get("on", "read") not in ("connection", "read", "write"):
+            problems.append(Problem(f"{where}.on", "is not valid.", "Use connection, read or write."))
         if (one.get("type") == "choice") != isinstance(one.get("options"), list):
             problems.append(Problem(f"{where}.options", 'goes together with "type": "choice".'))
         problems += [Problem(f"{where}.{name}", "is not a field Racky knows.") for name in one if name not in ("name", "title", "hint", "needed", "on", "type", "options", "example")]
@@ -342,6 +351,8 @@ def _words(connector: Connector) -> list[Problem]:
                 problems.append(Problem(f"connector.json: says.{event}", f'"{name}" is not a column.', f"Columns: {', '.join(sorted(columns))}."))
     if not connector.docs:
         problems.append(Problem("connector.json: docs", "is missing.", "The official pages this connector was written from."))
+    elif connector.kind == "site" and not any("{" in host for host in connector.hosts) and not any(within(page, connector.hosts) for page in connector.docs):
+        problems.append(Problem("connector.json: docs", "has no page of this site.", "Add the page that shows the data, with its whole address: when the site changes, a repair opens it."))
     if len(connector.title) > 10 and not connector.short:
         problems.append(Problem("connector.json: short", "is missing.", f'"{connector.title}" does not fit under its logo: write up to 10 letters, like "Calendar".'))
     if connector.built and not connector.ours:

@@ -1133,19 +1133,23 @@ final class WorkspaceModel {
                 currentRuns[id] = result.runID
                 if current.provider.supportsSubagentComputers { self.subagent?.noteLaunched(terminal: id, mode: subagent?.mode ?? .off) }
                 launchDirectories[id] = result.plan.launchDirectory
+                // Um programa curto pode ter terminado antes de esta resposta chegar aqui: o fim dele é o que vale.
+                let isOver = switch paneState(id) { case .exited, .failed: true; default: false }
                 update(terminal: id) { t in
-                    t.state = .running
                     t.ptySessionID = result.summary.sessionID.description
                     t.resolvedArgv = result.plan.argv
                     t.envKeys = result.plan.envKeys
                     t.launchSpec = result.plan.spec
                     t.nativeConversationID = result.plan.nativeConversationID ?? t.nativeConversationID
                     t.currentRunID = result.runID
-                    t.startedAt = Date()
+                    t.startedAt = isOver ? t.endedAt : Date()
+                    guard !isOver else { return }
+                    t.state = .running
                     t.endedAt = nil
                     t.exitCode = nil
                     t.exitSignal = nil
                 }
+                if isOver { retire(run: id) }
                 // Continua `.starting` até o primeiro byte (`apply(launchEvent:)` → `.running`).
                 save(terminal: id)
             } catch let failure as LaunchFailure {
@@ -1514,7 +1518,8 @@ final class WorkspaceModel {
         if let t = terminal(id), case .starting = paneState(id) {
             // Saída com erro antes de qualquer byte: o processo nunca chegou a funcionar ("Couldn't start", M-505).
             let verdict = LaunchExitClassifier.classify(
-                firstOutputSeen: timeline?.hasSeenFirstOutput ?? false, code: info?.code.map(Int.init), signal: info?.signal.map(Int.init),
+                firstOutputSeen: timeline?.hasSeenFirstOutput == true || runtime.existingEntry(for: id)?.printedBeforeExit == true,
+                code: info?.code.map(Int.init), signal: info?.signal.map(Int.init),
                 agent: ProviderAdapters.name(t.provider))
             if case .failedToStart(let detail) = verdict {
                 retire(run: id)

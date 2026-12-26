@@ -16,8 +16,9 @@ from racky import values
 from racky.control import words
 from racky.control.parts import Doc, Parts, Rows
 from racky.control.server import Problem
+from racky.engine import trace
 from racky.engine.kit import day
-from racky.ports import Place, PlaceError
+from racky.ports import Place, PlaceError, safe_key
 
 DAYS = 30              # por quanto tempo o motor guarda o log
 FILES = 200            # arquivos de log abertos por página: um nó quieto num pipeline cheio não prende a tela. O resto vem na próxima
@@ -38,6 +39,9 @@ class Reader:
 
     def logs(self, node: str = "", *, run: int | None = None, after: str = "", limit: int = 200) -> Rows:
         return self._ask(lambda place: self._said(place, node, run, after, limit))
+
+    def alerts(self, id: str, *, after: str = "", limit: int = 100) -> Rows:
+        return self._ask(lambda place: self._told(place, id, after, limit))
 
     def sample(self, source: str) -> Doc | None:
         return self._ask(lambda place: self._last(place, source))
@@ -97,13 +101,24 @@ class Reader:
         if WHERE in key:
             row = self._row(place, node, key)
             traces = row.get("_trace") or ()
-            found = {trace: list(_columns(row)) if len(traces) == 1 else [] for trace in traces}
+            found = {one: list(_columns(row)) if len(traces) == 1 else [] for one in traces}
         elif doc := place.state.get(f"row:{node}", key):
             source_of = {column: said[0] for column, said in (doc.data.get("from") or {}).items()}
-            found = {trace: [column for column, of in source_of.items() if of == source] for source, trace in (doc.data.get("trace") or {}).items()}
-        notes = [(trace, note.data) for trace in found if trace and (note := place.state.get("trace", trace))]
-        return [{**{name: note[name] for name in ("source", "method", "address", "status", "seconds", "at", "by")}, "columns": found[trace]}
-                for trace, note in sorted(notes, key=lambda pair: -pair[1]["at"])]
+            for source, one in (doc.data.get("trace") or {}).items():
+                found[one] = [column for column, of in source_of.items() if of == source]
+                last = place.state.get("trace", one)
+                if last and last.data["source"] != source:     # um passo refez a linha deste app com o que outro trouxe: ela veio dos dois
+                    found |= dict.fromkeys([one, *self._first(place, source, key, doc.data)], [])
+        notes = [(one, note.data) for one in found if one and (note := place.state.get("trace", one))]
+        return [{**{name: note[name] for name in ("source", "method", "address", "status", "seconds", "at", "by")}, "columns": found[one]}
+                for one, note in sorted(notes, key=lambda pair: -pair[1]["at"])]
+
+    def _first(self, place: Place, source: str, key: str, row: Mapping[str, Any]) -> Iterator[str]:
+        """Os pedidos que trouxeram o que este app diz agora dos registros desta linha."""
+        for who in {who for said in (row.get("said") or {}).values() for who in said if who.partition(".")[0] == source}:
+            table, _, record = who.partition(".")[2].partition(":")
+            if known := place.state.get(f"known:{source}", safe_key(f"{table}:{record or key}")):
+                yield trace.key(known.data["by"])
 
     def _row(self, place: Place, node: str, key: str) -> Doc:
         run, file, line = (int(part) if part.isdecimal() else -1 for part in (key.split(WHERE) + ["", ""])[:3])
@@ -141,6 +156,17 @@ class Reader:
                         return Rows(tuple(rows), f"{name}{WHERE}{number}")
                     rows.append({"at": line["at"], "level": line.get("level", "info"), "text": line["text"], "node": line.get("node", ""),
                                  "run": line.get("run")})
+        return Rows(tuple(rows))
+
+    def _told(self, place: Place, id: str, after: str, limit: int) -> Rows:
+        rows: list[Doc] = []
+        while docs := place.state.list("notice", after=after, limit=limit):
+            for doc in docs:
+                if len(rows) == limit:
+                    return Rows(tuple(rows), after)
+                after = doc.key
+                if doc.data["alert"] == id:
+                    rows.append({"at": doc.data["at"], "text": doc.data["text"]})
         return Rows(tuple(rows))
 
     # O que chegou -------------------------------------------------------------------------------------------------------------------------

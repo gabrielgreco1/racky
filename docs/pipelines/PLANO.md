@@ -3,6 +3,20 @@
 **Pronto é isto:** a pessoa escreve uma frase, um orquestrador divide o trabalho entre subagentes, eles criam conectores, limpeza, filas, funções e gatilhos (um e-mail que chega, por
 exemplo), e o dado aparece certo no destino. No app, na página web e no terminal. Na AWS, no Google Cloud, na Azure ou só no Mac.
 
+## Onde está (25/12/2026)
+**Pronto e provado neste Mac:** contratos, motor, 23 conectores, os quatro lugares contra emuladores e cópias, serviço local, telas em Swift, página web, habilidade e tipos dos agentes, conserto com o Mac aberto. A empresa de
+mentira inteira (loja, caixa de e-mail, site sem API, Postgres) foi do login à tabela, com aprovação e conserto: 1.209 linhas, nenhuma diferença. O serviço era o
+de verdade; no lugar do app havia um de mentira.
+
+**Falta, e é nosso:**
+- Um Claude Code e um Codex novos, só com a habilidade, da frase ao pipeline no ar, e consertando presos à pasta.
+- O app empacotado com o serviço de verdade: baixar o Python, Touch ID, notificação, janela de login num site. E a página web com ele, não com os exemplos.
+- Um site lido dentro de um computador do Racky e dentro da imagem do Playwright numa nuvem.
+- Conserto na nuvem com o Mac fechado: só o contrato existe (`spec/08-conserto-na-nuvem.md`).
+- As telas com VoiceOver.
+
+**Falta, e depende do dono:** nenhuma conta de nuvem, loja, caixa de e-mail ou app de verdade foi usada até hoje. A lista está em "O que só o dono pode dar"; o roteiro de cada nuvem, em `runtime/pipelines/tests/live/first_run_*.md`.
+
 ## As decisões
 | Decisão | Por quê |
 |---|---|
@@ -19,15 +33,16 @@ exemplo), e o dado aparece certo no destino. No app, na página web e no termina
 | | Peça | Contrato | Como se prova |
 |---|---|---|---|
 | 1 | **Motor**: recebe, limpa, junta pessoas, confere, grava, segura erro, repete corrida | `spec/03-motor.md` | 100 eventos com 10 repetidos dão 100 linhas. Matar o processo em cada ponto não muda o resultado |
-| 2 | **Conectores**: 23 prontos (Shopify, Stripe, WhatsApp, HubSpot, Slack, GitHub, Notion, Airtable, Google Sheets, Calendar, Gmail, Outlook, IMAP, BigQuery, Postgres, SQLite, S3 e outros) e o padrão para os agentes criarem o resto | `spec/02-conectores.md` | cada um contra uma cópia de mentira do app, com amostra real e assinatura de verdade |
+| 2 | **Conectores**: 23 prontos (Shopify, Stripe, WhatsApp, HubSpot, Slack, GitHub, Notion, Airtable, Google Sheets, Calendar, Gmail, Outlook, IMAP, BigQuery, Postgres, SQLite, S3 e outros) e o padrão para os agentes criarem o resto | `spec/02-conectores.md` | cada um contra uma cópia de mentira do app, com amostra da documentação e a conta da assinatura de verdade |
 | 3 | **Quatro lugares**: criar, pausar, atualizar, apagar | `spec/04-lugares.md` | emuladores locais; depois, conta de verdade com aprovação |
 | 4 | **Serviço local**: telas, login, aprovação, troca de código, conserto | `spec/06-servico.md` | testes que tentam furar a porta e aprovar sem ser a pessoa |
 | 5 | **Telas em Swift** | `spec/05-telas.md`, `telas/*.png` | foto de cada estado ao lado da imagem aprovada; 60 quadros por segundo com 35 apps |
 | 6 | **Orquestrador e subagentes** | `spec/07-agentes.md` | um Claude Code novo, só com a habilidade, entrega um pipeline que passa |
 | 7 | **Página web** com login OAuth e o Racky chat | `spec/05-telas.md`, `spec/06-servico.md` | tudo que está no app, clicado num navegador de verdade |
-| 8 | **Conserto com IA**, no Mac e na nuvem com o Mac fechado | `spec/06-servico.md` | o site muda, o conserto sai, e um conserto que pula linha é recusado |
+| 8 | **Conserto com IA**, no Mac e na nuvem com o Mac fechado | `spec/06-servico.md`, `spec/08-conserto-na-nuvem.md` | o site muda, o conserto sai, e um conserto que pula linha é recusado |
 
 ## A ordem
+Feitos: 1, 2 e 3. O 4 está no meio; o 5 e o 6 esperam.
 1. Contratos (`spec/`) e exemplos de cada tela (`runtime/pipelines/fixtures/`), para todas as peças andarem ao mesmo tempo sem se esperar.
 2. Ao mesmo tempo: motor, conectores, quatro lugares, logos.
 3. Ao mesmo tempo: serviço local, telas em Swift, página web, habilidade dos agentes.
@@ -37,21 +52,20 @@ exemplo), e o dado aparece certo no destino. No app, na página web e no termina
 
 Cada peça é escrita por um agente e atacada por outro, que não viu o raciocínio do primeiro.
 
-### As peças em Swift, nesta ordem
-| # | Peça | Onde | Espera |
-|---|---|---|---|
-| 1 | `ServiceProcess`: entrada aberta, primeira linha, fim do erro | RackyPlatform/ProcessRunner/ | |
-| 2 | Python fixado e cópia do serviço: `AssetDownloader` em RackyPlatform, `python.json`, `build.sh` | RackyPlatform, scripts/ | |
-| 3 | Tipos dos documentos (desconhecido = neutro), cliente HTTP e fluxo | RackyCore/Pipelines/ | |
-| 4 | `PipelineServer`: liga, vigia, religa; ponte com `vault.*`, `open`, `terminal.open`, `notify`, `person.confirm` | RackyCore/Pipelines/ | 1, 2, 3 |
-| 5 | `racky pipeline` e `AppSockService.pipelines` | racky/, RackyProtocol/ | 4 |
-| 6 | Página nativa, com os exemplos de `fixtures/` | RackyUI/Pipelines/ | 3 |
-| 7 | `openBackgroundSession`, injeção da habilidade e dos tipos, exceção no `SubagentSpawnGuard`, sessão de conserto | RackyUI/Tabs, RackyCore/Launch, RackyProtocol/Hooks | 4 |
-| 8 | Janela fechada e ⌘Q com pipeline do Mac; avisos do macOS | RackyCore/AppLifecycle, RackyUI/Shell | 4 |
-| 9 | `computers.start/poll/stop` e a janela de login num site | RackyCore/Computers | 4 |
-| 10 | Leitor do Codex e `chat.*` | RackyCore/Sessions, RackyUI/Panes | 4, 7 |
-
-Com 5 o caminho pelo terminal funciona no Mac, menos navegador; com 8, o do app; com 10, o da web. Um build de Swift por vez.
+### As peças em Swift
+As dez estão escritas, com teste.
+| # | Peça | Onde |
+|---|---|---|
+| 1 | `ServiceProcess`: entrada aberta, primeira linha, fim do erro | RackyPlatform/ProcessRunner/ |
+| 2 | Python fixado e cópia do serviço: `AssetDownloader` em RackyPlatform, `python.json`, `build.sh` | RackyPlatform, scripts/ |
+| 3 | Tipos dos documentos (desconhecido = neutro), cliente HTTP e fluxo | RackyCore/Pipelines/ |
+| 4 | `PipelineServer`: liga, vigia, religa; a ponte | RackyCore/Pipelines/ |
+| 5 | `racky pipeline` e `AppSockService.pipelines` | racky/, RackyProtocol/ |
+| 6 | Página nativa, com os exemplos de `fixtures/` | RackyUI/Pipelines/ |
+| 7 | `openBackgroundSession`, injeção da habilidade e dos tipos, exceção no `SubagentSpawnGuard`, sessão de conserto | RackyUI/Tabs, RackyCore/Launch, RackyProtocol/Hooks |
+| 8 | Janela fechada e ⌘Q com pipeline do Mac; avisos do macOS | RackyCore/AppLifecycle, RackyUI/Shell |
+| 9 | `computers.start/poll/stop` e a janela de login num site | RackyCore/Computers |
+| 10 | Leitor do Codex e `chat.*` | RackyCore/Sessions, RackyUI/Panes |
 
 ## A prova final
 > "Every order from the shop, the price lists our supplier e-mails me and the carrier's website, in one clean table. Tell me when something is late."

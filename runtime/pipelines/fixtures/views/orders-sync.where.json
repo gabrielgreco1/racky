@@ -64,6 +64,7 @@
    "style": "plain",
    "icon": "replay",
    "args": {
+    "view": "steps",
     "node": "pipeline",
     "tab": "versions"
    }
@@ -74,6 +75,7 @@
    "style": "plain",
    "icon": "gear",
    "args": {
+    "view": "steps",
     "node": "pipeline",
     "tab": "settings"
    }

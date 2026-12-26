@@ -57,7 +57,7 @@ class Vault:
             if name in self._values:
                 return "ok"
             said, at = self._noes.get(name, ("locked", float("-inf")))
-            if now < max(at, self._quiet) + AGAIN:
+            if 0 <= now - max(at, self._quiet) < AGAIN:    # negativo: o relógio do Mac voltou
                 return said
         if not self._parts.bridge.on and not self._parts.dev.control:
             return said

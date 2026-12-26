@@ -152,7 +152,7 @@ class Connections:
         if id == "connection.use":
             return self._use(given.get("id", ""), who)
         if id == "connection.remove":
-            return self._work(f"connection.remove/{given.get('connection', '')}", lambda job: self._leave(given.get("connection", "")))
+            return self._work(f"connection.remove/{given.get('connection', '')}", lambda job: self._leave(given.get("connection", ""), who))
         if id == "pipeline.adopt":
             place, account, name = (given.get(one, "") for one in ("place", "account", "pipeline"))
             return self._work(f"adopt/{place}/{account}/{name}", lambda job: self._adopt(place, account, name)) | {"open": name}
@@ -197,9 +197,11 @@ class Connections:
             return {"ok": True, "open": f"sign-in/{self.parts.signin.begin(who, connection=name)}"}
         return {"ok": True}
 
-    def _leave(self, id: str) -> None:
+    def _leave(self, id: str, who: Who) -> None:
         """Sai do cofre e de cada nuvem que tem uma cópia. Uma que não responde fica escrita na tela, com o botão de tentar de novo."""
         about = self._of(id)
+        account = f" ({about['account']})" if about.get("account") else ""
+        self.parts.approvals.confirm(who, f"Sign out of {about['title']}{account}", [view.leaving(self._uses(id))])
         left, why = [], ""
         for one in about["places"]:
             running = self.parts.store.of(one["pipeline"]).deployment if one["pipeline"] in self.parts.store.names() else None

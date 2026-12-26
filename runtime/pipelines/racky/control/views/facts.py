@@ -30,6 +30,7 @@ OWN, PLAIN = "#5b93f0", "#ecedef"
 STAGES = {"docs": "Reading the docs", "sign-in": "Waiting for the sign-in", "code": "Writing the code", "sample test": "Testing with examples",
           "real test": "Tested with real data",
           "ready": "Ready", "stopped": "Stopped"}
+TESTED = ("sample test", "real test")
 HELD = ("needed", "check", "shape")   # o motor segue com as outras linhas; o resto para o nó
 SIGN = "Needs you to sign in"
 LOW, HIGH = 6, 22                     # altura de uma barra
@@ -81,6 +82,10 @@ def agent(look: Look) -> str:
     return words.AGENTS.get(look.link.agent, "Claude")
 
 
+def on(place: str) -> str:
+    return "on this Mac" if place == "mac" else f"in {words.PLACES[place]}"
+
+
 def client(look: Look) -> Doc | None:
     title = words.short(look.pipeline.client or "", 60)
     good = re.fullmatch(r"#[0-9a-fA-F]{6}", look.link.color)
@@ -97,11 +102,12 @@ def menu(look: Look) -> list[Doc]:
     if going:
         found.append(act("stop", "Stop this run", "plain", icon="cross", args={"run": going["id"]},
                          ask=f"Stop run {going['id']}? The steps that finished are kept."))
-    place = f" from {'this Mac' if look.place == 'mac' else words.PLACES[look.place]}" if look.deployment else ""
-    return [*found, act("ui.select", "Versions", "plain", icon="replay", args={"node": "pipeline", "tab": "versions"}),
-            act("ui.select", "Settings", "plain", icon="gear", args={"node": "pipeline", "tab": "settings"}),
+    place = f" from {'this Mac' if look.place == 'mac' else words.PLACES[look.place]}"
+    return [*found, act("ui.select", "Versions", "plain", icon="replay", args={"view": "steps", "node": "pipeline", "tab": "versions"}),
+            act("ui.select", "Settings", "plain", icon="gear", args={"view": "steps", "node": "pipeline", "tab": "settings"}),
             act("ui.open_web", "Open in browser", "plain", icon="arrow"),
-            act("remove", f"Remove{place}", "danger", icon="cross"),
+            *([act("remove", f"Remove{place}", "danger", icon="cross")] if look.deployment else [] if look.others else
+              [act("remove", "Remove", "danger", icon="cross", ask=f"Take {look.name} off the list? It runs nowhere. Its folder stays on this Mac.")]),
             *(act("remove", f"Remove from {'this Mac' if one.place == 'mac' else words.PLACES[one.place]}", "danger", icon="cross",
                   args={"place": one.place}) for one in look.others)]
 
@@ -115,6 +121,11 @@ def stopped(look: Look) -> str:
     if not paused or paused.get("until") and paused["until"] <= look.now:
         return ""
     return LIMIT if paused.get("why") == LIMIT else "Paused"
+
+
+def off(look: Look) -> bool:
+    """Devia andar neste Mac e não consegue. O motivo é o aviso da tela dele."""
+    return bool(look.deployment and look.seen and look.seen.stopped)
 
 
 def running(look: Look) -> Mapping[str, Any] | None:
@@ -165,12 +176,17 @@ def state(look: Look, node: Node) -> State:
     if any(one.show and node.id in one.nodes for one in look.missing):
         return State("needs_you", SIGN, "info")
     stage = look.stages.get(node.id)
-    if not runs(look, node) or stage and stage.name != "ready" and not arrived(look, node):
+    if not runs(look, node) or stage and stage.name != "ready" and not arrived(look, node) and not _agreed(look, stage):
         return _built(look, node)
     if look.pipeline.mode == "live":
         return _live(look, node)
     run = look.seen.runs[0] if look.seen and look.seen.runs else None
     return _run(look, node, run["nodes"].get(node.id) if run else None)
+
+
+def _agreed(look: Look, stage: Any) -> bool:
+    """Testado antes do sim: já está no ar, e só falta chegar o primeiro dado. Ninguém está construindo nada."""
+    return stage.name in TESTED and look.deployment is not None and 0 < stage.at < look.deployment.at
 
 
 def _built(look: Look, node: Node) -> State:
@@ -179,8 +195,8 @@ def _built(look: Look, node: Node) -> State:
         return State("idle")
     if stage.name == "stopped":
         return State("paused", words.short(stage.text, 60) or "Stopped", "warn")
-    if stage.name == "real test" and look.plan and look.plan.state == "open":
-        return State("waiting", "Tested, goes live when you approve")
+    if stage.name in TESTED and look.plan and look.plan.state == "open":   # um passo só tem o teste com exemplos
+        return State("waiting", "Tested, waits for you")
     return State("building", STAGES.get(stage.name, "Being built"), "ai")
 
 
@@ -225,9 +241,15 @@ def _run(look: Look, node: Node, mine: Mapping[str, Any] | None) -> State:
 
 
 def connected(look: Look) -> tuple[int, int]:
-    """Quantos apps já trouxeram dado, de quantos."""
+    """Quantos apps estão ligados, de quantos. No ar, os que já trouxeram dado; antes disso nada chega, e conta quem a pessoa já ligou."""
     sources = [node for node in look.nodes if node.kind == "source"]
-    return sum(joined(look, node) for node in sources), len(sources)
+    return sum(joined(look, node) if look.live else _signed(look, node) for node in sources), len(sources)
+
+
+def _signed(look: Look, node: Node) -> bool:
+    """O que não pede login (um site aberto) está ligado quando fica pronto."""
+    stage = look.stages.get(node.id)
+    return not any(node.id in one.nodes for one in look.missing) if node.connection else stage is not None and stage.name == "ready"
 
 
 def joined(look: Look, node: Node) -> bool:

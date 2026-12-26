@@ -15,7 +15,7 @@ from racky.control.views.facts import Doc, act
 
 CONTINUE = act("ask", "Continue", args={"text": "Continue from where you stopped."})
 CALLS = {"sign-in": "It goes on from where it stopped as soon as you sign in.", "held": "The others went on.", "stopped": "Nothing that arrived is lost.",
-         "limit": "What arrives waits until midnight."}   # o que só a pessoa resolve, e o que dizer disso numa notificação
+         "limit": "What arrives waits until midnight.", "off": "It is not running, and starts again by itself when this is solved."}   # o que só a pessoa resolve, e o que dizer disso numa notificação
 NEW = act("ui.new", "New pipeline", "primary", icon="plus")
 BARS, MARKS = 7, 3
 
@@ -26,7 +26,7 @@ def document(looks: Sequence[Look], status: Doc | None) -> Doc:
         found.setdefault(need["id"], need)           # o Keychain é um só, para todos
     computers = (status or {}).get("computers") or 0
     return {"status": {"text": f"{words.many(computers, 'cloud computer')} running"} if computers else None,
-            "here": sum(look.place == "mac" for look in looks if look.deployment),
+            "here": [look.name for look in looks if look.deployment and look.place == "mac"],
             "needs": sorted(found.values(), key=lambda one: one["id"] != "vault"), "new": NEW,
             "pipelines": [_row(look) for look in looks],
             "agents": [{"id": one["id"], "mark": one["mark"], "title": words.short(one["title"], 60)} for one in (status or {}).get("rows") or ()],
@@ -48,6 +48,8 @@ def _about(look: Look) -> str:
         return why
     if not look.nodes:
         return "Empty"
+    if facts.off(look):
+        return "Not running"
     if not look.live:
         return "Waiting for you" if look.plan and look.plan.state == "open" else "Being built"
     if look.pipeline.mode == "live":
@@ -63,9 +65,11 @@ def needs(look: Look) -> list[Doc]:
         return {"id": f"{look.name}:{kind}", "pipeline": look.name, "title": look.name, "text": text, "tone": tone, "action": action}
 
     def go(label: str, node: str, tab: str, style: str = "outline", **more: Any) -> Doc:
-        return act("ui.select", label, style, args={"pipeline": look.name, **more, "node": node, "tab": tab})
+        return act("ui.select", label, style, args={"pipeline": look.name, "view": "steps", **more, "node": node, "tab": tab})
 
     found = [*_locked(look)]
+    if facts.off(look):
+        found.append(need("off", words.short(look.seen.stopped, 160), "bad", act("ui.select", "See", args={"pipeline": look.name})))
     first = _first(look)
     plan = look.plan
     if plan and plan.state == "failed":
@@ -77,7 +81,8 @@ def needs(look: Look) -> list[Doc]:
         found.append(need("plan", {"code": "New code ready", "remove": "Ready to delete"}.get(plan.plan.does, "Plan ready"), "info",
                           go("Review", first, "plan", view="where")))
     if look.session and look.session["state"] == "asks":
-        found.append(need("asks", f"{asking(look)} is asking something", "info", act("ui.open", "Answer", args={"topic": f"chat/{look.session['session']}"})))
+        text, label = ("A message for the agent waits", "Open") if held(look) else (f"{asking(look)} is asking something", "Answer")
+        found.append(need("asks", text, "info", act("ui.open", label, args={"topic": f"chat/{look.session['session']}"})))
     if open_ := [line for line, answer in looks_.questions(look.lines) if answer is None]:
         found.append(need("question", words.many(len(open_), "question") + f" from {who}", "info", act("ui.select", "Answer", args={"pipeline": look.name})))
     found += [need(*one) for one in _sign_ins(look)]
@@ -85,8 +90,10 @@ def needs(look: Look) -> list[Doc]:
     if facts.stopped(look) == facts.LIMIT:
         found.append(need("limit", facts.LIMIT, "warn", act("allow.today", "Allow more today")))
     for notice in look.seen.notices if look.seen else ():
-        found.append(need(f"notice:{notice['key']}", words.short(str(notice.get("text") or notice.get("title") or ""), 200), "warn",
-                          go("See", str(notice.get("node") or first), "data")))
+        drawn = notice.get("alert") in [one.id for one in look.pipeline.alerts]       # na caixa do aviso está a frase inteira
+        node, tab = (notice["alert"], "logs") if drawn else (str(notice.get("node") or first), "data")
+        found.append(need(f"notice:{notice['key']}", words.short(str(notice.get("text") or notice.get("title") or ""), 90), "warn",
+                          act("notice.seen", "See", args={"id": notice["key"], "node": node, "tab": tab})))
     if gone(look):
         found.append(need("stopped", f"{who} stopped before the end", "warn", CONTINUE))
     return found
@@ -105,6 +112,12 @@ def calls(look: Look) -> dict[str, str]:
     return found
 
 
+def topic(look: Look, id: str) -> str:
+    """O que uma notificação sobre este pedido abre: a caixa e a aba do botão dele. Uma caixa que pede login abre na primeira aba, que diz o que falta."""
+    args = next((need["action"]["args"] for need in needs(look) if need["id"] in (id, f"{look.name}:{id}")), {})
+    return f"panel/{look.name}/{args.get('view', 'steps')}/{args['node']}/{args.get('tab', 'arrives')}" if args.get("node") else f"pipeline/{look.name}/steps"
+
+
 def gone(look: Look) -> bool:
     """O agente parou e deixou alguma coisa pela metade."""
     working = look.session is not None and look.session["state"] in ("starting", "working", "asks")
@@ -115,6 +128,12 @@ def asking(look: Look) -> str:
     """Quem pergunta pode ser um trabalhador de outro agente: a frase da sessão começa com o nome dele."""
     said = look.session["text"] if look.session else ""
     return next((name for id, name in words.AGENTS.items() if id in facts.CODES and said.startswith(name)), facts.agent(look))
+
+
+def held(look: Look) -> str:
+    """O agente não pergunta nada: é um recado nosso que espera o terminal ficar livre, e o app diz o que o segura."""
+    said = look.session["text"] if look.session and look.session["state"] == "asks" else ""
+    return "" if said.endswith("is waiting for you") else said
 
 
 def _first(look: Look) -> str:
@@ -140,7 +159,7 @@ def _sign_ins(look: Look) -> list[tuple[str, str, str, Doc]]:
     found = signs(look)
     if len(found) > 2:         # um cliente com 35 apps não enche a lateral
         return [("sign-in", f"{words.short(found[0][0].title, 40)} and {len(found) - 1} more need you", "info",
-                 act("ui.select", "Open", args={"pipeline": look.name, "node": found[0][0].nodes[0], "tab": "arrives"}))]
+                 act("ui.select", "Open", args={"pipeline": look.name, "view": "steps", "node": found[0][0].nodes[0], "tab": "arrives"}))]
     return [(f"sign-in:{one.nodes[0]}", words.short(one.text, 80), "info", action | {"style": "outline"}) for one, action in found]
 
 

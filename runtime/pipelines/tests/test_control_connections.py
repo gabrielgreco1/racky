@@ -21,7 +21,7 @@ from racky.control.views.connections import App, Cloud
 from racky.places.base import Account, Deployment, SignInNeeded, Thing
 from racky.places.mac.ports import Secrets
 from racky.ports import PlaceError, Unavailable
-from tests.helpers_control import AGENT, PERSON, app, house, pipeline
+from tests.helpers_control import AGENT, PAGE, PERSON, app, house, pipeline
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "views"
 SECRET = "sk_live_do_not_show_52"
@@ -109,10 +109,10 @@ class ScreenTests(ConnectionsCase):
     def test_the_ai_accounts_come_from_the_app(self) -> None:
         self.assertEqual([one["text"] for one in self.screen()["ai"]], ["Open Racky to use this."] * 2)
         self.parts.bridge.pushed.return_value = {"agents": [
-            {"id": "claude", "title": "Claude Code", "text": "Your Claude plan", "state": "in", "cloud": True},
-            {"id": "codex", "title": "Codex", "text": "Your ChatGPT plan", "state": "out", "cloud": False}]}
+            {"id": "claude", "title": "Claude Code", "text": "Your Claude plan", "state": "in"},
+            {"id": "codex", "title": "Codex", "text": "Your ChatGPT plan", "state": "out"}]}
         claude, codex = self.screen()["ai"]
-        self.assertEqual((claude["places"], claude["state"]["text"]), (["This Mac", "Your cloud machine"], "Signed in"))
+        self.assertEqual((claude["places"], claude["state"]["text"]), (["This Mac"], "Signed in"))
         self.assertEqual((codex["places"], codex["state"]["text"], codex["note"]), ([], "Signed out", "Sign in inside Codex"))
 
     def test_the_pages_open_in_the_browser(self) -> None:
@@ -218,6 +218,15 @@ class LeavingTests(ConnectionsCase):
         self.assertEqual((name, empty["access_token"], empty["fields"], empty["for"]), ("stripe-main", "", {}, []))
         self.assertLessEqual({("customer-360",), ("hotel-prices",)}, {call.args for call in self.parts.watch.changed.call_args_list})
 
+    def test_a_page_asks_this_mac_before_a_sign_in_is_erased(self) -> None:
+        self.add("customer-360", "hotel-prices")
+        self.parts.approvals.confirm.side_effect = Problem("This was not confirmed on this Mac, so nothing changed.", 409)
+        with self.assertRaises(Problem):
+            self.piece.do("connection.remove", {"connection": "stripe-main"}, PAGE)
+        self.assertEqual((len(self.piece.saved()), len(self.keychain)), (1, 1))
+        self.parts.approvals.confirm.assert_called_once_with(
+            PAGE, "Sign out of Stripe (Ana)", ["customer-360 and hotel-prices stop asking for new data until you sign in again."])
+
     def test_a_cloud_that_does_not_answer_stays_on_the_screen(self) -> None:
         self.add("customer-360", places=[{"place": "aws", "pipeline": "customer-360"}])
         self.runs("customer-360", "aws")
@@ -265,11 +274,12 @@ class ViewTests(unittest.TestCase):
                   Cloud("gcp", "gcloud auth login", "https://x.example", "out"), Cloud("azure", "az login", "https://x.example", "out")]
         mine: Mapping[str, Any] = {"id": "shopify", **saved("shopify", "Shopify")}
         rds = {"id": "shop-prod", **saved("postgres", "Postgres on RDS", found="rds:shop-prod", kind="key")}
-        agents = [{"id": "claude", "title": "Claude Code", "text": "Your Claude plan", "state": "in", "cloud": True},
-                  {"id": "codex", "title": "Codex", "text": "Your ChatGPT plan", "state": "in", "cloud": True}]
+        agents = [{"id": "claude", "title": "Claude Code", "text": "Your Claude plan", "state": "in"},
+                  {"id": "codex", "title": "Codex", "text": "Your ChatGPT plan", "state": "in"}]
         more = [App("salesforce", "Salesforce", {"logo": "salesforce"}, "Salesforce")]
         doc = view.document([mine, rds], clouds, more, agents, {"shopify": names, "shop-prod": names}, (), 0)
         want = self.example("connections.json")
+        want["ai"] = [{**one, "places": ["This Mac"]} for one in want["ai"]]   # o desenho mostra também uma máquina na nuvem, e nenhum login mora lá
         for part in ("title", "text", "ai", "ai_note", "clouds", "clouds_text", "found_note", "databases", "databases_add", "pages"):
             self.assertEqual(doc[part], want[part], part)
         cards = {one["id"]: one for one in (*want["others"], *want["found"]["items"])}

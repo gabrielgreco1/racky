@@ -29,7 +29,7 @@ import Testing
         #expect(try ask("terminal.open", #"{"title": "Sign in", "program": "aws", "args": ["login"]}"#) == .terminalOpen(title: "Sign in", program: .aws, args: ["login"]))
         for url in ["file:///etc/passwd", "http://example.com", "http://localhost@example.com", "http://localhost.example.com", "javascript:alert(1)", "racky://x"] { #expect(try ask("open", #"{"url": "\#(url)"}"#) == .unknown, "\(url)") }
         #expect(try ask("open", #"{"url": "http://localhost:5123/hotel-prices"}"#) == .openPage(try #require(URL(string: "http://localhost:5123/hotel-prices"))))
-        for url in ["http://127.0.0.1:5123/x", "http://[::1]:5123/", "http://shop.localhost:8080/login", "https://portal.example/login"] {
+        for url in ["http://127.0.0.1:5123/x", "http://[::1]:5123/", "http://shop.localhost:8080/login", "http://portal.shop.localhost:8080/login", "https://portal.example/login"] {
             #expect(try ask("window.sign_in", #"{"title": "T", "address": "\#(url)", "hosts": []}"#) == .windowSignIn(title: "T", address: try #require(URL(string: url)), hosts: []))
         }
         #expect(try ask("open", #"{"path": "/x/steps/clean.py", "line": 3}"#) == .openFile(path: "/x/steps/clean.py", line: 3))
@@ -146,7 +146,7 @@ enum BridgeTable {
         ("vault.put", .vault(.ok)), ("vault.delete", .vault(.locked)), ("vault.unlock", .vault(.denied)),
         ("session.start", .session("s-1", terminal: "t-1", state: .working)), ("session.start", .session("s-1", terminal: "t-1", state: .asks, text: "Claude is waiting for you")),
         ("session.start", .sessionFailed("Claude Code is not installed.")),
-        ("session.tell", .told(.typed)), ("session.tell", .told(.resumed)), ("session.show", .done()), ("session.end", .done()),
+        ("session.tell", .told(.typed)), ("session.tell", .told(.resumed)), ("session.tell", .told(.waits)), ("session.show", .done()), ("session.end", .done()),
         ("chat.list", .sessions(rows)), ("chat.read", .chat(chat)), ("chat.read", .chat(screen)), ("chat.send", .sent), ("chat.stop", .done()),
         ("computers.start", .run("r-1")), ("computers.poll", .run(.starting, out: "")), ("computers.poll", .run(.running, out: "a\n")), ("computers.poll", .run(.done, out: "", code: 0)),
         ("computers.poll", .run(.failed, out: "", code: 1)), ("computers.poll", .run(.gone, out: "")), ("computers.stop", .done()), ("computers.list", .computers(items)), ("computers.picture", .picture("c-1.png")),
@@ -159,7 +159,7 @@ enum BridgeTable {
         .chat(chat), .chat(screen), .sessions(rows), .sessions([]), .computers(items),
         .status(.init(
             computers: 1,
-            agents: [.init(id: .claude, title: "Claude Code", text: "Your Claude plan", state: .in, cloud: true), .init(id: .codex, title: "Codex", text: "Not installed", state: .missing, cloud: false)],
+            agents: [.init(id: .claude, title: "Claude Code", text: "Your Claude plan", state: .in), .init(id: .codex, title: "Codex", text: "Not installed", state: .missing)],
             rows: [.init(id: "s-1", mark: .logo("claude"), title: "Fix the tests")])),
         .session("s-1", .init(state: .working, text: "", said: "Done.")), .session("s-1", .init(state: .asks, text: "Claude is waiting for you", said: "", terminal: "t-1")),
     ]

@@ -152,12 +152,15 @@ class FakeApp:
     def _safe(self, op: str, args: dict[str, Any]) -> dict[str, str]:
         if op == "vault.unlock":
             self.keychain = "ok" if self.keychain == "locked" else self.keychain
-        elif self.keychain == "ok" and op == "vault.get":
-            return {"value": self.vault[args["name"]]} if args["name"] in self.vault else {"state": "missing"}
-        elif self.keychain == "ok" and op == "vault.put":
-            self.vault[args["name"]] = args["value"]
-        elif self.keychain == "ok":
+        elif op == "vault.delete":
             self.vault.pop(args["name"], None)
+            return {"state": "ok"}
+        elif op == "vault.get" and args["name"] not in self.vault:
+            return {"state": "missing"}                    # trancado ou não: isto o app sabe sem abrir o Keychain
+        elif self.keychain == "ok" and op == "vault.get":
+            return {"value": self.vault[args["name"]]}
+        elif self.keychain == "ok":
+            self.vault[args["name"]] = args["value"]
         return {"state": self.keychain}
 
     def _go(self, work: Any, *args: Any) -> None:

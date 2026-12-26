@@ -47,6 +47,10 @@ class Agent(WebCase):
         self.until(page, "document.querySelector('.say[role=alert]')")
         self.assertEqual(page.locator("[data-agent-field]").input_value(), "Alert me")
         self.wrong.clear()       # o navegador também anota o 409
+        del self.examples.post
+        page.get_by_role("button", name="Send").click()
+        self.until(page, f"{FIELD}.value === ''")
+        self.assertEqual(page.locator(".say[role=alert]").count(), 0, "the old refusal stayed after it worked")
 
     def test_a_new_document_does_not_touch_what_is_being_typed(self):
         page = self.open("/hotel-prices")
@@ -102,6 +106,20 @@ class Agent(WebCase):
         self.until(page, "document.querySelectorAll('.asks-you').length === 5")
         page.locator(".asks-you", has_text="App 4").get_by_role("button", name="Sign in").click()
         self.until(page, "document.querySelector('.sheet')")
+
+    def test_what_the_agent_says_is_drawn_as_in_the_conversation(self):
+        page = self.open("/hotel-prices")
+        text = "It reads **1,291** rooms.\n\n- Praia Norte\n- <b>Lagoa</b> Inn"
+        self.change(HOTELS, messages=[{"id": "m", "kind": "say", "title": None, "text": text, "tone": "neutral", "mark": None}])
+        self.until(page, "document.querySelector('.says-it li')")
+        self.assertEqual([one for one in page.locator(".says-it").inner_text().split("\n") if one], ["It reads 1,291 rooms.", "Praia Norte", "<b>Lagoa</b> Inn"])
+
+    def test_an_app_without_a_logo_keeps_its_letters_small(self):
+        page = self.open("/customer-360")
+        self.change(ACME, needs=[self.document(ACME)["needs"][0] | {"mark": {"letters": "NB"}, "text": "Northwind Bikes needs you"}])
+        self.until(page, "document.querySelector('.asks-you .letters')")
+        box = page.locator(".asks-you .letters").bounding_box()
+        self.assertEqual(box["width"], box["height"])
 
     def test_what_is_being_built_opens_its_box(self):
         page = self.open("/customer-360")

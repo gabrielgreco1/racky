@@ -54,7 +54,7 @@
     "by": "Claude, by itself",
     "why": "Fix for hotels.example: new class name",
     "current": false,
-    "text": "Undoes the fix of Dec 23 to hotels.example",
+    "text": "Undoes the fix of Dec 23 to hotels.example and 1 more",
     "action": {
      "id": "rollback",
      "label": "Go back",

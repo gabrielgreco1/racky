@@ -10,7 +10,7 @@
 .mine p { max-width: 100%; padding: 8px 12px; border-radius: 12px; background: var(--active); font-size: 14px; line-height: 21px; white-space: pre-wrap;
   overflow-wrap: anywhere; }
 .mine time { color: var(--ink-4); font-size: 12px; line-height: 16px; }
-.noted { display: flex; gap: 11px; color: var(--ink-3); overflow-wrap: anywhere; }
+.noted { display: flex; gap: 11px; color: var(--ink-3); overflow-wrap: anywhere; white-space: pre-line; }
 .noted .dot { margin-top: 5px; }
 
 .prose { display: flex; flex-direction: column; gap: 10px; min-width: 0; font-size: 14px; line-height: 21px; overflow-wrap: anywhere; }

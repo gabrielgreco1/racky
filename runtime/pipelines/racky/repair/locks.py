@@ -41,7 +41,10 @@ _ASKS = {"post": "sends something with ctx.http.post", "put": "sends something w
          "delete": "sends something with ctx.http.delete", "request": "asks with ctx.http.request", "dial": "opens a connection with ctx.dial",
          "values": "reads the sign-in with ctx.values", "now": "uses the clock", "today": "uses the clock", "utcnow": "uses the clock"}
 _PLACE = re.compile(r"://|www\.|^/[\w{]|^[\w.{}-]+/[\w./{}?=&-]+$")
-_HIDES = {"getattr", "setattr", "vars", "globals", "locals", "delattr"}
+_HIDES = {"getattr", "setattr", "vars", "globals", "locals", "delattr", "dir"}
+_INSIDE = re.compile(r"\{[^{}]*[.\[]_")          # "{0._headers}".format(ctx)
+_REQUEST = {"params", "headers", "json", "data"}  # o que vai num pedido não é linha
+_SAID = {"title", "text", "why", "short", "logo", "about", "docs"}
 
 
 @dataclass(slots=True)
@@ -116,6 +119,8 @@ def _file(file: str, old: bytes | None, new: bytes | None) -> Found:
         return Found()
     if path.suffix != ".py" or path.parts[0] not in ("steps", "connectors"):
         return Found([f"{shown} does not belong in a repair. Change only the code that broke."])
+    if values.disguised(new):
+        return Found([f"{shown} is not written in UTF-8, so the person would not read what runs. Write it in UTF-8."])
     try:
         ast.parse(new)
     except (SyntaxError, ValueError, RecursionError) as error:
@@ -139,7 +144,8 @@ def _design(old: Any, new: Any) -> Found:
         for part in sorted(before.keys() | after.keys()):
             if part in free or before.get(part) == after.get(part):
                 continue
-            if part in ("rules", "when") and part == "rules" and _still(before.get(part) or [], after.get(part) or []):
+            if part == "rules" and _still(before.get(part) or [], after.get(part) or []):
+                found.waits.append(f"it adds a check to {id}")
                 continue
             what = {"rules": "a check was taken out or changed", "key": '"key" changed', "when": '"when" changed'}.get(part, f'"{part}" changed')
             found.bad.append(f"pipeline.json: {what} in {id}. A repair makes the data right again, so everything around it stays the same. Put it back.")
@@ -147,11 +153,17 @@ def _design(old: Any, new: Any) -> Found:
             found += _columns(f"pipeline.json: {id}", table, (before.get("add") or {}).get(table) or {}, (after.get("add") or {}).get(table) or {})
         if before.get("config") != after.get("config"):
             found.waits.append(f"it changes the settings of {id}")
+        found += _said(id, before, after)
     return found
 
 
+def _said(what: str, old: Mapping[str, Any], new: Mapping[str, Any]) -> Found:
+    """O que a pessoa lê na tela não muda sem ela ler."""
+    return Found([], [f"it changes what the screens say about {what}"] if any(old.get(part) != new.get(part) for part in _SAID) else [])
+
+
 def _still(old: list[Any], new: list[Any]) -> bool:
-    """Todas as regras de antes continuam iguais. Uma a mais só aperta."""
+    """Todas as regras de antes continuam iguais. Uma a mais só aperta, e segura linhas: a pessoa lê."""
     return all(one in new for one in old)
 
 
@@ -177,6 +189,7 @@ def _connector(shown: str, old: Any, new: Any) -> Found:
     more = sorted(set(new.get("hosts") or ()) - set(old.get("hosts") or ()))
     if more:
         found.waits.append(f"it talks to a new address: {_some(more)}")
+    found += _said(shown.removesuffix("/connector.json"), old, new)
     return found
 
 
@@ -212,14 +225,16 @@ def _written(old: Files, new: Files) -> Found:
             found.bad.append(f"{gone[0][1]}: this line stopped on wrong data, and the repair took it out ({gone[0][0]}). Put it back.")
         else:
             found.waits.append("it changes a line that stops on wrong data")
-    for text, where in after.more(before, "imports"):
-        found.waits.append(f"it uses something new: {text}")
+    for text, where in after.more(before, "fills"):
+        found.waits.append(f"it fills in {text} when the app sends nothing")
+    for text, where in after.more(before, "skips"):
+        found.waits.append(f"it leaves something out when {text}")
     for text, where in after.more(before, "asks"):
         found.waits.append(f"it {text}")
     for text, where in after.more(before, "places"):
         found.waits.append(f"it asks at another address: {text[:100]}")
-    for text, where in after.more(before, "fills"):
-        found.waits.append(f"it fills in {text} when the app sends nothing")
+    for text, where in after.more(before, "imports"):
+        found.waits.append(f"it uses something new: {text}")
     return found
 
 
@@ -235,8 +250,9 @@ class _Code:
                 except (SyntaxError, ValueError, RecursionError):
                     continue
                 called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call) and not node.args}   # `row.values()` não é `ctx.values`
+                asked = _requests(tree)
                 for node in ast.walk(tree):
-                    if isinstance(node, ast.Attribute) and node.attr == "values" and id(node) in called:
+                    if isinstance(node, ast.Attribute) and node.attr == "values" and id(node) in called or id(node) in asked:
                         continue
                     for group, text in _notable(node):
                         self._found[group].append((text, f"{name(file)}, line {getattr(node, 'lineno', 1)}"))
@@ -250,6 +266,18 @@ class _Code:
             else:
                 extra.append((text, where))
         return extra
+
+
+def _requests(tree: ast.AST) -> set[int]:
+    """Os dicionários e as atribuições que montam um pedido."""
+    given = [one.value for node in ast.walk(tree) if isinstance(node, ast.Call) for one in node.keywords if one.arg in _REQUEST]
+    names = {one.id for one in given if isinstance(one, ast.Name)}
+    found = {id(one) for one in given if isinstance(one, ast.Dict)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and any(isinstance(inner := one.value if isinstance(one, ast.Subscript) else one, ast.Name) and inner.id in names
+                                                for one in node.targets):
+            found |= {id(node), id(node.value)} if isinstance(node.value, ast.Dict) else {id(node)}
+    return found
 
 
 def _notable(node: ast.AST) -> Iterator[tuple[str, str]]:
@@ -269,6 +297,8 @@ def _notable(node: ast.AST) -> Iterator[tuple[str, str]]:
             yield "swallows", ast.unparse(node)[:80]
         elif node.attr.startswith("__"):
             yield "asks", f"reaches inside Python with {node.attr}"
+        elif node.attr.startswith("_") and not (isinstance(node.value, ast.Name) and node.value.id in ("self", "cls")):
+            yield "asks", f"reaches inside Racky with {node.attr}"      # `ctx._headers` tem a chave da pessoa
         elif node.attr in _ASKS or isinstance(node.value, ast.Name) and node.value.id == "time":
             yield "asks", _ASKS.get(node.attr, "uses the clock")
     elif isinstance(node, ast.Name):
@@ -281,9 +311,24 @@ def _notable(node: ast.AST) -> Iterator[tuple[str, str]]:
     elif isinstance(node, ast.Constant) and isinstance(node.value, str):
         if _PLACE.search(node.value):
             yield "places", node.value
-    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("get", "pop") and len(node.args) == 2
-            and _filler(node.args[1])):
-        yield "fills", ast.unparse(node.args[1])[:60]
+        if _INSIDE.search(node.value):
+            yield "asks", f"reaches inside Racky with {node.value[:80]}"
+    elif isinstance(node, ast.If):
+        if any(isinstance(one, ast.Continue) or isinstance(one, ast.Return) and _nothing(one.value) for one in (*node.body, *node.orelse)):
+            yield "skips", ast.unparse(node.test)[:80]
+        yield from (("fills", ast.unparse(one.value)[:60]) for one in (*node.body, *node.orelse)
+                    if isinstance(one, ast.Assign) and isinstance(one.targets[0], ast.Name) and _filler(one.value))
+    elif isinstance(node, ast.comprehension):
+        yield from (("skips", ast.unparse(one)[:80]) for one in node.ifs)
+    elif isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Subscript) and _filler(node.value):
+        yield "fills", ast.unparse(node.value)[:60]
+    elif isinstance(node, ast.Dict) and not all(isinstance(one, ast.Constant) for one in node.values):    # só com constantes é uma lista de palavras
+        yield from (("fills", ast.unparse(value)[:60]) for key, value in zip(node.keys, node.values) if _filler(value)
+                    and not (isinstance(key, ast.Constant) and str(key.value).startswith("_")))
+    if isinstance(node, ast.Call):
+        name_ = node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id if isinstance(node.func, ast.Name) else ""
+        given = [*(node.args[1:2] if name_ in ("get", "pop", "setdefault", "next") else ()), *(one.value for one in node.keywords if one.arg == "default")]
+        yield from (("fills", ast.unparse(one)[:60]) for one in given if _filler(one))
     if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or) and _filler(node.values[-1]):
         yield "fills", ast.unparse(node.values[-1])[:60]
     if isinstance(node, ast.IfExp):
@@ -294,7 +339,15 @@ def _notable(node: ast.AST) -> Iterator[tuple[str, str]]:
 
 def _filler(node: ast.AST) -> bool:
     """Um valor pronto, que apareceria na tabela como se o app o tivesse mandado."""
-    return isinstance(node, ast.Constant) and not isinstance(node.value, bool) and node.value not in (None, "")
+    if isinstance(node, ast.UnaryOp):
+        return _filler(node.operand)
+    if isinstance(node, ast.Call):                         # Decimal("10")
+        return isinstance(node.func, ast.Name) and len(node.args) == 1 and _filler(node.args[0])
+    return isinstance(node, ast.Constant) and node.value is not False and node.value not in (None, "")
+
+
+def _nothing(node: ast.AST | None) -> bool:
+    return node is None or isinstance(node, ast.Constant) and node.value is None or isinstance(node, (ast.List, ast.Tuple)) and not node.elts
 
 
 def _swallows(handler: ast.ExceptHandler) -> bool:
@@ -302,11 +355,20 @@ def _swallows(handler: ast.ExceptHandler) -> bool:
     inside = [node for statement in handler.body for node in ast.walk(statement)]
     if any(isinstance(node, ast.Raise) for node in inside):
         return False
+    if any(isinstance(node, (ast.Continue, ast.Break, ast.Pass)) or isinstance(node, ast.Return) and _nothing(node.value) for node in inside):
+        return True
     kinds = {node.id for node in ast.walk(handler.type) if isinstance(node, ast.Name)} if handler.type else {"Exception"}
     if kinds & {"Exception", "BaseException"}:
         return True
-    tries = [node for node in inside if isinstance(node, (ast.Call, ast.Subscript))]
-    return not any(not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "log") for node in tries)
+    said = {id(node) for statement in handler.body if isinstance(statement, ast.Expr) for node in _told(statement.value)}
+    return not any(isinstance(node, (ast.Call, ast.Subscript)) and id(node) not in said for node in inside)
+
+
+def _told(node: ast.AST) -> Iterator[ast.AST]:
+    """O que só conta ou anota: chamar por chamar não traz o dado de outro jeito."""
+    if isinstance(node, ast.Call):
+        name_ = node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id if isinstance(node.func, ast.Name) else ""
+        yield from ast.walk(node) if name_ in ("log", "print") else (node,)
 
 
 # O que saiu ----------------------------------------------------------------------------------------------------------------------------------
@@ -353,6 +415,9 @@ def reading(good: Rows, now: Rows, key: Sequence[str], *, earlier: Rows = (), he
             found.bad.append(f"{said}. A repair keeps at least 90% of them.")
         else:
             found.waits.append(f"only the first {len(now)} rows were read, so {len(lost)} rows of the last good run were not compared")
+    elif whole and heard is not None and (still := [one for one in lost if _heard(one, heard)]):
+        found.waits.append(f"{len(still)} of the {len(was)} rows of the last good run did not come, like {_some(map(' '.join, still))}, "
+                           "and the app still has them")
     if not was:
         found.waits.append("there is no last good run to compare with")
     pairs = [(was[one], here[one]) for one in common]
@@ -378,6 +443,13 @@ def _column(column: str, key: Sequence[str], good: Rows, now: Rows, pairs: list[
     different, same = {_plain(row[column]) for row in good if _has(row, column)}, {_plain(row[column]) for row in now if _has(row, column)}
     if len(different) >= SEEN and len(same) == 1 and len(now) >= 5:
         return Found([f"{column} is {_short(next(iter(same)))} in every row, and it was different from row to row. Read it from the answer of each one."])
+    known = [(a, b) for a, b in usually if _has(a, column) and _has(b, column)]
+    usual = sum(_plain(a[column]) != _plain(b[column]) for a, b in known) / len(known) if known else 0
+    if column not in key and len(changed) > max(CUT, usual) * len(both) and not _moves(column, pairs, usually):
+        return Found([], [f"{column} is not the same as in the last good run in {len(changed)} of {len(both)} rows, like {_short(changed[0][0])} that is now "
+                          f"{_short(changed[0][1])}"])
+    if full == len(old) and left < len(new):
+        return Found([], [f"{column} is empty in {len(new) - left} of {len(new)} rows. It was in every one in the last good run"])
     return Found()
 
 
@@ -427,6 +499,8 @@ def held(waited: Rows, came: Rows, good: Rows, share: float, new: Files, old: Fi
                       f"them. "
                       f"The first one: {_short(json.dumps(_flat(waited[0]), ensure_ascii=False), 400)}"])
     found = Found()
+    if (missing := int(len(waited) * min(1.0, share)) - len(came)) > 0:
+        found.waits.append(f"{missing} of the {len(waited)} rows that were waiting did not come out of {what}")
     written = set((collections.Counter(_constants(new)) - collections.Counter(_constants(old))).keys())
     for column in _names([*good, *came]):
         known = {_plain(row[column]) for row in good if _has(row, column)}

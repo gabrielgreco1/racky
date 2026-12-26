@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import zipfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import islice
@@ -17,13 +18,14 @@ from typing import Any
 from racky import clean, model
 from racky.control import words
 from racky.control.changes import undoing, undone
+from racky.control.folder import LIBRARY, OURS
 from racky.control.look import Look, within
 from racky.control.parts import Doc, Missing, Parts
 from racky.control.server import Problem
 from racky.control.store import Change, Planned, Version
 from racky.control.views import facts, home, live
 from racky.control.views.facts import act, icon, logo
-from racky.model import Connector, Node, Timing
+from racky.model import Alert, Connector, Node, Timing
 from racky.places.base import Account, Item
 from racky.ports import PlaceError
 
@@ -73,13 +75,18 @@ def _shows(one: Mapping[str, Any]) -> bool:
 
 
 def _find(look: Look, view: str, id: str) -> Node | None:
-    """O nó, como roda; em `where`, como o rascunho o quer. None para as caixas que não são um nó: o começo, o pipeline inteiro e as peças da nuvem."""
+    """O nó, como roda; em `where`, como o rascunho o quer. None para as caixas que não são um nó: o começo, o pipeline inteiro, um aviso e as peças da
+    nuvem."""
     nodes = [*look.draft.nodes, *look.nodes] if view == "where" else look.nodes
     if found := next((node for node in nodes if node.id == id), None):
         return found
-    if id == "pipeline" or id == "start" and look.pipeline.schedule or view == "where" and (id in ("clock", "start") or id.startswith("service:")):
+    if id == "pipeline" or id == "start" and look.pipeline.schedule or _alert(look, id) or view == "where" and (id in ("clock", "start") or id.startswith("service:")):
         return None
     raise Problem("This is not in the pipeline any more.", 404)
+
+
+def _alert(look: Look, id: str) -> Alert | None:
+    return next((one for one in (*look.pipeline.alerts, *look.draft.alerts) if one.id == id), None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +112,8 @@ class _Panel:
             return facts.mark(self.look, self.node), facts.name(self.node)
         if self.id == "pipeline":
             return logo("python"), self.look.name
+        if alert := _alert(self.look, self.id):
+            return (box := live.bell(self.look, alert))["mark"], box["title"]
         if self.id.startswith("service:"):
             return live.GROUPS.get(self.id.removeprefix("service:"), (icon("bolt"), "In the cloud"))
         return icon("clock"), daily(self.look.pipeline.schedule) if self.look.pipeline.schedule else "Clock"
@@ -118,6 +127,8 @@ class _Panel:
         logs, data = ("logs", "Logs", self.logs), ("data", "Data", self.data)
         if self.view == "where":
             return [("plan", "Plan", self.plan), code, ("terminal", "Terminal", self.terminal)]
+        if node is None and (alert := _alert(look, self.id)):
+            return [("logs", "Alerts", lambda: self.alerts(alert)), code]
         pending = [fix] if self._change() else []
         if node is None:
             return [*pending, *([("versions", "Versions", self.versions)] if self.id == "pipeline" else []), settings]
@@ -290,35 +301,48 @@ class _Panel:
     def code(self) -> Tab:
         plan = self._planned()[0] if self.view == "where" else None
         made = {words.visible(path): text for path, text in plan.plan.files.items()} if plan else {}
+        changed = {words.visible(one["file"]): one["lines"] for one in plan.files} if plan else {}
         folder, files = self._files()
-        paths = [*_molds(made), *files]
+        paths = [*_molds(made), *changed, *(one for one in files if one not in changed)]
         if not paths:
             return Tab(_empty("Not written yet", f"{facts.agent(self.look)} writes this part when it gets here."))
         asked = self.query.get("file", "")
         path = asked if asked in paths else next((one for one in files if one.endswith(".py")), paths[0]) if not made else paths[0]
-        text = made[path] if path in made else _read(folder, path)
+        text = made[path] if path in made else self._frozen(plan, path) or _read(folder, path)
         lines = words.visible(text).split("\n")
         lines = lines[:-1] if len(lines) > 1 and not lines[-1] else lines
-        body = {"kind": "code", "files": [{"path": one, "label": template(self.look.place, one) if one in made else one.rpartition("/")[2]} for one in paths],
-                "file": path, "editable": False,
-                "lines": [{"n": number, "text": _cut(line), "op": None} for number, line in enumerate(lines[:MOST_LINES], 1)]}
-        ours = path in made or path.startswith("racky/")       # não está na pasta da pessoa
+        shown = [{"n": number, "text": _cut(line), "op": None} for number, line in enumerate(lines[:MOST_LINES], 1)]
+        if path in changed:
+            lines, shown = [], [{"n": line["n"], "text": words.visible(line["text"]), "op": line["op"]} for line in changed[path]]
+        body = {"kind": "code", "files": [{"path": one, "label": template(self.look.place, one) if one in made else one if one in changed
+                                           else one.rpartition("/")[2]} for one in paths], "file": path, "editable": False, "lines": shown}
+        here = within(self.look.draft.folder, path) if self.look.draft.folder else None     # o que veio com o Racky não está na pasta da pessoa
         return Tab(body, f"The first {MOST_LINES:,} lines" if len(lines) > MOST_LINES else None,
-                   [] if ours else [act("ui.open_file", "Open in editor", args={"path": path})])
+                   [act("ui.open_file", "Open in editor", args={"path": path})] if path not in made and here and here.is_file() else [])
+
+    def _frozen(self, planned: Planned | None, path: str) -> str:
+        """O arquivo como está no pacote do plano que espera um sim: é ele que vai rodar, e a pasta pode já ser outra."""
+        if planned is None or planned.state not in ("open", "creating", "failed"):
+            return ""
+        try:
+            with zipfile.ZipFile(self.parts.store.of(self.look.name).pack("plans", planned.id)) as pack:
+                return pack.read(path if path.startswith(LIBRARY) else f"{OURS}{path}").decode("utf-8", "replace")
+        except (OSError, KeyError, zipfile.BadZipFile, Problem):
+            return ""
 
     def _files(self) -> tuple[Path | None, list[str]]:
         """Os arquivos deste nó, como rodam agora ou como estão no rascunho. Um nó sem código é o pedaço dele em pipeline.json."""
         look, node = self.look, self.node
         design = look.live if look.live and (node is None or facts.runs(look, node)) and self.view != "where" else look.draft
-        folder = design.folder
+        folder, app = design.folder, design.connectors.get(node.connector or "") if node else None
         if folder is None:
             return None, []
         if node and node.code:
             files = [node.code]
-        elif self.app and self.app.folder:
-            here = self.app.folder
-            base = f"racky/library/{here.name}" if self.app.ours else f"connectors/{here.name}"
-            files, folder = [f"{base}/connector.json", f"{base}/connector.py"], here.parent.parent.parent if self.app.ours else folder
+        elif app and app.folder:
+            here = app.folder
+            base = f"racky/library/{here.name}" if app.ours else f"connectors/{here.name}"
+            files, folder = [f"{base}/connector.json", f"{base}/connector.py"], here.parent.parent.parent if app.ours else folder
         else:
             files = ["pipeline.json"]
         return folder, [file for file in files if (path := within(folder, file)) and path.is_file()]
@@ -339,8 +363,22 @@ class _Panel:
         shown = [{"at": words.clock(at, self.zone, seconds=True), "text": text, "tone": tone} for at, text,
                  tone in _told(sorted(lines, key=lambda one: one[0]))]
         if not shown and not found.more:
-            return Tab(_empty("No log yet", "Nothing was written here in the last 30 days."), f"Run {number}" if runs else None)
+            return Tab(_empty("Nothing in the log", "This part had nothing to say in the last 30 days."), f"Run {number}" if runs else None)
         return Tab({"kind": "logs", "lines": shown, "more": found.more or None}, f"Run {number}" if runs else None)
+
+    def alerts(self, alert: Alert) -> Tab:
+        """O que ele já disse. Quando ele só escreve num destino, é lá que a pessoa lê."""
+        look, ends = self.look, [node for node in self.look.nodes if node.id in alert.to]
+        see = act("ui.select", f"See {facts.name(ends[0])}", args={"node": ends[0].id, "tab": "data"}) if ends else None
+        if look.seen is None or not look.live or alert.id not in [one.id for one in look.live.alerts]:
+            return Tab(_empty("No alerts yet", "They show up here after it goes live."))
+        if model.NOTICE not in alert.to and ends:
+            return Tab(_empty(f"This one writes to {facts.name(ends[0])}", "Each alert is saved there.", see))
+        found = self.parts.watch.reader(look.name).alerts(alert.id, after=self.query.get("after", ""), limit=LINES)
+        if not found.rows:
+            return Tab(_empty("No alerts yet", "It tells you once, on this Mac, and they stay here."))
+        return Tab({"kind": "logs", "lines": [{"at": self._when(one), "text": words.short(one["text"], 1000), "tone": "warn"} for one in reversed(found.rows)],
+                    "more": found.more or None})
 
     def _ours(self, since: float, until: float | None) -> Iterator[tuple[float, str, str]]:
         """O que o Racky fez neste meio tempo e o motor não sabe: um agente olhando o erro, um conserto pronto."""
@@ -435,7 +473,7 @@ class _Panel:
         keep = {"on": planned.keep_data, "label": "Keep my tables and files"}
         body = {"kind": "plan", "question": self._question(planned), "does": plan.does,
                 "columns": [_doing(planned, look.deployment is not None), "Name", "Detail"], "rows": rows,
-                "warnings": [words.visible(one) for one in (*lost, *planned.undoes, *plan.warnings)], "accounts": [] if mac else self._accounts(planned),
+                "warnings": [words.visible(one) for one in (*lost, *also(planned), *plan.warnings)], "accounts": [] if mac else self._accounts(planned),
                 "files": [{"path": words.visible(path), "label": template(plan.place, path)} for path in _molds(plan.files)],
                 "keep_data": keep if plan.does == "remove" and planned.keep_data is not None else None,
                 "cost": words.visible(plan.cost), "hash": plan.hash}
@@ -471,7 +509,7 @@ class _Panel:
             return [act("plan.discard", "Cancel", "plain", args={"plan": planned.id}),
                     act("plan.approve", f"Delete from {'this Mac' if mac else place}", "danger", args=args)]
         missing = [one for one in self.look.missing if one.connection in planned.missing]
-        first = f"Sign in to {words.listed([words.short(one.title, 40) for one in missing])} first" if missing else ""
+        first = f"Sign in to {words.listed([_inside(words.short(one.title, 40)) for one in missing])} first" if missing else ""
         label = "Update this Mac" if mac and self.look.deployment else "Turn on" if mac else f"{'Update' if self.look.deployment else 'Create in'} {place}"
         return [*([act("fix.keep", "Keep the fix", "outline", args={"plan": planned.id})] if planned.undoes else []), *(sign_in(one) for one in missing[:1]),
                 act("plan.approve", label, "primary", args=args, **({"off": first} if first else {}))]
@@ -503,7 +541,7 @@ class _Panel:
         lines = [{"who": words.visible(one["who"]), "mark": logo(one["logo"]) if one.get("logo") else None, "text": words.visible(one["text"]),
                   "tone": one.get("tone") or "neutral"} for one in self.parts.plans.terminal(self.look.name)]
         if not lines:
-            return Tab(_empty("No commands yet", f"Everything Racky runs in {words.PLACES[self.look.place]} shows up here."))
+            return Tab(_empty("No commands yet", f"Everything Racky runs {facts.on(self.look.place)} shows up here."))
         return Tab({"kind": "terminal", "lines": lines})
 
     def held(self) -> Tab:
@@ -541,7 +579,7 @@ class _Panel:
         back = act("rollback", "Go back", "outline", args={"version": one.number}, ask=f"Go back to version {one.number}? It goes live right away.")
         return {"version": one.number, "at": words.sentence(words.moment(one.at, look.now, self.zone)), "by": by, "why": words.short(one.why, 300),
                 "current": current, "action": None if current or look.deployment is None else back,
-                "text": words.short(undoing(worst, look.versions, look.pipeline, look.now), 300) if worst else None}
+                "text": words.short(undoing(worst, look.versions, look.pipeline, look.now) + (f" and {len(lost) - 1} more" if len(lost) > 1 else ""), 300) if worst else None}
 
     def build(self) -> Tab:
         """Cada linha é um fato do serviço: `docs` e `code` são o que está sendo feito agora, os dois testes são o que já passou."""
@@ -551,7 +589,8 @@ class _Panel:
         done = set(names[:at + (stage.name in ("sample test", "real test"))]) - ({"sign-in"} if any(self.id in one.nodes for one in look.missing) else set())
         skip = () if self.app and not self.app.optional else ("sign-in",) if self.app else ("docs", "sign-in")
         checks = [{"text": text, "state": "ok" if name in done else "waiting"} for name, text in STEPS if name not in skip]
-        text = "It goes live when you approve the plan." if stage.name == "real test" else "It goes live when all pass."
+        planned = stage.name == "real test" or look.plan is not None and look.plan.state == "open"
+        text = "It goes live when you approve the plan." if planned else "It goes live when all pass."
         if stage.name == "stopped" and stage.text:
             text = words.short(stage.text, 300)
         return Tab({"kind": "build", "checks": checks, "progress": stage.progress, "text": text})
@@ -559,7 +598,8 @@ class _Panel:
     def needs(self, missing: Missing) -> Tab:
         title = words.short(missing.title, 60)
         does = "saving there" if self.node.kind == "destination" else "asking for new data" if not self.node.webhook else "getting new data"
-        said = {"new": (f"{title} needs you once", f"Sign in and Racky starts {does}."),
+        first = f"Racky starts {does}" if self.look.deployment else f"{facts.agent(self.look)} can finish this part. Nothing runs before you approve the plan"
+        said = {"new": (f"{title} needs you once", f"Sign in and {first}."),
                 "again": (f"{title} needs you again", f"Sign in and Racky goes on {does}."),
                 "place": (f"{title} needs you once", missing.text), "allow": (f"{title} needs your OK", missing.text)}
         head, text = said.get(missing.why, ("Your Keychain is locked", words.KEYCHAIN.get(missing.why, missing.text)))
@@ -594,7 +634,7 @@ class _Panel:
         if node.kind == "source" and app and (starts := _starts(node, app)):
             groups.append({"title": "How it starts", "fields": starts})
         given = [_setting(one, node.config.get(one["name"])) for one in app.settings
-                 if one.get("on") != "connection" and one.get("type") != "object"] if app else []
+                 if one.get("on") not in ("connection", "read" if node.kind == "destination" else "write") and one.get("type") != "object"] if app else []
         if app and node.kind == "destination" and len(ways := (app.writes or {}).get("how") or ()) > 1:
             names = {"merge": "Update the row that is there", "append": "Always add a row", "replace": "Replace the whole table"}
             given.append(_field("how", "When it saves", "choice", node.how, options=[(way, names[way]) for way in ways]))
@@ -602,7 +642,8 @@ class _Panel:
             groups.append({"title": "Where it goes" if node.kind == "destination" else "What it brings", "fields": given})
         if app and node.connection:
             saved = next((one for one in self.parts.connections.saved() if one["id"] == node.connection), None)
-            account = words.short(saved["account"], 100) if saved and saved.get("account") else ""
+            asked = any(node.id in one.nodes for one in self.look.missing)   # nem todo app diz o nome da conta
+            account = words.short(saved.get("account") or ("" if asked else "Signed in"), 100) if saved else ""
             groups.append({"title": "Account", "fields": [_field("connection", words.short(app.title, 60), "sign_in", account)]})
         return groups
 
@@ -682,7 +723,19 @@ def sign_in(missing: Missing, node: str = "") -> Doc:
     title, args = words.short(missing.title, 60), {"provider": missing.app, "node": node or missing.nodes[0]}
     if missing.why in ("locked", "denied"):         # o Keychain, não o app
         return act("vault.unlock", "Unlock", "primary")
-    return act("sign_in", f"{'Allow' if missing.why == 'allow' else 'Sign in to'} {title}", "primary", args=args)
+    return act("sign_in", f"{'Allow' if missing.why == 'allow' else 'Sign in to'} {_inside(title)}", "primary", args=args)
+
+
+def _inside(title: str) -> str:
+    """O nome no meio de uma frase: "your mailbox"."""
+    return title.replace("Your ", "your ", 1) if title.startswith("Your ") else title
+
+
+def also(planned: Planned) -> list[str]:
+    """O que um plano faz além de criar e mudar recursos: o que ele desfaz, para onde o código novo fala e que arquivos são outros."""
+    files = words.listed([one["file"] for one in planned.files], 6)
+    return [*planned.undoes, *(f"New address: {one['host']}. {one['text']}" for one in planned.hosts),
+            *([f"This also changes the code that runs: {files}. Read it in Code."] if files else [])]
 
 
 def _open(shown: str, now: Any, every: Iterable[Any]) -> tuple[Any, bool]:

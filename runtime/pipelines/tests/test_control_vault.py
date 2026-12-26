@@ -99,6 +99,13 @@ class StateTests(VaultCase):
         self.parts.now.pass_(AGAIN)
         self.assertEqual((self.vault.state("stripe"), self.vault.state("stripe"), len(self.asked())), ("missing", "missing", 2))
 
+    def test_a_clock_that_went_back_does_not_keep_an_old_no(self):
+        self.answers(get={"state": "locked"})
+        self.vault.state("stripe")
+        self.parts.now.pass_(-86400)
+        self.answers(get={"state": "missing"})
+        self.assertEqual(self.vault.state("stripe"), "missing")
+
     def test_an_app_that_does_not_answer_holds_one_look_and_not_every_one(self):
         self.answers(get=Problem("Racky did not answer in time. Try again.", 504))
         self.assertEqual([self.vault.state(name) for name in ("stripe", "slack", "stripe")], ["locked"] * 3)

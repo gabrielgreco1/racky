@@ -1,0 +1,15 @@
+{
+  "shop": {"orders": [
+    {"order_id": "5101", "status": "shipped", "channel": "web", "ordered_at": "2026-12-08T00:14:09Z", "paid_at": "2026-12-08T00:16:40Z", "shipped_at": "2026-12-09T13:41:52Z", "customer": "Helena Prado", "email": "helena.prado@example.com", "phone": "+5511900002718", "city": "Campinas", "state": "SP", "payment_method": "card", "total": "501.70", "items": [{"sku": "CP-2044", "quantity": 1}, {"sku": "LV-3310", "quantity": 2}]},
+    {"order_id": "5102", "status": "shipped", "channel": "web", "ordered_at": "2026-12-08T12:02:33Z", "paid_at": "2026-12-08T12:03:10Z", "shipped_at": "2026-12-10T14:05:00Z", "customer": "Rui Castro", "email": "rui.castro@example.com", "phone": "+5511900003141", "city": "Niterói", "state": "RJ", "payment_method": "card", "total": "7010.00", "items": [{"sku": "BK-1208", "quantity": 1}]},
+    {"order_id": "5103", "status": "paid", "channel": "store", "ordered_at": "2026-12-08T19:20:11Z", "paid_at": "2026-12-08T19:20:11Z", "payment_method": "pix", "total": "159.90", "items": [{"sku": "ZZ-9999", "quantity": 1}]},
+    {"order_id": "5102", "status": "shipped", "channel": "web", "ordered_at": "2026-12-08T12:02:33Z", "paid_at": "2026-12-08T12:03:10Z", "shipped_at": "2026-12-10T14:05:00Z", "customer": "Rui Castro", "email": "rui.castro@example.com", "phone": "+5511900003141", "city": "Niterói", "state": "RJ", "payment_method": "card", "total": "7010.00", "items": [{"sku": "BK-1208", "quantity": 1}]}
+  ]},
+  "prices": {"attachments": [
+    {"code": "CP-2044", "cost": "180.00"}, {"code": "LV-3310", "cost": "40.50"}, {"code": "BK-1208", "cost": "4200.00"}
+  ]},
+  "carrier": {"shipments": [
+    {"order_id": "5101", "tracking_code": "AND833000101", "delivery": "Entregue", "posted_on": "2026-12-09", "promised_on": "2026-12-14", "delivered_on": "2026-12-12"},
+    {"order_id": "5102", "tracking_code": "AND833000102", "delivery": "Atrasado", "posted_on": "2026-12-10", "promised_on": "2026-12-16", "delivered_on": null}
+  ]}
+}

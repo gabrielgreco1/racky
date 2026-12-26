@@ -20,7 +20,7 @@ Mensagens:
   {"done": {"seconds": s, "requests": [...]}}                                        sempre a última, se der certo
 A última também leva, nos dois casos:
   "cookies"  os do site, quando ele trocou algum: o motor os guarda no cofre. É a única coisa que sai daqui sem os pontos no lugar dos segredos
-  "answers"  as últimas respostas cruas de um `fetch` de uma corrida, na forma de `samples/calls.json`: é o que o conserto lê e repete
+  "answers"  as últimas respostas cruas de um `fetch` de uma corrida, ou de quem as pediu, na forma de `samples/calls.json`: é o que o conserto lê e repete
 """
 
 from __future__ import annotations
@@ -107,7 +107,7 @@ class Context:
         self._jar = cookies.Jar(access["cookies"], self._hosts) if access.get("cookies") else None  # só de um site em que a pessoa entrou
         self._moved = False                                              # o site trocou algum
         self._hide = [] if hide is None else hide                        # o que `execute` tira de tudo que sai
-        self._answers: list[dict[str, Any]] | None = [] if job.get("do") == "fetch" and job.get("run") else None
+        self._answers: list[dict[str, Any]] | None = [] if job.get("do") == "fetch" and (job.get("run") or job.get("answers")) else None
         self._inputs = job.get("inputs") or {}
         self._keep = job.get("keep") or {}
         self._log: list[dict[str, Any]] = []

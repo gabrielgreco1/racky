@@ -22,6 +22,9 @@ pode chegar duas vezes (o motor descarta a repetida), mas nunca faltar. A que te
 entregue, mas não vira ponto de partida. Se nada mais existe do ponto de partida para cima, a tabela foi refeita: começa de novo.
 O texto da conferência só muda quando algo mudou, e uma consulta repetida sobre tabelas iguais o BigQuery responde de graça.
 Fica de fora a linha antiga que mudou sem mudar a coluna, e a que aparece com mais de uma semana de atraso.
+
+QUEM SÓ LÊ PEDE SÓ PARA LER
+Toda leitura vai por `jobs.query` (`_ask`): o Google a aceita com a permissão `bigquery.readonly`, e `jobs.insert`, por onde vai o que grava, não.
 """
 
 import base64
@@ -156,7 +159,7 @@ def fetch(ctx):
         where, seen = _look(ctx, payer, source, cursor, state) if "from" in state else ("", {})
         if where is None:
             return
-        job = _start(ctx, payer, f"SELECT * FROM {source} AS t{where}", _most(ctx))
+        job = _ask(ctx, payer, f"SELECT * FROM {source} AS t{where}", _most(ctx))
         state = {**state, "job": job["jobId"], "place": job.get("location") or "", "at": 0, "top": None, "next": seen}
     yield from _pages(ctx, payer, cursor, state)
 
@@ -215,11 +218,11 @@ def _after(state, cursor):
 
 def _shape(ctx, payer, source):
     """As colunas, sem gastar nada: com `dryRun` o BigQuery confere a consulta e não a roda."""
-    query = {"query": f"SELECT * FROM {source} AS t", "useLegacySql": False}
-    found = _call(ctx, "POST", f"projects/{payer}/jobs", json={"configuration": {"dryRun": True, "query": query}}, repeat=True).json()
-    if found["statistics"]["query"].get("statementType", "SELECT") != "SELECT":  # um ")" no meio dela fecharia o nosso SELECT
+    query = {"query": f"SELECT * FROM {source} AS t", "useLegacySql": False, "dryRun": True}
+    found = _call(ctx, "POST", f"projects/{payer}/queries", json=query, repeat=True).json()
+    if found.get("statementType", "SELECT") != "SELECT" or "schema" not in found:  # um ")" no meio dela fecharia o nosso SELECT
         ctx.stop("This query does more than read. Use one query that starts with select.")
-    return found["statistics"]["query"]["schema"]["fields"]
+    return found["schema"]["fields"]
 
 
 def _cursor(ctx, fields, column):
@@ -525,6 +528,13 @@ def _start(ctx, payer, sql, most=0, location="", id=""):
     return answer.json()["jobReference"] if answer.status == 200 else job
 
 
+def _ask(ctx, payer, sql, most, location=""):
+    """O mesmo para o que só lê. As linhas vêm por `_results`; `requestId` faz o pedido repetido achar a consulta que já roda."""
+    query = {"query": sql, "useLegacySql": False, "maximumBytesBilled": str(most), "labels": MADE, "maxResults": 1, "requestId": str(uuid.uuid4()),
+             **({"location": location} if location else {})}
+    return _call(ctx, "POST", f"projects/{payer}/queries", json=query, repeat=True, timeout=60).json()["jobReference"]
+
+
 def _run(ctx, place, sql):
     _checked(ctx, _ended(ctx, place, _start(ctx, place.payer, sql, location=place.location)["jobId"]))
 
@@ -566,7 +576,7 @@ def _results(ctx, payer, job, at):
 
 def _all(ctx, payer, sql, most, location=""):
     """(as colunas, as linhas) de uma consulta com pouco resultado."""
-    job, rows = _start(ctx, payer, sql, most, location), []
+    job, rows = _ask(ctx, payer, sql, most, location), []
     while True:
         page = _results(ctx, payer, {"job": job["jobId"], "place": job.get("location")}, len(rows))
         if page and page.get("jobComplete"):

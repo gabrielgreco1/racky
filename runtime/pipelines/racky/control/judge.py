@@ -55,7 +55,7 @@ class Judge:
 
     def _take(self, found: locks.Found, where: str = "") -> None:
         self._paper.bad += [f"{where}{words.visible(one)}" for one in found.bad]
-        self._waits += [words.visible(one) for one in found.waits]
+        self._waits += [words.short(one, 240).replace("; ", ", ") for one in found.waits]      # `; ` separa um motivo do outro na tela
 
     def _run(self, old: Files, root: Path) -> None:
         paper = self._paper
@@ -172,10 +172,10 @@ class Judge:
         if connector.asks is None or old.node.webhook and old.node.timing is None:
             return []
         fresh = sorted(set(connector.hosts) - set(old.connector.hosts))
-        if fresh and node.connection:   # um login só vai para o endereço que a pessoa aprovou
+        if fresh:   # nem um login nem uma linha, que o código pode trazer escrita, vai para um endereço que a pessoa ainda não aprovou
             said = self._sampled(new)
             self._paper.bad += [one["text"] for one in said.checks if one["state"] == "bad"]
-            self._waits.append(f"it was tried only with the answers in samples/, because {', '.join(fresh)} may not get the sign-in before the person says yes")
+            self._waits.append(f"it was tried only with the answers in samples/, because {', '.join(fresh)} may not get anything before the person says yes")
             self._pages(new, waiting, [], whole=False)
             return []
         try:
@@ -212,8 +212,7 @@ class Judge:
             self._take(locks.told(new.cleaned([row for row in read.last if row["_table"] in node.tables]), answers))
         self._continued(new, access, near)
         if not self._paper.bad:
-            self._paper.good.append(f"fetch asked the real {connector.title} and gave {words.many(len(rows), 'row')}, compared with "
-                                    f"{words.many(len(good), 'row')} of the last good run")
+            self._paper.good.append(f"The real {connector.title} gave {words.many(len(rows), 'row')} now, and {words.many(len(good), 'row')} in the last good run")
         self._paper.rows(f"What {node.id} gives now", [{name: value for name, value in row.items() if name != "_table"} for row in now])
         return now
 
@@ -242,7 +241,7 @@ class Judge:
         if empty:
             self._paper.bad.append(f"{column} is still empty in {len(empty)} of {words.many(len(waiting), 'event')} that came without it. {RENAME}")
         elif waiting and not stuck:
-            self._paper.good.append(f"What was waiting at {id} passes: {words.many(len(waiting), 'event')}")
+            self._paper.good.append(f"What was waiting at {new.node.title} passes: {words.many(len(waiting), 'event')}")
 
     def _pages(self, side: Reading, held: Sequence[evidence.Raw], now: Rows, *, whole: bool) -> None:
         """As linhas de página que esperam. A que a busca velha leu errado está guardada errada, e limpar de novo não a conserta: a busca nova traz o registro
@@ -250,13 +249,13 @@ class Judge:
         rows = [{**row, "_table": table} for raw in held if raw.event is None for table, row in raw.rows if table in side.node.tables]
         again = {side.name(row) for row in now} - {None} if self._replaced() else set()
         stuck = [why for row, clean in zip(rows, side.cleaned(rows)) if (why := _missing(side, row)) and side.name(clean) not in again]
-        where = f"{len(stuck)} of {words.many(len(rows), 'row')} waiting at {side.node.id}"
+        where = f"{len(stuck)} of {words.many(len(rows), 'row')} waiting at {side.node.title}"
         if stuck and whole:
             self._paper.bad.append(f"{where} still cannot be used, and fetch does not bring what is right for them now: {stuck[0]}")
         elif stuck:
             self._waits.append(f"{where} can only be read again after this goes live")
         elif rows:
-            self._paper.good.append(f"What was waiting at {side.node.id} passes, or comes again: {words.many(len(rows), 'row')}")
+            self._paper.good.append(f"What was waiting at {side.node.title} passes, or comes again: {words.many(len(rows), 'row')}")
 
     def _replaced(self) -> bool:
         """O que espera neste incidente sai quando vem uma versão mais nova do mesmo registro? É a regra de `racky/engine/newer.py`."""

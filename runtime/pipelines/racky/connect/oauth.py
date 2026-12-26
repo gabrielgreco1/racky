@@ -35,7 +35,7 @@ from typing import Any
 
 from racky import http, ports
 
-WAIT = 300.0  # segundos que a pessoa tem para terminar no navegador
+WAIT = 900.0  # segundos que a pessoa tem para terminar no navegador: a senha, e às vezes um código que chega por e-mail
 BACK = "http://localhost:47231/callback"  # a volta de um app que não está na tabela: porta fixa, porque a pessoa a escreve no cadastro dele
 WEB = http.Client(timeout=15, tries=3, max_body=1024 * 1024)
 _TOKEN = re.compile(r"[\x21-\x7e]{1,16384}")

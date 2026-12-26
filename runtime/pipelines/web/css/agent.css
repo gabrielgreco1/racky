@@ -30,9 +30,9 @@
 .agent .fact-title { font-weight: 500; }
 .agent .fact-text { color: var(--ink-3); white-space: pre-line; }
 .agent .from-you { align-self: flex-end; max-width: 284px; padding: 8px 12px; border-radius: 12px; background: var(--active); white-space: pre-wrap; }
-.agent .says-it { font-size: 14px; line-height: 21px; white-space: pre-line; }
+.agent .says-it { font-size: 14px; line-height: 21px; }
 .agent .asks-you { display: flex; align-items: center; gap: 10px; padding: 9px 9px 9px 11px; border-radius: 12px; background: #1d2a40; font-weight: 500; }
-.agent .asks-you > span { flex: 1; min-width: 0; }
+.agent .asks-you > span:not(.letters) { flex: 1; min-width: 0; }
 .agent .asks-you .do { min-height: 30px; padding: 0 12px; }
 
 .agent .asked-one { display: flex; flex-direction: column; gap: 6px; padding: 11px; border: 1px solid var(--line); border-radius: 12px;

@@ -73,7 +73,8 @@ class Keep:
             kept = self._open(node.id, before) if before else _Kept()
             if kept is None:
                 continue  # outro gravou uma versão mais nova e apagou esta
-            late, new = {place for place, (key, _, at, _) in enumerate(news) if at < kept.last(key)}, _joined(kept, news, self._kit.now())
+            new = _joined(kept, news, self._kit.now())
+            late = {place for place, (key, _, at, _) in enumerate(news) if at < (new or kept).last(key)}
             if new is None:
                 return late
             name = f"keep/{node.id}/{secrets.token_hex(12)}.json.gz"
@@ -84,6 +85,11 @@ class Keep:
                 return late
             self._kit.files.delete([name])  # chegou outra coisa desta fonte no meio: junta de novo por cima dela
         return set()
+
+    def photo(self) -> int:
+        """O número da foto que se tiraria agora."""
+        doc, _ = self._held()
+        return doc.data["v"] if doc else 0
 
     def _held(self) -> tuple[Doc | None, dict[str, dict[str, Any]]]:
         doc = self._kit.state.get("keep", _ALL)
@@ -191,7 +197,7 @@ def _joined(kept: _Kept, news: list[tuple[str, Mapping[str, Any], float, bool]],
             rows[key] = at, plain
             changed |= gone.pop(key, None) is not None
         else:
-            changed |= rows.pop(key, None) is not None or key not in gone
+            changed |= rows.pop(key, None) is not None or gone.get(key) != at
             gone[key] = at
     if not changed:
         return None

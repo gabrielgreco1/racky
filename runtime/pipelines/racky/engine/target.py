@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 ROWS = 5000       # linhas por gravação
 SHAPES = 12       # gravações separadas por conjunto de colunas; daí em diante as linhas raras vão juntas
 SENT = 90 * DAY   # por quanto tempo se lembra do que já foi dito a alguém
-_REST = 7 * DAY   # um destino que não sabe contar não é perguntado de novo tão cedo
+_REST = DAY       # um destino que não sabe contar não é perguntado de novo tão cedo
 
 
 class Target:
@@ -41,12 +41,14 @@ class Target:
         self.table = {"name": node.config.get("table") or (self.connector.writes or {}).get("table") or node.id, "key": list(node.key), "how": node.how,
                       "columns": self.columns}
         self._me = secrets.token_hex(8)
+        self.ready: dict[str, str] | None = None  # as colunas que `prepare` deixou prontas
         self.known, self.doubts = 0, 0  # mensagens que já tinham saído, e as que ninguém sabe se saíram
 
     def prepare(self, kept: Mapping[str, Any]) -> None:
         """Cria o que falta, só quando surgiu coluna. `kept`: as anotações da trava deste destino, onde `ready` diz o que já foi preparado."""
         if kept.get("ready") != self.columns and self._engine.hands.has(self.connector, "prepare"):
             self._engine.hands.call(self.node, "prepare", self._deadline, table=self.table, **self._job)
+        self.ready = self.columns
 
     def write(self, lines: list[dict[str, Any]]) -> None:
         """Grava estas linhas ({"k", "v", "row", "deleted"?, "day"?, "alert"?}) ou lança `Trouble`."""

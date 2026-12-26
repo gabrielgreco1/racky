@@ -12,7 +12,7 @@ extension AppEnvironment {
         pipelines.onHome = { [weak self] home in
             guard let self else { return }
             lifecycle.update(pipelines: home.here)
-            guard home.here > 0 else { return }
+            guard !home.here.isEmpty else { return }
             Task { await self.offerOpenAtLogin() }
         }
         do {

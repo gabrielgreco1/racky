@@ -113,6 +113,18 @@ actor FrameBackend: ComputerBackend {
         return (env, model, folder)
     }
 
+    /// O rodapé de Pipelines fala dos computadores da nuvem. Um container neste Mac não é um deles.
+    @Test func theFooterOfPipelinesCountsOnlyComputersInTheCloud() async throws {
+        let (env, _, folder) = try await world()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(await env.pipelineStatus().computers == 0)
+        env.settings.change("Computers in the cloud") {
+            $0.computers.runOn = .cloud
+            $0.computers.cloud.confirmed = true
+        }
+        #expect(await env.pipelineStatus().computers == 3)
+    }
+
     @Test func sessionCardWithAgentRowChevronAndSubagentRows() async throws {
         let (env, _, folder) = try await world()
         defer { try? FileManager.default.removeItem(at: folder) }

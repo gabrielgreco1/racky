@@ -1129,6 +1129,8 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 | `terminal.sendInterrupt` | Send Interrupt (⌃C) | ⌃C | slice1 |
 | `terminal.sendText` | Send Text | — | slice1 |
 | `terminal.screen` | Screen (automação, sem UI) | — | slice1 |
+| `window.click` | Click | — | slice1 |
+| `window.type` | Type (ensaio, sem UI) | — | slice1 |
 | `terminal.forceQuit` | Force Quit Process… / Force Quit | — | slice1 |
 | `find.open` | Find… | ⌘F / ⌘G / ↵ / ⇧⌘G / ⇧↵ / Esc | slice1 |
 | `find.next` | Next | ⌘F / ⌘G / ↵ / ⇧⌘G / ⇧↵ / Esc | slice1 |

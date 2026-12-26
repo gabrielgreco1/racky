@@ -36,6 +36,7 @@ HERE = Path(__file__).resolve().parent
 PROFILE = HERE / "step.sb"
 RACKY = HERE.parents[1]
 LARGEST = 200 * 1024 * 1024  # bytes de uma resposta
+WRITTEN = 8 * 1024**3        # bytes que um pedido pode gravar, se isso não passar da metade do que está livre no disco
 GRACE = 3.0                  # segundos além do prazo antes de matar: dá tempo de o passo responder que não terminou
 PULSE = 0.2                  # segundos entre as rondas do vigia quando alguém trabalha
 
@@ -245,6 +246,7 @@ class _Process:
 
     def begin(self, deadline: float, wanted: Callable[[], bool]) -> None:
         self.busy, self._given, self._wanted = True, max(0.0, deadline - time.time()), wanted
+        self._room, self._wrote = min(WRITTEN, shutil.disk_usage(self._folder).free // 2), _used(self._process.pid)[1]
         self._limit = time.monotonic() + self._given + GRACE  # não corre enquanto o Mac dorme: o passo também não andou
 
     def answers(self, job: Mapping[str, Any], hosts: tuple[str, ...], near: str = "") -> Iterator[dict[str, Any]]:
@@ -264,8 +266,12 @@ class _Process:
     def judge(self, now: float, memory: int) -> None:
         if now > self._limit:
             self.kill(_error("retry", f"This step was stopped: it did not finish in {self._given:.0f} seconds."))
-        elif _memory(self._process.pid) > memory * 1024 * 1024:
+            return
+        used, wrote = _used(self._process.pid)
+        if used > memory * 1024 * 1024:
             self.kill(_error("bug", f"This step was stopped: it used more than {memory} MB of memory."))
+        elif wrote - self._wrote > self._room:
+            self.kill(_error("bug", f"This step was stopped: it wrote more than {self._room / 1024**3:.1f} GB to the disk of this Mac."))
         elif not self._wanted():
             self.kill(_error("stop", "This step was stopped."))
 
@@ -282,7 +288,7 @@ class _Process:
                     shutil.rmtree(path)
                 else:
                     path.unlink()
-        except OSError:
+        except (OSError, RecursionError):  # o segundo é do Python 3.11, com mil pastas uma dentro da outra
             return False
         return True
 
@@ -350,12 +356,14 @@ def _message(line: bytes) -> dict[str, Any] | None:
     if not isinstance(message, dict) or len(message.keys() - {"level", "at"}) != 1:
         return None
     match message:
-        case {"log": str(), "level": "info" | "warn" | "error", "at": int() | float()} | {"value": _} | {"end": True}:
+        case {"log": str(text), "level": "info" | "warn" | "error", "at": int() | float()}:
+            return {**message, "log": text[:2000]}  # o worker já corta: quem mandou mais foi outro
+        case {"value": _} | {"end": True}:
             return message
         case {"done": {"requests": list()}} | {"page": {"tables": dict(), "requests": list()}}:
             return message if all(map(_table, message.get("page", {}).get("tables", {}).values())) else None
-        case {"error": {"kind": "retry" | "stop" | "sign_in" | "bug", "text": str(), "after": None | int() | float(), "requests": list()}}:
-            return message
+        case {"error": {"kind": "retry" | "stop" | "sign_in" | "bug", "text": str(text), "after": None | int() | float(), "requests": list()} as error}:
+            return {"error": {**error, "text": text[:1000]}}
     return None
 
 
@@ -376,7 +384,10 @@ def _erase(folder: Path) -> None:
         for path in itertools.chain([folder], inside):  # de cima para baixo: uma pasta só abre depois de destrancada
             os.chflags(path, 0, follow_symlinks=False)
             os.chmod(path, 0o700, follow_symlinks=False)
-    shutil.rmtree(folder, ignore_errors=True)
+    try:
+        shutil.rmtree(folder, ignore_errors=True)
+    except RecursionError:
+        subprocess.run(["/bin/rm", "-rf", folder], stderr=subprocess.DEVNULL)
 
 
 def _python() -> dict[str, str]:
@@ -389,8 +400,9 @@ def _python() -> dict[str, str]:
 _system = ctypes.CDLL(None)
 
 
-def _memory(pid: int) -> int:
-    """Os bytes que o macOS cobra do processo, a conta do Monitor de Atividade. O limite do Unix (`RLIMIT_AS`) não existe no macOS."""
-    usage = (ctypes.c_uint64 * 12)()  # struct rusage_info_v0; fica em zeros se o processo já acabou
-    _system.proc_pid_rusage(pid, 0, usage)
-    return usage[9]                   # ri_phys_footprint
+def _used(pid: int) -> tuple[int, int]:
+    """Os bytes de memória que o macOS cobra do processo, a conta do Monitor de Atividade, e os que ele já gravou no disco. Os limites do Unix não servem:
+    `RLIMIT_AS` não existe no macOS, e `RLIMIT_FSIZE` é de cada arquivo."""
+    usage = (ctypes.c_uint64 * 20)()  # struct rusage_info_v2; fica em zeros se o processo já acabou
+    _system.proc_pid_rusage(pid, 2, usage)
+    return usage[9], usage[19]        # ri_phys_footprint, ri_diskio_byteswritten

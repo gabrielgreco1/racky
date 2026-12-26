@@ -160,16 +160,18 @@ private func said(_ n: Int, _ text: String) -> String {
         var question = ""
         var screens: [String: String] = [:]
         var interrupted: [String] = []
+        /// Quando o agente avisou que está como está.
+        var since: Date?
         init(_ notes: NotedSessions) { self.notes = notes }
-        func chats() -> [PipelineChatLook] { place.keys.sorted().compactMap(chat) }
+        func chats() -> [PipelineChatLook] { notes.looked += 1; return place.keys.sorted().compactMap(chat) }
         func chat(_ id: String) -> PipelineChatLook? {
             guard let look = notes.all[id], let place = place[id] else { return nil }
-            return PipelineChatLook(id: id, title: "hotel-prices", text: "\(look.agent), building hotel-prices", session: look, question: question, place: place)
+            return PipelineChatLook(id: id, title: "hotel-prices", text: "\(look.agent), building hotel-prices", session: look, question: question, place: place, since: since)
         }
         func screen(of id: String) async -> String? { screens[id] }
         func interrupt(_ id: String) async { interrupted.append(id) }
     }
-    private final class Told: Sendable {
+    final class Told: Sendable {
         private let kept = Mutex<[BridgePush]>([])
         var all: [BridgePush] { kept.withLock { $0 } }
         func add(_ one: BridgePush) { kept.withLock { $0.append(one) } }
@@ -178,11 +180,11 @@ private func said(_ n: Int, _ text: String) -> String {
     private let notes = NotedSessions(), told = Told(), desk: Desk
     init() { desk = Desk(notes) }
 
-    private func part(_ home: borrowing Home, wanted: Bool = true) -> PipelineChats {
+    private func part(_ home: borrowing Home) -> PipelineChats {
         let sessions = PipelineSessions(host: notes, patience: .milliseconds(300)) { _ in }
         return PipelineChats(
             host: desk, sessions: sessions, claudeProjects: home.claude, codexSessions: home.codex, pace: .milliseconds(20),
-            status: { .init(computers: 0, agents: [], rows: []) }, wanted: { wanted }) { [told] in told.add($0) }
+            status: { .init(computers: 0, agents: [], rows: []) }) { [told] in told.add($0) }
     }
     private func look(_ state: BridgePush.SessionState.State, agent: String = "Claude Code", live: Bool = true) -> PipelineSessionLook {
         PipelineSessionLook(state: state, agent: agent, live: live)
@@ -197,7 +199,7 @@ private func said(_ n: Int, _ text: String) -> String {
     }
 
     @Test func thePageReadsTheConversation() async throws {
-        let home = try Home(), part = part(home, wanted: false)
+        let home = try Home(), part = part(home)
         claude(.idle)
         let chat = try await read(part)
         #expect(chat.messages.count == 8 && chat.mark == .logo("claude"))
@@ -210,7 +212,7 @@ private func said(_ n: Int, _ text: String) -> String {
     }
 
     @Test func anotherAgentShowsItsTerminal() async throws {
-        let home = try Home(), part = part(home, wanted: false)
+        let home = try Home(), part = part(home)
         notes.all["t1"] = look(.working, agent: "OpenCode")
         desk.place["t1"] = .init(provider: .opencode, id: nil, folder: "/work")
         desk.screens["t1"] = "> thinking"
@@ -219,7 +221,7 @@ private func said(_ n: Int, _ text: String) -> String {
     }
 
     @Test func aQuestionIsAnsweredInTheTerminalOnly() async throws {
-        let home = try Home(), part = part(home, wanted: false)
+        let home = try Home(), part = part(home)
         claude(.asks)
         desk.question = "Wants to run: `make`"
         let chat = try await read(part)
@@ -232,7 +234,7 @@ private func said(_ n: Int, _ text: String) -> String {
     }
 
     @Test func messagesAreTypedOneAtATimeAndStopInterrupts() async throws {
-        let home = try Home(), part = part(home, wanted: false)
+        let home = try Home(), part = part(home)
         claude(.working)
         async let first = part.answer(.chatSend(session: "t1", text: "one"), port: 1)
         async let second = part.answer(.chatSend(session: "T1", text: "two"), port: 1)
@@ -253,7 +255,8 @@ private func said(_ n: Int, _ text: String) -> String {
         claude(.working)
         #expect(await part.current().map(\.topic) == ["sessions", "status", "chat/t1"])
         part.changed()
-        try await Task.sleep(for: .milliseconds(400))
+        let looked = notes.looked
+        try await until { notes.looked > looked + 4 }
         #expect(told.all.isEmpty, "nothing changed")
         try add(said(1, "Written."), to: home.claudeFile)
         let told = told
@@ -269,5 +272,90 @@ private func said(_ n: Int, _ text: String) -> String {
             told.all.contains { if case .sessions(let rows) = $0 { rows.first?.state.text == "Finished" } else { false } }
         }
         #expect(told.all.count { $0.topic == "status" } == 0)
+    }
+
+    /// O arquivo conta que a pessoa parou o agente; se ele avisou depois disso que trabalha, está trabalhando, por mais que o arquivo demore.
+    @Test func anAgentThatWorksAgainIsNotFinished() async throws {
+        let home = try Home(), part = part(home)
+        claude(.working)
+        #expect(try await read(part).state.text == "Finished", "it was stopped, and only the file says so")
+        desk.since = .distantPast
+        #expect(try await read(part).state.text == "Finished")
+        desk.since = Date()
+        #expect(try await read(part).state.text == "Working")
+    }
+
+    private func until(_ done: () -> Bool) async throws {
+        for _ in 0 ..< 2_000 where !done() { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(done())
+    }
+}
+
+/// Quem nunca abriu Pipelines não paga por eles: sem o serviço ouvindo, nada olha as sessões nem os arquivos delas.
+@MainActor
+@Suite(.timeLimit(.minutes(2))) struct PipelineQuietTests {
+    private let notes = NotedSessions()
+
+    @Test func nothingIsLookedAtUntilTheServiceListensAndAfterItLeaves() async throws {
+        let home = try Home(), desk = PipelineChatsTests.Desk(notes), isUp = Mutex(false)
+        let service = try await FakePipelineService { request in
+            guard isUp.withLock({ $0 }) else { return .cut }
+            return request.method == "GET" ? .lines([#"{"ping": 1}"#]) : .whole(#"{"ok": true}"#)
+        }
+        let bridge = PipelineBridgeHost(), asked = Mutex(0)
+        let sessions = PipelineSessions(host: notes, pause: .milliseconds(20)) { await bridge.push($0) }
+        let chats = PipelineChats(
+            host: desk, sessions: sessions, claudeProjects: home.claude, codexSessions: home.codex, pace: .milliseconds(20),
+            status: { asked.withLock { $0 += 1 }; return .init(computers: 0, agents: [], rows: []) }) { await bridge.push($0) }
+        await bridge.use([sessions, chats])
+        let port = service.port, client = PipelineClient { PipelineEndpoint(port: port, key: "k") }
+        let serving = Task { await bridge.serve(client, port: port) {} }
+        defer { serving.cancel(); service.stop() }
+
+        /// O que o serviço ouviu de um assunto, por ordem.
+        @Sendable func heard(_ topic: String) -> [String] {
+            service.requests.filter { $0.path == "/api/bridge/push" }.map { $0.body.replacing("\\/", with: "/") }.filter { $0.contains(#""\#(topic)""#) }
+        }
+        func change(_ state: BridgePush.SessionState.State) {
+            notes.all["t1"] = PipelineSessionLook(state: state, agent: "Claude Code", live: true)
+            desk.place["t1"] = .init(provider: .claude, id: claudeID, folder: "/work/hotel-prices")
+            sessions.changed()
+            chats.changed()
+        }
+        /// Muda tudo e dá tempo de sobra para quem estivesse olhando.
+        func isQuiet() async throws -> Bool {
+            let looked = notes.looked, before = asked.withLock { $0 }
+            for state in [BridgePush.SessionState.State.working, .asks, .idle] {
+                change(state)
+                try add(said(Int.random(in: 1 ... 1_000_000), "More."), to: home.claudeFile)
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            return notes.looked == looked && asked.withLock { $0 } == before
+        }
+
+        #expect(try await isQuiet(), "nobody opened Pipelines")
+        #expect(notes.looked == 0)
+
+        change(.working)
+        isUp.withLock { $0 = true }
+        try await eventually("it hears how things are") { heard("session/t1").last?.contains("working") == true && !heard("chat/t1").isEmpty }
+        change(.idle)
+        try await eventually("and what changes") { heard("session/t1").last?.contains("idle") == true }
+
+        isUp.withLock { $0 = false }
+        service.hangUp()
+        try await eventually("everyone rests") { await MainActor.run { notes.rested == 1 } }
+        try await eventually("nothing is left halfway") {
+            let one = await MainActor.run { notes.looked }
+            try? await Task.sleep(for: .milliseconds(100))
+            return await MainActor.run { notes.looked } == one
+        }
+        #expect(try await isQuiet(), "the service left")
+
+        let before = heard("session/t1").count
+        change(.asks)
+        isUp.withLock { $0 = true }
+        try await eventually("it starts from what is true now") { heard("session/t1").count > before }
+        #expect(heard("session/t1")[before].contains("asks"), "not from what it was when it left")
     }
 }

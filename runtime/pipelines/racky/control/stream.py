@@ -60,27 +60,32 @@ class Listener:
             self._closed = True
             self._ready.notify()
 
+    def ready(self) -> tuple[list[dict[str, Any]], float]:
+        """O que já dá para mandar, e em quantos segundos olhar de novo."""
+        with self._ready:
+            now, wait = self._clock(), PING_SECONDS
+            batch = [*self._pulses, *({"topic": topic, "gone": True} for topic in self._gone)]
+            self._pulses.clear()
+            self._gone.clear()
+            for topic in list(self._docs):
+                gap = self._sent.get(topic, -1e9) + MIN_GAP - now
+                if gap > 0:
+                    wait = min(wait, gap)
+                    continue
+                doc = self._docs.pop(topic)
+                if doc.get("rev") is None or doc.get("rev") != self._revs.get(topic):
+                    self._sent[topic], self._revs[topic] = now, doc.get("rev")
+                    batch.append({"topic": topic, "doc": doc})
+            return batch, wait
+
     def messages(self, alive: Callable[[], bool] = lambda: True) -> Iterator[dict[str, Any]]:
         """Para quem escreve na ligação. Acaba quando `close` é chamado ou `alive` nega."""
         last = self._clock()
         while True:
-            batch, wait = [], PING_SECONDS
             with self._ready:
-                now = self._clock()
-                while self._pulses:
-                    batch.append(self._pulses.popleft())
-                batch += [{"topic": topic, "gone": True} for topic in self._gone]
-                self._gone.clear()
-                for topic in list(self._docs):
-                    gap = self._sent.get(topic, -1e9) + MIN_GAP - now
-                    if gap > 0:
-                        wait = min(wait, gap)
-                        continue
-                    doc = self._docs.pop(topic)
-                    if doc.get("rev") is None or doc.get("rev") != self._revs.get(topic):
-                        self._sent[topic], self._revs[topic] = now, doc.get("rev")
-                        batch.append({"topic": topic, "doc": doc})
+                batch, wait = self.ready()
                 if not batch:
+                    now = self._clock()
                     if self._closed:
                         return
                     if now - last >= PING_SECONDS:

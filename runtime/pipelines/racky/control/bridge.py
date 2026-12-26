@@ -40,6 +40,7 @@ class Op:
     wait: float = 20.0     # segundos que o serviço espera
 
 
+SIGN_IN = 900.0            # e entra num site: senha no gerenciador, código que chega por e-mail e costuma valer 10 minutos
 PERSON = 300.0             # quem responde é uma pessoa. Passou disso, o app fecha o que tinha aberto
 
 
@@ -81,7 +82,7 @@ OPS: dict[str, Op] = {
     # Sessões de agente (`07-agentes.md`). Uma sessão nasce em segundo plano; sem sinal do agente em 15 s, `asks`
     "session.start": Op({"pipeline": text, "mode": one_of("build", "repair", "worker"), "folder": text, "title": text, "provider": one_of("claude", "codex"), "prompt": text},
                         by("state", {"working": born, "asks": born, "failed": {"text": text}})),
-    "session.tell": Op({"session": session, "text": text}, {"how": one_of("typed", "resumed")}),
+    "session.tell": Op({"session": session, "text": text}, {"how": one_of("typed", "resumed", "waits")}),     # `waits`: terminal ocupado, nada escrito; `session/<id>` diz quando ficar livre
     "session.show": Op({"session": session}, nothing),
     "session.end": Op({"session": session}, nothing),                                                       # só a que o serviço criou
 
@@ -99,7 +100,7 @@ OPS: dict[str, Op] = {
     "computers.picture": Op({"id": text}, {"file": file}),                                                  # PNG ou JPEG em tmp/; quem apaga é o serviço
 
     # O Mac da pessoa. `*.localhost` só abre em desenvolvimento: quem confere é o app
-    "window.sign_in": Op({"title": text, "address": address, "hosts": each(text)}, either({"cookies": each(cookie), "agent": text}, {"state": one_of("closed")}), PERSON),   # `expires` -1 = até fechar
+    "window.sign_in": Op({"title": text, "address": address, "hosts": each(text)}, either({"cookies": each(cookie), "agent": text}, {"state": one_of("closed")}), SIGN_IN),   # `expires` -1 = até fechar
     "terminal.open": Op({"title": text, "program": one_of("aws", "gcloud", "az"), "args": each(text)}, nothing),
     "open": Op(either({"url": address}, {"path": text, "line": Maybe(number)}), nothing),                   # arquivo: só de um pipeline, sempre no editor
     "notify": Op({"title": text, "text": text, "open": Maybe(text)}, nothing),                              # `open` é um tópico
@@ -111,7 +112,7 @@ PUSHES: dict[str, Any] = {
     "sessions": sessions,
     "computers": computers,
     "status": {"computers": number, "rows": each({"id": session, "mark": mark, "title": text}),             # `rows` = as sessões fora de pipeline
-               "agents": each({"id": one_of("claude", "codex"), "title": text, "text": text, "state": one_of("in", "out", "missing"), "cloud": yes_no})},
+               "agents": each({"id": one_of("claude", "codex"), "title": text, "text": text, "state": one_of("in", "out", "missing")})},
     "session/<id>": {"state": one_of("starting", "working", "idle", "asks", "failed", "ended"), "text": text, "said": text,     # `said` = a última fala do agente
                      "terminal": Maybe(session)},                                                           # quando não é igual ao <id>: quem só conhece o terminal acha
     "chat/<id>": chat,                                                                                      # de toda sessão aberta no app
@@ -244,7 +245,7 @@ class Bridge:
                 late = line.air.pop(id, None) is not None
                 line.waiting = deque(one for one in line.waiting if one["id"] != id)      # quem perguntou desistiu: se ainda não saiu, não sai mais
             if late:
-                raise Problem(NOBODY if OPS[op].wait == PERSON else LATE, 504) from None
+                raise Problem(NOBODY if OPS[op].wait >= PERSON else LATE, 504) from None
         return asked.result()                                       # a resposta chegou junto com o prazo
 
     def pushed(self, topic: str) -> Doc | None:

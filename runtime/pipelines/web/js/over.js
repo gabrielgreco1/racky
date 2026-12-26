@@ -40,6 +40,8 @@ export function say({text, action = null, bad = false, stay = false}) {
   if (!bad && !stay) setTimeout(() => hush(one.id), 4000);
   return () => hush(one.id);
 }
+/** A pessoa fez outra coisa: o não de antes já foi lido, e não pode ficar por cima do que ela faz agora. */
+export const calm = () => state.says.some((one) => one.bad) && set({says: state.says.filter((one) => !one.bad)});
 const hush = (id) => set({says: state.says.filter((one) => one.id !== id)});
 
 const Says = () => h("div.says", {key: "says"}, state.says.map((one) => h("div.say.pop", {key: one.id, role: one.bad ? "alert" : "status"},

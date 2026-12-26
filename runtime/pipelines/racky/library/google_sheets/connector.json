@@ -14,7 +14,7 @@
     {"name": "tab", "title": "Tab", "hint": "Its name, like Leads. Empty uses the tab in the address, or the first one."},
     {"name": "header_row", "title": "Header row", "type": "number", "hint": "The row with the column names. Empty is 1."},
     {"name": "every_row", "title": "Every row, each run", "type": "switch",
-     "hint": "For a list that each run needs whole, like a price list. Off brings only what changed."},
+     "hint": "For a list that each run needs whole, like a price list. Off brings only what changed.", "on": "read"},
     {"name": "key", "title": "Key", "type": "list", "hint": "The columns that tell one row from another, like email."},
     {"name": "fields", "title": "Columns", "type": "object", "hint": "Which header becomes which column. Racky proposes it from the first rows."}
   ],

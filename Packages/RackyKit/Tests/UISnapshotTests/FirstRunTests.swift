@@ -160,7 +160,7 @@ import Testing
         let rig = try await make(installed: Installed([]))
         defer { Task { await cleanup(rig) } }
         var failures: [String] = []
-        rig.registry.onUIFailure = { _, message in failures.append(message) }
+        rig.registry.onUIFailure = { _, _, message in failures.append(message) }
         await rig.registry.performFromUI(.sessionNewClean, .press)
         #expect(failures.isEmpty, "campos de texto disparam a cada tecla: o padrão continua calado")
         await rig.registry.performFromUI(.sessionNewClean, .press, explainingRefusal: true)

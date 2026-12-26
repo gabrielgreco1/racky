@@ -239,6 +239,11 @@ class Plans:
         self._parts.watch.changed(name)
         self._plan_again(shelf)
 
+    def signed_in(self, name: str) -> None:
+        shelf = self._parts.store.of(name)
+        if shelf.plans and shelf.plans[0].state == "open" and shelf.plans[0].missing and not self._parts.signin.missing(name):
+            self._plan_again(shelf)
+
     def _plan_again(self, shelf: Shelf) -> None:
         """Um plano na tela, ou um pipeline que já roda, não muda com a escolha: ela pede outro plano, que chega sozinho."""
         if shelf.deployment is None and not (shelf.plans and shelf.plans[0].state == "open"):
@@ -279,7 +284,9 @@ class Plans:
             if all(item.change == "keep" for item in plan.items) or plan.does == "code" and not packages:
                 self._put_away(shelf, ("open", "failed"))
                 raise Problem(NOTHING, 409)
-        planned = Planned(id, plan, self._parts.now(), by, undoes=self._parts.changes.undoes(name, content), base=package.digest(running) if running else "")
+        files, hosts = self._parts.changes.told(running, content, shelf.link.agent)
+        planned = Planned(id, plan, self._parts.now(), by, undoes=self._parts.changes.undoes(name, content), base=package.digest(running) if running else "",
+                          files=files, hosts=hosts)
         save(shelf.pack("plans", id), package.pack(content))
         for file, text in plan.files.items():
             save(shelf.folder / "plans" / id / Path(file).name, text.encode())
@@ -388,6 +395,18 @@ class Plans:
         planned = self._keep_newest(shelf, Planned(id, plan, self._parts.now(), by, keep_data=keep_data))
         self._parts.watch.changed(name)
         return planned
+
+    def forget(self, name: str) -> None:
+        shelf = self._parts.store.of(name)
+        if not shelf.going.acquire(blocking=False):
+            raise Problem("This pipeline is changing now. Wait for it to finish.", 409)
+        try:
+            _still(shelf)
+            self._parts.store.forget(name)
+        finally:
+            shelf.going.release()
+        self._parts.signin.gone(name)
+        self._parts.watch.stopped(name)
 
     def discard(self, name: str, id: str) -> None:
         shelf = self._parts.store.of(name)
@@ -628,8 +647,11 @@ class Plans:
             others = [one for one in shelf.others if not same_place(one, record)]
             shelf.others = [*others, record] if record.things else others
             if main:
+                (shelf.folder / "seen.json").unlink(missing_ok=True)   # tem linhas da pessoa, e não há mais o que mostrar com ela
                 shelf.deployment = None
                 self._parts.watch.stopped(shelf.name)
+            if not _all(shelf):
+                self._parts.signin.gone(shelf.name)
         progress.remains(left)
         if stuck:
             details = " ".join(dict.fromkeys(words.sentence(item.detail).rstrip(".") + "." for item in stuck))

@@ -16,8 +16,8 @@
 .panel .from-account::after { content: ""; flex: none; width: 5px; height: 5px; margin: -3px 2px 0; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
   transform: rotate(45deg); }
 
-/* o que a aba diz e faz: some do caminho do layout, e para junto (`inert`) enquanto a outra aba não chega */
-.tabs .right-of { display: contents; }
+/* o que a aba diz e faz: desce inteiro quando não cabe ao lado das abas, e para junto (`inert`) enquanto a outra aba não chega */
+.tabs .right-of { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; margin-left: auto; }
 
 /* Peças que mais de um miolo usa */
 .panel .with-mark { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -57,7 +57,7 @@
 
 /* What arrives */
 .panel .arrives { display: flex; flex-direction: column; gap: 9px; }
-.panel .way { display: flex; align-items: center; gap: 7px; }
+.panel .way { display: flex; align-items: center; gap: 7px; overflow-x: auto; }
 .panel .stop { display: flex; align-items: center; gap: 8px; }
 .panel .stop .logo { border-radius: 6px; }
 .panel .stop-name, .panel .stop-does { display: block; }
@@ -236,4 +236,6 @@
 
 @media (max-width: 820px) {
   .panel > .body, .is-live .panel > .body { height: auto; max-height: 420px; }
+  .panel .way { gap: 3px; }
+  .panel .stop { gap: 6px; }
 }

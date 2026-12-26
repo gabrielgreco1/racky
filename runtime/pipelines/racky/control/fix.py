@@ -49,6 +49,7 @@ class Fix:
         self._lock = threading.Lock()
         self._sessions: dict[str, tuple[str, str]] = {}      # sessão → (pipeline, conserto), também dos que acabaram
         self._worked: set[str] = set()                       # sessões que trabalharam desde a última resposta: uma que está nascendo também diz `idle`
+        self._untold: dict[str, str] = {}                    # sessão → o recado que espera o terminal dela ficar livre
         self._due: dict[str, bool] = {}                      # conserto com uma vez para julgar → a sessão acabou
         self._judging: set[str] = set()
         self._passed: dict[str, tuple[str, Report]] = {}     # conserto → (resumo do código, o relatório): `propose` logo depois de `attempt`
@@ -86,17 +87,30 @@ class Fix:
     def tick(self) -> None:
         """Quem passou do tempo para, e quem não faz mais falta também. O que quebrou com o app fechado, ou durante outro conserto, começa agora."""
         for name in self._parts.store.names():
-            if seen := self._parts.watch.seen(name):
-                self.notice(name, seen)
-            for repair in self._parts.store.of(name).repairs:
-                if repair.state == "working" and repair.session != OPENING:
-                    self._stale(name, repair)
+            try:
+                if seen := self._parts.watch.seen(name):
+                    self.notice(name, seen)
+                self._sweep(name)
+            except (Problem, PlaceError) as error:           # um registro estragado não deixa os outros sem ninguém olhando
+                self._parts.log.info("the fixes of %s were not looked at: %s", name, error)
+
+    def _sweep(self, name: str) -> None:
+        shelf = self._parts.store.of(name)
+        for repair in shelf.repairs:
+            if repair.state == "working" and repair.session != OPENING:
+                self._stale(name, repair)
+            elif repair.state not in GOING and (self._parts.now() - repair.at > STAYS or not (shelf.deployment or shelf.others)):
+                shelf.pack("repairs", repair.id).unlink(missing_ok=True)
+                shutil.rmtree(self._folder(shelf, repair.id), ignore_errors=True)
 
     def _stale(self, name: str, repair: Repair) -> bool:
         age = self._parts.now() - repair.at
         if age > (LONG if repair.session else KEPT):
             text = f"{_who(repair)} did not finish in {LONG // 60} minutes. What it tried is in {self._folder(self._parts.store.of(name), repair.id)}."
             self._end(name, repair.id, *(("gave_up", text) if repair.session else ("stopped", "Nobody finished this fix.")))
+            return True
+        if self._parts.store.of(name).deployment is None:
+            self._end(name, repair.id, "stopped", "The pipeline was removed, so this fix is not needed.")
             return True
         seen = self._parts.watch.seen(name)
         if seen and not seen.problem and repair.incident in seen.incidents and repair.incident not in seen.open:
@@ -171,10 +185,6 @@ class Fix:
         repair = Repair(shelf.new_id("r"), incident, str(one["node"]), shelf.link.agent, self._parts.now(), text="Collecting what happened")
         shelf.keep(repair)
         self._parts.watch.changed(name)
-        for old in shelf.repairs:
-            if old.state not in GOING and self._parts.now() - old.at > STAYS:
-                shelf.pack("repairs", old.id).unlink(missing_ok=True)
-                shutil.rmtree(self._folder(shelf, old.id), ignore_errors=True)
         return repair
 
     def _collect(self, name: str, repair: Repair) -> None:
@@ -198,7 +208,7 @@ class Fix:
             self._set(shelf, repair.id, session=OPENING)
             try:
                 born = self._parts.bridge.ask("session.start", {"pipeline": name, "mode": "repair", "folder": str(self._folder(shelf, repair.id)),
-                                                                "title": f"{name}: fix {repair.node}", "provider": repair.agent, "prompt": FIRST})
+                                                                "title": f"{name}: fix {self._title(name, repair)}", "provider": repair.agent, "prompt": FIRST})
             except Problem as problem:
                 born = {"state": "failed", "text": problem.text}
             if born["state"] == "failed":
@@ -208,8 +218,10 @@ class Fix:
             with self._lock:
                 self._sessions[born["session"]] = name, repair.id
             self._set(shelf, repair.id, session=born["session"], text=f"{_who(repair)} is waiting for you" if born["state"] == "asks" else "")
-            shelf.log("fact", title=f"{_who(repair)} is fixing {repair.node}", text="", tone="ai", node=repair.node)
+            shelf.log("fact", title=f"{_who(repair)} is fixing {self._title(name, repair)}", text="", tone="ai", node=repair.node)
             if early := self._parts.bridge.pushed(f"session/{born['session']}"):
+                if early["state"] == "idle" and early.get("said"):
+                    self._worked.add(born["session"])        # a primeira vez dela já acabou
                 self.heard(born["session"], early)          # o que ela disse antes de a gente saber que era de um conserto
 
     # A conversa ----------------------------------------------------------------------------------------------------------------------------
@@ -227,6 +239,8 @@ class Fix:
         now = state["state"]
         if repair.state not in GOING:
             return True
+        if now in ("working", "idle") and (text := self._untold.pop(repair.session, None)):
+            self._parts.jobs.do(f"tell:{id}:{next(self._numbers)}", lambda job: self._tell(name, repair, text))
         if now == "working":
             self._worked.add(repair.session)
             if repair.state == "working" and repair.text:
@@ -293,10 +307,15 @@ class Fix:
         self._set(shelf, id, state="working", text="")
         told = (f"Racky: not good yet, {words.many(len(wrong), 'thing')} to fix. Read evidence/try-{repair.round}.md, change code/ and end your turn again. "
                 f"This was try {repair.round} of {ROUNDS}.")
+        self._tell(name, repair, told)
+
+    def _tell(self, name: str, repair: Repair, text: str) -> None:
+        """Um terminal ocupado não é uma falha: o recado espera ele ficar livre, e quem conta o tempo é `_stale`."""
         try:
-            self._parts.bridge.ask("session.tell", {"session": repair.session, "text": told})
+            if self._parts.bridge.ask("session.tell", {"session": repair.session, "text": text})["how"] == "waits":
+                self._untold[repair.session] = text
         except Problem as problem:
-            self._end(name, id, "gave_up", f"{_who(repair)} could not be reached. {problem.text}")
+            self._end(name, repair.id, "gave_up", f"{_who(repair)} could not be reached. {problem.text}")
 
     # Testar e propor -----------------------------------------------------------------------------------------------------------------------
     def _judged(self, name: str, repair: Repair) -> tuple[Files, Report]:
@@ -329,6 +348,11 @@ class Fix:
             raise Problem(f"This fix is not ready. {words.short(wrong, 300)}", 409)
         return self._propose(name, repair, content, report, says)
 
+    def _title(self, name: str, repair: Repair) -> str:
+        """O nome da caixa na tela, e não o `id` dela."""
+        live = self._parts.changes.live(name)
+        return next((node.title for node in live.nodes if node.id == repair.node), repair.node) if live else repair.node
+
     def _open_one(self, shelf: Shelf, id: str) -> Repair:
         repair = shelf.repair(id)
         if repair.session:
@@ -339,12 +363,11 @@ class Fix:
 
     def _propose(self, name: str, repair: Repair, content: Files, report: Report, says: str) -> Change:
         shelf = self._parts.store.of(name)
-        live = self._parts.changes.live(name)
-        title = next((node.title for node in live.nodes if node.id == repair.node), repair.node) if live else repair.node
+        title = self._title(name, repair)
         tested = [{"text": words.short(one["text"], 200), "state": one["state"]} for one in report.checks]
         change = self._parts.changes.propose(name, content, kind="fix", title=f"Fix for {title}",
                                              why=words.short(says, 300) or "The agent did not say what it changed.",
-                                             by=repair.agent, node=repair.node, incident=repair.incident, tested=tested, auto=words.short(report.waits, 300))
+                                             by=repair.agent, node=repair.node, incident=repair.incident, tested=tested, auto=words.short(report.waits, 3000))
         self._end(name, repair.id, "ready", "The fix is ready", change=change.id)
         place = self._parts.watch.place(name).state.get("meta", "auto_fix")
         if place and place.data.get("on") and not change.auto and not change.hosts and len(change.files) == 1:
@@ -356,7 +379,7 @@ class Fix:
         if change.state == "ready":
             with contextlib.suppress(Problem):
                 self._parts.bridge.ask("notify", {"title": name, "text": f"Fix ready for {title}. Look at it before it is used.",
-                                                  "open": f"pipeline/{name}/steps"})
+                                                  "open": f"panel/{name}/steps/{change.node or repair.node}/fix"})
         return change
 
     def auto(self, name: str, on: bool, who: Who) -> None:
@@ -387,8 +410,9 @@ class Fix:
             repair = self._set(shelf, id, state=state, text=text, change=change)
         self._passed.pop(id, None)
         if state != "ready":
-            shelf.log("fact", title=f"{_who(repair)} could not fix {repair.node}" if state == "gave_up" else f"The fix of {repair.node} stopped", text=text,
-                      tone="warn", node=repair.node)
+            title = self._title(name, repair)
+            shelf.log("fact", title=f"{_who(repair)} could not fix {title}" if state == "gave_up" else f"The fix of {title} stopped", text=text, tone="warn",
+                      node=repair.node)
         if repair.session and repair.session != OPENING:
             with contextlib.suppress(Problem):
                 self._parts.bridge.ask("session.end", {"session": repair.session})

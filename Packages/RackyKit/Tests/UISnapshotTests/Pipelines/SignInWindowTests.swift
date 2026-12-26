@@ -39,7 +39,7 @@ private final class Website: Sendable {
 @MainActor
 @Suite(.serialized, .offscreenAppKit, .tags(.integration), .timeLimit(.minutes(2))) struct SignInWindowTests {
     private func wait(_ what: String, _ condition: () -> Bool) async throws {
-        for _ in 0 ..< 1_200 where !condition() { try await Task.sleep(for: .milliseconds(25)) }
+        for _ in 0 ..< 400 where !condition() { try await Task.sleep(for: .milliseconds(25)) }
         #expect(condition(), "\(what)")
     }
 
@@ -57,6 +57,8 @@ private final class Website: Sendable {
         let (window, registry, asked) = try await open(try await site.address("/other", on: "localhost"))
         let page = try #require(window.page), login = try await site.address("/login")
         #expect(page.address?.host() == "localhost")
+        page.window.layoutIfNeeded()
+        #expect(page.window.contentLayoutRect.size == NSSize(width: 900, height: 720), "taller than a laptop, the button that ends the sign-in is off the screen")
         _ = try await registry.perform(.signInDone, .press)
         #expect(page.nothing, "a cookie of another website is not a sign-in to this one")
         page.view.load(URLRequest(url: login))
@@ -73,6 +75,29 @@ private final class Website: Sendable {
         #expect(await next.page?.view.configuration.websiteDataStore.httpCookieStore.allCookies().isEmpty == true)
         next.page?.window.close()
         #expect(try await again.value == nil, "closing the window is a no")
+    }
+
+    /// Quem clicou cedo demais abre a janela de novo: o botão que termina o login funciona em todas.
+    @Test func theButtonThatEndsTheSignInWorksInEveryWindow() async throws {
+        SignInWindow.orderingEnabled = false
+        let site = try Website(), address = try await site.address("/login")
+        let window = SignInWindow(), registry = ActionRegistry(flags: SliceFlags(current: .slice4), surface: FakeSurface())
+        try window.register(in: registry)
+        for turn in 1...3 {
+            let asked = Task { try await window.ask(title: "Sign in to Hotels", address: address, hosts: ["127.0.0.1"], inFront: false) }
+            try await wait("the page is on the screen") { window.page?.address != nil && window.page?.loading == false }
+            let shown = try #require(window.page?.window)
+            OffscreenAppKit.makeKeyBehind(shown)
+            await VisualBatchTests.settle(200)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                shown.sendEvent(try #require(NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: 840, y: 28), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: shown.windowNumber,
+                    context: nil, eventNumber: turn, clickCount: 1, pressure: 1)))
+            }
+            try await wait("window \(turn) ends with a click on its button") { window.page == nil }
+            asked.cancel()
+            #expect(try await asked.value?.cookies.count == 1)
+        }
     }
 
     @Test func aWindowTheWebsiteOpensShowsItsOwnAddressAndBackLeavesIt() async throws {

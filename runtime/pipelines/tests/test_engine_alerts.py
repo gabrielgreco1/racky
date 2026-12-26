@@ -84,14 +84,14 @@ class Late(Alerting):
         self.assertEqual((world.box.rows("orders"), self.notices(world), world.state.dump("due:late")), ([], [], {}))
 
     def test_many_at_once_become_one_message_with_the_count(self):
-        world = self.world()
+        world = self.world(alerts=alert(text="Order {order_id} is late."))
         self.order(world, 99, after(1))
         world.minutes(3)
         for number in range(8):
             self.order(world, number, after(30))
         world.minutes(40)
         told = sorted(self.notices(world), key=len)
-        self.assertEqual((len(told), told[0]), (2, "Order 99 is late"))
+        self.assertEqual((len(told), told[0]), (2, "Order 99 is late."))
         self.assertRegex(told[1], r"^8 rows in .+: Order \d is late; Order \d is late; Order \d is late; and 5 more$")
         self.assertEqual({one["count"] for one in world.state.dump("notice").values()}, {1, 8})
 

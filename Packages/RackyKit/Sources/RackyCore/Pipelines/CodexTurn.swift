@@ -32,23 +32,44 @@ public struct CodexTurn: Equatable, Sendable {
         }
     }
 
-    /// Como vai a conversa agora e a cada mudança, até quem lê parar. Uma conversa sem turno ainda não aparece.
-    public static func follow(_ conversation: String, in root: URL, every pause: Duration = .milliseconds(500)) -> AsyncStream<CodexTurn> {
+    /// Quem lê uma conversa e guarda onde parou. Bloqueia.
+    public struct Reader: Sendable {
+        public private(set) var turn = CodexTurn()
+        private let conversation: String, root: URL
+        private var file: URL?
+        private var cursor: FileCursor?
+        /// A conversa já tem um arquivo, e ele foi lido.
+        public var hasRead: Bool { cursor != nil }
+
+        public init(_ conversation: String, in root: URL) { self.conversation = conversation; self.root = root }
+
+        /// Lê o que chegou. Diz se há o que contar: a primeira leitura, ou o turno mudou.
+        public mutating func read() -> Bool {
+            if file == nil { file = CodexTurn.file(of: conversation, in: root) }
+            guard let path = file?.path else { return false }
+            var next = turn
+            let from = cursor
+            cursor = JSONLReader.readLines(path: path, cursor: from) { next.read(Data($0)) }
+            defer { turn = next }
+            return next != turn || from == nil && cursor != nil
+        }
+    }
+
+    /// Como vai a conversa a cada mudança, até quem lê parar; também agora, se este leitor ainda não leu nada. Uma conversa sem turno ainda não aparece.
+    public static func follow(_ reader: Reader, every pause: Duration = .milliseconds(500)) -> AsyncStream<CodexTurn> {
         AsyncStream { out in
             let reading = Task { @concurrent in
-                var turn = CodexTurn(), file: URL?, cursor: FileCursor?
+                var reader = reader
                 while !Task.isCancelled {
-                    if file == nil { file = await BlockingIOBridge.run { Self.file(of: conversation, in: root) } }
-                    if let path = file?.path {
-                        let from = cursor, before = turn
-                        (turn, cursor) = await BlockingIOBridge.run {
-                            var next = before
-                            let end = JSONLReader.readLines(path: path, cursor: from) { next.read(Data($0)) }
-                            return (next, end)
-                        }
-                        if turn != before || from == nil && cursor != nil { out.yield(turn) }
+                    let last = reader
+                    let (next, isNew) = await BlockingIOBridge.run {
+                        var reader = last
+                        let isNew = reader.read()
+                        return (reader, isNew)
                     }
-                    try? await Task.sleep(for: file == nil ? .seconds(1) : pause)
+                    reader = next
+                    if isNew { out.yield(reader.turn) }
+                    try? await Task.sleep(for: reader.hasRead ? pause : max(pause, .seconds(1)))
                 }
                 out.finish()
             }

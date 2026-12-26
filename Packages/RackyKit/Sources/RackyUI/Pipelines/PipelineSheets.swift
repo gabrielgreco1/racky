@@ -276,7 +276,7 @@ private struct PipelineNewForm: View {
         PipelineFlow(gap: S.fieldGap, lineGap: S.fieldGap) {
             ForEach(doc.clients, id: \.name) { client in
                 let isOn = client.name == chosen
-                ActionButton(.pipelinesChoose, id: .overlayPipelineNewClients(client.name), argument: .select("client|\(client.name)")) {
+                ActionButton(.pipelinesChoose, id: .overlayPipelineNewClients(client.name), argument: .select("client|\(client.name)"), name: client.name) {
                     HStack(spacing: P.whoGap) {
                         Text(verbatim: client.letter).pipelineFont(.clientChip).foregroundStyle(.white).frame(width: S.clientLetter, height: S.clientLetter)
                             .background(DS.Color.fromDocument(client.color), in: Circle())
@@ -305,7 +305,7 @@ private struct PipelineNewForm: View {
             LazyVGrid(columns: Self.columns(P.optionPadding), alignment: .leading, spacing: P.optionPadding) {
                 ForEach(list) { card in
                     let isOn = card.id == chosen, isOff = card.off != nil
-                    ActionButton(.pipelinesChoose, id: id(card.id), argument: .select("\(field)|\(card.id)"), tooltip: card.off) {
+                    ActionButton(.pipelinesChoose, id: id(card.id), argument: .select("\(field)|\(card.id)"), tooltip: card.off, name: card.label) {
                         HStack(spacing: S.optionGap) {
                             PipelineMark(card.mark, size: S.optionMark).opacity(isOff ? S.optionOff : 1)
                             VStack(alignment: .leading, spacing: 0) {
@@ -386,7 +386,7 @@ private struct PipelineAddList: View {
 
     private func row(_ offer: Offer) -> some View {
         let command = PipelineCommand(offer.action, on: .pipeline(name))
-        return ActionButton(.pipelinesAdd, id: .overlayPipelineAddItem(offer.id), argument: command.argument, tooltip: offer.action.off) {
+        return ActionButton(.pipelinesAdd, id: .overlayPipelineAddItem(offer.id), argument: command.argument, tooltip: offer.action.off, name: offer.title) {
             HStack(spacing: S.optionGap) {
                 Group {
                     if let mark = offer.mark { PipelineBadge(mark: mark) } else {
@@ -460,6 +460,8 @@ extension SignInDoc {
 private struct PipelineSignInForm: View {
     let controller: PipelinesController
     let doc: SignInDoc
+    /// Quantas vezes o Tab trouxe o foco para cada campo.
+    @State private var turns: [String: Int] = [:]
     @FocusState private var focused: DocAction?
     @Environment(\.actionRegistry) private var registry
 
@@ -482,7 +484,7 @@ private struct PipelineSignInForm: View {
                 if let code = doc.code { self.code(code) }
                 if !doc.steps.isEmpty { steps(isDone) }
                 ForEach(Array(doc.fields.enumerated()), id: \.element.id) { index, field in
-                    PipelineLabeled(label: field.label, help: field.help) { entry(field, isFirst: index == 0) }
+                    PipelineLabeled(label: field.label, help: field.help) { entry(field, at: index) }
                 }
             }
             PipelineSheetFoot {
@@ -519,14 +521,16 @@ private struct PipelineSignInForm: View {
     }
 
     /// O que se digita aqui vai do campo para a memória da folha, e dela para o serviço no clique. Enter manda.
-    private func entry(_ field: SignInDoc.Field, isFirst: Bool) -> some View {
-        let sheet = controller.sheet
+    private func entry(_ field: SignInDoc.Field, at index: Int) -> some View {
+        let sheet = controller.sheet, fields = doc.fields
         return PipelineEntry(
             text: Binding { sheet.typed[field.id] ?? "" } set: { sheet.typed[field.id] = $0 }, id: .overlayPipelineSignInField(field.id), label: field.label,
-            isSecret: field.secret, height: S.field, radius: S.fieldRadius, focus: isFirst ? 1 + sheet.focus : 0) {
+            isSecret: field.secret, height: S.field, radius: S.fieldRadius, focus: turns[field.id, default: 0] + (index == 0 ? 1 + sheet.focus : 0),
+            submit: {
                 guard let next = doc.actions.first(where: { $0.id == "sign_in.next" && $0.off == nil }) else { return }
-                Task { await registry?.performFromUI(.pipelinesDo, PipelineCommand(next, on: .signIn(doc.id)).argument, explainingRefusal: true) }
-            }
+                Task { await registry?.performFromUI(.pipelinesDo, PipelineCommand(next, on: .signIn(doc.id)).argument, named: next.label, explainingRefusal: true) }
+            },
+            move: { turns[fields[(index + $0 + fields.count) % fields.count].id, default: 0] += 1 })
             .dropDestination(for: URL.self) { files, _ in
                 guard let file = files.first, file.isFileURL else { return false }
                 Task { await sheet.drop(file, on: field.id) }

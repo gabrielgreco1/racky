@@ -44,6 +44,7 @@ ALONE = 3         # consertos sem pergunta por dia
 AGAIN = 30        # segundos até buscar de novo uma cópia que falta
 SHOWN = 400       # linhas de um arquivo de dados na tela; de código e de desenho vão todas
 AROUND = 3        # linhas iguais em volta de cada diferença
+WIDE = 160        # letras que cabem numa linha da tela: o que passa disto vai para a linha de baixo, e não para fora dela
 ANSWERED = "This is not waiting for an answer any more. Look at it again."
 CHANGED = "The code that runs changed after this was made, so it was not used. Ask for it again."
 _PEOPLE = ("app", "web")
@@ -58,7 +59,7 @@ class Changes:
         self._parts = parts
         self._live: dict[str, tuple[str, Pipeline]] = {}  # nome → (sha256, o pipeline aberto)
         self._asked: dict[str, float] = {}                # nome → quando fomos buscar a cópia que falta
-        self._lock, self._git_turn = threading.RLock(), threading.Lock()
+        self._lock = threading.RLock()
 
     # O que roda --------------------------------------------------------------------------------------------------------------------------
     def live(self, name: str) -> Pipeline | None:
@@ -162,14 +163,22 @@ class Changes:
         self._parts.watch.changed(name)
         return change
 
-    def _checked(self, content: Files) -> Pipeline:
-        """O pipeline deste pacote, ou o primeiro problema dele. Lido de uma pasta que já não existe quando isto volta."""
+    def _checked(self, content: Files, refused: Callable[[model.Problem], str] | None = None) -> Pipeline:
+        """O pipeline deste pacote, ou o primeiro problema dele, dito por `refused`. Lido de uma pasta que já não existe quando isto volta."""
         with tempfile.TemporaryDirectory(prefix="racky-") as folder:
             spread(content, Path(folder))
             try:
                 return model.load(folder)
             except model.Invalid as error:
-                raise Problem(f"This code would not run. {error.problems[0]}", 409) from None
+                raise Problem(refused(error.problems[0]) if refused else f"This code would not run. {error.problems[0]}", 409) from None
+
+    def told(self, base: Files, content: Files, agent: str) -> tuple[tuple[Doc, ...], tuple[Doc, ...]]:
+        new = self._checked(content)
+        if base:
+            return _differences(base, content, new, ""), _new_hosts(self._checked(base), new)
+        alone = replace(new, nodes=tuple(node for node in new.of("destination") if not node.connection and not new.connectors[node.connector].ours))
+        hosts = dict.fromkeys(host for _, _, host, _ in _goes(alone))      # com login, a pessoa leu para onde vai quando entrou
+        return (), tuple({"host": words.visible(host), "text": f"The rows go there. {words.AGENTS[agent]} wrote this connector."} for host in hosts)
 
     def undoes(self, name: str, content: Files) -> tuple[str, ...]:
         shelf = self._parts.store.of(name)
@@ -256,13 +265,19 @@ class Changes:
     def _landed(self, name: str, shelf: Shelf, content: Files, code: Mapping[str, Any], *, kind: str, node: str, change: Change | None, draft: Callable[[], list[str]]) -> None:
         with shelf.turn:
             kept = draft()
-            self.record(name, content, by=_who(code), why=code["why"], kind=kind, change=change.id if change else "", node=node)
             if change:
-                shelf.keep(replace(change, state="applied" if _who(code) == "auto" else "approved"))
+                state = "applied" if _who(code) == "auto" else "approved"
+                shelf.keep(replace(change, state=state))
+                shelf.log("fact", title=f"{'Fix' if change.kind == 'fix' else 'Change'} {state} and live", text=words.short(change.why, 200), tone="ai", node=node)
             if kept:
                 several = len(kept) > 1
                 text = f"The new code is live. {words.listed(kept)} {'have' if several else 'has'} your own changes in the same lines, so your {'files' if several else 'file'} stayed as {'they were' if several else 'it was'}."
                 shelf.log("fact", title="Your edits stayed", text=f"{text} The next plan would undo what is live there: ask Claude to join the two.", tone="warn", node=node)
+            # Por último: é a versão no histórico que diz a `absorb` que nada ficou pela metade
+            self.record(name, content, by=_who(code), why=code["why"], kind=kind, change=change.id if change else "", node=node)
+        if change and change.kind == "fix" and node and not kept and change.tested and all(one["state"] == "ok" for one in change.tested):
+            # sem isto, o código consertado voltaria a "sendo escrito" no dia em que o pipeline saísse do ar
+            self._parts.agents.proved(name, node, "real test" if self._checked(content).node(node).kind == "source" else "sample test")
         self._parts.watch.changed(name, now=True)
 
     def _use(self, name: str, change: Change | None = None) -> None:
@@ -279,7 +294,7 @@ class Changes:
             if incident:
                 doc = self._parts.watch.place(name).state.get("incident", incident)
                 run = doc.data.get("run") if doc else None
-                if run and engine.runs.read(run)["state"] == "failed":
+                if run and (engine.runs.going(run) or engine.runs.read(run)["state"] == "failed"):  # pode ter parado só num galho
                     engine.resume(run)
         except (PlaceError, ValueError) as error:
             self._parts.log.warning("What waited in %s stays there: %s", name, error)
@@ -327,8 +342,9 @@ class Changes:
                 self._join(shelf, base, content)
             self._parts.plans.make(name, "person")
             return
+        nodes = {one.node for one in undone(shelf.versions, _sums(content))}         # voltar mexe no que foi desfeito, não no que a versão antiga mexeu
         with self._alone(name):
-            self._publish(name, shelf, base, content, by=who.level, kind="rollback", why=why, node=found.node)
+            self._publish(name, shelf, base, content, by=who.level, kind="rollback", why=why, node=nodes.pop() if len(nodes) == 1 else "")
         self._parts.agents.tell(name, f"The person went back to version {found.number}. It is live now, and the folder has it.")
         self._use(name)
 
@@ -351,7 +367,7 @@ class Changes:
                     raise Problem(f"Version {number} cannot read {node.title} any more: {words.short(wrong, 200)} The code that runs stays.", 409)
 
     # Ajustes -----------------------------------------------------------------------------------------------------------------------------
-    def settings(self, name: str, node: str, values: Mapping[str, Any], who: Who) -> Doc:
+    def settings(self, name: str, node: str, values: Mapping[str, Any], who: Who, sure: Callable[[], None] = lambda: None) -> Doc:
         shelf, values = self._parts.store.of(name), dict(values)
         agent = values.pop("repair.agent", None) if node == "pipeline" else None
         if agent is not None and agent != shelf.link.agent:
@@ -373,7 +389,7 @@ class Changes:
             self._parts.watch.changed(name)
             return {"say": "Saved. It goes live with the next plan."}
         content = start | {DESIGN: edited(text, node, values).encode()}
-        self._checked(content)
+        self._checked(content, lambda problem: self._not_saved(name, node, problem))
         draft = self._edit_draft(shelf, node, values)
         if content == base:
             return {"say": "Saved."}
@@ -387,11 +403,20 @@ class Changes:
         if not self._fits(shelf, base, content):
             self._write_draft(shelf, draft)
             return self._plan(name, "person")
+        sure()
         with self._alone(name):
             self._publish(name, shelf, base, content, by=who.level, kind="settings", why=f"Settings: {_told(values)}", node="" if node in ("start", "pipeline") else node,
                           draft=lambda: self._write_draft(shelf, draft))
         self._use(name)
         return {"say": "Saved. It is live now."}
+
+    def _not_saved(self, name: str, node: str, problem: model.Problem) -> str:
+        """Quem preencheu um campo o conhece pelo nome que leu na tela, não pelo lugar dele no arquivo."""
+        look, field = self.live(name), problem.path.rpartition(".")[2]
+        app = look.connectors.get(look.node(node).connector) if look and problem.node == node else None
+        title = next((one["title"] for one in app.settings if one["name"] == field and one.get("title")), "") if app else ""
+        title = words.short(title or field.replace("_", " ").capitalize(), 60)
+        return f"Not saved. {title}{' ' if problem.message[:1].islower() else ': '}{problem.message} {problem.hint}".rstrip()
 
     def _edit_draft(self, shelf: Shelf, node: str, values: Mapping[str, Any]) -> str | None:
         """O pipeline.json da pasta com estes valores, ou None quando a pasta não tem este nó."""
@@ -439,7 +464,8 @@ class Changes:
             return
         with self._alone(name):
             content = self._content(shelf, code)
-            change = next((one for one in shelf.changes if one.state == "ready" and one.sha256 == code["sha256"]), None)
+            written = {version.change for version in shelf.versions}
+            change = next((one for one in shelf.changes if one.state in ("ready", "approved", "applied") and one.sha256 == code["sha256"] and one.id not in written), None)
             kind = change.kind if change else "change" if _who(code) in _PEOPLE else "fix"
             before = shelf.versions[-1] if shelf.versions else None
             base: Files = {}
@@ -459,15 +485,15 @@ class Changes:
         shelf, sha256 = self._parts.store.of(name), package.digest(content)
         with shelf.turn:
             self._hold(shelf, content)
-            if _last(shelf) != sha256:
-                shelf.add_version(Version(0, sha256[:12], sha256, self._parts.now(), by, words.short(why, 300), change, kind, node, _sums(content)))
             deployment = shelf.deployment
             if deployment and deployment.state == "ready" and deployment.code != sha256:
                 shelf.deployment = replace(deployment, version=sha256[:12], code=sha256)
             for other in shelf.changes:
                 if other.state == "ready" and other.base != sha256 and other.id != change:
                     shelf.keep(replace(other, state="stale"))
-            self._commit(shelf, why)
+            if _last(shelf) != sha256:
+                shelf.add_version(Version(0, sha256[:12], sha256, self._parts.now(), by, words.short(why, 300), change, kind, node, _sums(content)))
+            self._parts.agents.commit(name, why)
 
     # A pasta -----------------------------------------------------------------------------------------------------------------------------
     def _join(self, shelf: Shelf, base: Files, content: Files) -> list[str]:
@@ -500,24 +526,10 @@ class Changes:
             done = self._git("merge-file", "-p", *map(str, files))
             return done.stdout if done.returncode == 0 else None
 
-    def _commit(self, shelf: Shelf, why: str) -> None:
-        """Só no repositório que o Racky criou, e só esta pasta. Um repositório da pessoa, mesmo dentro do nosso, nunca é tocado."""
-        folder, root = Path(shelf.link.folder), self._parts.work
-        if not (os.environ.get("RACKY_GIT") and shelf.link.ours and folder.parent == root and (root / ".git").is_dir()) or (folder / ".git").exists():
-            return
-        here = ("--git-dir", str(root / ".git"), "--work-tree", str(root))
-        with self._git_turn:
-            added = self._git(*here, "add", "--all", "--", folder.name)
-            if added.returncode == 0 and self._git(*here, "diff", "--cached", "--quiet", "--", folder.name).returncode == 0:
-                return
-            done = added if added.returncode else self._git(*here, "commit", "--quiet", "--file", "-", "--only", "--", folder.name, stdin=f"{folder.name}: {why}\n")
-        if done.returncode:
-            self._parts.log.warning("The folder of %s was not saved in git: %s", shelf.name, done.stderr.decode(errors="replace")[:300])
-
-    def _git(self, *arguments: str, stdin: str = "") -> subprocess.CompletedProcess[bytes]:
+    def _git(self, *arguments: str) -> subprocess.CompletedProcess[bytes]:
         """Sem nada da pessoa: nem os ganchos, nem a assinatura, nem os filtros da configuração dela rodam aqui."""
         quiet = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false", "-c", "user.name=Racky", "-c", "user.email=racky@localhost")
-        return subprocess.run([os.environ["RACKY_GIT"], *quiet, *arguments], input=stdin.encode(), capture_output=True, timeout=30, cwd=self._parts.work if self._parts.work.is_dir() else None,
+        return subprocess.run([os.environ["RACKY_GIT"], *quiet, *arguments], stdin=subprocess.DEVNULL, capture_output=True, timeout=30, cwd=self._parts.work if self._parts.work.is_dir() else None,
                               env={"PATH": os.environ.get("PATH", ""), "HOME": str(self._parts.home), "LC_ALL": "C", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"})
 
     @contextlib.contextmanager
@@ -642,18 +654,28 @@ def _difference(file: str, was: bytes | None, new: bytes | None) -> Doc:
         size = "Deleted" if new is None else f"Not text, {words.size(len(new))}" + (f", was {words.size(len(was))}" if was is not None else ", new")
         return {"note": size, "lines": []}
     lines: list[Doc] = []
+    many = dict.fromkeys("-+", 0)
     for group in difflib.SequenceMatcher(None, before, after, autojunk=False).get_grouped_opcodes(AROUND):
-        lines += [{"op": " ", "text": "…"}] if lines else []
+        lines += [{"op": " ", "n": group[0][3], "text": "…"}] if lines else []
         for what, a, b, c, d in group:
             if what == "equal":
-                lines += [{"op": " ", "text": words.visible(one)} for one in before[a:b]]
+                lines += _lines(" ", after, c, d)
                 continue
-            lines += [{"op": "-", "text": words.visible(one)} for one in before[a:b]] + [{"op": "+", "text": words.visible(one)} for one in after[c:d]]
-    many = max(sum(one["op"] == op for one in lines) for op in "-+")
-    note = "New file" if was is None else "Deleted" if new is None else f"{words.many(many, 'line')} changed"
+            many["-"], many["+"] = many["-"] + b - a, many["+"] + d - c
+            lines += _lines("-", before, a, b) + _lines("+", after, c, d)
+    note = "New file" if was is None else "Deleted" if new is None else f"{words.many(max(many.values()), 'line')} changed"
     if len(lines) > SHOWN and not file.endswith((".py", "/pipeline.json", "/connector.json", "/requirements.txt")):  # amostra e tabela: dado, não o que roda
         lines, note = lines[:SHOWN], f"{note}, the first {SHOWN} are here"
     return {"note": note, "lines": lines}
+
+
+def _lines(op: str, text: Sequence[str], since: int, until: int) -> list[Doc]:
+    """`n`: o número da linha no arquivo. Uma linha muito comprida continua embaixo: código empurrado para a direita ninguém leria."""
+    found = []
+    for number, line in enumerate(text[since:until], since + 1):
+        line = words.visible(line)
+        found += [{"op": op, "n": number, "text": ("… " if at else "") + line[at:at + WIDE]} for at in range(0, max(len(line), 1), WIDE)]
+    return found
 
 
 def _node_of(pipeline: Pipeline, file: str) -> str:
@@ -751,7 +773,8 @@ def _told(values: Mapping[str, Any]) -> str:
 def _line(title: str, why: str) -> str:
     """Fix for hotels.example: prices moved to an API"""
     why = why.strip().rstrip(".")
-    return f"{title}: {why[0].lower() + why[1:] if why[1:2].islower() else why}" if why else title
+    same = not why[1:2].islower() or why.split(maxsplit=1)[0] in title.split()       # o nome do app continua como é
+    return f"{title}: {why if same else why[0].lower() + why[1:]}" if why else title
 
 
 __all__ = ["Changes", "edited", "undoing", "undone"]

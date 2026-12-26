@@ -81,7 +81,7 @@ def _agents(agents: Sequence[Mapping[str, Any]] | None) -> list[dict[str, Any]]:
 
 def _agent(one: Mapping[str, Any]) -> dict[str, Any]:
     state = {"in": ("Signed in", "good"), "out": ("Signed out", "warn"), "missing": ("Not on this Mac", "neutral")}[one["state"]]
-    places = ["This Mac", *(["Your cloud machine"] if one["cloud"] else [])] if one["state"] == "in" else []
+    places = ["This Mac"] if one["state"] == "in" else []
     return _card(one["id"], {"logo": one["id"]}, one["title"], one["text"], state={"text": state[0], "tone": state[1]},
                  note=f"Sign in inside {one['title']}" if one["state"] == "out" else None, places=places)
 
@@ -169,8 +169,11 @@ def _who(title: str, account: str, names: Sequence[str]) -> dict[str, Any]:
                off=f"Used by {words.listed(list(names), most=len(names))}" if names else "No pipeline uses it yet")
 
 
+def leaving(names: Sequence[str]) -> str:
+    if not names:
+        return "No pipeline uses it now."
+    return f"{words.listed(list(names), most=len(names))} {'stops' if len(names) == 1 else 'stop'} asking for new data until you sign in again."
+
+
 def _leave(id: str, names: Sequence[str]) -> dict[str, Any]:
-    told = "No pipeline uses it now."
-    if names:
-        told = f"{words.listed(list(names), most=len(names))} {'stops' if len(names) == 1 else 'stop'} asking for new data until you sign in again."
-    return act("connection.remove", "Sign out", "danger", args={"connection": id}, ask=f"Sign out? {told}")
+    return act("connection.remove", "Sign out", "danger", args={"connection": id}, ask=f"Sign out? {leaving(names)}")

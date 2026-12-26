@@ -16,13 +16,14 @@ from pathlib import Path
 from typing import Any
 
 from racky import model
+from racky.control.agents import Agents
 from racky.control.changes import Changes, edited, undone
 from racky.control.folder import put, unzipped
 from racky.control.gate import Refused
 from racky.control.look import Seen
 from racky.control.parts import Files, Report
 from racky.control.server import Problem
-from racky.control.store import Change, Planned, Version
+from racky.control.store import Change, Planned, Store, Version
 from racky.engine import swap
 from racky.places import package
 from racky.places.base import Account, Approval, Deployment, Item, Plan
@@ -195,6 +196,13 @@ class ProposeTests(RunningCase):
         second = self.propose(self.on_air() | {CLEAN: b"x = 3\n"})
         self.assertEqual([self.shelf.change(one.id).state for one in (first, other, second)], ["discarded", "ready", "ready"])
 
+    def test_a_fix_that_passed_its_tests_counts_as_tested_after_the_pipeline_is_off(self):
+        """Sem isto, tirar o pipeline do ar mostrava "sendo construído" o app que acabou de ser consertado e aprovado."""
+        self.yes(self.propose(self.on_air() | {CLEAN: b"x = 1\n"}, tested=[{"text": "6 rows came", "state": "ok"}]))
+        self.parts.agents.proved.assert_called_once_with("daily-orders", "clean", "sample test")
+        self.yes(self.propose(self.on_air() | {CLEAN: b"x = 2\n"}, tested=[{"text": "0 rows came", "state": "bad"}]))
+        self.parts.agents.proved.assert_called_once()
+
     def test_code_that_would_not_run_and_code_that_changes_nothing_are_refused(self):
         self.assertIn("nothing to approve", self.refused(self.propose, self.content()))
         said = self.refused(self.propose, self.on_air() | {"pipeline/pipeline.json": json.dumps(self.design(mode="often")).encode()})
@@ -229,6 +237,8 @@ class ApproveTests(RunningCase):
         self.assertEqual((self.folder / "steps/clean.py").read_text(), fix)
         version = self.shelf.versions[-1]
         self.assertEqual((version.number, version.kind, version.change, version.node, version.by), (2, "fix", change.id, "clean", "app"))
+        said = self.shelf.lines("build.jsonl")[-1]
+        self.assertEqual((said["title"], said["text"], said["node"]), ("Fix approved and live", "The total moved.", "clean"), "the agent column ends on what happened")
         self.assertEqual((self.shelf.deployment.code, self.shelf.deployment.version), (change.sha256, change.sha256[:12]))
         self.assertEqual((self.shelf.change(change.id).state, self.shelf.change(other.id).state), ("approved", "stale"), "the other was compared with code that is gone")
         self.parts.agents.tell.assert_called_once()
@@ -286,6 +296,32 @@ class ApproveTests(RunningCase):
             again.absorb("daily-orders", self.code)
         self.assertEqual((self.shelf.change(change.id).state, [version.kind for version in self.shelf.versions], (self.folder / "steps/clean.py").read_text()), ("approved", ["plan", "fix"], "x = 1\n"))
         self.engine.release.assert_called_once_with("i-9")
+
+    def test_racky_dies_at_each_write_of_an_approval_and_finishes_when_it_opens_again(self):
+        """O sim já valeu onde o código roda: o que falta aqui é anotado na volta, e o que esperava o conserto anda."""
+        writes = {"replace": os.replace, "write": os.write}
+        for last in range(1, 8):
+            with self.subTest(write=last):
+                change, left = self.propose(self.on_air() | {CLEAN: f"x = {last}\n".encode()}, incident=f"i-{last}"), [last]
+
+                def step(name: str) -> Any:
+                    def go(*arguments: Any, **more: Any) -> Any:
+                        left[0] -= 1
+                        if left[0] <= 0:
+                            raise Killed
+                        return writes[name](*arguments, **more)
+                    return go
+                with unittest.mock.patch.multiple(os, **{name: step(name) for name in writes}), self.assertRaises(Killed):
+                    self.yes(change)
+                self.parts.store = Store(self.parts.home, now=self.clock)
+                self.shelf = self.parts.store.of("daily-orders")
+                self.changes = self.parts.changes = Changes(self.parts)
+                for _ in range(2):
+                    self.changes.absorb("daily-orders", self.code)
+                self.assertEqual((self.shelf.change(change.id).state, self.shelf.versions[-1].change, self.shelf.deployment.code, (self.folder / "steps/clean.py").read_text()),
+                                 ("approved", change.id, change.sha256, f"x = {last}\n"))
+                if last < 7:                                           # depois da última, o que esperava tem o botão na tela
+                    self.engine.release.assert_called_with(f"i-{last}")
 
     def test_two_clicks_at_once_publish_once(self):
         change, done = self.propose(self.on_air() | {CLEAN: b"x = 1\n"}), []
@@ -410,6 +446,7 @@ class FolderTests(RunningCase):
 class GitTests(RunningCase):
     def setUp(self) -> None:
         super().setUp()
+        self.parts.agents.commit.side_effect = Agents(self.parts).commit
         self.ran = self.parts.work.parent / "hook-ran"
         git(self.parts.work, "init", "-q")
         for where in (self.parts.work / ".git/hooks", self.parts.home / "hooks"):
@@ -438,12 +475,17 @@ class GitTests(RunningCase):
         self.assertIn("a = 10", (theirs / "daily-orders/steps/clean.py").read_text(), "the files are written")
         self.assertEqual((git(theirs, "rev-list", "--all"), git(self.parts.work, "rev-list", "--all")), ("", ""))
         self.shelf.link = replace(self.shelf.link, folder=str(self.folder), ours=True)
-        git(self.folder, "init", "-q")                                 # um repositório da pessoa dentro do nosso
+        git(self.folder / "steps", "init", "-q")                       # um repositório da pessoa dentro do nosso, em qualquer lugar da pasta
         self.fixed("x = 1\n")
-        self.assertEqual((git(self.folder, "rev-list", "--all"), git(self.parts.work, "rev-list", "--all")), ("", ""))
+        self.assertEqual((git(self.folder / "steps", "rev-list", "--all"), git(self.parts.work, "rev-list", "--all")), ("", ""))
 
 
 class HistoryTests(RunningCase):
+    def test_the_name_of_the_app_is_written_as_it_is(self):
+        self.yes(self.propose(self.on_air() | {CLEAN: b"x = 1\n"}, title="Fix for Andorim Cargas", why="Andorim Cargas has a new portal."))
+        self.yes(self.propose(self.on_air() | {CLEAN: b"x = 2\n"}))
+        self.assertEqual([one.why for one in self.shelf.versions[-2:]], ["Fix for Andorim Cargas: Andorim Cargas has a new portal", "Fix for Clean: the total moved"])
+
     def test_a_folder_that_would_undo_a_fix_says_which_one_and_when(self):
         self.fixed()
         self.clock.pass_(2 * 86400)
@@ -514,6 +556,18 @@ class SettingsTests(RunningCase):
                 self.assertIn(said, self.refused(self.save, node, **values))
         self.assertEqual((self.code["sha256"], (self.folder / "pipeline.json").read_text(), len(self.shelf.versions)), (before, folder, 1))
 
+    def test_what_would_go_live_is_asked_first_and_a_no_changes_nothing(self):
+        before, folder = self.code["sha256"], (self.folder / "pipeline.json").read_text()
+        sure = unittest.mock.Mock(side_effect=Problem("This was not confirmed on this Mac, so nothing changed.", 409))
+        self.assertIn("not confirmed", self.refused(self.changes.settings, "daily-orders", "rates", {"config.base": "EUR"}, PAGE, sure))
+        self.assertEqual((self.code["sha256"], (self.folder / "pipeline.json").read_text(), len(self.shelf.versions)), (before, folder, 1))
+        self.refused(self.changes.settings, "daily-orders", "rates", {"start.every": "5 seconds"}, PAGE, sure)
+        self.assertEqual(sure.call_count, 1, "a value that does not fit asks for nothing")
+
+    def test_a_refused_setting_is_named_as_on_the_screen(self):
+        self.assertEqual(self.refused(self.save, "rates", config__start_from="banana"), 'Not saved. Start from is not valid. Use days, like "60d", or a date, like "2026-01-31".')
+        self.assertTrue(self.refused(self.save, "pipeline", zone="Mars").startswith('Not saved. Zone: "Mars" is not a time zone.'))
+
     def test_what_an_agent_changes_waits_for_the_person_and_two_of_them_add_up(self):
         self.save("rates", AGENT, config__base="EUR")
         said = self.save("rates", AGENT, start__every="1h")
@@ -579,6 +633,14 @@ class RollbackTests(RunningCase):
         self.assertRaises(Refused, self.changes.rollback, "daily-orders", 2, AGENT)
         self.assertIn("is the one that runs", self.refused(self.changes.rollback, "daily-orders", 1, PERSON))
         self.assertIn("no version 9", self.refused(self.changes.rollback, "daily-orders", 9, PERSON))
+
+    def test_going_back_is_told_by_what_it_undid(self):
+        """Voltar ao conserto de Clean tirou um ajuste de Rates: é em Rates que a tela diz que se mexeu."""
+        self.fixed()
+        self.changes.settings("daily-orders", "rates", {"config.base": "EUR"}, PERSON)
+        self.parts.harness.connector.return_value = Report(True, (), "")
+        self.changes.rollback("daily-orders", 2, PERSON)
+        self.assertEqual([one.node for one in self.shelf.versions], ["", "clean", "rates", "rates"])
 
     def test_what_depends_on_an_app_is_tested_first_and_a_version_that_cannot_read_it_stays_out(self):
         self.changes.settings("daily-orders", "rates", {"config.base": "EUR"}, PERSON)

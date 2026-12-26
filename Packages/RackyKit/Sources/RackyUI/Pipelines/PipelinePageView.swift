@@ -100,12 +100,12 @@ struct PipelineCanvasView: View {
                 isFocused = true
             }
         }
-        .overlay(alignment: .bottomLeading) { if canvas.isZoomed { fit } }
         .contentShape(Rectangle())
         .focusable()
         .focused($isFocused)
         .focusEffectDisabled()
         .onKeyPress(phases: [.down, .repeat], action: press)
+        .overlay(alignment: .bottomLeading) { if canvas.isZoomed { fit } }  // por fora do foco: dentro dele o botão herdaria o anel
         .onChange(of: isFocused) { if !isFocused { canvas.showsCursor = false } }
         .onChange(of: controller.canvasFocus) { isFocused = true }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { canvas.place = $0 }
@@ -219,8 +219,10 @@ struct PipelineOpeningView: View {
             HStack(spacing: M.buttonPadding) {
                 ActionButton(.pipelinesRetry, id: .pipelinesRetry) { Text(String(localized: "pipelines.retry", defaultValue: "Try again", bundle: .module)).pipelineFont(.bodyStrong) }
                     .buttonStyle(PipelineButtonStyle(style: .primary))
-                ActionButton(.pipelinesOpenLog, id: .pipelinesOpenLog) { Text("Open log", bundle: .module).pipelineFont(.bodyMedium) }
-                    .buttonStyle(PipelineButtonStyle(style: .outline))
+                if controller.hasLog() {
+                    ActionButton(.pipelinesOpenLog, id: .pipelinesOpenLog) { Text("Open log", bundle: .module).pipelineFont(.bodyMedium) }
+                        .buttonStyle(PipelineButtonStyle(style: .outline))
+                }
             }
         }
     }

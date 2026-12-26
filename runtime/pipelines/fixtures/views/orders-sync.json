@@ -35,6 +35,7 @@
    "style": "plain",
    "icon": "replay",
    "args": {
+    "view": "steps",
     "node": "pipeline",
     "tab": "versions"
    }
@@ -45,6 +46,7 @@
    "style": "plain",
    "icon": "gear",
    "args": {
+    "view": "steps",
     "node": "pipeline",
     "tab": "settings"
    }
@@ -78,7 +80,7 @@
   "count": "96 events today",
   "action": {
    "id": "ui.hold_view",
-   "label": "Pause",
+   "label": "Freeze this line",
    "style": "plain",
    "icon": "pause"
   }
@@ -150,7 +152,7 @@
        "logo": "mac"
       },
       "title": "This Mac",
-      "text": "asks every 5 minutes",
+      "text": "asks every 5 min",
       "tone": "neutral"
      }
     ],

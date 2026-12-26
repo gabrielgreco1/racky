@@ -257,6 +257,9 @@ class CrashTests(StoreCase):
         real = os.write
         with unittest.mock.patch("os.write", side_effect=lambda file, data: real(file, data[:9])):
             self.shelf.log("note", title="written in small pieces")
+        with unittest.mock.patch.object(kept, "_sync", side_effect=full), self.assertRaisesRegex(Problem, "no space left"):
+            kept.save(self.shelf.pack("plans", "p-0123456789ab"), b"a frozen plan")
+        self.assertFalse(self.shelf.pack("plans", "p-0123456789ab").exists())
         with unittest.mock.patch("os.write", side_effect=[4, full]), self.assertRaisesRegex(Problem, "no space left"):
             self.shelf.add_version(Version(0, "abc", "f" * 64, 5.0, "app", "Lost"))
         with unittest.mock.patch.object(kept, "_sync", side_effect=full), self.assertRaisesRegex(Problem, "no space left"):

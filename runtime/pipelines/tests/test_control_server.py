@@ -160,12 +160,13 @@ class OfferedTests(ServerCase):
 
     def test_the_service_knows_which_plan_reached_which_person(self):
         path, key = "/api/panel/hotel-prices/where/hotels/plan", self.web_key()
-        hash = self.ask("GET", path, key=key)[1]["body"]["hash"]
+        doc = self.ask("GET", path, key=key)[1]
+        read = f"p-1/{doc['body']['hash']}"
         self.wait_shown()
-        self.assertEqual(self.examples.shown, [("web", hash)])
+        self.assertEqual(self.examples.shown, [("web", read)])
         self.ask("GET", path, key=self.gate.agent_token)
         self.ask("GET", "/api/home", key=key)
-        self.assertEqual(self.examples.shown, [("web", hash)], "an agent never offers a plan to itself")
+        self.assertEqual(self.examples.shown, [("web", read)], "an agent never offers a plan to itself")
 
     def test_also_when_it_comes_by_the_stream(self):
         connection = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
@@ -173,7 +174,7 @@ class OfferedTests(ServerCase):
         connection.request("GET", "/api/stream?topic=panel/hotel-prices/where/hotels/plan", headers={"Host": f"localhost:{self.server.port}", "Authorization": f"Bearer {self.gate.app_key}"})
         doc = json.loads(connection.getresponse().readline())["doc"]
         self.wait_shown()
-        self.assertEqual(self.examples.shown, [("app", doc["body"]["hash"])])
+        self.assertEqual(self.examples.shown, [("app", f"p-1/{doc['body']['hash']}")])
 
     def wait_shown(self) -> None:
         """O servidor conta depois que a resposta saiu: quem olha na hora pode chegar antes dele."""
@@ -336,6 +337,19 @@ class StreamTests(ServerCase):
             answer.close()
             connection.close()
             time.sleep(0.05)
+
+    def test_what_was_clicked_does_not_wait_for_the_rest_of_the_page(self):
+        """A página inteira usa uma ligação só: a caixa clicada vem primeiro no pedido, e chega antes de as outras ficarem prontas."""
+        real, go = self.examples.document, threading.Event()
+        self.addCleanup(go.set)
+        self.enterContext(unittest.mock.patch.object(self.examples, "document", lambda topic, query, who: (topic == "home" and go.wait(20), real(topic, query, who))[1]))
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+        self.addCleanup(connection.close)
+        connection.request("GET", "/api/stream?topic=connections&topic=home", headers={"Host": f"localhost:{self.server.port}", "Authorization": f"Bearer {self.gate.app_key}"})
+        answer = connection.getresponse()
+        self.assertEqual(json.loads(answer.readline())["topic"], "connections")
+        go.set()
+        self.assertEqual(json.loads(answer.readline())["topic"], "home")
 
     def test_a_topic_that_cannot_open_does_not_take_the_others(self):
         real = self.examples.document

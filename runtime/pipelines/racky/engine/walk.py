@@ -56,10 +56,20 @@ class Walk:
         number = self._shot[0] if self._shot else 0
         return number if not number or self.source.keep else max(number, int(max(unit.at for unit in row.units) * 1000))
 
+    def makers(self, node: model.Node) -> dict[str, float | None]:
+        """Com que nome fica no destino a linha que um passo montou do zero, sem dizer de que registro ela é, e a hora da foto de onde ele a tirou; None
+        quando a hora dela é a do evento. É por aqui que o apagado de uma fonte alcança também a linha que não diz ser dela."""
+        if not self.source.keep:
+            return {self.source.id: None}
+        photo = self._shot[0] / 1000 if self._shot else 0
+        return {id: photo for id in self.pipeline.upstream(node.id) if self.pipeline.node(id).code}
+
     def _visit(self, node: model.Node) -> None:
         started = time.monotonic()
         rows = [row for before in node.after for row in self._from(node, before) if self._passes(node, row)]
         if node.kind == "destination":
+            if self.source.keep and any(row.data.get("_deleted") for row in rows):
+                self._kept()  # para `makers`
             self.out[node.id] = rows
             return  # os nós de depois recebem o que for GRAVADO, quando for gravado
         if node.match:

@@ -108,18 +108,29 @@ private actor Heard {
 
     /// Enquanto chega `ping`, nada caiu, mesmo que nenhum documento mude.
     @Test func aPingKeepsItOpen() async throws {
-        let service = try await FakePipelineService { _ in .lines([Self.home(1)]) }
-        defer { service.stop() }
-        let stream = stream(service, silence: .seconds(2)), heard = Heard()
-        await heard.listen(to: stream)
-        await stream.watch([.home])
-        try await eventually("it opens") { await heard.topics.count == 1 }
-        for n in 0..<10 {
-            service.send(#"{"ping": \#(n)}"#)
-            try await Task.sleep(for: .milliseconds(300))
+        let silence = Duration.seconds(3), clock = ContinuousClock()
+        for _ in 0..<6 {
+            let service = try await FakePipelineService { _ in .lines([Self.home(1)]) }
+            defer { service.stop() }
+            let stream = stream(service, silence: silence), heard = Heard()
+            await heard.listen(to: stream)
+            await stream.watch([.home])
+            try await eventually("it opens") { await heard.topics.count == 1 }
+            let start = clock.now
+            var last = start, gap = Duration.zero
+            while last - start < silence * 1.5 {
+                service.send(#"{"ping": 1}"#)
+                try await Task.sleep(for: .milliseconds(100))
+                gap = max(gap, clock.now - last)
+                last = clock.now
+            }
+            // A máquina parou entre dois `ping`: aí cair estaria certo, e esta volta não diz nada.
+            guard gap < silence / 2 else { continue }
+            #expect(service.requests.count == 1)
+            #expect(await stream.link == .open)
+            return
         }
-        #expect(service.requests.count == 1)
-        #expect(await stream.link == .open)
+        Issue.record("this machine never ran for 5 seconds in a row")
     }
 
     @Test func aRefusalIsToldInTheWordsOfTheService() async throws {
@@ -253,7 +264,8 @@ struct PipelineExampleServiceTests {
         defer { service.stop() }
         let page = try await service.client.page("hotel-prices/where")
         #expect(page.host() == "localhost" && page.port == service.port && page.path() == "/hotel-prices/where")
-        let code = try #require(page.fragment()?.split(separator: "=").last.map(String.init))
+        let fragment = try #require(page.fragment())
+        let code = String(try #require(fragment.split(separator: "=").last))
         #expect(page.query() == nil && code.count > 30, "the code never reaches a server log")
         var open = URLRequest(url: try #require(URL(string: "http://127.0.0.1:\(service.port)/api/session")))
         open.httpMethod = "POST"

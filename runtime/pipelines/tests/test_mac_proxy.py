@@ -191,6 +191,14 @@ class Tunnels(unittest.TestCase):
                 client.close()
                 self.assertIn(" 405 ", line)
 
+    def test_a_step_that_tries_every_address_does_not_fill_the_log(self):
+        made = self.open("127.0.0.1")
+        for target in [f"{number}.x.test:443" for number in range(proxy.TOLD + 30)] + ["x" * 5000 + ":443"]:
+            ask(made.port, target)[0].close()
+        told = made.refusals()
+        self.assertEqual(len(told), proxy.TOLD)
+        self.assertLess(max(map(len, told)), 400)
+
     def test_nobody_answers(self):
         with socket.create_server(("127.0.0.1", 0)) as server:
             port = server.getsockname()[1]

@@ -47,7 +47,7 @@ import Testing
     @Test func aRedirectedHomeHasAFixedEnvironmentItsOwnVaultAndNoKnownCLIFolders() throws {
         let home = UserHome.resolve(environment: [UserHome.environmentKey: "/tmp/some-home"])
         #expect(home.isRedirected && home.url.path == "/tmp/some-home")
-        #expect(home.fixedEnvironment["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin" && home.fixedEnvironment["HOME"] == "/tmp/some-home")
+        #expect(home.fixedEnvironment["PATH"] == "/tmp/some-home/bin:/usr/bin:/bin:/usr/sbin:/sbin" && home.fixedEnvironment["HOME"] == "/tmp/some-home")
         #expect(home.keyring !== VaultKeyring.system, "a redirected home never opens the login Keychain")
         #expect(home.keyring === UserHome.resolve(environment: [UserHome.environmentKey: "/tmp/another"]).keyring, "one key per process, like one Keychain")
         #expect(home.cliSearchHome == nil)
@@ -98,5 +98,34 @@ import Testing
         #expect(service.config.claudeProjects.path == root.appendingPathComponent(".claude/projects").path)
         let report = await service.refreshUsage()
         #expect(report.filesSeen == 2, "exactly the two transcripts of the test home, got \(report.filesSeen)")
+    }
+
+    /// Centenas de ambientes num processo só: cada um que acaba solta as pastas que vigiava. Acima de 10.240 arquivos abertos o macOS nem abre outro programa.
+    @Test func anEnvironmentThatEndsLetsGoOfTheFoldersItWatched() async throws {
+        let ours = "/rkc-\(UInt32.random(in: 0 ... 0xFFFFFF))-"
+        defer { for n in 0 ..< 3 { try? FileManager.default.removeItem(atPath: "/tmp\(ours)\(n)") } }
+        // Só as pastas daqui: as outras suítes rodam no mesmo processo, e abrem e fecham as delas.
+        func watched() -> [String] {
+            (0 ..< Int32(20_000)).compactMap {
+                var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+                guard fcntl($0, F_GETPATH, &path) != -1 else { return nil }
+                let name = String(decoding: path.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
+                return name.contains(ours) ? name : nil
+            }
+        }
+        var most = 0
+        for n in 0 ..< 3 {
+            let env = AppEnvironment(environment: [
+                "RACKY_HOME": "/tmp\(ours)\(n)", "RACKY_USER_HOME": "/tmp\(ours)\(n)/user", "RACKY_SKIP_ONBOARDING": "1",
+                "RACKY_APP_SOCK": "/dev/null/none",  // sem o servidor: ele refaz o socket apagado, e com ele a pasta, até o processo acabar
+            ])
+            await env.start()
+            most = max(most, watched().count)
+            try await env.workspace.store?.close()
+        }
+        #expect(most > 6, "an environment holds its folders while it lives")
+        // O registro e a fila dos hooks de cada um ficam até o processo acabar.
+        for _ in 0 ..< 200 where watched().count > 6 { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(watched().count <= 6, "\(watched())")
     }
 }

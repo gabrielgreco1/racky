@@ -5,22 +5,24 @@ import SwiftUI
 
 private typealias M = PipelineMetrics
 
-/// Nome, vistas, selo, lugares e botões. Quando não cabe numa linha, os botões descem para a segunda.
+/// Nome, vistas, selo, lugares e botões. Quando não cabe numa linha, os lugares ficam só com o logo, depois o cliente só com a letra; se nem assim, os botões descem para a segunda.
 struct PipelineHeaderView: View {
     let page: PipelinePage
     let isNarrow: Bool
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: M.headerGap) { name; choices; badge; Spacer(minLength: 0); places; actions }
+            HStack(spacing: M.headerGap) { name(); choices; badge; Spacer(minLength: 0); places(); actions }
+            HStack(spacing: M.headerGap) { name(); choices; badge; Spacer(minLength: 0); places(isShort: true); actions }
+            HStack(spacing: M.headerGap) { name(isShort: true); choices; badge; Spacer(minLength: 0); places(isShort: true); actions }
             VStack(alignment: .leading, spacing: M.headerRowGap) {
-                HStack(spacing: M.headerGap) { name; choices; badge }
-                HStack(spacing: M.headerGap) { places; actions }
+                HStack(spacing: M.headerGap) { name(); choices; badge }
+                HStack(spacing: M.headerGap) { places(); actions }
             }
             VStack(alignment: .leading, spacing: M.headerRowGap) {
-                name
+                name()
                 HStack(spacing: M.headerGap) { choices; badge }
-                places
+                places()
                 actions
             }
         }
@@ -34,13 +36,13 @@ struct PipelineHeaderView: View {
 
     private var target: PipelineCommand.Target { .pipeline(page.name) }
 
-    private var name: some View {
+    private func name(isShort: Bool = false) -> some View {
         HStack(spacing: M.nameGap) {
             if let client = page.header?.client {
                 Text(verbatim: client.letter).pipelineFont(.clientLetter).foregroundStyle(.white).frame(width: M.client, height: M.client)
                     .background(DS.Color.fromDocument(client.color), in: RoundedRectangle(cornerRadius: M.clientRadius, style: .circular))
-                    .accessibilityHidden(true)
-                PipelineLine(client.name, .titleClient, DS.Color.textSecondary).fixedSize()
+                    .accessibilityHidden(!isShort).accessibilityLabel(Text(verbatim: client.name))
+                if !isShort { PipelineLine(client.name, .titleClient, DS.Color.textSecondary).fixedSize() }
             }
             PipelineNameMenu(name: page.name, menu: page.header?.menu ?? [])
         }
@@ -58,14 +60,14 @@ struct PipelineHeaderView: View {
         if let badge = page.replay?.badge ?? page.header?.badge { PipelineBadgeText(badge: badge) }
     }
 
-    @ViewBuilder private var places: some View {
+    @ViewBuilder private func places(isShort: Bool = false) -> some View {
         if let places = page.header?.places {
             PipelineChoices(
                 label: String(localized: "Place", bundle: .module),
                 items: places.map { place in
                     let choose = PipelineCommand(DocAction(id: "place.choose", label: place.label, args: ["place": .text(place.id)], off: place.off), on: target)
                     return .init(id: place.id, label: place.label, mark: place.logo, isOn: place.selected, off: place.off, a11y: .pipelinesPlace(place.id), action: .pipelinesDo, argument: choose.argument)
-                })
+                }, isShort: isShort)
         }
     }
 
@@ -189,14 +191,16 @@ struct PipelineChoices: View {
     let label: String
     let items: [Item]
     var isSmall = false
+    /// Só o logo do que não está marcado; o nome aparece com o mouse em cima.
+    var isShort = false
 
     var body: some View {
         HStack(spacing: M.choicePadding) {
             ForEach(items) { item in
-                ActionButton(item.action, id: item.a11y, argument: item.argument, tooltip: item.off) {
+                ActionButton(item.action, id: item.a11y, argument: item.argument, tooltip: item.off ?? (isLogo(item) ? item.label : nil)) {
                     HStack(spacing: M.choiceGap) {
                         if let mark = item.mark { PipelineMark(mark, size: M.choiceLogo) }
-                        PipelineLine(item.label, isSmall ? .smallMedium : .bodyMedium, ink(item)).fixedSize()
+                        if !isLogo(item) { PipelineLine(item.label, isSmall ? .smallMedium : .bodyMedium, ink(item)).fixedSize() }
                     }
                 }
                 .buttonStyle(ChoiceStyle(isOn: item.isOn, isSmall: isSmall))
@@ -211,6 +215,7 @@ struct PipelineChoices: View {
         .accessibilityLabel(Text(verbatim: label))
     }
 
+    private func isLogo(_ item: Item) -> Bool { isShort && !item.isOn && item.mark != nil }
     private func ink(_ item: Item) -> Color { item.off != nil ? DS.Color.pipelineOff : item.isOn ? .white : DS.Color.pipelineSecond }
 
     private struct ChoiceStyle: ButtonStyle {

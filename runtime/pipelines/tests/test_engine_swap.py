@@ -78,6 +78,29 @@ class NewCode(Publishing):
         self.assertEqual([row["note"] for row in world.box.rows("orders")], ["new"])
         self.assertEqual(world.incidents(), {})
 
+    def test_the_last_ones_to_meet_the_old_code_go_again_with_the_new_one(self):
+        """Quem está no meio do trabalho só olha a ficha a cada 20 segundos. O que ele erra depois do conserto não pode voltar a esperar por um conserto já feito."""
+        for mode in ("live", "runs"):
+            world = World(self, STEP, mode=mode, files={"steps.py": "def clean(row):\n    return {**row, 'note': row['nope']}\n"})
+            self.order(world, 1)
+            world.minutes(2)
+            [incident] = world.incidents().values()
+            world.engine.swap.look(now=True)
+            real, service = world.code.run, world.another()
+
+            def run(job, real=real, service=service, world=world, incident=incident):
+                if job["do"] == "step" and len(world.sent_code) == 1:  # aprovado bem no meio deste passo
+                    world.sent_code.append(self.publish(world, **{"pipeline/steps.py": "def clean(row):\n    return {**row, 'note': 'new'}\n"}))
+                    service.release(incident["id"])
+                return real(job)
+            world.sent_code = [""]
+            world.code.run = run
+            self.order(world, 2)
+            world.minutes(5)
+            self.assertEqual([row["note"] for row in world.box.rows("orders")], ["new", "new"], mode)
+            self.assertEqual((world.incidents(), world.held()), ({}, 0), mode)
+            world.close()
+
     def test_a_connector_of_racky_comes_in_the_package(self):
         world = World(self, ORDERS)
         connector = (world.folder / "connectors/shop/connector.py").read_text()

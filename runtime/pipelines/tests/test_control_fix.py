@@ -47,6 +47,7 @@ class Case(unittest.TestCase):
         self.addCleanup(self.fix.close)
         self.asked: list[tuple[str, dict[str, Any]]] = []
         self.start: Any = {"session": "s-9", "terminal": "t-9", "state": "working"}
+        self.how = "typed"
         self.parts.bridge.on = True
         self.parts.bridge.ask.side_effect = self.answer
         self.incidents: dict[str, dict[str, Any]] = {"i-1": {**BUG, "first": self.clock(), "last": self.clock()}}
@@ -60,6 +61,7 @@ class Case(unittest.TestCase):
     def make(self) -> None:
         folder = pipeline(self.parts)
         self.name, self.shelf = NAME, self.parts.store.of(NAME)
+        self.shelf.deployment = Deployment("mac", NAME, Account("mac", "mac", "This Mac"), "", "v1", self.clock())
         self.live = model.load(folder)
         self.running = {file: data for file, data in package.files(self.live, "mac").items() if theirs(file)}
         self.place = memory_place("mac", NAME, self.clock())
@@ -79,7 +81,7 @@ class Case(unittest.TestCase):
 
     def answer(self, op: str, args: Mapping[str, Any] | None = None, *, wait: float = 20.0) -> Any:
         self.asked.append((op, dict(args or {})))
-        found = self.start if op == "session.start" else {"how": "typed"} if op == "session.tell" else {}
+        found = self.start if op == "session.start" else {"how": self.how} if op == "session.tell" else {}
         if isinstance(found, Exception):
             raise found
         return found
@@ -178,6 +180,7 @@ class NoticeTests(Case):
         self.settle()
         self.assertEqual(self.repair.incident, "i-4", "the click has no limit")
         self.fix._end(NAME, self.repair.id, "gave_up", "No.")
+        self.assertEqual(self.shelf.lines("build.jsonl")[-1]["title"], "Claude could not fix Clean")
         self.clock.pass_(86400)
         self.assertEqual(len(self.notice()), 5)
 
@@ -223,6 +226,8 @@ class SessionTests(Case):
         self.assertEqual((repair.state, repair.session, repair.node, repair.incident, repair.agent), ("working", "s-9", "clean", "i-1", "claude"))
         [asked] = self.told("session.start")
         self.assertEqual((asked["mode"], asked["folder"], asked["provider"]), ("repair", str(self.folder), "claude"))
+        self.assertTrue(asked["title"].endswith(": fix Clean"), "the person knows the box by its name, not by its id")
+        self.assertEqual([one["title"] for one in self.shelf.lines("build.jsonl")][-1], "Claude is fixing Clean")
         self.assertNotIn("total", asked["prompt"], "nothing from outside in the first message")
         self.assertEqual((self.folder / "code/steps/clean.py").read_bytes(), self.running[CLEAN])
         self.assertTrue((self.folder / "code/connectors/sqlite/connector.py").is_file())
@@ -289,6 +294,26 @@ class SessionTests(Case):
         self.assertTrue((self.folder / "evidence/error.md").is_file())
         self.turn()
         self.assertEqual(self.repair.round, ROUNDS)
+
+    def test_a_busy_terminal_gets_the_answer_when_it_is_free(self):
+        self.begun()
+        self.parts.harness.judge.return_value = BAD
+        self.how = "waits"
+        repair = self.turn()
+        self.fix.heard("s-9", {"state": "asks", "text": "There is a message you did not finish."})
+        self.settle()
+        self.assertEqual((repair.state, self.repair.state, len(self.told())), ("working", "working", 1))
+        self.how = "typed"
+        self.fix.heard("s-9", {"state": "idle"})
+        self.settle()
+        self.assertEqual((self.told()[1], self.repair.round), (self.told()[0], 1), "the same words, and not one more try")
+        self.assertEqual(self.turn().round, 2)
+        self.assertEqual(len(self.told()), 3)
+
+    def test_a_turn_that_ended_before_racky_knew_its_name(self):
+        self.parts.bridge.pushed.return_value = {"state": "idle", "said": "Done."}
+        self.assertEqual((self.begun().state, self.repair.round), ("ready", 1))
+        self.assertEqual(self.told("notify")[0]["open"], f"panel/{NAME}/steps/clean/fix")
 
     def test_it_says_that_it_cannot(self):
         self.begun()
@@ -499,8 +524,19 @@ class TerminalTests(Case):
         self.fix._end(NAME, self.fix.start(NAME, "i-1", "claude").id, "gave_up", "No.")
         self.assertTrue(old.is_dir())
         self.clock.pass_(2 * 86400)
-        self.fix.start(NAME, "i-1", "claude")
-        self.assertEqual((old.exists(), old.with_suffix(".zip").exists(), len(self.shelf.repairs)), (False, False, 3))
+        self.incidents = {}                                  # também quando nada mais quebra
+        self.fix.tick()
+        self.assertEqual((old.exists(), old.with_suffix(".zip").exists(), len(self.shelf.repairs)), (False, False, 2))
+
+    def test_the_pipeline_was_removed(self):
+        """Nada mais roda: quem consertava para, e as linhas da pessoa que estavam na pasta saem com o resto."""
+        self.notice()
+        self.shelf.deployment = None
+        self.fix.tick()
+        self.assertEqual((self.repair.state, self.repair.text), ("stopped", "The pipeline was removed, so this fix is not needed."))
+        self.assertEqual(self.told("session.end"), [{"session": "s-9"}])
+        self.fix.tick()
+        self.assertFalse(self.folder.exists())
 
     def test_nobody_came_back(self):
         self.fix.start(NAME, "i-1", "claude")

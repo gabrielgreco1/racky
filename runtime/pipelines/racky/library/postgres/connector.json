@@ -10,8 +10,8 @@
   "auth": {"provider": "postgres"},
   "settings": [
     {"name": "table", "title": "Table", "hint": "Like orders or sales.orders."},
-    {"name": "query", "title": "Query", "hint": "To read more than a table, like select id, total, updated_at from orders."},
-    {"name": "cursor", "title": "What changes", "hint": "The column that says what changed, like updated_at or id. Empty reads all."}
+    {"name": "query", "title": "Query", "hint": "To read more than a table, like select id, total, updated_at from orders.", "on": "read"},
+    {"name": "cursor", "title": "What changes", "hint": "The column that says what changed, like updated_at or id. Empty reads all.", "on": "read"}
   ],
   "asks": {"every": "5m", "about": "With a column that changes, only new and changed rows. Rows deleted in the database are not noticed."},
   "gives": {"rows": {"about": "One row per row of the table or query, with its own columns.", "key": [], "fields": {}}},

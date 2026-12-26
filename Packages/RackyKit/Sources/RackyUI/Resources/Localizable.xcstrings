@@ -1,24 +1,24 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "%lld pipelines run on this Mac. They stop when Racky quits.": {
+    "%@ and %@ run on this Mac. They stop when Racky quits.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld pipelines run on this Mac. They stop when Racky quits."
+            "value": "%@ and %@ run on this Mac. They stop when Racky quits."
           }
         }
       }
     },
-    "1 pipeline runs on this Mac. It stops when Racky quits.": {
+    "%@ runs on this Mac. It stops when Racky quits.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "1 pipeline runs on this Mac. It stops when Racky quits."
+            "value": "%@ runs on this Mac. It stops when Racky quits."
           }
         }
       }
@@ -129,6 +129,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "This is the first page"
+          }
+        }
+      }
+    },
+    "This page has no secure connection, so Racky did not open it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page has no secure connection, so Racky did not open it."
           }
         }
       }
@@ -17377,17 +17388,6 @@
         }
       }
     },
-    "%@: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@: %@"
-          }
-        }
-      }
-    },
     "%@: More": {
       "extractionState": "manual",
       "localizations": {
@@ -17494,6 +17494,105 @@
           "stringUnit": {
             "state": "translated",
             "value": "This is not in the pipeline any more."
+          }
+        }
+      }
+    },
+    "%lld others": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld others"
+          }
+        }
+      }
+    },
+    "1 app": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 app"
+          }
+        }
+      }
+    },
+    "%lld apps": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld apps"
+          }
+        }
+      }
+    },
+    "%@ becomes %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ becomes %@"
+          }
+        }
+      }
+    },
+    "Being fixed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Being fixed"
+          }
+        }
+      }
+    },
+    "Being built": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Being built"
+          }
+        }
+      }
+    },
+    "Being built, %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Being built, %@"
+          }
+        }
+      }
+    },
+    "Paused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused"
+          }
+        }
+      }
+    },
+    "pipelines.new": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New"
           }
         }
       }

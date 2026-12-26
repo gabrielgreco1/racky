@@ -12,6 +12,7 @@ from __future__ import annotations
 import collections
 import contextlib
 import itertools
+import json
 import os
 import random
 import unittest
@@ -20,8 +21,12 @@ from dataclasses import dataclass, field
 from typing import Any
 from unittest import mock
 
+from racky.engine import swap
+from racky.places import package
 from racky.ports import PlaceError
 from tests.memory_place import Crash
+from tests.test_engine_shape import FEED, SHEET, SHOP
+from tests.test_engine_keep import BOTH, STEPS
 from tests.test_engine_world import World, box, check, source, step, without
 
 STEP = '''
@@ -506,6 +511,203 @@ class Nights(Patient):
         arrived = collections.Counter(entry["file"] for run in runs if run["why"] == "arrival" for entry in run["inputs"]["shop"])
         self.assertEqual((len(arrived), set(arrived.values()) - {1}), (len(shop), set()), said)
         self.assertEqual((world.incidents(), world.left(), state.dump("active"), state.dump("inbox:shop"), world.place.queue.waiting), ({}, [], {}, {}, []), said)
+
+
+OTHER = SHEET.replace('"app": "sheet"', '"app": "feed"').replace('"Sheet"', '"Feed"')
+RENAMED = {f"connectors/{app}/connector.json": told.replace(f'"{old}": {{', f'"{old}": {{"from": "{old}|{new}", ')
+           for app, told, old, new in (("shop", SHOP, "amount", "total_amount"), ("sheet", SHEET, "plan", "tier"), ("feed", OTHER, "plan", "tier"))}
+LOST, ODD = {"Shop stopped sending amount", "Sheet stopped sending plan", "Feed stopped sending plan"}, "One stopped on an error"
+
+
+class Kept(Patient):
+    """Duas listas guardadas que se procuram: o pedido acha as pessoas de agora, e a pessoa que muda refaz os pedidos. No fim, seja qual for a ordem em que
+    tudo chegou, cada pedido que ainda existe tem o último valor e os nomes de agora, e os apagados não estão lá."""
+
+    def test_random_crashes(self):
+        for seed in SEEDS:
+            for mode, nodes in itertools.product(("live", "runs"), BOTH[:2]):
+                with fate(seed) as chance:
+                    self.story(seed, chance, mode, nodes)
+
+    def story(self, seed: int, chance: random.Random, mode: str, nodes: list[dict[str, Any]]) -> None:
+        world, truth = World(self, nodes, files=STEPS, mode=mode), Truth()
+        world.rough, world.place.queue.limit = True, 0
+        world.place.queue.mix, world.place.queue.repeat = chance, lambda: chance.random() < 0.1
+        rate = chance.choice((0.0, 0.005, 0.02, 0.05))
+        life = Life(world, lambda n, name, write: chance.choice(KINDS) if chance.random() < rate else None)
+        last: dict[tuple[str, str], tuple[float, str]] = {}
+        for n in range(chance.randrange(5, 25)):
+            source, type, field = chance.choice((("people", "customers/update", "name"), ("shop", "orders/updated", "amount"), ("shop", "orders/delete", "")))
+            at, id = world.clock.at - chance.choice((0, 0, 0, 1, 30, 400)) + n * 0.01 - 0.997, str(chance.randrange(1, 5))
+            life.post(truth, source, f"{source}-{n}", body={"id": id, **({field: f"{n}.00"} if field else {})}, type=type, at=at)
+            last[source, id] = max(last.get((source, id), (0, "")), (at, f"{n}.00" if field else ""))
+            for _ in range(chance.randrange(4)):
+                life.turn(chance.choice((1, 2, 10)))
+            world.clock.pass_time(chance.choice((0, 0, 1, 40)))
+        life.calm(lambda: True)
+        world.place.queue.repeat = lambda: False
+        world.restart()
+        world.minutes(20)
+        for incident in world.state.dump("incident"):  # uma corrida em que se morreu vezes demais espera a pessoa mandar continuar
+            world.engine.release(incident)
+        world.minutes(20)
+        names = ",".join(sorted(said for (source, _), (_, said) in last.items() if source == "people")) or None
+        orders = {(id, said, names) for (source, id), (_, said) in last.items() if source == "shop" and said}
+        self.assertEqual({(row["order_id"], row["amount"], row.get("names")) for row in world.box.rows("orders")}, orders, f"seed {seed} {mode} {nodes[2]['id']}, {life.deaths} deaths")
+        self.assertEqual((world.held(), world.left(), world.place.queue.waiting, world.incidents()), (0, [], [], {}), f"seed {seed} {mode}")
+        world.close()
+
+
+class Changing(Patient):
+    """O app troca o nome de um campo, ou para de mandar e volta, e no meio disso entram versões novas do código: uma que quebra em alguns pedidos, e a que
+    conserta tudo. Três jeitos de ler um app: o aviso, a lista inteira de cada vez, e só o que mudou. Tudo cai em volta, também quem aprova."""
+
+    def test_live(self):
+        for seed in SEEDS[::2]:
+            with fate(seed) as chance:
+                self.story(seed, chance, "live")
+
+    def test_in_runs(self):
+        for seed in SEEDS[::2]:
+            with fate(seed) as chance:
+                self.story(seed, chance, "runs")
+
+    def story(self, seed: int, chance: random.Random, mode: str) -> None:
+        start = {} if mode == "runs" else {"every": "5m"}
+        nodes = [source("shop", tables=["orders"]), source("sheet", start=start), source("feed", start=start, config={"sheet": "-"}), step("one", "shop"),
+                 step("two", "one"), box("orders", "two", key=["order_id"]), box("log", "two", how="append"), box("plans", "sheet", key=["email"]),
+                 box("visits", "feed", key=["email"])]
+        self.world = world = World(self, nodes, mode=mode, **({"schedule": {"every": "1h"}} if mode == "runs" else {}), files={
+            **self.code("first"), "connectors/feed/connector.py": FEED, "connectors/feed/connector.json": OTHER})
+        nodes[2]["config"]["sheet"] = str(world.folder / "feed.json")
+        world.restart()
+        world.rough, world.place.queue.limit = True, 0
+        world.place.queue.mix, world.place.queue.repeat = chance, lambda: chance.random() < 0.1
+        rate = chance.choice((0.0, 0.002, 0.005, 0.01))  # aqui uma soma tem centenas de idas ao estado: com mais que isto nenhuma chegaria ao fim
+        self.chance, self.truth, self.told, self.sheet, self.pages = chance, Truth(), {}, [], []
+        self.life = Life(world, lambda n, name, write: chance.choice(KINDS) if chance.random() < rate else None)
+        comes_back = chance.random() < 0.5
+        now, said = None if comes_back else "tier", f"seed {seed}, {mode}, {'comes back' if comes_back else 'renamed'}"
+
+        self.lists("plan", "plan 0", 5)
+        self.life.post(self.truth, "shop", "o", type="orders/create", at=world.clock.at,
+                       body=[self.order(number, "paid", "amount") for number in range(30)])  # ela já vendia antes, e o valor sempre veio
+        self.calm(set())
+        for number in (1, 2):
+            self.lists("plan", f"plan {number}", 15)
+            self.orders(2, "amount")
+            self.calm(set())
+        self.lists(now, "plan 3", 15)
+        self.orders(4, now and "total_amount")
+        self.publish(self.code("second", odd="odd"))  # e bem no meio entra um código que quebra em alguns pedidos
+        self.orders(5, now and "total_amount", odd=True)
+        self.calm(LOST - {"Feed stopped sending plan"})  # quinze linhas ainda podem ser de três pedidos
+        self.lists(now, "plan 4", 15)
+        self.calm(LOST)
+        if comes_back:
+            self.lists("plan", "plan 5", 15)
+            self.orders(3, "amount")
+            self.publish(self.code("third"))
+            self.orders(3, "amount", odd=True)
+        else:
+            self.publish({**self.code("third"), **RENAMED})
+            self.orders(3, "total_amount", odd=True)
+            self.lists("tier", "plan 5", 15)
+        self.calm({"Shop sends amount again"} if comes_back else set())
+        self.check(f"{said}, {self.life.deaths} deaths", comes_back)
+        world.close()
+
+    def code(self, note: str, odd: str = "nothing") -> dict[str, str]:
+        """Dois passos e um arquivo auxiliar: o de uma versão nunca pode aparecer na outra. `odd`: o estado em que esta versão quebra."""
+        return {"steps.py": f"import helpers\n\ndef one(row):\n    if row['status'] == '{odd}':\n        raise ValueError('an odd order')\n"
+                            f"    return {{**row, 'one': '{note}'}}\n\ndef two(row):\n    return {{**row, 'two': helpers.NOTE}}\n",
+                "helpers.py": f"NOTE = '{note}'\n"}
+
+    def order(self, number: int, status: str, name: str | None) -> dict[str, Any]:
+        self.told[str(number)] = {"order_id": str(number), "status": status, "amount": f"{number}.50" if name else None}
+        return {"id": number, "status": status, **({name: f"{number}.50"} if name else {})}
+
+    def orders(self, many: int, name: str | None, odd: bool = False) -> None:
+        for number in range(len(self.told), len(self.told) + many):
+            body = self.order(number, self.chance.choice(("odd", "paid")) if odd else "paid", name)
+            self.life.post(self.truth, "shop", f"o{number}", type="orders/create", at=self.world.clock.at - self.chance.uniform(0.01, 100), body=body)
+            self.world.clock.pass_time(self.chance.choice((0.1, 5, 40)))
+            for _ in range(self.chance.randint(0, 2)):
+                self.life.turn(self.chance.randint(1, 10))
+
+    def lists(self, name: str | None, plan: str, many: int) -> None:
+        """A lista inteira troca de plano, e a que só conta o que mudou ganha uma página. O app escreve do jeito de hoje tudo que ele tem."""
+        def says(row: dict[str, str]) -> dict[str, str]:
+            return {"email": row["email"], **({name: row["plan"]} if name else {})}
+        self.sheet = [{"email": f"s{number}@x.com", "plan": plan} for number in range(8)]
+        self.pages.append([{"email": f"f{len(self.pages)}.{number}@x.com", "plan": plan} for number in range(many)])
+        self.world.fill([says(row) for row in self.sheet])
+        (self.world.folder / "feed.json").write_text(json.dumps([[says(row) for row in page] for page in self.pages]))
+        self.filled = self.world.clock.at
+        self.world.clock.pass_time(0.5)
+
+    def calm(self, titles: set[str]) -> None:
+        """Até tudo ter sido lido, trabalhado e contado, com só estes problemas abertos, e talvez o do código que quebra."""
+        world = self.world
+
+        def quiet() -> bool:
+            if world.engine.pipeline.mode == "live":
+                read = all(world.state.dump("cursor").get(id, {}).get("at", 0) > self.filled for id in ("sheet", "feed"))
+            else:
+                runs = world.state.dump("run").values()
+                for run in runs:
+                    if run["state"] == "failed" and not any((node["error"] or {}).get("kind") == "bug" for node in run["nodes"].values()):
+                        self.life.do(lambda: world.engine.resume(run["id"]))
+                read = any(run["started"] > self.filled for run in runs) and all(run["state"] in ("done", "failed") for run in runs)
+            return read and {*world.incidents()} - {ODD} == titles and all(one.get("void") for one in world.state.dump("batch").values())
+        self.life.calm(quiet)
+
+    def publish(self, files: dict[str, str]) -> None:
+        """O que o serviço faz quando a pessoa aprova: guarda o pacote e solta o que cada erro segurou. Se ele cai no meio, ela pede de novo."""
+        world = self.world
+
+        def apply() -> bool:
+            content = {**package.files(world.pipeline(), "aws"), **{f"pipeline/{name}": text.encode() for name, text in files.items()}}
+            swap.publish(world.place, content, by="Ana", why="fix", now=world.clock.at)
+            engine = world.another()
+            engine.swap.look(now=True)
+            for id, about in world.state.dump("incident").items():
+                if about["state"] == "open" and (about["kind"] != "shape" or files.keys() & RENAMED.keys()):
+                    engine.release(id)
+                    engine.again(id, {name.split("/")[1] for name in files if name.startswith("connectors/")})
+                    if about.get("run") and engine.runs.read(about["run"])["state"] == "failed":
+                        engine.resume(about["run"])
+            return True
+        for _ in range(200):
+            if self.life.do(apply):
+                return
+            world.clock.pass_time(1)
+        raise AssertionError("nobody could approve")
+
+    def check(self, said: str, comes_back: bool) -> None:
+        world, repeated = self.world, self.truth.counts["repeated"]
+        world.place.queue.repeat = lambda: False
+        world.restart()
+        world.minutes(70)
+        world.settle()
+        self.orders(1, "amount" if comes_back else "total_amount")
+        world.minutes(3)
+        orders = {row["order_id"]: row for row in world.box.rows("orders")}
+        self.assertEqual({id: {name: row.get(name) for name in ("order_id", "status", "amount")} for id, row in orders.items()}, self.told, said)
+        self.assertEqual({row["one"] == row["two"] for row in [*orders.values(), *world.box.rows("log")]}, {True}, said)
+        self.assertEqual(orders[str(len(self.told) - 1)]["one"], "third", said)
+        self.assertEqual(sorted(row["order_id"] for row in world.box.rows("log")), sorted(self.told), said)
+        self.assertEqual(without(world.box.rows("plans")), without(self.sheet), said)
+        self.assertEqual(without(world.box.rows("visits")), without([row for page in self.pages for row in page]), said)
+        lost = sum(one["amount"] is None for one in self.told.values())
+        self.assertEqual((world.held(), world.count().get("held", 0), world.count().get("repeated", 0)), (lost, lost, repeated), said)
+        for incident in world.incidents().values():
+            self.assertEqual((incident["title"], incident["waiting"]), ("Shop sends amount again", lost), said)
+            world.engine.discard(incident["id"], by="Ana")
+        world.minutes(2)
+        world.settle(30)  # a corrida que a última batida abriu, se deu a hora
+        waiting = [one for one in world.place.queue.waiting if json.loads(one.text)["t"] != "poll"]  # a próxima pergunta de cada lista já pode estar marcada
+        self.assertEqual((world.incidents(), world.held(), world.left(), waiting, world.state.dump("active")), ({}, 0, [], [], {}), said)
 
 
 if __name__ == "__main__":

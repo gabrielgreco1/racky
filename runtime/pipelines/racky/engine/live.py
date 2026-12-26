@@ -7,11 +7,14 @@ incidente. Num pipeline de corridas não há caminho a fazer aqui: o que chegou 
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
+import json
 import time
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from racky import model
+from racky import model, values
 from racky.engine import desk, hold, trace
 from racky.engine.books import Tally
 from racky.engine.desk import Batch, Task
@@ -43,7 +46,8 @@ class Live:
     def work(self, source: model.Node, tasks: list[Task], deadline: float) -> set[str]:
         """Faz as tarefas de uma fonte juntas. Devolve os destinos que ficaram com linhas para descarregar."""
         batch = self._engine.desk.open(deadline)
-        mine = [task for task in self._engine.kit.each(lambda task: self.take(task, batch), tasks) if task]
+        near = {task.nonce: task.message.body for task in tasks if "body" in task.message.body}
+        mine = [task for task in self._engine.kit.each(lambda task: self.take(task, batch, near), tasks) if task]
         if not mine:
             return set()
         with self._engine.desk.care(batch, mine):
@@ -55,13 +59,18 @@ class Live:
         there = [task for task in mine if not task.repeat]
         intake = Intake(engine, source, tally, deadline)
         opened = intake.open(there)
+        if intake.short and engine.swap.old():
+            return self._anew(mine, batch)
+        came = opened
         if source.kind == "source":
             opened = intake.unseen(opened)
         units = {id(task): some for task, (some, _) in zip(there, opened)}
         rows = [row for _, some in opened for row in some]
+        new = {id(row) for row in rows}
+        fill = [row for task, (_, some) in zip(there, came) for row in some if source.keep and task.message.body.get("fill") and id(row) not in new]
         waits = source.kind == "source" and engine.pipeline.mode == "runs"
         if source.keep and not waits:
-            intake.keep(rows)
+            intake.keep([*fill, *rows])  # `fill`: o que já passou antes de a fonte ter `keep` só entra na tabela guardada
         rows, out = [row for row in rows if not row.units[0].trouble and passes(source, row.data)], {}
         if waits:
             engine.runs.expect(source, rows)
@@ -69,6 +78,8 @@ class Live:
             walk = Walk(engine, source, rows, tally, deadline)
             walk.run()
             tally.data["staged"], out = sorted(engine.landing.deliver(batch, walk)), walk.out
+        if any(unit.trouble for some in units.values() for unit in some) and engine.swap.old():
+            return self._anew(mine, batch)
         for task in mine:
             if task.repeat:
                 tally.count("repeated")
@@ -85,9 +96,29 @@ class Live:
         tally.node(source.id, engine.now(), rows=rows, seconds=time.monotonic() - started, calls=len(there), **more)
         return set(tally.data["staged"]) if engine.desk.close(batch, mine, tally.data) else set()
 
-    def take(self, task: Task, batch: Batch) -> Task | None:
-        """A tarefa, se for nossa. O resto é respondido aqui mesmo."""
+    def _anew(self, mine: list[Task], batch: Batch) -> set[str]:
+        """Um conserto entrou enquanto este lote andava com o código velho, que não leu tudo ou errou. Quem solta o que esperava pelo conserto já passou, e isto
+        ficaria para trás: nada conta, e tudo anda de novo já, com o código de agora."""
+        tally = Tally(self._engine.kit.day())
+        for task in mine:
+            task.put, task.send = [], []
+            if task.repeat:
+                tally.count("repeated")
+            else:
+                task.again_in(0, tries=task.tries, left=task.left)
+                task.then["first"] = task.first
+        self._engine.desk.close(batch, mine, tally.data)
+        return set()
+
+    def take(self, task: Task, batch: Batch, near: Mapping[str, dict[str, Any]] = {}) -> Task | None:
+        """A tarefa, se for nossa. O resto é respondido aqui mesmo. `near`: os avisos que vieram junto com ela."""
         said = self._engine.desk.claim(task, batch)
+        if said == desk.REPEATED:
+            other = self._other(task, near.get(task.before["nonce"]), batch.until)
+            if other is None:
+                task.until, said = self._engine.now() + 5, desk.BUSY
+            elif other is not task:
+                task, said = other, self._engine.desk.claim(other, batch)
         if said == desk.REPEATED:
             task = desk.repeated(task)
             said = self._engine.desk.claim(task, batch)
@@ -96,6 +127,28 @@ class Live:
         task.wait = max(1.0, task.until - self._engine.now() + 1) if said == desk.BUSY else None
         self._engine.desk.answer(task)
         return None
+
+    def _other(self, task: Task, first: dict[str, Any] | None, until: float) -> Task | None:
+        """Este id já veio. Disse a mesma coisa? Então é a mesma tarefa: o app mandou de novo. Se as linhas são outras (o id escolhido é o do pedido, e não o do
+        aviso), é outro aviso, com um nome que sai do que ele diz. None: o primeiro ainda nem foi guardado, e só depois dá para saber."""
+        body = task.message.body
+        first, this = (one if one and "body" in one else self._saved(file) for one, file in ((first, task.before.get("file")), (body, body["file"])))
+        if first is None and "file" in task.before and task.before["state"] != "done":
+            return None
+        if not first or not this or _said(first) == _said(this):
+            return task
+        intake = Intake(self._engine, self._engine.pipeline.node(body["source"]), Tally(""), until)
+        with contextlib.suppress(Trouble):  # quem não dá para ler fica segurado com o motivo, como qualquer aviso
+            if intake.brings(first) == intake.brings(this):
+                return task
+        mark, (path, _, kind) = digest(_said(this)), body["file"].rpartition(".")
+        name = f"{body['id']}~{mark}"
+        message = dataclasses.replace(task.message, body={**body, "body": this["body"], "id": name, "file": f"{path}.{mark}.{kind}"})
+        return Task(message, task.part, safe_key(name), task.nonce)
+
+    def _saved(self, file: str | None) -> dict[str, Any] | None:
+        kept = self._engine.kit.files.get(file) if file else None
+        return json.loads(kept) if kept else None
 
     def _end(self, task: Task, batch: Batch, source: model.Node, units: list[Unit], tally: Tally, took: float) -> None:
         """Como a tarefa terminou. Uma linha que falhou não muda o fim das outras."""
@@ -180,7 +233,7 @@ class Live:
         connector = self._engine.pipeline.connectors[source.connector or ""]
         template = connector.says.get(kind) or connector.says.get(table)
         if template:
-            return fill(template, row)[:200]
+            return fill(template, row).rstrip(" ,;:")[:200]     # o que falta no fim da frase não deixa a vírgula dele
         return kind if kind != table else named(connector, rows[0]) or "1 row"
 
     def _name(self, source: model.Node, unit: Unit) -> str:
@@ -196,3 +249,7 @@ def _place(source: model.Node, task: Task, now: float) -> str:
 
 def slow(node: model.Node) -> Trouble:
     return Trouble("retry", "There was not enough time for this. Make the step faster, or let it do less.", title=f"{node.title} takes too long")
+
+
+def _said(event: Mapping[str, Any]) -> str:
+    return values.dumps([event["type"], event["query"], event["body"]])

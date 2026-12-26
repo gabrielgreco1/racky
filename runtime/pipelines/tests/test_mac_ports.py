@@ -292,6 +292,13 @@ class WhoHoldsAMessage(OnDisk):
         self.later += 10
         self.assertEqual([message.body["n"] for message in self.queue.receive(5, 10)], [1, 2, 3])
 
+    def test_a_mac_whose_date_was_ahead_and_came_back(self):
+        self.later += 365 * 86400
+        self.queue.send([{"n": 1}], delay=20)
+        self.later -= 365 * 86400
+        self.queue.send([{"n": 2}], delay=3600)
+        self.assertEqual([message.body for message in self.queue.receive(5, 10)], [{"n": 1}])
+
     def test_who_waits_knows_when_to_look_again(self):
         self.assertEqual(self.queue.pause(60), 60)
         self.queue.news.clear()

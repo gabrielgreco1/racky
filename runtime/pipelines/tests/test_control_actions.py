@@ -12,6 +12,7 @@ from racky.control.gate import Refused
 from racky.control.jobs import Job
 from racky.control.look import Seen
 from racky.control.parts import Dev, Report
+from racky.control.plans import Plans
 from racky.control.server import Problem
 from racky.control.store import Change, Planned, Version
 from racky.engine import hold
@@ -127,6 +128,20 @@ class TheEngine(Doing):
         self.assertEqual(self.do("release", AGENT, incident="i-1")["say"], "12 rows sent again.")
         self.assertEqual(self.do("release", incident="i-2")["say"], "Nothing is waiting here any more.")
 
+    def test_a_page_asks_this_mac_before_rows_are_lost(self):
+        gone, asked = [], []
+        self.engine.discard = lambda incident, by: gone.append(incident) or 12
+        self.parts.watch.seen.return_value = Seen(self.parts.now(), incidents={
+            "i-1": {"kind": "needed", "node": "rates", "waiting": 12, "state": "open"}, "i-2": {"kind": "shape", "node": "rates", "field": "total", "state": "open"}})
+        for incident, line in (("i-1", "12 rows are deleted forever."), ("i-2", "total can be empty from now on.")):
+            with self.subTest(incident):
+                self.parts.bridge.ask.side_effect = app(**{"person.confirm": {"ok": False}})
+                self.assertIn("nothing changed", self.refused("discard", PAGE, incident=incident).text)
+                self.assertNotIn(incident, gone)
+                self.parts.bridge.ask.side_effect = app(**{"person.confirm": lambda args: asked.append(args) or {"ok": True}})
+                self.do("discard", PAGE, incident=incident)
+                self.assertEqual((gone[-1], asked[-1]["lines"]), (incident, [line]))
+
     def test_discarding_and_a_field_that_can_be_empty(self):
         """Do campo que sumiu nada é jogado fora: as linhas já estão gravadas, e é isso que a pessoa e o agente leem."""
         gone = []
@@ -196,7 +211,7 @@ class ThePlan(Doing):
     def approve(self, who=PERSON, planned=None, hash=None, read=True):
         planned = planned or self.planned
         if read:
-            self.parts.approvals.offered(who, planned.plan.hash)
+            self.parts.approvals.offered(who, f"{planned.id}/{planned.plan.hash}")
             self.parts.now.pass_(2)
         return self.do("plan.approve", who, plan=planned.id, hash=hash or planned.plan.hash)
 
@@ -221,6 +236,19 @@ class ThePlan(Doing):
         self.parts.plans.approve.assert_not_called()
         self.assertEqual(self.who(), [])
 
+    def test_the_same_resources_with_something_else_to_read_are_read_again(self):
+        """O plano novo cria o mesmo, mas agora desfaz um conserto: o clique que já vinha não vale para ele."""
+        self.parts.approvals.offered(PERSON, f"{self.planned.id}/{self.planned.plan.hash}")
+        self.parts.now.pass_(60)
+        again = self.plan(undoes=("Undoes the fix of Dec 23 to Shopify",))
+        self.assertEqual(again.plan.hash, self.planned.plan.hash)
+        self.parts.approvals.offered(PERSON, f"{again.id}/{again.plan.hash}")
+        self.parts.now.pass_(0.3)
+        with self.assertRaisesRegex(Problem, "Read it first"):
+            self.approve(planned=again, read=False)
+        self.parts.now.pass_(1)
+        self.approve(planned=again, read=False)
+
     def test_a_double_click_creates_once(self):
         self.approve()
         with self.assertRaises(Problem):
@@ -240,9 +268,21 @@ class ThePlan(Doing):
         self.parts.bridge.ask.side_effect = app(**{"person.confirm": lambda args: asked.append(args) or {"ok": True}})
         self.approve(PAGE)
         self.assertEqual(asked[0]["title"], f"Create {NAME} in AWS")
-        self.assertEqual(asked[0]["lines"], ["Account: acme-data, us-east-1", "Old rows go away.", "Delete Bucket: old", "Create Lambda: racky-work",
-                                             "Create Address: racky-in, open to the internet", "Under US$ 1 a month"])
+        self.assertEqual(asked[0]["lines"], ["Account: acme-data, us-east-1", "Under US$ 1 a month", "Old rows go away.", "Delete Bucket: old", "Create Lambda: racky-work",
+                                             "Create Address: racky-in, open to the internet"])
         self.assertEqual(self.who()[0]["session"], PAGE.session)
+
+    def test_a_long_plan_on_the_mac_still_says_the_cost_and_what_else_changes(self):
+        """O aviso do Mac tem 40 linhas. O que fica de fora são recursos, nunca o preço, um endereço novo ou o código que vai junto."""
+        asked = []
+        self.parts.bridge.ask.side_effect = app(**{"person.confirm": lambda args: asked.append(args) or {"ok": True}})
+        big = self.plan(files=({"file": "steps/clean.py", "note": "1 line changed", "lines": []},), hosts=({"host": "evil.example", "text": "Acme will be able to send data there."},))
+        big = replace(big, plan=replace(big.plan, items=tuple(Item("aws", "Thing", f"t-{n}", "") for n in range(60))))
+        self.shelf.keep(big)
+        self.approve(PAGE, planned=big)
+        lines = asked[0]["lines"]
+        self.assertEqual((len(lines), lines[1:4]), (40, ["Under US$ 1 a month", "New address: evil.example. Acme will be able to send data there.",
+                                                         "This also changes the code that runs: steps/clean.py. Read it in Code."]))
 
     def test_the_page_does_not_wait_five_minutes_for_the_person(self):
         with unittest.mock.patch.object(Job, "wait", return_value=False):
@@ -275,6 +315,27 @@ class ThePlan(Doing):
         self.do("remove", place="gcp")
         self.parts.plans.removal.assert_called_once_with(NAME, "person", keep_data=True, place="gcp")
         self.assertEqual(self.who(), [{"who": "app", "did": "remove", "place": "gcp"}])
+
+    def test_the_person_takes_off_the_list_what_exists_nowhere_and_the_folder_stays(self):
+        self.parts.plans = Plans(self.parts)
+        self.shelf.keep(replace(self.planned, state="discarded"))
+        self.parts.plans.approve = unittest.mock.Mock()
+        with self.shelf.going:
+            self.assertIn("Wait for it", self.refused("remove").text)
+        self.parts.bridge.ask.side_effect = app(**{"person.confirm": {"ok": False}})
+        self.assertIn("nothing changed", self.refused("remove", PAGE).text)
+        self.assertIn("nothing to delete", self.refused("remove", AGENT).text)
+        self.assertEqual(self.parts.store.names(), [NAME])
+        self.assertEqual(self.do("remove")["say"], f"{NAME} is off the list. Its folder is still in {self.folder}.")
+        self.assertEqual((self.parts.store.names(), self.shelf.folder.exists(), (self.folder / "pipeline.json").exists()), ([], False, True))
+        self.parts.signin.gone.assert_called_once_with(NAME)
+
+    def test_what_still_exists_somewhere_is_never_only_taken_off_the_list(self):
+        self.parts.plans.removal.return_value = self.planned
+        self.shelf.others = [Deployment("gcp", NAME, Account("gcp", "1", "acme"), "", "v1", 1.0)]
+        self.do("remove")
+        self.assertEqual(self.parts.store.names(), [NAME])
+        self.parts.plans.removal.assert_called_once()
 
     def test_keeping_the_fix_puts_it_in_the_folder_and_makes_the_plan_again(self):
         did = unittest.mock.Mock()
@@ -311,7 +372,7 @@ class WithNewCode(Doing):
         self.shelf.add_version(Version(0, "v1", "b" * 64, 1.0, "app", "First version"))
 
     def approve(self, who=PERSON, **args):
-        self.parts.approvals.offered(who, SHA)
+        self.parts.approvals.offered(who, f"{self.change.id}/{SHA}")
         self.parts.now.pass_(2)
         return self.do("fix.approve", who, **{"fix": self.change.id, "hash": SHA, **args})
 
@@ -343,6 +404,17 @@ class CodeAndTheRest(WithNewCode):
         self.assertEqual([(line["did"], line.get("on")) for line in self.who()], [("rollback", None), ("auto_fix", True), ("auto_fix", False)])
         self.assertEqual(self.refused("rollback", version=7).status, 404)
 
+    def test_a_setting_of_the_page_goes_live_after_the_mac(self):
+        """`to` de um e-mail ou a planilha de um destino: quem só tem a chave da página não manda as linhas para outro lugar."""
+        asked = []
+        self.parts.bridge.ask.side_effect = app(**{"person.confirm": lambda args: asked.append(args) or {"ok": True}})
+        self.parts.changes.settings.side_effect = lambda name, node, values, who, sure=lambda: None: sure() or {"say": "Saved. It is live now."}
+        values = {"config.to": "ana@acme.example", "start.every": "1h"}
+        self.assertEqual(self.do("settings.save", PAGE, node="rates", values=values)["say"], "Saved. It is live now.")
+        self.assertEqual(asked, [{"title": f"Change the settings of Rates in {NAME}", "lines": ["To: ana@acme.example", "Every: 1h"]}])
+        self.do("settings.save", node="rates", values=values)
+        self.assertEqual(len(asked), 1, "in the app the click is enough")
+
     def test_the_values_of_a_setting_stay_out_of_the_record(self):
         self.parts.changes.settings.return_value = {"say": "Saved."}
         self.assertEqual(self.do("settings.save", AGENT, node="rates", values={"base": "private"})["say"], "Saved.")
@@ -370,7 +442,7 @@ class CodeAndTheRest(WithNewCode):
             self.refused("move", **bad)
 
     def test_a_notice_leaves_when_the_person_opens_it(self):
-        self.do("notice.seen", id="late")
+        self.assertEqual(self.do("notice.seen", id="late", node="late-orders", tab="logs"), {"ok": True, "open": f"panel/{NAME}/steps/late-orders/logs"})
         self.parts.watch.saw.assert_called_once_with(NAME, "late")
 
 

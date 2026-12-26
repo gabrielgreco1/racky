@@ -71,7 +71,7 @@ public struct HomeDoc: Decodable, Equatable, Sendable {
     /// A frase da barra de status; nil = nada para dizer.
     public var status: String?
     /// Pipelines ligados neste Mac: param junto com o app (`LiveProcessCounts.pipelines`).
-    public var here: Int
+    public var here: [String]
     public var needs: [Need]
     public var new: DocAction?
     public var pipelines: [Pipeline]
@@ -84,7 +84,7 @@ public struct HomeDoc: Decodable, Equatable, Sendable {
         let doc = try DocReader(decoder)
         rev = doc.count("rev")
         status = doc.maybe("status", as: Status.self)?.text
-        here = max(0, doc.count("here"))
+        here = doc.list("here")
         needs = doc.list("needs")
         new = doc.maybe("new")
         pipelines = doc.list("pipelines")

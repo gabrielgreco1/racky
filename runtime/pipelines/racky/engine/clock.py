@@ -53,8 +53,9 @@ class Clock:
         code, health, moved = (self._kit.state.get("meta", name) for name in ("code", "health", "now"))
         known, seen = health.data if health else {}, moved.data["n"] if moved else 0
         version = code.data["version"] if code else self._engine.swap.version
-        idle = (known.get("version"), known.get("seen")) == (version, seen) and self._kit.now() < known["next"]
-        return None if idle else seen, dict(known)
+        if (known.get("version"), known.get("seen")) == (version, seen) and self._kit.ahead(known["next"]):
+            return None, known
+        return seen, {name: value for name, value in known.items() if name != "looked" or value <= self._kit.now()}
 
     def _look(self, health: dict[str, Any]) -> tuple[bool, float, list[Exception]]:
         """Tudo que o relógio faz. Devolve se está pausado, quando olhar de novo e o que deu errado."""
@@ -87,6 +88,7 @@ class Clock:
             return None
         doc = state.get("meta", "schedule")
         last = doc.data["slot"] if doc else now - LATE  # a primeira vez de um relógio de nuvem já é na hora marcada
+        back = last > now + LATE  # a data do Mac estava adiantada e voltou: conta daqui em diante
         slots = schedule.slots(last, now)
         if slots and not (doc and self._running(doc.data["run"])):
             missed = len(slots) - (slots[-1] > now - LATE)
@@ -95,12 +97,12 @@ class Clock:
             self._keep("meta", "schedule", doc, {"slot": slots[-1], "run": run})
         elif slots:
             return 0
-        elif doc is None:
-            self._keep("meta", "schedule", doc, {"slot": int(now), "run": 0})
+        elif doc is None or back:
+            self._keep("meta", "schedule", doc, {"slot": int(now), "run": doc.data["run"] if doc else 0})
         return schedule.next(now)
 
     def _running(self, run: int) -> bool:
-        return bool(run) and self._engine.runs.read(run)["state"] in ("running", "waiting")
+        return bool(run) and self._engine.runs.going(run)
 
     def _leftovers(self) -> None:
         """Uma mensagem guardada por quem ainda achava que estava pausado."""
@@ -113,12 +115,12 @@ class Clock:
         """Manda perguntar a esta fonte, se é hora. A ficha só anda depois da mensagem: morrer no meio pergunta de novo, não deixa de perguntar."""
         state, now = self._kit.state, self._kit.now()
         doc = state.get("source", node.id)
-        if doc:
+        if doc and doc.data["slot"] <= now + LATE:  # mais que isto é a data do Mac, que estava adiantada e voltou
             last = doc.data["slot"]
             slots = timing.slots(last, now)
         else:  # quem pergunta de tempos em tempos já pergunta agora; quem tem hora marcada espera a hora
             last, slots = None, timing.slots(now - timing.every, now) if timing.every else []
-        if doc is None and not slots:
+        if last is None and not slots:
             self._keep("source", node.id, doc, {"slot": int(now)})
         if not slots:
             return timing.next(now)
@@ -145,8 +147,8 @@ class Clock:
         return 0 if self._engine.books.waiting() else None
 
     def _flush(self) -> float | None:
-        now, waits = self._kit.now(), {node.id: self._engine.flush.due(node) for node in self._engine.pipeline.of("destination")}
-        ready = [id for id, at in waits.items() if at is not None and at <= now]
+        waits = {node.id: self._engine.flush.due(node) for node in self._engine.pipeline.of("destination")}
+        ready = [id for id, at in waits.items() if at is not None and not self._kit.ahead(at)]
         if ready:
             self._kit.queue.send([{"t": "flush", "to": id} for id in ready])
         return min((at for at in waits.values() if at is not None), default=None)

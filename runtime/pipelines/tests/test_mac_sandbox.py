@@ -87,6 +87,24 @@ def fat(ctx):
     kept = b"x" * 400_000_000
     time.sleep(30)
 
+def fill(ctx):
+    for number in range(100):
+        with (ctx.scratch / str(number)).open("wb") as file:
+            for _ in range(100):
+                file.write(b"x" * 1_000_000)
+
+def mounted(name):
+    count = getattr(ctypes.CDLL(None, use_errno=True), name)(None, 0, 2)
+    if count < 0:
+        raise PermissionError(name)
+
+def well(ctx):
+    os.chdir(ctx.scratch)
+    for _ in range(1000):
+        os.mkdir("d")
+        os.chdir("d")
+    os.chdir(ctx.scratch)
+
 def leave(ctx):
     os._exit(7)
 
@@ -175,6 +193,7 @@ class WhatAStepReaches(Caged):
             f"open({str(self.code / '.git' / 'config')!r}).read()",
             "open('/etc/passwd').read()",
             "os.listdir('/Applications')",
+            "mounted('getfsstat')",
         ])
 
     def test_what_the_service_has_in_its_environment_does_not_go_in(self):
@@ -389,6 +408,14 @@ class WhenAStepGoesWrong(Caged):
         self.assertEqual((error["kind"], error["text"]), ("bug", "This step was stopped: it used more than 200 MB of memory."))
         self.works(box, "fat")
 
+    def test_disk(self):
+        """Um laço que baixa sem parar enche o disco da pessoa em segundos, e aí nenhum programa dela consegue gravar."""
+        box = self.box()
+        with mock.patch.object(sandbox, "WRITTEN", 200 * 1024 * 1024):
+            error = self.error(box, "fill")
+        self.assertEqual((error["kind"], error["text"]), ("bug", "This step was stopped: it wrote more than 0.2 GB to the disk of this Mac."))
+        self.works(box, "fill")
+
     def test_a_process_that_ends_without_an_answer(self):
         box = self.box()
         error = self.error(box, "leave")
@@ -406,6 +433,12 @@ class WhenAStepGoesWrong(Caged):
                 self.assertEqual((error["kind"], error["text"]), ("bug", "This step wrote an answer Racky does not understand."))
         self.works(box, "forge")
 
+    def test_a_message_of_many_megabytes(self):
+        """O worker corta o texto antes de mandar. Quem escreve direto na saída não corta, e isto iria para a memória do serviço e para o banco."""
+        box = self.box()
+        line = json.dumps({"log": "x" * 5_000_000, "level": "info", "at": 1})
+        self.assertEqual(len(next(box.run(self.job("forge", config={"line": line})))["log"]), 2000)
+
     def test_an_answer_too_big(self):
         with mock.patch.object(sandbox, "LARGEST", 100_000):
             error = self.error(self.box(), "forge", config={"line": '{"value": "' + "x" * 200_000 + '"}'})
@@ -419,6 +452,9 @@ class WhenAStepGoesWrong(Caged):
         box = self.box()
         self.value(box, "mess", config={"outside": str(outside)})
         self.works(box, "mess")
+        box = self.box()
+        self.value(box, "well")  # mais fundo do que o Python 3.11 consegue apagar
+        self.works(box, "well")
         self.assertEqual((os.listdir(outside), outside.stat().st_mode & 0o777), (["kept"], 0o755))
 
     def test_a_step_nobody_wants_anymore(self):

@@ -178,6 +178,42 @@ class Kept(unittest.TestCase):
                     lambda: world.send("shop", {"id": 1}, type="orders/delete", at=world.clock.at - 3))
         self.assertEqual(world.box.rows("orders"), [])
 
+    def test_an_order_that_was_deleted_leaves_whatever_the_step_does(self):
+        """Muito passo monta a linha de novo, só com as colunas que quer. A linha não diz mais de que registro é, e o apagado tem que sair do mesmo jeito."""
+        built = {"steps.py": STEPS["steps.py"] + "def built(rows):\n    return [{'order_id': row['order_id'], 'amount': row['amount']} for row in rows]\n"}
+        alone = [source("shop", tables=["orders"]), step("built", "shop"), box("orders", "built", key=["order_id"])]
+        for nodes, mode in ((alone, "live"), (alone, "runs"), *((nodes, "live") for nodes in BOTH)):
+            with self.subTest(nodes[-2]["id"], mode=mode):
+                world = World(self, nodes, files=built, mode=mode)
+                for id in (1, 2):
+                    world.send("shop", {"id": id, "amount": "5.00"}, type="orders/create")
+                    world.settle(120)
+                world.send("shop", {"id": 1}, type="orders/delete")
+                world.settle(120)
+                self.assertEqual([row["order_id"] for row in world.box.rows("orders")], ["2"])
+
+    def test_deleted_twice_with_a_change_of_the_middle_that_comes_last(self):
+        world = self.world(BOTH[1])
+        for type, at in (("delete", 30), ("delete", 10), ("updated", 20)):
+            world.send("shop", {"id": 1, "amount": "5.00"}, type=f"orders/{type}", at=world.clock.at - at)
+            world.settle()
+        for type, at in (("delete", 9), ("delete", 5), ("updated", 7)):
+            world.send("shop", {"id": 2, "amount": "5.00"}, type=f"orders/{type}", at=world.clock.at - at)
+            world.settle()
+        self.assertEqual((world.box.rows("orders"), self.held(world)), ([], {"shop": 0}))
+
+    def test_a_person_that_was_deleted_is_not_an_order_without_a_number(self):
+        """O destino é de pedidos: não há nada da pessoa para apagar nele, e nada para a pessoa que olha a tela consertar."""
+        for nodes, mode in ((BOTH[0], {}), (BOTH[0], {"mode": "runs"})):
+            with self.subTest(**mode):
+                world = self.world(nodes, **mode)
+                world.send("shop", {"id": 1, "amount": "5.00"}, type="orders/create")
+                self.person(world, 2, "Bia", world.clock.at)
+                world.settle(120)
+                self.person(world, 2, "", world.clock.at, "customers/delete")
+                world.settle(120)
+                self.assertEqual(([row["order_id"] for row in world.box.rows("orders")], world.incidents(), world.held()), (["1"], {}, 0))
+
     def test_a_late_event_does_not_change_a_table_that_is_already_ahead(self):
         for nodes in BOTH:
             with self.subTest(nodes[2]["id"]):

@@ -47,6 +47,7 @@ class FakeEngine:
         self.done, self.failed, self.deadlines, self.ticks, self.said = [], [], [], [], []
         self.gate = threading.Event()
         self.waiting = 0
+        self.books = mock.Mock()
 
     def work(self, messages, deadline):
         for message in messages:
@@ -224,6 +225,17 @@ class Messages(OnThisMac):
                 local.place.queue.send([{"n": 2}])
                 self.soon(lambda: local.problem is None)
                 local.close()
+
+    def test_the_last_message_leaves_nothing_to_add_up(self):
+        """A tela diz quantos ainda esperam pela soma: quem trabalha por último a faz, sem esperar o minuto do relógio."""
+        here = self.start()
+        self.waits(here)
+        here.place.queue.send([{"n": 1, "wait": True}, {"n": 2}])
+        self.soon(lambda: here.engine.done == [2])
+        time.sleep(0.1)
+        here.engine.books.settle.assert_not_called()       # ainda há quem trabalhe
+        here.engine.gate.set()
+        self.soon(lambda: here.engine.books.settle.called)
 
     def test_nothing_to_do_costs_nothing(self):
         here = self.start()

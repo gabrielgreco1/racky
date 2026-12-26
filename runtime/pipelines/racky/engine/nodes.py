@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import collections
 import itertools
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -18,7 +18,7 @@ from racky.engine.books import Tally
 from racky.engine.desk import Task
 from racky.engine.hands import Trouble, hurried
 from racky.engine.intake import Intake, Row, Unit, passes
-from racky.engine.kit import GRACE, KEEP, PIECE, Kit, day, digest
+from racky.engine.kit import GRACE, KEEP, PIECE, Kit, day, digest, stamp
 from racky.engine.landing import joined, moment
 from racky.engine.match import Match, people
 from racky.engine.rows import row_key
@@ -88,19 +88,34 @@ class Nodes:
         shift.notes["raw"] = self._raw(shift)
         files = [(file, entry.get("only")) for entry in shift.notes["raw"] for file in raw_files(entry)]
         intake, bad, kept = Intake(self._engine, node, shift.tally, shift.deadline, hold=False, day=shift.day), [], []
+        asked = any("prefix" in entry for entry in shift.notes["raw"])
+        last: dict[str, int] = {}   # registro → o lugar da última linha dele no que esta leitura trouxe
+        moved: set[int] = set()     # as de antes: a lista mudou enquanto era lida, e o mesmo registro veio em duas páginas
+        gone: dict[int, Row] = {}   # lugar → o que o app apagou, numa fonte que guarda as linhas
         for at in range(0, len(files), SIDE):
             tasks = [Task(Message("", {"t": "rows", "source": node.id, "file": file, "only": only}), "", "") for file, only in files[at: at + SIDE]]
             for units, rows in intake.open(tasks):
                 bad += [(unit.trouble, unit.data) for unit in units if unit.trouble]
                 kept += rows if node.keep else ()
-                out.add(values.encode({**row.data, "_trace": [row.units[0].trace]} for row in rows if passes(node, row.data)))
+                good = []
+                for row in rows:
+                    if asked and row.record in last:
+                        moved.add(last.pop(row.record))
+                    if node.keep and row.data.get("_deleted"):
+                        gone[out.rows + len(good)] = row
+                    if passes(node, row.data):
+                        last |= {row.record: out.rows + len(good)} if asked and row.record else {}
+                        good.append({**row.data, "_trace": [row.units[0].trace]})
+                out.add(values.encode(good))
+        if kept:  # de uma vez: cada gravação refaz o arquivo inteiro
+            intake.keep(kept)
+            shift.notes["photo"] = self._engine.keep.photo()
+            bad += [(row.units[0].trouble, row.data) for row in kept if row.units[0].trouble]
+        out.drop(moved | {place for place, row in gone.items() if row.late})  # o app já disse outra coisa depois de apagar: não há o que apagar
         if fetched := shift.notes.get("keep"):  # o que abriu a corrida não diz o que o app manda hoje
             whole = fetched["cursor"] is None or self._anew(node)
             title = self._engine.pipeline.connectors[node.connector or ""].title
             intake.reading.into(shift.tally.data, node.id, title, shift.run["started"], past=not whole and self._cursor(node) is None, whole=whole)
-        if kept:  # de uma vez: cada gravação refaz o arquivo inteiro
-            intake.keep(kept)
-            bad += [(row.units[0].trouble, row.data) for row in kept if row.units[0].trouble]
         self._leave_out(shift, bad, out.rows)
         if intake.changes:
             shift.notes["changes"] = intake.changes
@@ -136,13 +151,18 @@ class Nodes:
                 state.put("cursor", part, kept, expect=version, ttl=KEEP)
             if late:
                 raise Later(0)  # o resto das páginas, ou a limpeza delas, com o tempo inteiro
-        shift.notes["keep"] = {"cursor": kept["cursor"]}
+        shift.notes["keep"] = {"cursor": kept["cursor"], "kept": node.keep}
         return [entry for entry in kept["raw"] if entry["pages"]]
 
     def _cursor(self, node: model.Node) -> Any:
-        """De onde perguntar."""
+        """De onde perguntar. Quem ganhou `keep` depois de já ter lido recomeça uma vez, para a tabela guardada ter também as linhas antigas."""
         doc = None if self._anew(node) else self._kit.state.get("cursor", node.id)
-        return doc.data.get("cursor") if doc else None
+        return doc.data.get("cursor") if doc and not (node.keep and not doc.data.get("kept") and not self._appends(node)) else None
+
+    def _appends(self, node: model.Node) -> bool:
+        """Um destino que só acrescenta ficaria com as linhas antigas duas vezes."""
+        pipeline = self._engine.pipeline
+        return any(one.how == "append" and node.id in pipeline.upstream(one.id) for one in pipeline.of("destination"))
 
     def _anew(self, node: model.Node) -> bool:
         """Um destino que troca a tabela inteira precisa de tudo de novo a cada corrida."""
@@ -197,9 +217,12 @@ class Nodes:
         node = shift.node
         if self._kit.now() > shift.deadline:
             raise Trouble("stop", f'This did not finish in {node.timeout} seconds. Give it a longer "timeout", or "runs": "job".', mark="timeout")
-        with self._engine.keep.shot() as (_, kept):
-            made = self._engine.hands.call(node, node.kind, shift.deadline, batch=batch, keep=kept, **shift.job, **more)
-        return made or {"types": {}, "rows": []}
+        with self._engine.keep.shot() as (photo, kept):
+            made = self._engine.hands.call(node, node.kind, shift.deadline, batch=batch, keep=kept, **shift.job, **more) or {"types": {}, "rows": []}
+        shift.notes["photo"] = photo
+        if photo and any(self._engine.pipeline.node(id).keep for id in self._engine.pipeline.upstream(node.id)):  # como em `Walk._together`
+            made = {**made, "rows": [{"_source": node.id, "_at": stamp(photo / 1000), **row} if "_source" not in row else row for row in made["rows"]]}
+        return made
 
     def _match(self, shift: Shift, out: Output) -> None:
         """Dá a cada linha o id da pessoa. Quando duas pessoas viram uma, o que isso muda em cada destino já fica na porta dele."""
@@ -215,6 +238,16 @@ class Nodes:
             landing.stage(to, f"run-{shift.number}-{node.id}-{shift.mine['turn']}", lines)
         match.close()
         self._leave_out(shift, lost, out.rows)
+
+    def _makers(self, shift: Shift) -> Callable[[Row], dict[str, float | None]]:
+        """Como `Walk.makers`: aqui a linha montada do zero tem a hora da corrida, ou a da foto quando o passo pode ter olhado as linhas guardadas."""
+        pipeline, nodes = self._engine.pipeline, shift.run["nodes"]
+        steps = [id for id in pipeline.upstream(shift.node.id) if pipeline.node(id).code]
+
+        def made(row: Row) -> dict[str, float | None]:
+            photo = nodes.get(row.data.get("_source") or "", {}).get("photo") or max((one.get("photo") or 0 for one in nodes.values()), default=0)
+            return {id: photo / 1000 for id in steps} if photo else {shift.node.after[0]: shift.run["at"]}
+        return made
 
     def _record(self, row: Mapping[str, Any]) -> str:
         """O registro no app de onde esta linha veio, enquanto os passos não tiraram a chave dela."""
@@ -243,7 +276,7 @@ class Nodes:
                 self._write(shift, target, [row for batch in batches for row in batch["rows"]], kept)
             size = target.size({"size": kept.get("size")})  # uma vez por corrida cabe sempre
             shift.tally.data["wrote"] = {"to": node.id, "rows": shift.notes.get("written", 0), "total": size["size"], "at": self._kit.now()}
-        self._engine.turns.end(turn, ready=target.columns, at=max(at, kept.get("at", 0)), **size)
+        self._engine.turns.end(turn, ready=target.ready or kept.get("ready"), at=max(at, kept.get("at", 0)), **size)
         if self._engine.pipeline.next(node.id) and node.when:
             for batch in batches:
                 out.add(batch)
@@ -256,15 +289,20 @@ class Nodes:
         if node.how == "merge":
             pipeline = self._engine.pipeline
             by_person = any(one.match and node in people(pipeline, one) for one in pipeline.nodes)
-            moments = [moment(row, run["at"]) for row in rows] if by_person else range(len(rows))  # na mesma corrida, a última linha é a que vale
+            # Um aviso atrasado abre uma corrida mais nova que a do certo: aí quem decide é a hora de cada linha, contra a que a tabela já ouviu
+            known = by_person or any(one.webhook and one.id in pipeline.upstream(node.id) for one in pipeline.of("source"))
+            moments = [moment(row, run["at"]) for row in rows] if known else range(len(rows))  # na mesma corrida, a última linha é a que vale
+            seen = max((run["nodes"][id].get("photo") or 0 for id in pipeline.upstream(node.id) if pipeline.node(id).code), default=0)  # como em `Walk.seen`
             units = [Unit(_REDO, None, at, next(iter(row.get("_trace") or ()), "")) for at, row in zip(moments, rows)]
-            lines = self._engine.landing.merge(node, [Row(row, [unit], self._record(row)) for row, unit in zip(rows, units)], node.after[0], v=None if by_person else v)
+            lines = self._engine.landing.merge(node, [Row(row, [unit], self._record(row)) for row, unit in zip(rows, units)], node.after[0],
+                                               v=None if known else v, seen=lambda row: seen, makers=self._makers(shift))
             bad = [(unit.trouble, unit.data) for unit in units if unit.trouble]
             if by_person:  # junto vai o que as pessoas que viraram uma só deixaram na porta, desta corrida ou de uma que parou antes daqui
                 left = [file.key for file in files.list(f"stage/{node.id}/")]
                 lines = _newest([*(line for data in self._kit.each(files.get, left) for line in values.from_lines(data or b"")), *lines])
         else:
-            lines = _each_once(node.id, run["origin"], rows, v)
+            passed = {trace.key(entry["file"]) for entries in (run["inputs"] or {}).values() for entry in entries if entry.get("again")}
+            lines = _each_once(node.id, run["origin"], [row for row in rows if not _passed(row, passed)], v)
         if lines or node.how == "replace" and target.columns:
             target.prepare(kept)
             for at in range(0 if left else shift.mine.get("sent", 0), max(1, len(lines)), ROWS):
@@ -334,6 +372,20 @@ class Output:
             self._size += len(text) + 1
         self.rows += len(batch["rows"])
 
+    def drop(self, places: set[int]) -> None:
+        """Tira estas linhas, contadas desde a primeira."""
+        if not places:
+            return
+        self.close()
+        first = 0
+        for file in self.files:
+            head, *rows = (self._kit.files.get(file) or b"").splitlines()
+            left = [row for place, row in enumerate(rows, first) if place not in places]
+            if len(left) < len(rows):
+                self._kit.files.put(file, b"\n".join([head, *left]) + b"\n", type="application/x-ndjson")
+            first += len(rows)
+        self.rows -= len(places)
+
     def close(self) -> None:
         if self._lines:
             self.files.append(f"{self._prefix}-{len(self.files) + 1:04d}.jsonl")
@@ -360,6 +412,12 @@ def _files(shift: Shift, *only: str) -> list[str]:
 
 def _together(batches: Iterable[Some]) -> Some:
     return values.encode(row for batch in batches for row in values.decode(batch))
+
+
+def _passed(row: Mapping[str, Any], files: Collection[str]) -> bool:
+    """Se tudo de que esta linha saiu já foi acrescentado por outra corrida. O rastro tem até cinco: com cinco, pode haver mais, e na dúvida ela vai."""
+    traces = row.get("_trace") or ()
+    return 0 < len(traces) < 5 and all(one in files for one in traces)
 
 
 def _each_once(node: str, origin: int, rows: Iterable[Mapping[str, Any]], v: int) -> list[dict[str, Any]]:

@@ -56,6 +56,8 @@ class ScreensTest(Case):
         self.assertEqual({one["id"] for one in doc["items"]}, {file.parent.name for file in model.LIBRARY.glob("*/connector.json")})
         self.assertEqual([one["id"] for one in doc["yours"]], ["@daily-orders/acme"])
         self.assertEqual(doc["yours"][0]["mark"], {"letters": "AC"})
+        (self.root / "connectors/acme/connector.json").write_text(json.dumps(ACME | {"title": "Acme ERP"}))
+        self.assertEqual(self.apps.library()["yours"][0]["mark"], {"letters": "AE"}, "the same letters as in the drawing")
 
     def test_a_search_finds_or_offers_to_build(self) -> None:
         found = self.apps.add("daily-orders", "source", "", "shopify")

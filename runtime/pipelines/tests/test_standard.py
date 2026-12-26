@@ -68,6 +68,13 @@ class StandardTests(unittest.TestCase):
             with self.subTest(auth=auth):
                 self.assertEqual({path: str(one) for path, one in self.check(auth=auth).items()}, {})
 
+    def test_a_site_says_which_page_shows_the_data(self):
+        """É a que um conserto abre no dia em que ela muda."""
+        site = {"kind": "site", "auth": None}
+        for docs, bad in ((["https://help.acme.example/api"], True), (["https://help.acme.example/api", "https://api.acme.example/orders"], False)):
+            self.assertEqual([one.message for one in self.check(**site, docs=docs).values()], ["has no page of this site."] * bad)
+        self.assertEqual(self.check(docs=["https://help.acme.example/api"]), {})   # um app com API é consertado pela resposta dela
+
     def test_only_a_destination_asks_to_write(self):
         self.write("connectors/acme_erp/connector.py", CODE + "".join(f"\ndef {name}: ...\n" for name in ("prepare(ctx)", "write(ctx, rows)", "read(ctx, limit)", "count(ctx)")))
         self.assertEqual(self.check(auth={"provider": "google", "scopes": {"*": ["a"], "write": ["b"]}}, writes={"how": ["append"]}), {})
@@ -147,6 +154,15 @@ class StandardTests(unittest.TestCase):
         with mock.patch.dict(os.environ, RACKY_CONTROL_DEV=""):
             self.assertEqual(len(self.check(hosts=[*GOOD["hosts"], "shop.localhost:9"], auth=auth)), 4)
 
+    def test_a_comment_that_python_runs(self):
+        hidden = "# coding: utf-7\n# rounds +AAo-import subprocess\n"
+        for file in ("connectors/acme_erp/connector.py", "connectors/acme_erp/helper.py", "steps/clean.py"):
+            before = (self.root / file).read_bytes() if (self.root / file).exists() else None
+            self.write(file, hidden + (before or b"").decode())
+            with self.subTest(file):
+                self.assertIn("it is not written in UTF-8", "; ".join(one.message for one in standard.check_pipeline(self.root)[1]))
+            (self.root / file).write_bytes(before) if before else (self.root / file).unlink()
+
     def test_a_letter_nobody_sees(self):
         for hidden in ("\u202e", "\u2066", "\u200b", "\ufeff"):
             with self.subTest(hidden=hidden):
@@ -166,7 +182,7 @@ class StandardTests(unittest.TestCase):
         self.assertEqual(list(self.check(built={"tested": "real"})), ["connector.json: built"])
         self.assertEqual(list(self.check(title="Acme Enterprise Planning")), ["connector.json: short"])
         self.assertEqual(self.check(title="Acme Enterprise Planning", short="Acme"), {})
-        for one, path in (({"name": "a"}, ""), ({"name": "a", "title": "A", "type": "colour"}, ".type"), ({"name": "a", "title": "A", "type": "choice"}, ".options"),
+        for one, path in (({"name": "a"}, ""), ({"name": "a", "title": "A", "type": "colour"}, ".type"), ({"name": "a", "title": "A", "type": "choice"}, ".options"), ({"name": "a", "title": "A", "on": "reading"}, ".on"),
                           ({"name": "a", "title": "A", "default": 1}, ".default")):
             self.assertEqual(list(self.check(settings=[one])), [f"connector.json: settings[0]{path}"])
 

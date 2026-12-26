@@ -269,7 +269,9 @@ private struct PipelineMessage: View {
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     if let title = message.title, !title.isEmpty { PipelineWrap(title, .bodyMedium) }
-                    if let text = message.text, !text.isEmpty { PipelineWrap(text, .body, DS.Color.textSecondary) }
+                    if let text = message.text, !text.isEmpty {
+                        PipelineWrap(PipelineWrap.filled(text, .body, width: M.agent - M.paddingH * 2 - A.dot - A.fact), .body, DS.Color.textSecondary)
+                    }
                 }
             }
             .accessibilityElement(children: .combine)

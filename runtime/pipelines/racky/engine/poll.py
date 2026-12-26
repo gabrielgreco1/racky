@@ -4,7 +4,9 @@ Cada página vira um arquivo em `raw/`, depois uma mensagem `rows`, e só então
 `known:` descarta o que já passou: pode repetir, nunca falta. Uma página igualzinha à da vez passada (uma planilha que ninguém mexeu) nem vira mensagem.
 
 `cursor/<fonte>` = {"cursor", "at", "pages", "past", "first"}. `past` são os cursores dos dias de antes, [hora, cursor]: com o código consertado, `again`
-volta a um deles e lê de novo o que o código errado leu. `first`: a primeira leitura, ou a que recomeçou, ainda não chegou ao fim.
+volta a um deles e lê de novo o que o código errado leu. `first`: a primeira leitura, ou a que recomeçou, ainda não chegou ao fim. `kept`: as linhas dela
+vão para `keep` desde o começo; `fill`, enquanto a leitura que as busca não acaba. `good`: o dia e a versão das respostas guardadas em `answers/`.
+`read`: a vez que trouxe linhas por último e os arquivos delas. Se ela morreu depois de o cursor andar, ninguém as traz de novo, e a próxima conta por ela.
 """
 
 from __future__ import annotations
@@ -61,27 +63,42 @@ class Poll:
         """Lê até o fim, ou até o tempo acabar. `Conflict` sobe: outro processo assumiu esta fonte, e o que já foi guardado vale para ele."""
         doc = self._kit.state.get("cursor", node.id)
         kept, version = (_dated(doc.data, self._kit.now()), doc.version) if doc else ({}, ABSENT)
-        begun = before = self._kit.now()
+        kept = _kept(kept, node.keep, bool(doc))
+        begun = self._kit.now()
+        before = max(begun, kept.get("at", 0) + 0.001)  # a data do Mac pode ter voltado, e o que vem agora é o mais novo
         started, marks, old, began = time.monotonic(), [], kept.get("pages") or [], kept.get("cursor")
-        first = kept.pop("first", began is None)
-        reading = shape.Reading(gives(self._engine.pipeline, node))
+        first, fill = kept.pop("first", began is None), kept.pop("fill", False)
+        due = f"{self._kit.day()} {self._engine.swap.version}"
+        answers: list[Any] | None = [] if kept.get("good") != due else None
+        reading, slot = shape.Reading(gives(self._engine.pipeline, node)), task.message.body["slot"]
+        read = self._uncounted(node, kept.pop("read", None), slot)
+        for file in read:
+            for table, row in values.from_lines(self._kit.files.get(file) or b"")[1:]:
+                reading.add(table, row, file)
         try:
             if task.deaths >= DEATHS:
                 raise crashed()
-            for page in self._engine.hands.pages(node, deadline, cursor=kept.get("cursor"), attempt=task.tries + 1):
+            for page in self._engine.hands.pages(node, deadline, answers, cursor=kept.get("cursor"), attempt=task.tries + 1):
                 lines = trace.rows_of(page)
                 marks.append(digest(values.dumps(lines)) if lines else "")
-                files = self._keep(node, f"{batch.id}.{len(marks)}", before, page) if lines and marks[-1:] != old[len(marks) - 1:len(marks)] else []
+                files = self._keep(node, f"{batch.id}.{len(marks)}", before, page, fill) if lines and marks[-1:] != old[len(marks) - 1:len(marks)] else []
                 for at, (table, row) in enumerate(lines):
                     reading.add(table, row, files[at // trace.LINES] if files else "")
-                kept = {**kept, "cursor": page["cursor"], "at": self._kit.now()}
+                kept = {**kept, "cursor": page["cursor"], "at": max(self._kit.now(), before)}
                 past = first and page["cursor"] is not None  # quem não tem cursor lê sempre tudo: nenhuma leitura é a primeira
-                version = self._kit.state.put("cursor", node.id, {**kept, "first": True} if past else kept, expect=version)
-                before = self._kit.now()
+                read = [*read, *files][-PAGES:]
+                if read and page["cursor"] is not None and not first:
+                    kept["read"] = {"slot": slot, "files": read}
+                version = self._kit.state.put("cursor", node.id, {**kept, **_going(first=past, fill=fill)}, expect=version)
+                before = max(self._kit.now(), before)
             cut = hurried(begun, deadline, self._kit.now())
             past = first and kept.get("cursor") is not None
-            if marks[:PAGES] != old or past and not cut:
-                self._kit.state.put("cursor", node.id, {**kept, "pages": marks[:PAGES], "at": self._kit.now(), **({"first": True} if past and cut else {})},
+            good = bool(answers) and any(marks) and reading.usual(self._kit, node.id)
+            if good:
+                self._engine.hands.good(node, answers or [])
+                kept["good"] = due
+            if marks[:PAGES] != old or (past or fill) and not cut or good:
+                self._kit.state.put("cursor", node.id, {**kept, "pages": marks[:PAGES], "at": max(self._kit.now(), before), **_going(first=past and cut, fill=fill and cut)},
                                     expect=version)
         except Trouble as trouble:
             return self._failed(node, task, trouble, tally)
@@ -98,15 +115,20 @@ class Poll:
         """Pergunta já, e de novo tudo que veio desde `since`. O que for igual ao que já se tem passa em silêncio."""
         def back(old: dict[str, Any]) -> dict[str, Any]:
             past = [one for one in old.get("past") or () if one[0] <= since]
-            return {**{name: value for name, value in old.items() if name != "pages"}, "cursor": past[-1][1] if past else None, "past": past, "first": True}
+            return {**{name: value for name, value in old.items() if name not in ("pages", "read")}, "cursor": past[-1][1] if past else None, "past": past, "first": True}
         self._kit.change("cursor", node.id, back)
         self._kit.queue.send([{"t": "poll", "source": node.id, "slot": f"again-{int(self._kit.now())}"}])
 
-    def _keep(self, node: model.Node, name: str, at: float, page: dict[str, Any]) -> list[str]:
+    def _uncounted(self, node: model.Node, read: dict[str, Any] | None, slot: str) -> list[str]:
+        if not read or read["slot"] != slot and (doc := self._kit.state.get("slot", f"{node.id}@{read['slot']}")) and doc.data["state"] == "done":
+            return []
+        return read["files"]
+
+    def _keep(self, node: model.Node, name: str, at: float, page: dict[str, Any], fill: bool) -> list[str]:
         now = self._kit.now()
         names = (f"raw/{node.id}/{day(now)}/{name}.{part}.jsonl" for part in range(10 ** 6))
         files = trace.page(self._kit, node, names, at, page)
-        self._kit.queue.send([{"t": "rows", "source": node.id, "file": file, "got": now} for file in files])
+        self._kit.queue.send([{"t": "rows", "source": node.id, "file": file, "got": now, **({"fill": True} if fill else {})} for file in files])
         return files
 
     def _failed(self, node: model.Node, task: Task, trouble: Trouble, tally: Tally) -> None:
@@ -121,6 +143,20 @@ class Poll:
         if trouble.kind == "sign_in":
             hold.needs_sign_in(self._kit, node)
         tally.node(node.id, now, calls=0, state="needs_sign_in" if trouble.kind == "sign_in" else "problem", text=about["title"], incident=incident)
+
+
+def _kept(kept: dict[str, Any], keep: bool, asked: bool) -> dict[str, Any]:
+    """Uma fonte que já trabalhava e ganhou `keep` é lida mais uma vez desde o começo: sem isso, só o que mudasse daqui em diante estaria em `ctx.rows`."""
+    if keep == kept.get("kept", False):
+        return kept
+    rest = {name: value for name, value in kept.items() if name not in ("kept", "fill")}
+    if not keep or not asked:
+        return {**rest, "kept": True} if keep else rest
+    return {**{name: value for name, value in rest.items() if name != "pages"}, "cursor": None, "first": True, "kept": True, "fill": True}
+
+
+def _going(**flags: bool) -> dict[str, bool]:
+    return {name: True for name, on in flags.items() if on}
 
 
 def _dated(kept: dict[str, Any], now: float) -> dict[str, Any]:

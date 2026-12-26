@@ -69,6 +69,7 @@ class Report:
     rows: Mapping[str, list[dict[str, Any]]] = field(default_factory=dict)   # nó → as linhas que ele entregou
     says: Mapping[str, list[str]] = field(default_factory=dict)              # destino que fala com gente → os textos que mandaria
     waits: str = ""                                             # `judge`: por que este conserto, mesmo certo, não entra sozinho; "" = pode
+    refused: bool = False                                       # o app não aceitou o login; um conector que quebrou por outro motivo não é isto
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,6 +146,9 @@ class Reader(Protocol):
     def logs(self, node: str = "", *, run: int | None = None, after: str = "", limit: int = 200) -> Rows:
         """[{"at", "level", "text", "node", "run"}], o mais novo primeiro."""
 
+    def alerts(self, id: str, *, after: str = "", limit: int = 100) -> Rows:
+        """O que um aviso já disse à pessoa: [{"at", "text"}], o mais novo primeiro."""
+
     def sample(self, source: str) -> Doc | None:
         """O último aviso como chegou: {"method", "address", "headers", "body", "at"}, sem credencial. Numa fonte que se pergunta, a última página."""
 
@@ -191,11 +195,11 @@ class Watch(Protocol):
 class Approvals(Protocol):
     """`approvals.py`. O único lugar onde nasce um `Approval`."""
 
-    def offered(self, who: Who, hash: str) -> None:
-        """Um documento com este `hash` foi entregue a esta sessão (`server.py` avisa)."""
+    def offered(self, who: Who, what: str) -> None:
+        """O plano ou a mudança, `<id>/<hash>`, foi entregue a esta sessão (`server.py` avisa)."""
 
-    def take(self, who: Who, hash: str, title: str, lines: Sequence[str]) -> Approval:
-        """O sim da pessoa. Confere: é gente, não é automação, o `hash` foi entregue a ela há mais de 1 s, ainda não foi usado. Da página, pede
+    def take(self, who: Who, what: str, title: str, lines: Sequence[str]) -> Approval:
+        """O sim da pessoa. Confere: é gente, não é automação, `what` foi entregue a ela há mais de 1 s, ainda não foi usado. Da página, pede
         `person.confirm` com `title` e `lines`: espera por ela até 5 minutos, só dentro de um `Job`. `Refused` ou `Problem` quando não vale."""
 
     def confirm(self, who: Who, title: str, lines: Sequence[str]) -> None:
@@ -220,6 +224,9 @@ class Plans(Protocol):
     def removal(self, name: str, by: str, *, keep_data: bool = True, place: str = "") -> Planned:
         """O plano de apagar. `place`: um dos `Look.others` (o de antes de uma mudança, ou dados guardados); vazio = o que vale. Demora."""
 
+    def forget(self, name: str) -> None:
+        """Tira da lista o que não existe em lugar nenhum. A pasta com o pipeline.json fica."""
+
     def approve(self, name: str, id: str, approval: Approval) -> None:
         """Cria, atualiza ou apaga exatamente o que está congelado. Volta já: o andamento aparece em `Planned.rows` e em `terminal`."""
 
@@ -232,6 +239,9 @@ class Plans(Protocol):
 
     def use(self, name: str, choice: str) -> None:
         """Os botões de "Where it runs": "today" = lugar e passos como rodam agora, "claude" = como o agente escolheu, "mine" = como a pessoa escolheu."""
+
+    def signed_in(self, name: str) -> None:
+        """Entrou mais uma conta. Se era a última que faltava, o plano na tela é feito de novo: agora ele sabe para onde cada login vai."""
 
     def late(self, name: str) -> int:
         """Traz os avisos que ainda chegaram ao endereço de antes de uma mudança de lugar. Quem chama é a vigia, de minuto em minuto."""
@@ -263,8 +273,12 @@ class Changes(Protocol):
     def discard(self, name: str, id: str) -> None: ...
     def rollback(self, name: str, version: int, who: Who) -> None: ...
 
-    def settings(self, name: str, node: str, values: Mapping[str, Any], who: Who) -> Doc:
-        """A pessoa: vale na hora. O agente: muda o rascunho e vira proposta. Nó `start` = horário; `pipeline` = o pipeline inteiro."""
+    def settings(self, name: str, node: str, values: Mapping[str, Any], who: Who, sure: Callable[[], None] = ...) -> Doc:
+        """A pessoa: vale na hora. O agente: muda o rascunho e vira proposta. Nó `start` = horário; `pipeline` = o pipeline inteiro. `sure`: a última
+        pergunta antes de valer no que roda; um erro dela não muda nada."""
+
+    def told(self, base: Files, content: Files, agent: str) -> tuple[tuple[Doc, ...], tuple[Doc, ...]]:
+        """O que a pessoa lê antes de um plano: cada arquivo diferente e cada endereço novo. `base` vazio = o primeiro plano."""
 
     def undoes(self, name: str, content: Files) -> tuple[str, ...]:
         """"Undoes the fix of Dec 23 to shopify", para cada arquivo que voltaria a um conteúdo antigo."""
@@ -395,6 +409,9 @@ class SignIns(Protocol):
 
     def allow(self, name: str, connection: str) -> None:
         """A pessoa deixou este pipeline usar uma conexão que já existe."""
+
+    def gone(self, name: str) -> None:
+        """Nada mais existe deste pipeline: o que ele podia usar deixa de valer para o próximo com este nome."""
 
 
 class Connections(Protocol):

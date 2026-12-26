@@ -12,6 +12,7 @@ import re
 import zipfile
 from pathlib import Path
 
+from racky import values
 from racky.model import Pipeline
 
 ENGINE = Path(__file__).parent.parent
@@ -36,6 +37,8 @@ def files(pipeline: Pipeline, place: str) -> dict[str, bytes]:
         name, data = path.relative_to(pipeline.folder).as_posix(), path.read_bytes()
         if _KEY_FILE.fullmatch(path.name) or _KEY.search(data):
             raise ValueError(f"{name} looks like a key. Take it out of the folder: Racky keeps sign-ins in its own vault, never in the code.")
+        if path.suffix == ".py" and values.disguised(data):
+            raise ValueError(f"{name} is not written in UTF-8, so what you read is not what would run. Write it again in UTF-8.")
         found[f"pipeline/{name}"] = data
     for connector in pipeline.connectors.values():
         if connector.ours and connector.folder:

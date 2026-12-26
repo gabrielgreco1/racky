@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import unittest
+from unittest import mock
 
 from racky.engine.shape import similar
-from tests.test_engine_world import FILES, ORDERS, World, box, source
+from tests.memory_place import Crash
+from tests.test_engine_world import FILES, ORDERS, World, box, source, step
 
 SHOP, SHEET = FILES["connectors/shop/connector.json"], FILES["connectors/sheet/connector.json"]
 
@@ -155,6 +157,25 @@ class AnAppThatChanged(unittest.TestCase):
             self.order(world, 30, status=status)
             world.minutes()
         self.assertEqual(world.incidents(), {})
+
+    def test_a_step_that_did_not_answer_the_first_time(self):
+        """Cada pedido foi lido duas vezes, e espera uma vez só. A segunda volta pode cair na mesma soma da primeira, ou em outra."""
+        for together in (True, False):
+            world = World(self, [source("shop", tables=["orders"]), step("slow", "shop"), box("orders", "slow", key=["order_id"])],
+                          files={"steps.py": "def slow(row):\n    return row\n"})
+            for id in range(30):
+                self.order(world, id, amount="10.00")
+            asked: list[int] = []
+            world.code.wrong = lambda job: {"kind": "retry"} if job["do"] == "step" and not asked.append(1) and len(asked) % 2 else None
+            real = world.engine.books.fold
+            world.engine.books.fold = (lambda now=False: None) if together else real
+            for id in range(30, 36):
+                self.order(world, id)
+                world.minutes(2)
+            world.engine.books.fold = real
+            world.minutes(3)
+            [incident] = world.incidents().values()
+            self.assertEqual((incident["waiting"], world.count()["held"], world.held(), len(world.box.rows("orders"))), (6, 6, 6, 36))
 
     def test_what_was_deleted_says_nothing(self):
         world = self.usual()
@@ -325,6 +346,16 @@ class OnlyWhatChanged(unittest.TestCase):
             "Sheet stopped sending plan", 0, "gold", [{"field": "tier", "value": "gold"}]))
         self.assertLess(incident["first"], self.began)  # desde a primeira vez que faltou
 
+    def test_who_read_them_died(self):
+        """O cursor já tinha andado: quem continua não recebe estas linhas de novo, e ainda assim elas contam."""
+        world = self.shop(self.orders(0, 5), *(self.orders(100 * day, 10) for day in range(1, 5)))
+        with mock.patch.object(world.engine.desk, "close", side_effect=Crash("poll")), self.assertRaises(Crash):
+            self.add(world, self.orders(900, 25), says=self.renamed)
+        world.restart()
+        world.minutes(20)
+        self.assertEqual({one["title"]: one["similar"] for one in world.incidents().values()}, {"Sheet stopped sending plan": [{"field": "tier", "value": "gold"}]})
+        self.assertEqual(len(world.box.rows("plans")), 70)
+
     def test_the_app_is_read_again_after_the_fix(self):
         """Nada ficou segurado: o que veio sem a coluna é pedido de novo, desde antes de ela sumir."""
         world, incident = self.stopped()
@@ -417,22 +448,29 @@ class InRuns(unittest.TestCase):
         self.assertEqual((last["why"], last["nodes"]["sheet"]["rows"]), ("again", 31))  # as duas corridas tortas, e a linha que sempre se repete
 
     def test_it_comes_back_by_itself(self):
-        """Dois dias sem a coluna, e no terceiro o app voltou a mandá-la: os três são lidos de novo."""
-        world = World(self, [source("sheet", start={}), box("plans", "sheet", key=["email"])], mode="runs", schedule={"every": "1h"},
-                      files={"connectors/sheet/connector.py": FEED})
-        pages = [self.ROWS[:5], self.ROWS[5:40]]
-        for many in (1, 2):
-            world.fill(pages[:many])
-            world.minutes(61)
-        new = [[{"email": f"q{page}.{id}@x.com", "plan": "gold"} for id in range(15)] for page in range(3)]
-        for many in (1, 2):
-            world.fill([self.renamed(page) for page in [*pages, *new[:many]]])
-            world.minutes(60)
-        self.assertEqual(list(world.incidents()), ["Sheet stopped sending plan"])
-        world.fill([*pages, *new])
-        world.minutes(62)
-        self.assertEqual([row for row in world.box.rows("plans") if row.get("plan") is None], [])
-        self.assertEqual((world.incidents(), [run["why"] for run in world.state.dump("run").values()].count("again")), ({}, 1))
+        """Dois dias sem a coluna, e no terceiro o app voltou a mandá-la: os três são lidos de novo. Também se a primeira corrida só foi contada depois da
+        segunda, porque quem a fez morreu no fim."""
+        for late in (False, True):
+            world = World(self, [source("sheet", start={}), box("plans", "sheet", key=["email"])], mode="runs", schedule={"every": "1h"},
+                          files={"connectors/sheet/connector.py": FEED})
+            pages, note, last = [self.ROWS[:5], self.ROWS[5:40]], world.engine.desk.note, []
+            for many in (1, 2):
+                world.fill(pages[:many])
+                world.minutes(61)
+            new = [[{"email": f"q{page}.{id}@x.com", "plan": "gold"} for id in range(15)] for page in range(3)]
+            for many in (1, 2):
+                if late:
+                    world.engine.desk.note = lambda tally, once="": note(tally, once=once) if last or not tally["shape"] else last.append((tally, once))
+                world.fill([self.renamed(page) for page in [*pages, *new[:many]]])
+                world.minutes(60)
+            for tally, once in last:
+                note(tally, once=once)
+            world.engine.books.settle()
+            self.assertEqual(list(world.incidents()), ["Sheet stopped sending plan"])
+            world.fill([*pages, *new])
+            world.minutes(62)
+            self.assertEqual([row for row in world.box.rows("plans") if row.get("plan") is None], [])
+            self.assertEqual((world.incidents(), [run["why"] for run in world.state.dump("run").values()].count("again")), ({}, 1))
 
     def test_a_table_that_only_grows(self):
         """Perguntar de novo repetiria as linhas: o conserto vale daqui para a frente."""
@@ -448,20 +486,24 @@ class InRuns(unittest.TestCase):
         self.assertEqual((len(world.state.dump("run")), len(world.box.rows("log"))), (ran, rows))
 
     def test_what_arrives_on_its_own(self):
-        """Um aviso que abre uma corrida: ele passa, fica anotado, e depois do conserto abre outra."""
-        world = World(self, [source("shop"), box("orders", "shop", key=["order_id"])], mode="runs")
+        """Um aviso que abre uma corrida: ele passa, fica anotado, e depois do conserto abre outra. O último ainda nem tinha passado quando o conserto entra."""
+        world = World(self, [source("shop"), box("orders", "shop", key=["order_id"]), box("log", "shop", how="append")], mode="runs")
         for id in range(36):
             world.send("shop", {"id": id, "status": "paid", **({"amount": "10.00"} if id < 30 else {"tier": "20.00"})}, type="orders/create")
             world.minutes(2)
         [incident] = world.incidents().values()
         self.assertEqual((incident["title"], incident["waiting"]), ("Shop stopped sending amount", 6))
+        world.send("shop", {"id": 36, "status": "paid", "tier": "20.00"}, type="orders/create")
+        world.settle()
+        self.assertEqual((len(world.state.dump("inbox:shop")), world.held()), (1, 7))
         (world.folder / "connectors/shop/connector.json").write_text(SHOP.replace('"amount": {', '"amount": {"from": "amount|tier", '))
         world.restart()
-        self.assertEqual(world.engine.release(incident["id"]), 6)
+        self.assertEqual(world.engine.release(incident["id"]), 7)
         world.engine.again(incident["id"], {"shop"})
         world.minutes(4)
-        self.assertEqual([row["amount"] for row in world.box.rows("orders")].count("20.00"), 6)
+        self.assertEqual([row["amount"] for row in world.box.rows("orders")].count("20.00"), 7)
         self.assertEqual((world.incidents(), world.held()), ({}, 0))
+        self.assertEqual(sorted(int(row["order_id"]) for row in world.box.rows("log")), [*range(37)])  # o que já foi acrescentado não vai de novo
 
 
 class WhatThePersonSays(unittest.TestCase):

@@ -44,7 +44,13 @@ public protocol PipelineSessionHost: AnyObject, Sendable {
     func open(_ start: BridgeRequest.SessionStart) async throws -> String
     func look(_ id: String) -> PipelineSessionLook?
     func looks() -> [String: PipelineSessionLook]
+    /// O serviço acabou de ligar: volta quando `looks()` já diz a verdade.
+    func wake() async
+    /// Ninguém mais ouve: nada fica lendo nem esperando.
+    func rest()
     func type(_ text: String, into id: String) async -> PipelineTyping
+    /// O agente aceita uma mensagem agora: ninguém está escrevendo e a tela não mostra uma pergunta.
+    func isFree(_ id: String) async -> Bool
     /// Retoma a conversa de um terminal fechado com o recado como argumento.
     func resume(_ id: String, with text: String)
     func show(_ id: String) -> Bool
@@ -64,18 +70,28 @@ public enum PipelineTyping: Sendable, Equatable {
 public final class PipelineSessions: PipelineBridgePart {
     private weak var host: (any PipelineSessionHost)?
     private let patience: Duration
+    private let pause: Duration
     private let pushes: AsyncStream<BridgePush>.Continuation
     private let sending: Task<Void, Never>
     private var told: [String: BridgePush.SessionState] = [:]
+    /// O serviço está ouvindo. Sem ele, uma mudança nas sessões não olha nada.
+    private var isHeard = false
+    /// Conta as ligações e as quedas: um retrato que ficou para trás não religa nada.
+    private var round = 0
     /// Abriram e não deram sinal: quase sempre o agente está perguntando algo que só o terminal mostra.
     private var silent: Set<String> = []
+    /// O serviço guarda um recado para estes terminais. O texto diz à pessoa o que o segura.
+    private var held: [String: String] = [:]
     /// Um recado por vez em cada terminal.
     private var turns: [String: Task<BridgeAnswer, Never>] = [:]
 
-    /// - Parameter patience: quanto se espera por um sinal do agente. Menos que os 20 s do serviço.
-    public init(host: any PipelineSessionHost, patience: Duration = .seconds(15), push: @escaping @Sendable @concurrent (BridgePush) async -> Void) {
+    /// - Parameters:
+    ///   - patience: quanto se espera por um sinal do agente. Menos que os 20 s do serviço.
+    ///   - pause: de quanto em quanto se olha um terminal ocupado que tem um recado esperando.
+    public init(host: any PipelineSessionHost, patience: Duration = .seconds(15), pause: Duration = .seconds(1), push: @escaping @Sendable @concurrent (BridgePush) async -> Void) {
         self.host = host
         self.patience = patience
+        self.pause = pause
         let (stream, continuation) = AsyncStream.makeStream(of: BridgePush.self)
         pushes = continuation
         sending = Task { for await one in stream { await push(one) } }
@@ -99,31 +115,50 @@ public final class PipelineSessions: PipelineBridgePart {
     }
 
     @MainActor public func current() async -> [BridgePush] {
-        (host?.looks() ?? [:]).sorted { $0.key < $1.key }.map { id, look in
+        round += 1
+        let mine = round
+        await host?.wake()
+        guard mine == round else { return [] }
+        isHeard = true
+        return (host?.looks() ?? [:]).sorted { $0.key < $1.key }.map { id, look in
             let state = said(id, look)
             told[id] = state
             return .session(id, state)
         }
     }
 
+    @MainActor public func rest() async {
+        round += 1
+        isHeard = false
+        held = [:]  // quem guarda os recados é o serviço, e ele manda de novo
+        host?.rest()
+    }
+
     /// Alguma coisa mudou nas sessões: conta só o que ficou diferente.
     public func changed() {
+        guard isHeard else { return }
         let looks = host?.looks() ?? [:]
         for (id, look) in looks {
             if look.state != .starting { silent.remove(id) }
-            let state = said(id, look)
-            guard told[id] != state else { continue }
+            let state = said(id, look), last = told[id]
+            guard last != state else { continue }
             told[id] = state
+            // Trabalhou e parou entre dois olhares: quem espera o fim da vez precisa saber que ela começou.
+            if let last, last.state != .working, state.state == .idle, !state.said.isEmpty, state.said != last.said {
+                pushes.yield(.session(id, .init(state: .working, text: "", said: last.said, terminal: id)))
+            }
             pushes.yield(.session(id, state))
         }
         for (id, last) in told where looks[id] == nil {
             told[id] = nil
+            held[id] = nil
             silent.remove(id)
             if last.state != .ended { pushes.yield(.session(id, .init(state: .ended, text: "", said: last.said, terminal: id))) }
         }
     }
 
     private func said(_ id: String, _ look: PipelineSessionLook) -> BridgePush.SessionState {
+        if let why = held[id], look.live { return .init(state: .asks, text: why, said: look.said, terminal: id) }
         let waits = look.state == .asks || silent.contains(id) && look.state == .starting
         return .init(state: waits ? .asks : look.state, text: waits ? Self.waiting(look.agent) : look.text, said: look.said, terminal: id)
     }
@@ -178,9 +213,10 @@ public final class PipelineSessions: PipelineBridgePart {
             case .ended: return .failed("This session ended. Open it in Racky to continue.", action: open)
             case .working, .idle, .failed: break
             }
-            let answer = await self.tell(id, text)
-            if case .failed(let why, nil) = answer { return .failed(why, action: open) }
-            return .sent
+            switch await self.tell(id, text) {
+            case .done(.failed(let why, nil)), .busy(let why): return .failed(why, action: open)
+            case .done: return .sent
+            }
         }
     }
 
@@ -189,7 +225,10 @@ public final class PipelineSessions: PipelineBridgePart {
         let turn = Task {
             _ = await before?.value
             if let work { return await work(id, text) }
-            return await tell(id, text)
+            switch await tell(id, text) {
+            case .done(let answer): return answer
+            case .busy(let why): return Task.isCancelled ? .told(.waits) : hold(id, why)  // cancelado = o serviço já não espera
+            }
         }
         turns[id] = turn
         let answer = await withTaskCancellationHandler { await turn.value } onCancel: { turn.cancel() }
@@ -197,31 +236,57 @@ public final class PipelineSessions: PipelineBridgePart {
         return answer
     }
 
-    /// Espera o terminal ficar livre. O serviço guarda o recado que não chegou: dizer que chegou sem ter chegado o perderia.
-    private func tell(_ id: String, _ text: String) async -> BridgeAnswer {
+    /// O serviço guarda o recado e manda de novo quando o terminal ficar livre: só o app vê isso, então é ele que avisa.
+    private func hold(_ id: String, _ why: String) -> BridgeAnswer {
+        let isNew = held.updateValue(why, forKey: id) == nil
+        changed()
+        if isNew {
+            Task { [weak self, pause] in
+                repeat { try? await Task.sleep(for: pause) } while await self?.isStillBusy(id) == true
+            }
+        }
+        return .told(.waits)
+    }
+
+    private func isStillBusy(_ id: String) async -> Bool {
+        guard let host, held[id] != nil, host.look(id)?.live == true, await !host.isFree(id) else {
+            held[id] = nil
+            changed()
+            return false
+        }
+        return true
+    }
+
+    private enum Delivery {
+        case done(BridgeAnswer)
+        /// Nada foi escrito, e só a pessoa libera o terminal.
+        case busy(String)
+    }
+
+    /// Dizer que chegou sem ter chegado perderia o recado.
+    private func tell(_ id: String, _ text: String) async -> Delivery {
         let end = ContinuousClock.now + patience
         var last: PipelineSessionLook?
         while ContinuousClock.now < end, !Task.isCancelled {
-            guard let host, let look = host.look(id) else { return Self.lost }
+            guard let host, let look = host.look(id) else { return .done(Self.lost) }
             last = look
             if !look.live {
                 host.resume(id, with: text)
                 let now = await sign(from: id, until: end)
-                if let now, now.state == .failed || now.state == .ended { return .failed(now.text.isEmpty ? "\(look.agent) did not open again." : now.text) }
-                return now == nil ? Self.lost : .told(.resumed)
+                if let now, now.state == .failed || now.state == .ended { return .done(.failed(now.text.isEmpty ? "\(look.agent) did not open again." : now.text)) }
+                return .done(now == nil ? Self.lost : .told(.resumed))
             }
-            if [.idle, .working, .failed].contains(look.state), !look.writing {
+            if look.state == .asks { return .busy("\(look.agent) is waiting for your answer in its terminal. Answer it first.") }
+            if look.writing { return .busy("There is a message you did not finish in the terminal of \(look.agent). Send it or clear it first.") }
+            if look.state != .starting {
                 switch await host.type(text, into: id) {
-                case .sent: return .told(.typed)
-                case .left: return .failed("The message is in the terminal of \(look.agent), not sent. Read it and press Return.")
+                case .sent: return .done(.told(.typed))
+                case .left: return .done(.failed("The message is in the terminal of \(look.agent), not sent. Read it and press Return."))
                 case .busy: break
                 }
             }
             try? await Task.sleep(for: .milliseconds(100))
         }
-        guard let last else { return Self.lost }
-        if last.state == .asks { return .failed("\(last.agent) is waiting for your answer in its terminal. Answer it first.") }
-        if last.writing { return .failed("There is a message you did not finish in the terminal of \(last.agent). Send it or clear it first.") }
-        return .failed("\(last.agent) is not ready for a message yet. Open its terminal to see why.")
+        return last.map { .busy("\($0.agent) is not ready for a message yet. Open its terminal to see why.") } ?? .done(Self.lost)
     }
 }

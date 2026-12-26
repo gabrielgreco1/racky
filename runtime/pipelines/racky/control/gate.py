@@ -129,7 +129,7 @@ class Gate:
     def open(self, code: str) -> str:
         with self._lock:
             self._sweep()
-            found = next((known for known in self._codes if hmac.compare_digest(known.encode(), str(code).encode())), None)
+            found = next((known for known in self._codes if hmac.compare_digest(known.encode(), str(code).encode("utf-8", "replace"))), None)
             if found is None:
                 raise Refused(401, "This link was already used or is too old. Open the page from Racky again.", "bad code")
             del self._codes[found]

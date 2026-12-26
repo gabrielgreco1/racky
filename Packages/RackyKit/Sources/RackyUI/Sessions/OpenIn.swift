@@ -31,6 +31,18 @@ enum ExternalAppCatalog {
         ExternalApp(bundleID: "dev.warp.Warp-Stable", name: "Warp", kind: .terminal),
     ]
     static func app(forTarget id: String) -> ExternalApp? { (editors + terminals).first { $0.id == id } }
+
+    /// O programa que vem dentro do editor e abre um arquivo numa linha: o `NSWorkspace` só abre o arquivo, e o endereço `vscode://` pergunta à pessoa antes.
+    static func goTo(_ file: String, line: Int, with app: ExternalApp) -> (tool: String, arguments: [String])? {
+        switch app.bundleID {
+        case "com.todesktop.230313mzl4w4u92": ("Contents/Resources/app/bin/cursor", ["--goto", "\(file):\(line)"])
+        case "com.microsoft.VSCode": ("Contents/Resources/app/bin/code", ["--goto", "\(file):\(line)"])
+        case "dev.zed.Zed": ("Contents/MacOS/cli", ["\(file):\(line)"])
+        case "com.apple.dt.Xcode": ("Contents/Developer/usr/bin/xed", ["--line", "\(line)", file])
+        case "com.sublimetext.4": ("Contents/SharedSupport/bin/subl", ["\(file):\(line)"])
+        default: nil
+        }
+    }
 }
 
 /// Efeitos de sistema do "Open in…", trocáveis nos testes (nenhum teste abre editor de verdade).
@@ -41,9 +53,23 @@ struct OpenInSystem: Sendable {
     var open: @Sendable (URL, URL) async throws -> Void = { folder, app in
         _ = try await NSWorkspace.shared.open([folder], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
     }
+    /// Roda o programa de linha de comando de um editor. `false` = ele não existe ou não abriu.
+    var run: @Sendable (URL, [String]) async -> Bool = { tool, arguments in
+        (try? await ProcessRunner.run(ProcessRequest(executable: tool, arguments: arguments, timeout: .seconds(10))))?.exitCode == 0
+    }
     /// Abre no app padrão do sistema.
     var openDefault: @Sendable (URL) -> Bool = { NSWorkspace.shared.open($0) }
     var reveal: @Sendable (URL) -> Void = { url in NSWorkspace.shared.activateFileViewerSelecting([url]) }
+
+    /// Nada abre no Mac de quem ensaia: tudo vai para o `open` de mentira da casa de mentira.
+    static func pretend(_ program: URL) -> OpenInSystem {
+        let say: @Sendable ([String]) -> Void = { arguments in
+            Task { _ = try? await ProcessRunner.run(ProcessRequest(executable: program, arguments: arguments, timeout: .seconds(60))) }
+        }
+        return OpenInSystem(
+            open: { file, app in say(["-a", app.path, file.path]) }, run: { tool, arguments in say([tool.path] + arguments); return true },
+            openDefault: { say([$0.absoluteString]); return true }, reveal: { say(["-R", $0.path]) })
+    }
 }
 
 /// "Open in…" e "Open in Editor" (⇧⌘O): Finder, terminais e editores detectados, aberto pelo `NSWorkspace` com o caminho real da pasta.
@@ -142,8 +168,8 @@ final class OpenInController {
         return list
     }
 
-    /// Abre um arquivo: `target` nil = editor preferido (senão o app padrão); `default` = app padrão; ou o id de um editor.
-    func openFile(_ url: URL, target: String?) async throws -> String {
+    /// Abre um arquivo: `target` nil = editor preferido (senão o app padrão); `default` = app padrão; ou o id de um editor, que também vai até `line`.
+    func openFile(_ url: URL, target: String?, line: Int? = nil) async throws -> String {
         let action = ActionID.filesOpenInTarget
         if target == "default" || (target == nil && preferredEditor() == nil) {
             // Mesma política dos links do terminal: o que o sistema executaria em vez de mostrar (.app, .command, binário com bit de
@@ -169,7 +195,11 @@ final class OpenInController {
             throw ActionError.failed(action, message: String(localized: "\(app.name) isn't installed.", bundle: .module))
         }
         do {
-            try await system.open(url, appURL)
+            if let line, let go = ExternalAppCatalog.goTo(url.path, line: line, with: app), await system.run(appURL.appending(path: go.tool), go.arguments) {
+                log.info("opened at a line in \(app.bundleID)")
+            } else {
+                try await system.open(url, appURL)
+            }
         } catch {
             log.error("open file in \(app.bundleID) failed: \(error)")
             toasts.show(kind: .error, title: String(localized: "Couldn't open in \(app.name).", bundle: .module), detail: error.localizedDescription)

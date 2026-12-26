@@ -73,6 +73,7 @@ private struct PipelineLabels: View {
             .padding(.leading, M.laneNameLeading * k)
             .padding(.trailing, M.laneNameTrailing * k)
             .frame(width: M.laneNameWidth * k, height: lane.height * k, alignment: .leading)
+            .accessibilityElement(children: .combine)
             .offset(y: lane.y * k)
             if let empty = lane.empty {
                 Group {
@@ -115,9 +116,11 @@ struct PipelineWrap: View {
     /// Quebra onde o navegador quebraria: enche cada linha. O texto do sistema junta duas palavras na última ("needs a / real browser").
     static func filled(_ text: String, _ font: PipelineFont, width: CGFloat) -> String {
         let face = [NSAttributedString.Key.font: font.nsFont()]
-        return text.split(separator: " ").reduce(into: [""]) { lines, word in
-            let longer = lines[lines.count - 1].isEmpty ? String(word) : lines[lines.count - 1] + " " + word
-            if lines[lines.count - 1].isEmpty || (longer as NSString).size(withAttributes: face).width <= width { lines[lines.count - 1] = longer } else { lines.append(String(word)) }
+        return text.split(separator: "\n", omittingEmptySubsequences: false).flatMap { line in
+            line.split(separator: " ").reduce(into: [""]) { lines, word in
+                let longer = lines[lines.count - 1].isEmpty ? String(word) : lines[lines.count - 1] + " " + word
+                if lines[lines.count - 1].isEmpty || (longer as NSString).size(withAttributes: face).width <= width { lines[lines.count - 1] = longer } else { lines.append(String(word)) }
+            }
         }
         .joined(separator: "\n")
     }

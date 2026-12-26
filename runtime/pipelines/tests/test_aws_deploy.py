@@ -927,7 +927,7 @@ class TestTheTool(Case):
 
     def test_no_tool(self) -> None:
         with mock.patch.dict(os.environ, {"PATH": str(self.folder)}), \
-                self.assertRaisesRegex(PlaceError, "aws is not installed on this Mac"):
+                self.assertRaisesRegex(PlaceError, "^The AWS tool is not installed on this Mac. Install it in Connections.$"):
             self.deployer.accounts()
 
 

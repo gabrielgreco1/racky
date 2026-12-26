@@ -66,7 +66,7 @@ class Engine:
 
     def work(self, messages: list[Message], deadline: float) -> None:
         """Mensagens da fila. Cada uma termina em `ack` ou `retry`; se nem isso der, a fila entrega de novo e nada é feito duas vezes."""
-        other = any(message.body.get("code") not in (None, self.swap.version) for message in messages)
+        other = any(message.body["t"] == "poll" or message.body.get("code") not in (None, self.swap.version) for message in messages)  # o cursor não volta sozinho
         go: list[Message] = []
         error = self.guard(lambda: self.swap.look(now=other))
         with self.doing():
@@ -123,7 +123,7 @@ class Engine:
 
     def release(self, incident: str) -> int:
         """Depois do conserto: devolve à fila tudo que este incidente segurou, e diz quantos eventos e linhas são. Um destino que esperava com as
-        linhas na porta tenta de novo já."""
+        linhas na porta tenta de novo já, e as corridas que pararam por ele continuam."""
         self.swap.look(now=True)
         with self.doing():
             if incident == clock.DEAD_LETTERS:
@@ -264,6 +264,10 @@ class Engine:
         if body["t"] == "node":  # o código é o da corrida, que pode não ser o de agora
             self.runs.work(first, deadline)
             return set()
+        if body["t"] == "resume":
+            self.runs.let_go(body["run"], body["incident"], body["rows"])
+            self.kit.queue.ack(first)
+            return set()
         if body["t"] == "hook":  # a fonte pode já ter saído do pipeline
             self.hooks.work(first, deadline)
             return set()
@@ -306,7 +310,7 @@ class Engine:
 
 def _free(body: dict[str, Any]) -> bool:
     """Não conta para o teto do dia: nada de novo chegou."""
-    return body["t"] in ("hook", "flush", "newer", "again") or "probe" in body
+    return body["t"] in ("hook", "flush", "newer", "again", "resume") or "probe" in body
 
 
 def _apart(messages: list[Message]) -> list[list[Message]]:

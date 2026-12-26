@@ -31,7 +31,7 @@ extension AppEnvironment {
 
     /// Com o canal de automação ligado ninguém aprova pela pessoa. Exceção: o desenvolvimento, numa casa de mentira, onde o "sim" também é de mentira.
     static func makePipelineWindow(environment: [String: String], userHome: UserHome, overlays: OverlayRouter, automated: Bool) -> PipelineWindow {
-        let rehearsal = automated && environment["RACKY_CONTROL_DEV"] == "1" && userHome.isRedirected
+        let rehearsal = isRehearsal(environment, automation: automated, userHome: userHome)
         let window = PipelineWindow(overlays: overlays, refusesApprovals: automated && !rehearsal, owner: rehearsal ? OwnerCheck { _ in .yes } : .system)
         if automated {
             window.bringForward = {}
@@ -59,8 +59,11 @@ extension AppEnvironment {
     func attachPipelineServer(store: RackyStore) async {
         pipelineWindow.app = self
         let home = StorePaths.default(environment: environmentVariables).root, sessions = makePipelineSessions(store: store)
+        let vault = PipelineVault(SecretVault(store: store, keyring: userHome.keyring))
+        pipelines.visited = { Task { await vault.personIsHere() } }
+        if pipelines.place != nil { await vault.personIsHere() }
         await pipelineServer.attach([
-            PipelineVault(SecretVault(store: store, keyring: userHome.keyring)),
+            vault,
             PipelineMac(host: pipelineWindow, home: home, environment: pipelineServiceEnvironment),
             sessions,
             makePipelineComputers(home: home),
@@ -111,7 +114,7 @@ final class PipelineWindow: PipelineMacHost {
         guard let openIn = app?.openIn else { throw PipelineMac.Refusal(String(localized: "Racky is still opening. Try again in a moment.", bundle: .module)) }
         do {
             if let editor = openIn.preferredEditor() {
-                _ = try await openIn.openFile(file, target: editor.id)
+                _ = try await openIn.openFile(file, target: editor.id, line: line)
             } else if let editor = openIn.system.applicationURL(Self.textEdit) {
                 try await openIn.system.open(file, editor)
             } else {

@@ -183,6 +183,10 @@ class ACarrierWithoutAnAPI(Visits):
 
 @unittest.skipIf(MISSING, MISSING)
 class WhatLeavesTheBrowser(Visits):
+    def setUp(self) -> None:
+        super().setUp()
+        self.enterContext(unittest.mock.patch.dict(os.environ, {"RACKY_CONTROL_DEV": "1"}))  # um `*.localhost` vale por um endereço com https
+
     def test_nothing_of_the_page_reaches_another_address(self) -> None:
         """Cada jeito que uma página tem de mandar algo para fora, com o cookie dentro."""
         calls = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -233,6 +237,19 @@ class WhatLeavesTheBrowser(Visits):
         self.assertFalse({"cookie", "referer", "origin"} & outside.seen[0].headers.keys())
         with self.assertRaises(BlockingIOError):
             calls.recv(1)
+
+    def test_a_page_does_not_drive_what_is_near_the_browser(self) -> None:
+        """O roteador da casa, o painel de outro programa, o endereço de onde uma nuvem dá credencial: nenhum deles é um arquivo de uma página."""
+        near = self.site(lambda seen: (200, "window.router = 'answered'", {"content-type": "text/javascript"}))
+        far = self.site(lambda seen: (302, "", {"location": near.url + "/moved"}))
+        page = f'<script src="{near.url}/reboot?now=1"></script><script src="{named(far, "other")}/lib.js"></script><p id=ready>hi</p>'
+        at = named(self.site(lambda seen: (200, page, {"content-type": "text/html"})), "shop")
+        rows = self.rows(self.fetch("""
+            page.goto(ctx.config["url"])
+            page.wait_for_timeout(500)
+            yield {"rows": [{"router": page.evaluate("window.router || 'silent'")}]}
+        """, [host(at)], url=at))
+        self.assertEqual((rows, near.seen, len(far.seen)), ([{"router": "silent"}], [], 1))
 
     def test_the_site_gets_its_cookies_and_the_browser_the_person_signed_in_with(self) -> None:
         shop = self.site(lambda seen: (200, "<p>hi", {"content-type": "text/html"}))

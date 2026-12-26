@@ -262,6 +262,7 @@ class BigQuery:
         self.ran: list[Job] = []            # as consultas que rodaram de verdade, na ordem
         self.now = 1798027200.0
         self.listed = 2                     # tabelas por página de uma lista
+        self.only_reads = False             # o login só deu a permissão `bigquery.readonly`
         self.slow = 0                       # quantas perguntas o próximo trabalho que muda linhas leva para terminar
         self.before: Callable[[Seen], tuple | None] = lambda seen: None
         self.lost: Callable[[Seen], bool] = lambda seen: False
@@ -311,6 +312,8 @@ class BigQuery:
 
     def _answer(self, seen: Seen) -> tuple:
         path = seen.path.removeprefix("/upload").removeprefix("/bigquery/v2/").split("/")
+        if self.only_reads and seen.method != "GET" and path[2:] != ["queries"]:
+            raise Refused(403, "ACCESS_TOKEN_SCOPE_INSUFFICIENT", "Request had insufficient authentication scopes.")
         match (seen.method, *path):
             case ("GET", "projects"):
                 return 200, {"projects": [{"id": one, "projectReference": {"projectId": one}} for one in self.projects]}
@@ -337,6 +340,8 @@ class BigQuery:
                 return self._one(method, f"{project}.{dataset}.{table}", rest, seen)
             case ("POST", "projects", project, "jobs"):
                 return self._insert(project, seen)
+            case ("POST", "projects", project, "queries"):
+                return self._asked(project, seen.json())
             case ("GET", "projects", _, "jobs", id):
                 job = self._job(id, seen)
                 job.left, finish = max(0, job.left - 1), job.finish if job.left == 1 else None
@@ -411,19 +416,30 @@ class BigQuery:
             raise Refused(404, "notFound", f"Not found: Job acme-data:{seen.query.get('location') or 'US'}.{id}")
         return self.jobs[id]
 
-    def _insert(self, project: str, seen: Seen) -> tuple:
+    def _may(self, project: str) -> None:
         if project not in self.projects:
             raise Refused(403, "accessDenied", f"Access Denied: Project {project}: User does not have bigquery.jobs.create permission in project "
                                                f"{project}.")
+
+    def _asked(self, project: str, what: dict[str, Any]) -> tuple:
+        """`jobs.query`: quem escolhe o número do trabalho é ele, e uma consulta recusada é a própria resposta."""
+        self._may(project)
+        if what.get("dryRun"):
+            if ";" in what["query"]:  # vários comandos: ele diz o que é e não mostra colunas
+                return 200, {"jobComplete": True, "statementType": "SCRIPT"}
+            return 200, {"jobComplete": True, "statementType": "SELECT", "schema": {"fields": self._select(what["query"])[0]}}
+        id = "job_" + re.fullmatch(r"[\w-]{1,36}", what["requestId"])[0]
+        if id not in self.jobs:
+            job = Job(id, {"jobReference": {"projectId": project, "jobId": id}, "configuration": {"query": what}}, self.now)
+            self._query(job, what)
+            self.jobs[id] = job
+        return 200, {"jobReference": {"projectId": project, "jobId": id, "location": "US"}, "jobComplete": False}
+
+    def _insert(self, project: str, seen: Seen) -> tuple:
+        self._may(project)
         body, _, data = seen.body.partition(b"\r\n\r\n")[2].partition(b"\r\n--") if seen.path.startswith("/upload") else (seen.body, b"", b"")
         body = json.loads(body)
         what = body["configuration"]
-        if what.get("dryRun"):
-            assert "jobReference" not in body
-            if ";" in what["query"]["query"]:  # vários comandos: ele diz o que é e não mostra colunas
-                return 200, {"configuration": what, "status": {"state": "DONE"}, "statistics": {"query": {"statementType": "SCRIPT"}}}
-            fields, _ = self._select(what["query"]["query"])
-            return 200, {"configuration": what, "status": {"state": "DONE"}, "statistics": {"query": {"statementType": "SELECT", "schema": {"fields": fields}}}}
         id = body["jobReference"]["jobId"]
         assert re.fullmatch(r"[\w-]{1,1024}", id)
         if id in self.jobs:

@@ -107,13 +107,14 @@ class Door:
         body = _content(request.body, headers.get("content-type", ""))
 
         def said(where: str) -> Any:
-            place, _, path = str(receives.get(where) or "").partition(":")
+            place, _, path = where.partition(":")
             return headers.get(path.lower()) if place == "header" else clean.pick(body, path) if place == "body" else None
 
-        type, time = str(said("type") or ""), said("time")
+        type, time = str(said(receives.get("type") or "") or ""), said(receives.get("time") or "")
+        ids = [said(where) for where in (receives.get("id") or "").split(" + ")]  # com dois, o app conta de novo do 1 em cada canal
         # Sem id, é o mesmo aviso quando diz a mesma coisa: "pedido 7 mudou" e "pedido 7 apagado" podem ter o mesmo corpo.
         same = values.dumps([type, str(time or ""), sorted(request.query.items())]).encode() + request.body
-        id = str(said("id") or hashlib.sha256(same).hexdigest())
+        id = "-".join(map(str, ids)) if all(ids) else hashlib.sha256(same).hexdigest()
         return {"t": "event", "source": node.id, "id": id, "n": secrets.token_hex(6), "type": type, "at": _moment(time, now), "got": now,
                 "method": request.method.upper(), "address": f"/in/{node.id}", "headers": _public(headers),
                 "query": _public(request.query), "body": body, "file": f"raw/{node.id}/{day(now)}/{_file(id)}.json"}

@@ -7,14 +7,17 @@ import WebKit
 
 /// "Sign in to a website" (03 §16.3.2): a pessoa entra num site numa janela sem passado e que não guarda nada. O endereço está sempre à vista, e
 /// só saem daqui os cookies que o navegador mandaria aos `hosts`.
-@MainActor
+@MainActor @Observable
 final class SignInWindow {
     typealias Signed = (cookies: [BridgeCookie], agent: String)
 
     /// Os testes desligam: nenhuma janela vai para a tela de quem roda a suíte.
     static var orderingEnabled = true
+    /// Num ensaio: a janela existe e funciona, e quem usa este Mac não a vê.
+    static var isOutOfSight = false
+    /// Observada: os botões da janela são desenhados antes de ela valer, e é isto que os acende.
     private(set) var page: SignInPage?
-    private weak var registry: ActionRegistry?
+    @ObservationIgnored private weak var registry: ActionRegistry?
 
     func register(in registry: ActionRegistry) throws {
         self.registry = registry
@@ -38,6 +41,7 @@ final class SignInWindow {
         defer { self.page = nil }
         if Self.orderingEnabled {
             page.window.center()
+            if Self.isOutOfSight { page.window.hideInPlainSight() }
             if inFront { page.window.makeKeyAndOrderFront(nil) } else { page.window.orderBack(nil) }
         }
         page.view.load(URLRequest(url: address))
@@ -79,7 +83,9 @@ final class SignInPage: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         window.title = title
         window.contentMinSize = SignInMetrics.smallest
         window.appearance = NSAppearance(named: .darkAqua)
-        window.contentView = ChromeHostingView(content: SignInView(page: self).environment(\.actionRegistry, registry))
+        let view = ChromeHostingView(content: SignInView(page: self).environment(\.actionRegistry, registry))
+        view.sizingOptions = []  // o tamanho é o desta janela: a menor altura do SwiftUI conta o rodapé com uma palavra por linha, e o botão saía da tela
+        window.contentView = view
         window.delegate = self
     }
 
@@ -166,7 +172,8 @@ final class SignInPage: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         let error = error as NSError
         // Parada pela própria página, ou por nós ao recusar um endereço.
         guard !(error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled), error.domain != "WebKitErrorDomain" else { return }
-        problem = error.localizedDescription
+        problem = error.code == NSURLErrorAppTransportSecurityRequiresSecureConnection
+            ? String(localized: "This page has no secure connection, so Racky did not open it.", bundle: .module) : error.localizedDescription
     }
 
     func webView(_ view: WKWebView, createWebViewWith setup: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {

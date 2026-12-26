@@ -1,6 +1,7 @@
 import RackyCore
 import RackyPlatform
 import RackyProtocol
+import RackyStore
 import AppKit
 import Foundation
 import Synchronization
@@ -115,6 +116,22 @@ import Testing
         let pid = try #require(Int32(try String(contentsOf: home.appendingPathComponent("pid"), encoding: .utf8).trimmingCharacters(in: .newlines)))
         #expect(kill(pid, 0) == -1)
         await env.stop()
+    }
+
+    /// O modo em que o "sim" e o mouse são de mentira pede as três coisas juntas, e nunca vale sobre a pasta de dados da pessoa.
+    @Test func thePretendModeNeverRunsOverTheRealFolder() {
+        let away = ["RACKY_USER_HOME": "/tmp/rk-pretend/user", "RACKY_CONTROL_DEV": "1"], real = StorePaths.default(environment: [:]).root.path
+        func isOn(_ environment: [String: String], automation: Bool = true) -> Bool {
+            AppEnvironment.isRehearsal(environment, automation: automation, userHome: .resolve(environment: environment))
+        }
+        #expect(isOn(away.merging(["RACKY_HOME": "/tmp/rk-pretend/data"]) { $1 }))
+        #expect(!isOn(away.merging(["RACKY_HOME": "/tmp/rk-pretend/data"]) { $1 }, automation: false))
+        #expect(!isOn(["RACKY_HOME": "/tmp/rk-pretend/data", "RACKY_CONTROL_DEV": "1"]), "the real home of the person")
+        #expect(!isOn(["RACKY_HOME": "/tmp/rk-pretend/data", "RACKY_USER_HOME": "/tmp/rk-pretend/user"]), "not in development")
+        #expect(!isOn(away), "no folder given is the real one")
+        for same in [real, real + "/", real + "/run/..", real.uppercased()] {
+            #expect(!isOn(away.merging(["RACKY_HOME": same]) { $1 }), "\(same) is the real folder")
+        }
     }
 
     /// `RACKY_CAPTURE_DIR`: a tela, para olhar.

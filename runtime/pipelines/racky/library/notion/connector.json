@@ -10,7 +10,7 @@
   "settings": [
     {"name": "database", "title": "Address", "hint": "Open the database as a page in Notion and copy the address.", "needed": true},
     {"name": "source", "title": "Data source", "hint": "Its name, like Orders, when the database has more than one."},
-    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings every page."}
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings every page.", "on": "read"}
   ],
   "receives": {
     "signature": {"scheme": "notion"},

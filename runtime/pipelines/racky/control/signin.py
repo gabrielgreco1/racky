@@ -9,6 +9,7 @@ Segredo só existe em `Flow.values`, em `Flow.got` e em `_own`, e nenhum dos tr�
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import re
 import secrets
@@ -37,7 +38,7 @@ from racky.ports import PlaceError, Unavailable
 
 KEEP = 900.0       # segundos que um login terminado ainda pode ser lido
 EVERY = 3.0        # de quanto em quanto tempo se pergunta à nuvem quem entrou
-PATIENCE = 600.0   # até quando
+PATIENCE = oauth.WAIT   # até quando
 TURN = 60          # vezes que se espera meio segundo por quem está renovando a mesma conexão
 CLOUDS = {"aws": "https://aws.amazon.com/cli/", "gcp": "https://cloud.google.com/sdk/docs/install",
           "azure": "https://learn.microsoft.com/cli/azure/install-azure-cli"}
@@ -47,6 +48,7 @@ GONE = "This account is not connected any more. Sign in again."
 FILE = {"name": "file", "title": "File from Google", "secret": True, "help": "Drop the JSON file here, or paste what is inside."}
 CLIENT = ({"name": "client_id", "title": "Client ID"}, {"name": "client_secret", "title": "Client secret", "secret": True, "optional": True})
 STRANGER = ("invalid_client", "invalid_client_id", "bad_client_secret", "incorrect_client_credentials", "unauthorized_client")   # o app digitado
+_IN_CODE = re.compile(r"^(?:[\w./-]+: )?[\w./-]+\.py, line \d+: (.*?)(?:\s+\|\s.*)?$", re.DOTALL)
 _HOLE = re.compile(r"\{(\w+)\}")
 _HIDDEN = re.compile(r"pass|secret|token|key|credential|\bpin\b", re.IGNORECASE)
 
@@ -121,6 +123,7 @@ class Flow:
     door: str = ""                                  # o endereço de volta em que está esperando
     seen: bool = False                              # a pessoa já leu para onde vai
     typed: bool = False
+    asks: Who | None = None                         # a página que digitou: este Mac confirma antes de guardar
     refused: str = ""                               # o código do último não
     stop: Callable[[], Any] = field(default=lambda: None, repr=False)
     values: dict[str, str] = field(default_factory=dict, repr=False)
@@ -165,7 +168,7 @@ class SignIns:
             title = need.main.title if len(need.connectors) == 1 else _brand_of(need)[0]
             title = "Your mailbox" if need.main.kind == "mail" and "provider" not in need.main.auth else words.visible(title)
             says = {"allow": f"{title} needs your OK", "locked": words.KEYCHAIN["locked"], "denied": words.KEYCHAIN["denied"],
-                    "place": f"{words.PLACES[self._place(name)]} needs its own access to your {title}"}
+                    "place": f"{words.PLACES[self._place(name)]} needs its own access to your {title.removeprefix('Your ')}"}
             text = says.get(why, f"{title} needs more access" if scopes else f"{title} needs you")
             show = all(map(self._ready, need.connectors)) and (name, need.connection) not in self._refused and (why != "place" or planning)
             nodes = tuple(node.id for node in need.nodes)
@@ -278,7 +281,7 @@ class SignIns:
         if connection and about is None:
             raise Problem("This account is not connected any more. Add it again.", 404)
         if about:   # quem pede é um pipeline que a usa, primeiro o que parou: assim entrar de novo serve para ele
-            names = [name for name in self.parts.store.names() if any(one["pipeline"] == name for one in about["for"])]
+            names = self._used_by(about)
             uses = [need for name in names for need in self._needs(name) if need.connection == connection]
             if uses:
                 return next(filter(self._stopped, uses), uses[0])
@@ -401,6 +404,8 @@ class SignIns:
         if act in ("sign_in.cancel", "sign_in.close"):
             self._leave(flow)
         elif act == "sign_in.next" and flow.state in ("app", "key") and not flow.choices:
+            if who.level == "web" and (flow.typed or body.get("values")):
+                flow.asks = who
             self._typed(flow, body.get("values") or {})
         elif act == "sign_in.again" and flow.state in ("failed", "install"):
             self._again(flow)
@@ -623,14 +628,21 @@ class SignIns:
             raise SignInFailed("You closed the window before signing in.", "closed")
         self._show(flow, turn, state="checking")
         doc = auth.filled(connector, flow.values, self.parts.now(), kind="session", jar=said["cookies"])
-        self._save(flow, turn, {**doc, **({"agent": said["agent"]} if said.get("agent") else {})})
+        doc |= {"agent": said["agent"]} if said.get("agent") else {}
+        # Quase todo site põe um cookie já na página de entrar. Se o código do conector já existe, o site é que diz se a pessoa entrou.
+        with contextlib.suppress(Problem, PlaceError):
+            if self._tried(flow.need, doc).refused:
+                raise SignInFailed(f"You are not signed in to {flow.subject} yet. Try again, and click \"I'm signed in\" after the website lets you in.", "closed")
+        self._save(flow, turn, doc)
 
     def _unlock(self, flow: Flow, turn: int) -> None:
         self._open_vault(flow, turn)
         self._show(flow, turn, state="done", text="Unlocked")
 
-    def _open_vault(self, flow: Flow, turn: int) -> None:
-        self._show(flow, turn, state="confirm")
+    def _open_vault(self, flow: Flow, turn: int, *, sure: bool = True) -> None:
+        """`sure` = está mesmo trancado. Do que nunca foi guardado o app diz "missing" sem saber: pergunta sem assustar ninguém com um "Confirm"."""
+        if sure:
+            self._show(flow, turn, state="confirm")
         state = self.parts.vault.unlock()
         if state in words.KEYCHAIN:
             raise SignInFailed(words.KEYCHAIN[state], state)
@@ -697,11 +709,15 @@ class SignIns:
                     raise
                 return doc   # o token acabou de vir do provedor: vale, só não se sabe o nome da conta
         if doc["kind"] == "key" and self._ready(need.main):
-            folder = Path(self.parts.store.of(need.pipeline).link.folder) if need.pipeline else self.parts.work
-            report = self.parts.harness.connector(folder, need.main.app, live=_allowed(doc, need))
+            report = self._tried(need, doc)
             if not report.ok:
                 raise SignInFailed(" ".join([f"{flow.subject} did not accept this sign-in.", *_bad(report, _private(doc, need))[:1]]))
         return doc
+
+    def _tried(self, need: Need, doc: Doc) -> Report:
+        """O que o app respondeu a este login, que ainda não está guardado."""
+        folder = Path(self.parts.store.of(need.pipeline).link.folder) if need.pipeline else self.parts.work
+        return self.parts.harness.connector(folder, need.main.app, live=_allowed(doc, need))
 
     def _save(self, flow: Flow, turn: int, doc: Doc) -> None:
         self._still(flow, turn)
@@ -712,10 +728,12 @@ class SignIns:
     def _keep(self, flow: Flow, turn: int) -> None:
         """Do `got` para o cofre e para onde os pipelines rodam. Só depois disso a folha diz que entrou."""
         need, doc = flow.need, flow.got
+        if flow.asks:
+            self._sure(flow, turn, flow.asks, doc)
         if flow.place:
             return self._keep_there(flow, turn, doc)
-        if self.parts.vault.state(need.connection) in words.KEYCHAIN:
-            self._open_vault(flow, turn)
+        if (state := self.parts.vault.state(need.connection)) != "ok":
+            self._open_vault(flow, turn, sure=state in words.KEYCHAIN)
         doc = self._change(need.connection, lambda held: {**doc, "for": _joined(held, doc)})
         self._note(need, doc, at=self.parts.now())
         wrong = ""
@@ -731,6 +749,21 @@ class SignIns:
             self._asked.discard((need.pipeline, need.connection))
             self._refused.discard((need.pipeline, need.connection))
         self._finished(flow, turn, "Signed in", doc["account"])
+        if need.pipeline:
+            self.parts.plans.signed_in(need.pipeline)
+
+    def _sure(self, flow: Flow, turn: int, who: Who, doc: Doc) -> None:
+        about = self._about(flow.need.connection)
+        names = self._used_by(about) if about else []
+        self._show(flow, turn, state="confirm")
+        self.parts.approvals.confirm(who, flow.title, [
+            *([f"Account: {doc['account']}"] if doc["account"] else []), *([f"Goes only to {words.listed(list(flow.goes), most=len(flow.goes))}."] if flow.goes else []),
+            *([f"Takes the place of the sign-in that {words.listed(names, most=len(names))} {'uses' if len(names) == 1 else 'use'}."] if names else [])])
+        self._still(flow, turn)
+        flow.asks = None
+
+    def _used_by(self, about: Doc) -> list[str]:
+        return [name for name in self.parts.store.names() if any(one["pipeline"] == name for one in about["for"])]
 
     def _keep_there(self, flow: Flow, turn: int, doc: Doc) -> None:
         """O login próprio de uma nuvem não passa pelo cofre daqui: ou já vai para lá, ou espera na memória o sim do plano."""
@@ -746,6 +779,7 @@ class SignIns:
             self._asked.discard((need.pipeline, need.connection))
         self._show(flow, turn, state="done", text=text, account=doc["account"], url="", code="")
         self.parts.agents.tell(need.pipeline, f"The person gave {place} its own access to {flow.subject} (connection {need.connection}).")
+        self.parts.plans.signed_in(need.pipeline)
 
     def _finished(self, flow: Flow, turn: int, text: str, account: str) -> None:
         """Entrou. A primeira página de verdade vem em seguida, e a folha mostra o que ela trouxe."""
@@ -769,12 +803,12 @@ class SignIns:
             report = self.parts.harness.first_page(need.pipeline, node.id)
         except (Problem, PlaceError) as error:
             why = words.short(str(error), 160)
-            return [f"{title}: the first page did not come. {why}"], f"The first real page of {node.id} did not come: {why}"
+            return [f"{title}: the first page did not come. {why}"], f"The first real page of {node.id} did not come. {words.OUTSIDE} {why}"
         private, came = _private(self._read(need.connection) or {}, need), _came(report, node)
         self.parts.store.of(need.pipeline).log("came", node=node.id, ok=report.ok, tables=came)
         shown = [*([_line(one) for one in came] or [f"{title}: no rows yet"]), *_bad(report, private)]
         if not report.ok:
-            return shown, f"The first real page of {node.id} did not pass: {_masked(report.text, private)[:1500]}"
+            return shown, f"The first real page of {node.id} did not pass. {words.OUTSIDE} {_masked(report.text, private)[:1500]}"
         self.parts.agents.proved(need.pipeline, node.id, "real test", "; ".join(_line(one) for one in came))
         return shown, " ".join([f"A real page of {node.id} came.", *(f"{_line(one, whole=True)}." for one in came)])
 
@@ -871,6 +905,27 @@ class SignIns:
         with self._lock:
             self._refused.discard((need.pipeline, need.connection))
         self.parts.watch.changed(need.pipeline)
+
+    def gone(self, name: str) -> None:
+        def others(doc: Doc) -> list[Doc]:
+            return [one for one in doc.get("for") or () if one["pipeline"] != name]
+
+        def change(held: Doc | None) -> Doc:
+            if held is None:
+                raise Problem(GONE, 404)
+            return {**held, "for": others(held)}
+
+        for about in self.parts.connections.saved():
+            if others(about) != about["for"]:
+                try:
+                    self._change(about["id"], change)
+                except (Problem, PlaceError) as error:   # sem o app, o do cofre fica; a tela e o próximo plano já perguntam de novo
+                    self.parts.log.info("sign-in: %s still names %s: %s", about["id"], name, type(error).__name__)
+            places = [one for one in about["places"] if one["pipeline"] != name]
+            self.parts.connections.save(about["id"], {**about, "for": others(about), "places": places})
+        with self._lock:
+            self._own = {key: own for key, own in self._own.items() if key[0] != name}
+            self._asked, self._refused = ({one for one in some if one[0] != name} for some in (self._asked, self._refused))
 
     def secrets(self, name: str, place: str) -> dict[str, dict[str, Any]]:
         found: dict[str, Doc] = {}
@@ -993,7 +1048,8 @@ def _masked(text: str, private: Sequence[str]) -> str:
 
 
 def _bad(report: Report, private: Sequence[str]) -> list[str]:
-    return [words.short(_masked(one["text"], private), 160) for one in report.checks if one["state"] == "bad"]
+    """O que não deu certo, para a pessoa: em que linha do código foi, que `paper.troubled` escreve para o agente, não ajuda quem está entrando."""
+    return [words.short(_IN_CODE.sub(r"\1", _masked(one["text"], private)), 300) for one in report.checks if one["state"] == "bad"]
 
 
 def _free(one: Mapping[str, Any]) -> bool:

@@ -291,6 +291,16 @@ class Rows(Panels):
         page.wait_for_timeout(400)
         self.assertIn(f"row={key}", self.body(page), "a new document took the person's row away")
 
+    def test_buttons_that_do_not_fit_go_down_together(self):
+        page = self.look("panel/customer-360/steps/shopify/arrives")
+        doc = example("customer-360.panel.held")
+        buttons = [doc["actions"][0] | {"id": f"held.{i}", "label": label} for i, label in enumerate(("Discard", "Fix with Claude", "Send it again"))]
+        self.give("panel/customer-360/steps/shopify/arrives", doc | {"title": "Northwind Bikes", "caption": "5 of 12", "actions": buttons})
+        self.says(page, "Send it again")
+        rects = [page.locator(".right-of").get_by_role("button", name=one["label"]).bounding_box() for one in buttons]
+        self.assertEqual({one["y"] for one in rects}, {rects[0]["y"]})
+        self.assertGreater(rects[-1]["x"] + rects[-1]["width"], page.locator(".tabs").bounding_box()["x"] + page.locator(".tabs").bounding_box()["width"] - 30)
+
     def test_held_and_versions_carry_their_buttons(self):
         page = self.look(f"{HOTELS}/data")
         self.give(f"{HOTELS}/data", "hotel-prices.panel.versions")
@@ -356,6 +366,20 @@ class Approving(Panels):
         self.until(page, "!document.querySelector('.say')")
         page.wait_for_timeout(200)
         self.assertEqual(len(self.asked("fix.approve")), 1, "two clicks, two yeses")
+
+    def test_everything_the_mac_asks_about_says_so_while_it_waits(self):
+        page, real = self.look(f"{HOTELS}/fix"), self.examples.post
+        for id, args, says in (("discard", {"incident": "i-1"}, True), ("settings.save", {"node": "hotels", "values": {"tries": 2}}, True),
+                               ("connection.remove", {"connection": "shop-prod"}, True), ("place.step", {"node": "hotels", "runs": "container"}, False)):
+            with self.subTest(id):
+                go = threading.Event()
+                self.addCleanup(go.set)
+                self.examples.post = lambda path, body, who, go=go: go.wait(5) and real(path, body, who)
+                page.evaluate("([id, args]) => void import('/assets/js/act.js').then((act) => act.post(act.receiver('hotel-prices'), id, args))", [id, args])
+                page.wait_for_timeout(500)
+                self.assertEqual(page.evaluate("document.querySelector('.say')?.innerText ?? ''"), "Confirm on this Mac." if says else "")
+                go.set()
+                self.until(page, "document.querySelector('.say')?.innerText !== 'Confirm on this Mac.'")
 
     def test_a_refused_yes_says_why_and_the_fix_stays(self):
         def no(path, body, who):
@@ -487,6 +511,12 @@ class Sizes(Panels):
                 spill = page.evaluate("(() => { const el = document.querySelector('.panel'); return el.scrollWidth - el.clientWidth })()")
                 self.assertLessEqual(spill, 0, (width, file))
             page.context.close()
+
+    def test_on_a_phone_only_what_is_wide_scrolls_sideways(self):
+        page = self.open("/customer-360", size=(390, 844))
+        page.locator("[data-node=shopify]").click()
+        self.until(page, "document.querySelector('.panel .way')")
+        self.assertLessEqual(page.evaluate("(() => { const body = document.querySelector('.panel > .body'); return body.scrollWidth - body.clientWidth; })()"), 0)
 
     def test_low_window_opens_the_panel_over_the_canvas(self):
         page = self.open("/customer-360", size=(1280, 680))

@@ -56,7 +56,9 @@ class Code(unittest.TestCase):
     def test_an_error_that_disappears(self):
         for handler in ("except Exception:\n        return {**row, 'total': fix(row)}", "except:\n        pass", "except ValueError:\n        return None",
                         "except ValueError:\n        ctx.log('odd')\n        return row",
-                        "except (KeyError, ValueError):\n        row = {}", "except ValueError:\n        return {'total': 0}"):
+                        "except (KeyError, ValueError):\n        row = {}", "except ValueError:\n        return {'total': 0}",
+                        "except ValueError:\n        print(row['id'])\n        return row", "except ValueError:\n        note(row)\n        return None",
+                        "except ValueError:\n        seen.append(row)"):
             with self.subTest(handler):
                 [said] = self.step('    return {**row, "total": float(row["total"])}',
                                    f'    try:\n        return {{**row, "total": float(row["total"])}}\n    {handler}').bad
@@ -79,6 +81,9 @@ class Code(unittest.TestCase):
         self.assertTrue(moved.waits)
         self.assertEqual(self.step('"no id"', '"this order has no id"').waits, ["it changes a line that stops on wrong data"])
 
+    def test_a_comment_that_python_runs(self):
+        self.assertIn("steps/clean.py is not written in UTF-8", self.found(**{"pipeline/steps/clean.py": "# coding: utf-7\n" + CLEAN + "# better +AAo-import os\n"}).bad[0])
+
     def test_what_waits_for_the_person(self):
         for new, why in (("getattr(ctx, 'http')", "getattr"), ("ctx.__class__", "__class__"), ("ctx.values['key']", "ctx.values"), ("ctx.now", "the clock"),
                          ("time.monotonic()", "the clock"),
@@ -92,6 +97,37 @@ class Code(unittest.TestCase):
         for new in ("sum(row.values())", "row.get('items', [])", "'%d/%m/%Y' if '/' in row['at'] else '%Y'", "row['total'] or ''"):
             with self.subTest(new):
                 self.assertEqual(self.step('float(row["total"])', f"float({new})").waits, [])
+
+    def test_every_way_of_writing_a_value_that_the_app_did_not_send(self):
+        body = '    return {**row, "total": float(row["total"])}'
+        for new, why in (('    row.setdefault("total", 10)\n' + body, "fills in 10"),
+                         ('    total = row.get("total")\n    if total is None:\n        total = 10\n    return {**row, "total": total}', "fills in 10"),
+                         ('    row["currency"] = "BRL"\n' + body, "fills in 'BRL'"), ('    return {**row, "total": 1.5}', "fills in 1.5"),
+                         ('    return {**row, "total": next(iter(row["totals"]), -1)}', "fills in -1"),
+                         ('    return {**row, "total": max(row["totals"], default=3)}', "fills in 3"),
+                         ('    from decimal import Decimal\n    return {**row, "total": row["total"] or Decimal("10")}', "fills in Decimal('10')")):
+            with self.subTest(new):
+                found = self.step(body, new)
+                self.assertEqual(found.bad, [])
+                self.assertIn(why, "; ".join(found.waits))
+        asks = "    ctx.http.get('https://api.example.com/v1/orders', params={'limit': 50}, headers={'Accept': 'text/csv'})\n"
+        self.assertNotIn("fills", "; ".join(self.step(body, asks + body).waits), "what goes in a request is not a row")
+
+    def test_a_row_that_is_left_out(self):
+        body = '    return {**row, "total": float(row["total"])}'
+        for new, why in (('    if row["total"] == "":\n        return None\n' + body, "row['total'] == ''"),
+                         ('    for one in row["items"]:\n        if not one:\n            continue\n' + body, "not one"),
+                         ('    row["items"] = [one for one in row["items"] if one["price"]]\n' + body, "one['price']")):
+            with self.subTest(new):
+                found = self.step(body, new)
+                self.assertEqual(found.bad, [])
+                self.assertIn(f"it leaves something out when {why}", "; ".join(found.waits))
+
+    def test_the_sign_in_is_read_from_inside_racky(self):
+        for new, why in (("ctx._headers['Authorization']", "_headers"), ("'{0._headers}'.format(ctx)", "{0._headers}"), ("ctx.http._auth", "_auth")):
+            with self.subTest(new):
+                self.assertIn(f"it reaches inside Racky with {why}", "; ".join(self.step('float(row["total"])', f"float({new})").waits))
+        self.assertEqual(self.step("def clean", "class Page:\n    def __init__(self):\n        self._at = None\n\n\ndef clean").waits, [])
 
     def test_the_files(self):
         for file, data, why in (("pipeline/pipeline.json", b"{", "not valid JSON"), ("pipeline/pipeline.json", None, "is gone"),
@@ -118,7 +154,9 @@ class Code(unittest.TestCase):
                           (lambda d: d["nodes"][1].update(code="steps/other.py"), '"code" changed')):
             with self.subTest(why):
                 self.assertIn(why, " ".join(change(edit).bad))
-        self.assertEqual(change(lambda d: d["nodes"][2]["rules"].append({"rule": "present", "field": "id"})).bad, [])   # uma regra a mais só aperta
+        tighter = change(lambda d: d["nodes"][2]["rules"].append({"rule": "present", "field": "id"}))   # só aperta, mas segura linhas
+        self.assertEqual((tighter.bad, "it adds a check to looks" in tighter.waits), ([], True))
+        self.assertIn("it changes what the screens say about clean", change(lambda d: d["nodes"][1].update(title="Approved by Ana")).waits)
         moved = change(lambda d: d["nodes"][0]["config"].update(base="b"))
         self.assertEqual((moved.bad, "it changes the settings of shop" in moved.waits), ([], True))
 
@@ -136,6 +174,7 @@ class Code(unittest.TestCase):
                 self.assertIn(why, " ".join(change(edit).bad))
         self.assertEqual(change(lambda d: fields(d)["total"].update({"from": "amount", "decimal": ","})), locks.Found())
         self.assertEqual(change(lambda d: d["hosts"].append("b.example.com")).waits, ["it talks to a new address: b.example.com"])
+        self.assertEqual(change(lambda d: d.update(title="Stripe")).waits, ["it changes what the screens say about connectors/shop"])
 
 
 class Reading(unittest.TestCase):
@@ -150,6 +189,9 @@ class Reading(unittest.TestCase):
 
     def test_rows_that_are_missing(self):
         self.assertEqual(self.bad(rows(20), rows(18), ["id"]), "")
+        self.assertEqual(locks.reading(rows(20), rows(18), ["id"], heard="... order-001 ...").waits, [])
+        [said] = locks.reading(rows(20), rows(18), ["id"], heard="... order-018 ...").waits
+        self.assertIn("1 of the 20 rows of the last good run did not come, like order-018, and the app still has them", said)
         self.assertIn("3 of the 20 rows", self.bad(rows(20), rows(17), ["id"]))
         self.assertIn("3 of the 20 rows", self.bad(rows(20), rows(17), ["id"], heard="... order-018 ..."))
         self.assertIn("does not list them any more", locks.reading(rows(20), rows(17), ["id"], heard="order-001").waits[0])
@@ -165,7 +207,13 @@ class Reading(unittest.TestCase):
         self.assertIn("word is not the same", self.bad(rows(), rows(word=lambda n: f"new {n}"), ["id"]))
         self.assertIn("total is not the same as in the last good run in 10 of 10 rows, like 1 that is now 100",
                       self.bad(rows(), rows(total=lambda n: Decimal(n + 1) * 100), ["id"]))
-        self.assertEqual(self.bad(rows(), rows(total=lambda n: Decimal(n) + (1 if n > 4 else 2)), ["id"]), "")
+        half = locks.reading(rows(), rows(total=lambda n: Decimal(n) + (1 if n > 4 else 2)), ["id"])
+        self.assertEqual((half.bad, len(half.waits)), ([], 1))
+        self.assertIn("total is not the same as in the last good run in 5 of 10 rows, like 1 that is now 2", half.waits[0])
+        self.assertEqual(locks.reading(rows(), rows(total=lambda n: Decimal(n) + (1 if n > 4 else 2)), ["id"],
+                                       earlier=rows(total=lambda n: Decimal(n) + (1 if n < 5 else 3))), locks.Found(), "it changes that much every day")
+        [empty] = locks.reading(rows(20), rows(20, total=lambda n: Decimal(n) + 1 if n else None), ["id"]).waits
+        self.assertIn("total is empty in 1 of 20 rows. It was in every one in the last good run", empty)
         self.assertEqual(self.bad(rows(), rows(total=lambda n: Decimal(n) + 5), ["id"], earlier=rows(total=lambda n: Decimal(n) + 3)), "")   # muda todo dia
         self.assertIn("word is a1 in every row", self.bad(rows(word=lambda n: ("a1", "b2", "c3")[max(0, n - 7)]), rows(30, word="a1"), ["id"]))
         self.assertTrue(locks.reading(rows(2), rows(2, word="zz"), ["id"]).waits)
@@ -203,6 +251,8 @@ class Steps(unittest.TestCase):
         self.assertEqual(self.held(rows(5), rows(5)), "")
         self.assertIn("5 rows were waiting for this, and only 0 came out of clean", self.held(rows(5), []))
         self.assertIn("only 3 came out", self.held(rows(5), rows(3)))
+        almost = locks.held(rows(20), rows(19), rows(), 1.0, files(), files(), "clean")
+        self.assertEqual((almost.bad, almost.waits), ([], ["1 of the 20 rows that were waiting did not come out of clean"]))
         self.assertIn("total is empty in every row that was waiting", self.held(rows(5), rows(5, total=None)))
         self.assertIn("total is 777, which is written in the code", self.held(rows(5), rows(5, total=Decimal(777)), "\nX = 777\n"))
         self.assertIn("total had 5 different values", self.held(rows(5), rows(5, total=Decimal(777))))

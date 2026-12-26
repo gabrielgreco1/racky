@@ -35,6 +35,7 @@ public final class AppEnvironment {
     var navigating = false
     public let elements = UIElementStore()
     public let registry: ActionRegistry
+    let surface: WindowAutomation
     public let overlays = OverlayRouter()
     public let toasts = ToastCenter()
     public let pipelines = PipelinesController()
@@ -170,6 +171,7 @@ public final class AppEnvironment {
         self.environmentVariables = environment
         let surface = WindowAutomation(store: elements, flags: flags, fixture: fixture, automationEnabled: automationEnabled)
         self.registry = ActionRegistry(flags: flags, surface: surface)
+        self.surface = surface
         var bindings = KeyBindingRegistry()
         do { bindings = try KeyBindingRegistry.canonical() } catch { log.publicError("canonical key bindings invalid") }
         if !bindings.conflicts().isEmpty { log.publicError("key binding conflicts detected") }
@@ -258,7 +260,8 @@ public final class AppEnvironment {
         statusBar = StatusBarController(insights: insights, computers: computers, overlays: overlays, elements: elements, flags: flags)
         updates = Self.makeUpdates(environment: environment, storeRoot: storeRoot, overlays: overlays, toasts: toasts)
         // Ícone real na barra de menus só no produto (`.app`): testes e execuções fora do bundle usam o item de mentira.
-        let menuBarItem: any StatusBarProviding = Bundle.main.bundleURL.pathExtension == "app" ? SystemStatusBar() : InMemoryStatusBar()
+        let isQuiet = Self.isRehearsal(environment, automation: automationEnabled, userHome: userHome)
+        let menuBarItem: any StatusBarProviding = Bundle.main.bundleURL.pathExtension == "app" && !isQuiet ? SystemStatusBar() : InMemoryStatusBar()
         subagentComputers = SubagentComputersController(sidebar: sidebar, workspace: workspace, overlays: overlays, elements: elements)
         workspace.subagent = subagentComputers
         sidebar.subagent = subagentComputers
@@ -350,8 +353,12 @@ public final class AppEnvironment {
             guard let stream = try? await service.startWatching() else { return }
             await self?.library.reload()
             for await _ in stream { await self?.library.reload() }
+            await service.stopWatching()
         }
     }
+
+    /// Sem isto a vigia do catálogo segue viva com dezenas de arquivos abertos: os testes abrem centenas de ambientes num processo só.
+    isolated deinit { catalogWatch?.cancel() }
 
     /// Liga a status bar: ações `view.toggleStatusBar` e `statusBar.*`, Docker parado vindo do Settings e `Start Docker`.
     private func wireStatusBar() {
@@ -420,8 +427,8 @@ public final class AppEnvironment {
     private func wireRightPanel() {
         rightPanel.toasts = toasts
         // Clique que falhou: toast de erro com o motivo (antes o botão não fazia nada e ninguém sabia por quê).
-        registry.onUIFailure = { [toasts] id, message in
-            toasts.show(kind: .error, title: String(localized: "\(id.spec.label) didn't work", bundle: .module), detail: message)
+        registry.onUIFailure = { [toasts] id, name, message in
+            toasts.show(kind: .error, title: String(localized: "\(name ?? id.spec.label) didn't work", bundle: .module), detail: message)
         }
         files.toasts = toasts
         files.externalOpen = { [openIn] url, target in
@@ -843,6 +850,7 @@ public final class AppEnvironment {
             removeArchivedWorktrees: { [weak clean] in await clean?.removeArchivedWorktrees() ?? 0 })
         do { try clean.register(in: registry) } catch { log.publicError("duplicate clean session registration") }
         let open = OpenInController(sidebar: sidebar, overlays: overlays, toasts: toasts, elements: elements)
+        if let system = rehearsalSystem { open.system = system }
         openIn = open
         do { try open.register(in: registry) } catch { log.publicError("duplicate open-in registration") }
         let quick = QuickLaunchController(workspace: workspace, overlays: overlays, elements: elements, settings: settings)
@@ -1345,7 +1353,7 @@ public final class AppEnvironment {
     /// O desligamento passou de um instante: a janela diz o que o app está esperando antes de fechar.
     func showTeardownNotice() {
         let machines = settings.cloudSnapshot.hosts.count
-        let onlyPipelines = machines == 0 && lifecycle.cachedCounts.pipelines > 0
+        let onlyPipelines = machines == 0 && !lifecycle.cachedCounts.pipelines.isEmpty
         toasts.show(
             kind: .progress, title: onlyPipelines ? String(localized: "Stopping pipelines before quitting…", bundle: .module) : String(localized: "Turning off computers before quitting…", bundle: .module),
             detail: machines == 0 ? nil

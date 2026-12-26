@@ -37,7 +37,7 @@ main { flex: 1 1 560px; display: flex; min-width: 0; min-height: 0; border-left:
   padding: 14px 10px; overflow-y: auto; }
 
 /* Cabeçalho e faixa */
-.head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 55px; padding: 11px 16px; border-bottom: 1px solid var(--rule); }
+.head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 55px; padding: 11px 16px; border-bottom: 1px solid var(--rule); }
 .head h1 { display: flex; align-items: center; gap: 9px; min-width: 0; font-size: 17px; line-height: 24px; font-weight: 600; letter-spacing: -.01em; }
 .client { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 6px; background: var(--color);
   color: #fff; font-size: 14px; letter-spacing: 0; }

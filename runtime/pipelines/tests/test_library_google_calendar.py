@@ -165,7 +165,7 @@ class CalendarTests(LibraryCase):
     def notice(self, calendar, at=NOW):
         sample = self.sample("exists.json")
         headers = {name.lower(): value for name, value in sample["headers"].items()}
-        said = {"id": headers["x-goog-message-number"], "type": headers["x-goog-resource-state"], "headers": headers}
+        said = {"id": f"{headers['x-goog-channel-id']}-{headers['x-goog-message-number']}", "type": headers["x-goog-resource-state"], "headers": headers}
         return self.ask(calendar, "rows", event={**said, "at": at, "body": sample["body"]})
 
     def test_a_notice_asks_what_changed(self):

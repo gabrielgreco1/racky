@@ -273,6 +273,7 @@ class Harness:
             access, near = reading.signed(live)
         except auth.SignInAgain as error:
             paper.bad.append(f"{connector.title}: {error}")
+            paper.refused = True
             return paper.report(end, "connector")
         except Unavailable as error:
             paper.bad.append(f"{connector.title} is not answering: {error}")
@@ -281,6 +282,7 @@ class Harness:
         if "test" in known:
             read = reading.run("test", until, access, near)
             if read.error:
+                paper.refused = read.error.get("kind") == "sign_in"
                 paper.bad.append(troubled(read.error, where))
                 return paper.report(end, "connector")
             account = read.value.get("account") if isinstance(read.value, dict) else None
@@ -291,6 +293,7 @@ class Harness:
             return paper.report(end, "connector")
         read = reading.run("fetch", until, access, near, most=ENOUGH)
         if read.error and not read.rows:
+            paper.refused = read.error.get("kind") == "sign_in"
             paper.bad.append(troubled(read.error, where))
             paper.log(read.logs)
             return paper.report(end, "connector")

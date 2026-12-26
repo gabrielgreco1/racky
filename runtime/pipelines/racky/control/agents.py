@@ -140,9 +140,9 @@ class Agents:
         try:
             folder.mkdir(parents=True, exist_ok=True)
             store.save(folder / "pipeline.json", json.dumps(drawing, ensure_ascii=False, indent=1).encode())
-        except OSError as error:
+        except (OSError, Problem) as error:
             self.parts.store.forget(name)
-            raise Problem(f"Racky cannot write in {folder}. Choose another folder.") from error
+            raise error if isinstance(error, Problem) else Problem(f"Racky cannot write in {folder}. Choose another folder.") from error
         self.commit(name, "New pipeline")
 
     def _adopt(self, name: str, folder: Path, session: str) -> None:
@@ -204,8 +204,10 @@ class Agents:
             raise Problem(f"{words.AGENTS[self.parts.store.of(name).link.agent]} is still opening. Try again in a moment.", 409)
         link, about = self.parts.store.of(name).link, self._about(self.parts.store.of(name))
         if link.session:
-            self.parts.bridge.ask("session.tell", {"session": link.session, "text": text})
-            self._keep(name, state="working", text="")
+            if self.parts.bridge.ask("session.tell", {"session": link.session, "text": text})["how"] == "waits":
+                self._hold(name, f"The person wrote: {text}")
+            else:
+                self._keep(name, state="working", text="")
             return
         if not self.parts.bridge.on:
             raise Problem(words.OPEN_RACKY, 409)
@@ -238,10 +240,11 @@ class Agents:
         shelf = self.parts.store.of(name)
         if not shelf.link.session:
             return   # quem não tem sessão lê isto no começo da resposta do próximo comando
+        text = words.visible(text.strip()).replace("\n", "\n  ")      # o que um app respondeu vem citado aqui, e não passa por outro recado da lista
         with self._lock:
             about = self._about(shelf)
-            if text.strip() and text.strip() not in about["waiting"]:
-                shelf.write("agent.json", about | {"waiting": [*about["waiting"], text.strip()]})
+            if text and text not in about["waiting"]:
+                shelf.write("agent.json", about | {"waiting": [*about["waiting"], text]})
         self._later(name)
 
     def _later(self, name: str) -> None:
@@ -265,15 +268,22 @@ class Agents:
             return
         text = "Racky: " + (lines[0] if len(lines) == 1 else f"{len(lines)} things happened.\n" + "\n".join(f"- {line}" for line in lines))
         try:
-            self.parts.bridge.ask("session.tell", {"session": shelf.link.session, "text": text})
+            how = self.parts.bridge.ask("session.tell", {"session": shelf.link.session, "text": text})["how"]
         except Problem as problem:
             self.parts.log.warning("%s was not told: %s", name, problem)
             self._keep(name, state="failed", text=problem.text)
             return
+        if how == "waits":
+            return self._hold(name)
         with self._lock:
             about = self._about(shelf)
-            shelf.write("agent.json", about | {"waiting": about["waiting"][len(lines):], "state": "working", "text": "", "at": self.parts.now()})
+            shelf.write("agent.json", about | {"waiting": about["waiting"][len(lines):], "held": False, "state": "working", "text": "", "at": self.parts.now()})
         self.parts.watch.changed(name)
+
+    def _hold(self, name: str, *more: str) -> None:
+        """O terminal está ocupado. O app diz por quê, e quando ele ficar livre `heard` manda o que espera."""
+        with self._lock:
+            self._keep(name, waiting=[*self._about(self.parts.store.of(name))["waiting"], *more], held=True)
 
     def heard(self, session: str, state: Doc) -> None:
         known = {session, state.get("terminal") or session}
@@ -281,6 +291,8 @@ class Agents:
             shelf = self.parts.store.of(name)
             if shelf.link.session in known:
                 self._keep(name, **_state(state))
+                if state["state"] not in ("asks", "starting") and self._about(shelf)["held"]:
+                    self._later(name)
             elif worker := next((one for one in self._about(shelf)["workers"] if one["session"] in known), None):
                 self._worked(name, worker, state)
 
@@ -323,6 +335,9 @@ class Agents:
                             "state": born["state"], "at": self.parts.now()}]})
         shelf.log("fact", title=f"{TITLES[agent]} is building {app}", text="", tone="ai", node=_user(draft, app))
         self.parts.watch.changed(name)
+        early = self.parts.bridge.pushed(f"session/{born['session']}")
+        if early and (early["state"] != "idle" or early.get("said")):     # o que ele disse antes de a gente saber que era daqui
+            self.heard(born["session"], early)
 
     def _worked(self, name: str, worker: Doc, state: Doc) -> None:
         """Acabou quando a vez dele termina depois de ele ter trabalhado: uma sessão que está nascendo também diz `idle`."""
@@ -513,7 +528,7 @@ class Agents:
 
     # Por dentro -------------------------------------------------------------------------------------------------------------------------
     def _about(self, shelf: Shelf) -> Doc:
-        return {"state": "", "text": "", "said": "", "at": 0.0, "command": 0.0, "known": 0.0, "waiting": [], "workers": [], **(shelf.read("agent.json") or {})}
+        return {"state": "", "text": "", "said": "", "at": 0.0, "command": 0.0, "known": 0.0, "waiting": [], "held": False, "workers": [], **(shelf.read("agent.json") or {})}
 
     def _keep(self, name: str, **new: Any) -> None:
         shelf = self.parts.store.of(name)

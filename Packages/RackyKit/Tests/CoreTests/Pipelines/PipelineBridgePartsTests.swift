@@ -29,6 +29,28 @@ import Testing
         #expect(await house.keychain.loadCount == 1)
     }
 
+    /// O Racky abriu de novo e a pessoa abriu Pipelines: o que ela já tinha guardado volta a servir sem outro clique.
+    @Test func openingPipelinesIsEnoughToReadWhatIsKept() async throws {
+        let house = try PipelineHouse()
+        defer { house.remove() }
+        let kept = try await house.vault()
+        try await kept.create(NewSecret(name: name, value: "rk", delivery: .sidecarOnly))
+        let again = VaultKeyring(backend: house.keychain), store = try await RackyStore.open(paths: StorePaths(root: house.root.appendingPathComponent("store")))
+        let vault = PipelineVault(SecretVault(store: store, keyring: again))
+        #expect(await vault.answer(.vaultGet(name: name), port: 1) == .noSecret(.locked))
+        await vault.personIsHere()
+        #expect(await vault.answer(.vaultGet(name: name), port: 1) == .secret("rk"))
+    }
+
+    /// Só olhar a tela não pode custar uma pergunta do macOS a quem nunca guardou um login de pipeline.
+    @Test func openingPipelinesAsksNothingOfWhoKeepsNothing() async throws {
+        let house = try PipelineHouse()
+        defer { house.remove() }
+        let kept = try await house.vault()
+        await PipelineVault(kept).personIsHere()
+        #expect(await house.keychain.loadCount == 0)
+    }
+
     /// O cofre guarda outras coisas da pessoa, que não são dos pipelines.
     @Test func theServiceReachesOnlyItsOwnSecrets() async throws {
         let house = try PipelineHouse()
@@ -183,6 +205,31 @@ import Testing
         try await eventually("a change is told") { said("/api/bridge/push").last?.contains("s-1") == true }
         service.hangUp()
         try await eventually("everything again after a fall") { said("/api/bridge/push").count == 5 }
+        serving.cancel()
+        await serving.value
+    }
+
+    /// Começou, parou e o serviço caiu: ele ouve os dois na ordem, e quando volta ouve de novo como está cada sessão aberta.
+    @Test func everyTurnOfASessionIsToldInOrderAndAgainWhenTheServiceIsBack() async throws {
+        let service = try await FakePipelineService { $0.method == "GET" ? .lines([#"{"ping": 1}"#]) : .whole(#"{"ok": true}"#) }
+        defer { service.stop() }
+        let host = PipelineBridgeHost(), port = service.port, desk = await MainActor.run { NotedSessions() }
+        let sessions = await PipelineSessions(host: desk) { await host.push($0) }
+        await host.use([sessions])
+        let serving = Task { await host.serve(PipelineClient { PipelineEndpoint(port: port, key: "k") }, port: port) {} }
+        @Sendable func said() -> [String] {
+            service.requests.filter { $0.path == "/api/bridge/push" }.compactMap { one in ["starting", "working", "idle"].first { one.body.contains("\"\($0)\"") } }
+        }
+        try await eventually("connected") { await host.linked }
+        for state in [BridgePush.SessionState.State.starting, .working, .idle] {
+            await MainActor.run {
+                desk.all["t1"] = PipelineSessionLook(state: state, said: state == .idle ? "Fixed." : "", agent: "Claude Code", live: true)
+                sessions.changed()
+            }
+        }
+        try await eventually("each one") { said() == ["starting", "working", "idle"] }
+        service.hangUp()
+        try await eventually("again, as it is now") { said() == ["starting", "working", "idle", "idle"] }
         serving.cancel()
         await serving.value
     }

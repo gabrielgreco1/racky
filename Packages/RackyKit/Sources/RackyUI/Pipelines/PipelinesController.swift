@@ -64,6 +64,8 @@ public final class PipelinesController {
     // MARK: Ligações
 
     @ObservationIgnored var showPage: (CenterPage) -> Void = { _ in }
+    /// A pessoa abriu uma tela daqui.
+    @ObservationIgnored var visited: () -> Void = {}
     @ObservationIgnored var present: (Sheet) -> Void = { _ in }
     /// Mostra e fecha a confirmação de `asking`.
     @ObservationIgnored var presentAsk: (ConfirmationModel) -> Bool = { _ in true }
@@ -78,6 +80,8 @@ public final class PipelinesController {
     @ObservationIgnored var onHome: (HomeDoc) -> Void = { _ in }
     @ObservationIgnored var openWeb: (URL) -> Void = { _ in }
     @ObservationIgnored var openLog: () async throws -> Void = {}
+    /// Quem não conseguiu nem baixar o Python ainda não tem registro para abrir.
+    @ObservationIgnored var hasLog: () -> Bool = { true }
     /// Com o canal de automação ligado, um agente que testa o app não aprova o próprio plano: aprovar é da pessoa.
     @ObservationIgnored var refusesApprovals = false
     @ObservationIgnored private(set) var client: PipelineClient?
@@ -86,7 +90,7 @@ public final class PipelinesController {
         throw PipelineProblem(.stopped)
     }
     /// O clique que abre uma sessão de agente: ela vem para a frente. Nenhuma outra tira a pessoa de onde está.
-    @ObservationIgnored private var clicked: (pipeline: String, until: ContinuousClock.Instant)?
+    @ObservationIgnored private var clicked: (pipeline: String?, until: ContinuousClock.Instant)?
     @ObservationIgnored private var server: PipelineServer?
     @ObservationIgnored private var homeStream: PipelineStream?
     @ObservationIgnored private var pageStream: PipelineStream?
@@ -226,6 +230,7 @@ public final class PipelinesController {
         self.place = place
         if case .one(let name) = place { _ = page(name) }
         if isDown { isDown = hasSomethingToShow }
+        if place != nil { visited() }
         watch()
     }
 
@@ -351,14 +356,16 @@ public final class PipelinesController {
         }
     }
 
-    /// Este clique vai abrir o agente deste pipeline. O serviço leva até 20 s para pedir.
-    func noteClick(on pipeline: String) { clicked = (pipeline, .now + .seconds(20)) }
+    /// Este clique vai abrir o agente deste pipeline. O serviço leva até 20 s para pedir. nil = o pipeline que está sendo criado: a sessão dele pode ser
+    /// pedida antes de o nome chegar aqui.
+    func noteClick(on pipeline: String?) { clicked = (pipeline, .now + .seconds(20)) }
 
     /// Uma vez por clique.
-    func wasClicked(_ pipeline: String) -> Bool {
-        guard let last = clicked, last.pipeline == pipeline, last.until > .now else { return false }
+    func wasClicked(_ start: BridgeRequest.SessionStart) -> Bool {
+        guard let last = clicked, last.until > .now, last.pipeline.map({ $0 == start.pipeline }) ?? (start.mode == .build) else { return false }
         clicked = nil
-        return true
+        // Quem criou e já foi para outro lugar fica lá.
+        return start.mode != .build || last.pipeline == nil || place == .one(start.pipeline)
     }
 
     func hear(_ reply: ActionReply) {
@@ -380,6 +387,7 @@ public final class PipelinesController {
         case .panel(let name, let view, let node, let tab):
             open(view: view, of: name)
             page(name).select(node, tab: tab)
+            page(name).isPanelOpen = true
             open(name)
         case .signIn(let id): present(.signIn(id))
         case .computers: showPage(.computers)
@@ -567,13 +575,16 @@ public final class PipelinesController {
         guard let place = mine.chosenPlace(doc), let agent = mine.chosenAgent(doc) else { return nil }
         sheet.isBusy = true
         defer { sheet.isBusy = false }
+        noteClick(on: nil)
         do {
             let name = try await source.make(NewPipeline(
                 ask: ask, place: place, client: mine.client.trimmingCharacters(in: .whitespaces), name: mine.name.trimmingCharacters(in: .whitespaces), agent: agent))
+            if clicked != nil { noteClick(on: name) }
             if drafts.new == mine { drafts.new = .init() }
             leaveSheet()
             open(name)
         } catch let problem as PipelineProblem {
+            clicked = nil
             throw ActionError.failed(.pipelinesCreate, message: problem.text)
         }
         return nil

@@ -1,7 +1,7 @@
 """O sim da pessoa. É o único lugar do Racky onde nasce um `Approval`, e só para o que ela teve na tela.
 
-Um `hash` serve uma vez, só para a sessão que o recebeu, e só depois de um segundo: o clique que já vinha andando quando a tela trocou não aprova o
-que ela não leu. Da página, o Mac confirma: uma aba aberta não prova que a pessoa está aqui.
+O que se aprova é `<id>/<hash>`: serve uma vez, só para a sessão que o recebeu, e só depois de um segundo. O clique que já vinha andando quando a tela
+trocou não aprova o que ela não leu. Da página, o Mac confirma: uma aba aberta não prova que a pessoa está aqui.
 """
 
 from __future__ import annotations
@@ -25,28 +25,32 @@ UNREAD = "Read it first, then approve it."
 class Approvals:
     def __init__(self, parts: Parts):
         self._parts = parts
-        self._shown: dict[tuple[Who, str], float] = {}      # (sessão, hash) → quando chegou à tela dela pela primeira vez
+        self._shown: dict[tuple[Who, str], float] = {}      # (sessão, o quê) → quando chegou à tela dela pela primeira vez
         self._lock = threading.Lock()
 
-    def offered(self, who: Who, hash: str) -> None:
+    def offered(self, who: Who, what: str) -> None:
         if who.person:
             with self._lock:
-                self._shown.setdefault((who, hash), self._parts.now())
+                self._shown.setdefault((who, what), self._parts.now())
                 while len(self._shown) > MOST:
                     del self._shown[next(iter(self._shown))]
 
-    def take(self, who: Who, hash: str, title: str, lines: Sequence[str]) -> Approval:
+    def take(self, who: Who, what: str, title: str, lines: Sequence[str]) -> Approval:
         self._allowed(who)
         with self._lock:
-            if self._parts.now() - self._shown.get((who, hash), self._parts.now()) <= READ:
+            now = self._parts.now()
+            since = self._shown.get((who, what), now)
+            if now - since <= READ:
+                if since > now:
+                    self._shown[who, what] = now   # o relógio do Mac voltou: sem isto o botão só valeria quando ele chegasse lá de novo
                 raise Problem(UNREAD, 409)
-            self._shown = {(one, shown): at for (one, shown), at in self._shown.items() if shown != hash}
+            self._shown = {(one, shown): at for (one, shown), at in self._shown.items() if shown != what}
         try:
             self.confirm(who, title, lines)
         except Exception:
-            self.offered(who, hash)      # o documento continua na tela dela: pode tentar de novo
+            self.offered(who, what)      # o documento continua na tela dela: pode tentar de novo
             raise
-        return Approval(hash, who.level, self._parts.now())
+        return Approval(what.rpartition("/")[2], who.level, self._parts.now())
 
     def confirm(self, who: Who, title: str, lines: Sequence[str]) -> None:
         self._allowed(who)

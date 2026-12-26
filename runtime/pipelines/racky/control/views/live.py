@@ -80,6 +80,7 @@ def _group(look: Look, id: str, nodes: list[Node]) -> layout.Group:
 def _pieces(place: str, id: str, nodes: list[Node]) -> list[tuple[Doc, str, str]]:
     every = often([node.timing for node in nodes if node.timing])
     if place == "mac":
+        every = every.replace(" minutes", " min")        # "looks every 15 minutes" não cabe na caixa
         text = {"webhooks": "receives webhooks", "asked": f"asks {every}", "mail": f"looks {every}", "sites": "opens the site"}[id]
         return [(logo("mac"), "This Mac", text)]
     rows = PIECES[place]["asked" if id == "mail" else id]
@@ -205,7 +206,7 @@ def strip(look: Look) -> Doc:
     on = bool(look.deployment and seen and not seen.problem and not seen.stopped and not facts.stopped(look))
     return {"kind": "live", "on": on, "mark": facts.mark(look, source) if source else None, "title": facts.name(source) if source else None,
             "text": words.short(last["text"], 200) if last else "Nothing has arrived yet", "count": words.events(seen.today.get("events", 0) if seen else 0),
-            "action": act("ui.hold_view", "Pause", "plain", icon="pause") if last else None}
+            "action": act("ui.hold_view", "Freeze this line", "plain", icon="pause") if last else None}
 
 
 def badge(look: Look) -> Doc:

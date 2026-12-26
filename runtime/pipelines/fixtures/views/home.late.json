@@ -3,7 +3,10 @@
  "status": {
   "text": "1 cloud computer running"
  },
- "here": 2,
+ "here": [
+  "orders-sync",
+  "ads-spend"
+ ],
  "new": {
   "id": "ui.new",
   "label": "New pipeline",
@@ -30,11 +33,11 @@
    "text": "3 orders are late",
    "tone": "warn",
    "action": {
-    "id": "ui.select",
+    "id": "notice.seen",
     "label": "See",
     "style": "outline",
     "args": {
-     "pipeline": "orders-sync",
+     "id": "n-1",
      "node": "orders",
      "tab": "data"
     }
@@ -72,6 +75,7 @@
      "style": "plain",
      "icon": "replay",
      "args": {
+      "view": "steps",
       "node": "pipeline",
       "tab": "versions"
      }
@@ -82,6 +86,7 @@
      "style": "plain",
      "icon": "gear",
      "args": {
+      "view": "steps",
       "node": "pipeline",
       "tab": "settings"
      }
@@ -149,6 +154,7 @@
      "style": "plain",
      "icon": "replay",
      "args": {
+      "view": "steps",
       "node": "pipeline",
       "tab": "versions"
      }
@@ -159,6 +165,7 @@
      "style": "plain",
      "icon": "gear",
      "args": {
+      "view": "steps",
       "node": "pipeline",
       "tab": "settings"
      }
@@ -226,6 +233,7 @@
      "style": "plain",
      "icon": "replay",
      "args": {
+      "view": "steps",
       "node": "pipeline",
       "tab": "versions"
      }
@@ -236,6 +244,7 @@
      "style": "plain",
      "icon": "gear",
      "args": {
+      "view": "steps",
       "node": "pipeline",
       "tab": "settings"
      }
@@ -303,6 +312,7 @@
      "style": "plain",
      "icon": "replay",
      "args": {
+      "view": "steps",
       "node": "pipeline",
       "tab": "versions"
      }
@@ -313,6 +323,7 @@
      "style": "plain",
      "icon": "gear",
      "args": {
+      "view": "steps",
       "node": "pipeline",
       "tab": "settings"
      }
@@ -380,6 +391,7 @@
      "style": "plain",
      "icon": "replay",
      "args": {
+      "view": "steps",
       "node": "pipeline",
       "tab": "versions"
      }
@@ -390,6 +402,7 @@
      "style": "plain",
      "icon": "gear",
      "args": {
+      "view": "steps",
       "node": "pipeline",
       "tab": "settings"
      }

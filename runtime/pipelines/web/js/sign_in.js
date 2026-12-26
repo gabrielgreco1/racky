@@ -7,7 +7,7 @@ import {button} from "./bits.js";
 import {icon} from "./icons.js";
 import {Field} from "./making.js";
 import {send} from "./net.js";
-import {land, say} from "./over.js";
+import {calm, land, say} from "./over.js";
 import {set, state} from "./state.js";
 import {h} from "./view.js";
 
@@ -53,6 +53,7 @@ const Plain = (action, more, click) => h("button.do", {key: action.id, class: ac
 
 /** Sai da folha na hora; se o serviço já esqueceu este login, tanto faz. */
 function leave(id, action) {
+  calm();
   set({sheet: null});
   send(box(id), {id: action.id, args: action.args}).catch(() => null);
 }
@@ -63,6 +64,7 @@ async function next(event, shown) {
   if (press.hasAttribute("aria-busy")) return;
   for (const input of form.querySelectorAll("[type=password]")) input.value = "";
   press.setAttribute("aria-busy", "true");
+  calm();
   try {
     await send(box(shown.id), {id: "sign_in.next", args: {id: shown.id}, values});
   } catch (no) {

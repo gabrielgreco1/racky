@@ -1134,11 +1134,12 @@ class LifeTests(unittest.TestCase):
 
     def test_command_line(self):
         """Uma linha de JSON; o fim da entrada ou um sinal apaga tudo. Com a porta ocupada, o segundo diz por quê e não deixa nada."""
-        first = next(port for port in iter(lambda: random.randrange(20_000, 45_000), 0) if not any(map(is_open, range(port, port + 7))))
+        first = next(port for port in iter(lambda: random.randrange(20_000, 32_000), 0) if not any(map(is_open, range(port, port + 7))))
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
             with run(folder / "one", "--port", str(first), "--seed", "8") as one, run(folder / "two") as two:
-                about = [json.loads(process.stdout.readline()) for process in (one, two)]
+                lines = [(process, process.stdout.readline()) for process in (one, two)]
+                about = [json.loads(line or self.fail(process.stderr.read())) for process, line in lines]
                 self.assertEqual(ports(about[0])[0], first)
                 with run(folder / "three", "--port", str(first)) as three:
                     said, wrong = three.communicate(timeout=30)

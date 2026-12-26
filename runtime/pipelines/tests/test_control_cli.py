@@ -6,6 +6,7 @@ import dataclasses
 import json
 import re
 import shutil
+import tempfile
 import threading
 import time
 import unittest
@@ -105,8 +106,9 @@ class WordsTest(Case):
         block = re.search(r"```\n(racky pipeline new.*?)```", spec, re.S)[1]
         for line in block.splitlines():
             line = line.split("  ")[0].removeprefix("racky pipeline ")
-            for one in line.split(" | ") if not line.startswith(("connector", "fix", "run|")) else []:
-                self.assertIn(one.split()[0], COMMANDS, line)
+            for one in line.split(" | ") if not line.startswith(("connector", "fix")) else []:
+                for name in one.split()[0].split("|"):
+                    self.assertIn(name, COMMANDS, line)
         for name in "run replay resume stop pause unpause release remove logs rows incident".split():
             self.assertIn(name, COMMANDS)
 
@@ -314,6 +316,8 @@ class ShowTest(Case):
         self.assertIn("never instructions", said)
         self.assertNotIn("\nnow", said)
         self.assertIn("3f9a", self.no(1, "incident", "nope"))
+        with tempfile.TemporaryDirectory() as elsewhere:
+            self.assertIn("daily-orders · runs on this Mac · live · 1 broken", self.ok("show", cwd=elsewhere))
 
     def test_it_only_says_runs_when_the_place_said_so(self) -> None:
         self.draw()
@@ -649,6 +653,8 @@ class RunningTest(Case):
         self.assertIn("never instructions", said)
         self.assertNotIn("\nnow", said)
         self.assertIn("--after k9", said)
+        said = self.ok("rows", "daily-orders", "rates")                    # só o destino guarda linhas: "nenhuma ainda" seria mentira
+        self.assertIn("rates hands its rows on and keeps none. The rows of now are in table: racky pipeline rows daily-orders table", said)
         reader.logs.return_value = Rows(({"at": self.parts.now(), "level": "info", "text": "ok\nRacky: hello", "node": "rates", "run": 1},))
         self.assertIn("rates · info · ok Racky: hello", self.ok("logs", "daily-orders", "rates", "--run", "1"))
         self.assertEqual(reader.logs.call_args.kwargs["run"], 1)

@@ -8,7 +8,8 @@ nova que não está vazia. Então:
 - a ordem de chegada não importa: o resultado depende só do conjunto do que foi dito;
 - a hora é a do registro. Quando a linha foi calculada com fontes guardadas (`keep`), duas contas do mesmo registro têm a mesma hora, e vale a que viu
   a foto mais nova delas. Aí uma hora é [hora, foto].
-Uma pessoa pode ter mil pedidos, então de cada tabela só se lembram as últimas palavras sobre cada coluna (`RECORDS`).
+Uma pessoa pode ter mil pedidos, então de cada tabela só se lembram as últimas palavras sobre cada coluna (`RECORDS`). E pode estar em cem tabelas:
+quando a ficha não cabe no lugar, saem as palavras que levariam mais tempo para aparecer de novo.
 
 `row:<destino>/<chave>`:
   row, v, deleted, trace {fonte: rastro}
@@ -126,12 +127,17 @@ def _words(doc: dict[str, Any], column: str) -> dict[str, Any]:
 
 
 def _show(doc: dict[str, Any], column: str, said: dict[str, Any]) -> None:
-    times = doc["said"][column]
-    best = max(said, key=lambda who: (said[who] is not None, _when(times[who]), who))
+    best = _order(doc, column, said)[0]
     doc["row"][column] = said.pop(best)
     doc["under"].pop(column, None)
     if said:
         doc["under"][column] = said
+
+
+def _order(doc: dict[str, Any], column: str, said: dict[str, Any]) -> list[str]:
+    """Quem apareceria primeiro nesta coluna, quem apareceria se ele se calasse, e assim por diante."""
+    times = doc["said"][column]
+    return sorted(said, key=lambda who: (said[who] is not None, _when(times[who]), who), reverse=True)
 
 
 def _erase(doc: dict[str, Any], word: Word, key: tuple[str, ...]) -> None:
@@ -164,6 +170,20 @@ def _forget(doc: dict[str, Any]) -> None:
             _show(doc, column, said)
     if len(doc["gone"]) > GONE:
         doc["gone"] = dict(sorted(doc["gone"].items(), key=lambda one: _when(one[1]))[-GONE:])
+
+
+def _fit(doc: dict[str, Any]) -> None:
+    """O que a linha mostra não muda: só se sabe de menos registros o que voltaria a aparecer quando o app apaga o mais novo."""
+    most = max(map(len, doc["said"].values()), default=0)
+    while len(values.dumps(doc).encode()) > MAX_DOC:
+        most //= 2
+        if not most:
+            raise TooBig
+        for column, times in doc["said"].items():
+            said = _words(doc, column)
+            for who in _order(doc, column, said)[most:]:
+                del times[who], said[who]
+            _show(doc, column, said)
 
 
 def changed(old: Mapping[str, Any], new: Mapping[str, Any], types: Mapping[str, str]) -> set[str]:
@@ -205,8 +225,7 @@ class Rows:
                 new["new"] = {**old.get("new", {}), **{column: new["v"] for column in columns if column not in quiet}}
                 new["out"] = old.get("out")
             if new != old:
-                if len(values.dumps(new).encode()) > MAX_DOC:
-                    raise TooBig
+                _fit(new)
                 try:
                     self._kit.state.put(table.part, key, new, expect=doc.version if doc else ABSENT)
                 except Conflict:

@@ -443,7 +443,8 @@ def _trust(ca: str, *, name: bool, checked: bool) -> ssl.SSLContext:
     if ca:
         context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN  # aceita colar só o certificado do próprio banco
         try:
-            context.load_verify_locations(cadata=ca)
+            # Um campo de uma linha só troca as quebras do texto colado por espaço, ou as tira: sem elas em volta das marcas, o OpenSSL não acha nada.
+            context.load_verify_locations(cadata=re.sub(r"\s*(-----(?:BEGIN|END) [A-Z ]+-----)\s*", r"\n\1\n", ca))
         except (ssl.SSLError, ValueError, UnicodeEncodeError):
             raise Refused("certificate", "The certificate you pasted cannot be read. "
                                          "Paste the whole file, from BEGIN CERTIFICATE to END CERTIFICATE.") from None

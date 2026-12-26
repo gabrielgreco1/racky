@@ -9,7 +9,10 @@ O documento: id, why, by, note, state (running, waiting, done, failed, stopped),
   day         o dia do horário, ou da chegada, que a abriu, no fuso do pipeline; num `replay`, o da original. É o `ctx.day` de todos os nós
   origin, at  a corrida e a hora de quem são os dados: num `replay`, as da original. Daqui sai a versão que vai para o destino
   inputs      {fonte: entradas} quando os dados já estavam guardados; None quando se pergunta aos apps
-  nodes       {nó: {state, tries, turn, by, until, next, started, seconds, rows, files, note, error, checks, raw, keep, incident, tally}}
+  nodes       {nó: {state, tries, turn, by, until, next, started, seconds, rows, files, note, error, checks, raw, keep, incident, tally}}. `tally` é a vez que
+              tem o que contar, e a conta fica em `told/`: as de 35 fontes não cabem num documento, e ele é gravado inteiro a cada mudança de cada nó
+  held        {incident, rows, why, turn} da que parou com o que chegou por aviso: a próxima corrida não traz de novo, então isto fica em `held:` até ela
+              terminar, e o incidente não fecha antes
 `active/<corrida>` lista as que não terminaram, `slot/<nome>` dá o número a quem começa a mesma corrida duas vezes, `inbox:<fonte>` tem o que chegou e
 espera a próxima.
 """
@@ -20,7 +23,7 @@ import collections
 import contextlib
 import math
 import secrets
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any
 
 from racky import model, values
@@ -41,7 +44,8 @@ WAITS = (25, 65, 180, 600, 900, 900, 900)  # segundos entre uma tentativa e outr
 WRITES = 8          # tentativas de gravar: um destino costuma voltar em uma hora, e a corrida inteira já está pronta
 SIGN_IN = 900       # segundos até ver se a pessoa já entrou de novo
 STUCK = 600         # segundos sem nada andar até o relógio mandar de novo as mensagens de uma corrida
-INBOX = 150 * 1024  # bytes de entradas numa corrida
+INBOX = 100 * 1024  # bytes de entradas numa corrida: ficam duas vezes no documento, no que a abriu e na fonte, e ele tem limite
+KEPT = 3 * KEEP     # segundos em que uma corrida fica depois da última mudança: os arquivos dela somem no mesmo dia
 OPEN = ("running", "waiting")
 
 
@@ -65,10 +69,12 @@ class Runs:
                "origin": like["origin"] if like else number, "at": like["at"] if like else at, "inputs": inputs, "touched": now, "nodes": nodes}
         self._kit.state.put("active", _key(number), {"at": now})
         try:
-            self._kit.state.put("run", _key(number), run, expect=ABSENT)
+            self._kit.state.put("run", _key(number), run, expect=ABSENT, ttl=KEPT)
             self._engine.hands.log("", f"run {number} started", run=number)
         except Conflict:
             run = self.read(number)  # quem começou esta morreu antes de mandar as mensagens
+            if run["state"] not in OPEN:  # ou ela até já acabou
+                self._kit.state.delete("active", _key(number))
         self._push(run, run["nodes"])
         return number
 
@@ -95,15 +101,19 @@ class Runs:
         with swap.under():
             order = self._order()
 
-        def edit(run: dict[str, Any]) -> dict[str, Any]:
+        def edit(run: dict[str, Any]) -> dict[str, Any] | None:
+            if run["state"] == "done":  # terminou agora mesmo, por outro que também mandou continuar
+                return None
             nodes: dict[str, Any] = {}
             for node in order:
                 old, free = run["nodes"].get(node.id), all(nodes[one]["state"] == "done" for one in node.after)
                 keep = old and free and (old["state"] == "done" or old["state"] == "running" and old["until"] > now)
                 nodes[node.id] = old if keep else {**_fresh("ready" if free else "wait"), "turn": old["turn"] if old else 0}
             return {**run, "nodes": nodes, "state": "running", "ended": None, "touched": now, "code": swap.version, "sha256": swap.sha256}
+        for id in run["nodes"]:  # quem parou nela pode ter morrido antes de contar, e daqui em diante o nó é outro
+            self._count(run, id)
         self._kit.state.put("active", _key(number), {"at": now})
-        run = self._kit.change("run", _key(number), edit)
+        run = self._change(_key(number), edit)
         self._push(run, run["nodes"])
 
     def stop(self, number: int) -> None:
@@ -116,8 +126,10 @@ class Runs:
             left[:] = [id for id, node in run["nodes"].items() if node["state"] in ("wait", "ready", "running")]
             nodes = {id: {**node, "state": "skipped", "by": ""} if id in left else node for id, node in run["nodes"].items()}
             return {**run, "nodes": nodes, "state": "stopped", "ended": now, "touched": now}
-        self.read(number)
-        self._kit.change("run", _key(number), edit)
+        run = self.read(number)
+        for id in run["nodes"]:
+            self._count(run, id)
+        self._let_go(number, *_holding(self._change(_key(number), edit)))
         for id in left:
             job = self._kit.state.get("job", _job(number, id))
             if job and self._kit.jobs:
@@ -141,10 +153,14 @@ class Runs:
                     back[id] = kept["cursor"]
             if len(back) == len(asked):
                 break
-        now = self._kit.now()  # a corrida que está no meio, com o código velho, não anda mais o cursor
+        last = self._kit.state.get("meta", "runs")
+        after = max(self._kit.now(), last.data["at"] + 0.5 if last else 0)  # nenhuma que já foi aberta anda mais o cursor, e a próxima, sim
         for id in asked:
-            self._kit.change("cursor", id, lambda old: {**old, "cursor": back.get(id), "at": now})
+            self._kit.change("cursor", id, lambda old: {**old, "cursor": back.get(id), "at": after})
         self.start("again")
+
+    def _change(self, key: str, edit: Callable[[dict[str, Any]], dict[str, Any] | None]) -> dict[str, Any]:
+        return self._kit.change("run", key, edit, ttl=KEPT)
 
     def _newest(self) -> Iterator[dict[str, Any]]:
         after = ""
@@ -155,6 +171,30 @@ class Runs:
     def _order(self) -> list[model.Node]:
         """Os nós de uma corrida. Um destino que só existe para um aviso não faz parte de nenhuma."""
         return [node for node in self._engine.pipeline.order() if node.after or node.kind == "source"]
+
+    def let_go(self, number: int, incident: str, rows: int) -> None:
+        """`release` soltou o que esta corrida segurava: ela continua, se há nela um nó parado."""
+        doc = self._kit.state.get("run", _key(number))
+        if doc is None:
+            self._engine.hands.log("", f"Run {number} is not kept any more. What it held did not arrive.", "error")
+            self._let_go(number, {"incident": incident, "rows": rows, "turn": 0})
+        elif doc.data["state"] != "stopped" and any(node["state"] == "failed" for node in doc.data["nodes"].values()):
+            self.resume(number)
+
+    def _let_go(self, number: int, *holds: Mapping[str, Any]) -> None:
+        """O que ela segurava por estes motivos chegou, não vem mais, ou espera por outro."""
+        for held in holds:
+            if self._kit.state.get(f"held:{held['incident']}", f"run-{number}"):
+                tally = Tally(self._kit.day())
+                tally.freed(held["incident"], held["rows"])
+                tally.count("held", -held["rows"])
+                self._engine.desk.note(tally.data, once=f"run-{number}.free.{held.get('node', '')}.{held['turn']:04d}")
+                self._kit.state.delete(f"held:{held['incident']}", f"run-{number}")
+
+    def going(self, number: int) -> bool:
+        """Ainda anda, ou espera por um login? De uma que terminou há muito tempo já não há ficha."""
+        doc = self._kit.state.get("run", _key(number))
+        return doc is not None and doc.data["state"] in OPEN
 
     def read(self, number: int) -> dict[str, Any]:
         doc = self._kit.state.get("run", _key(number))
@@ -170,7 +210,8 @@ class Runs:
             unit = row.units[0]
             came.setdefault(unit.task, []).extend([] if unit.line is None else [unit.line])
         for task, lines in came.items():
-            entry = {"file": task.message.body["file"], **({"only": lines} if lines else {})}
+            entry = {"file": task.message.body["file"], "day": self._kit.day(task.message.body.get("got")), **({"only": lines} if lines else {}),
+                     **({"again": True} if task.message.body.get("counted") else {})}  # já passou numa corrida, e só volta porque foi lido errado
             task.put.append({"part": f"inbox:{source.id}", "key": task.id, "doc": entry})
         if came:
             next(iter(came)).send.append({"t": "arrive", "source": source.id, "at": self._kit.now() // 60 * 60 + 60})
@@ -184,8 +225,9 @@ class Runs:
             with turns.care(turn):
                 entries = [entry for entry in kit.each(lambda key: self._entry(part, key, turn.number), turn.items) if entry]
                 if entries:
-                    self.start("arrival", by=source.title, inputs={source.id: entries}, once=f"arrive-{source.id}@{turn.number}",
-                               day=kit.day(message.body["at"] - 60))
+                    days, first = {entry.pop("day") for entry in entries}, {entry["file"] for entry in entries if "again" not in entry}
+                    entries = [entry for entry in entries if "again" not in entry or entry["file"] not in first]  # ainda não tinha passado: vai uma vez, já com o código novo
+                    self.start("arrival", by=source.title, inputs={source.id: entries}, once=f"arrive-{source.id}@{turn.number}", day=min(days))
                 kit.each(lambda key: kit.state.delete(part, key), turn.items)
             turns.end(turn)
         busy = turns.busy(f"arrive:{source.id}")
@@ -198,9 +240,10 @@ class Runs:
         return doc.data if doc and taken["turn"] == turn else None
 
     def _inbox(self, part: str) -> list[str]:
-        """As fichas que cabem no documento de uma corrida; o resto abre outra."""
-        keys, size = [], 0
-        for doc in self._kit.state.list(part, limit=500):
+        """As fichas que cabem no documento de uma corrida, todas do mesmo dia; o resto abre outra."""
+        keys, size, docs = [], 0, self._kit.state.list(part, limit=500)
+        first = min((doc.data["day"] for doc in docs), default="")
+        for doc in (doc for doc in docs if doc.data["day"] == first):
             size += len(values.dumps(doc.data))
             if keys and size > INBOX:
                 break
@@ -252,7 +295,7 @@ class Runs:
             run["nodes"][node.id] = {**mine, "state": "running", "tries": mine["tries"] + (mine["state"] == "running"), "turn": mine["turn"] + 1, "by": token,
                                      "until": deadline + GRACE, "started": now}
             return {**run, "state": "running", "touched": now}
-        run = self._kit.change("run", _key(number), edit)
+        run = self._change(_key(number), edit)
         mine = run["nodes"].get(node.id, {}) if run else {}
         return Shift(_key(number), run, node, now, deadline, Tally(self._kit.day()), self._day(run)) if mine.get("by") == token else None
 
@@ -299,10 +342,22 @@ class Runs:
             wait = max(trouble.after or 0, WAITS[tries - 1])
             shift.tally.node(node.id, now, calls=0, state="waiting", text=f"Try {tries + 1} of {self._limit(node)} soon")
             return self._end(shift, state="ready", next=now + wait, waited=round(wait), tries=tries, error=error, **shift.notes)
+        if trouble.more.get("mark") != "gone" and self._engine.swap.old():  # um conserto entrou enquanto ela andava: segue já com ele, em vez de parar pelo que ele resolveu
+            if self._end(shift, state="failed", tries=tries, error=error, **shift.notes)["nodes"][node.id]["state"] == "failed":
+                self.resume(shift.number)
+            return self.read(shift.number)
+        held = self._holds(shift, incident, trouble)
         self._report(shift, incident, about, trouble, "problem")
         self._engine.hands.log("", "run paused, finished steps kept", run=shift.number)
         self._answers(shift.run, "bad")
-        return self._end(shift, state="failed", tries=tries, error=error, **shift.notes)
+        return self._end(shift, held, state="failed", tries=tries, error=error, **shift.notes)
+
+    def _holds(self, shift: Shift, incident: str, trouble: Trouble) -> dict[str, Any] | None:
+        run = shift.run
+        if run["why"] != "arrival":
+            return None
+        rows = sum(len(entry.get("only") or "1") for entries in run["inputs"].values() for entry in entries)
+        return {"incident": incident, "rows": rows, "why": trouble.text[:500], "node": shift.node.id, "turn": shift.mine["turn"]}
 
     def _report(self, shift: Shift, incident: str, about: dict[str, Any], trouble: Trouble, state: str) -> None:
         now, sample = self._kit.now(), {"run": shift.number, "why": trouble.text[:500], "at": self._kit.now(), "row": hold.example(trouble.more.get("row"))}
@@ -317,28 +372,48 @@ class Runs:
         return trouble.kind == "retry" or node.kind == "source" and trouble.kind != "crash"
 
     # Andar ---------------------------------------------------------------------------------------------------------------------------
-    def _end(self, shift: Shift, **ends: Any) -> dict[str, Any]:
+    def _end(self, shift: Shift, held: dict[str, Any] | None = None, **ends: Any) -> dict[str, Any]:
         """Como o nó terminou, numa gravação só: ele, quem pode começar agora e o que há para contar. Se demoramos e outro assumiu, nada muda."""
-        now = self._kit.now()
+        now, turn = self._kit.now(), shift.mine["turn"]
+        old = self.read(shift.number).get("held") if held else None
+        stands = old and self._kit.state.get(f"held:{old['incident']}", f"run-{shift.number}") and old  # a pessoa pode ter desistido dela
+        self._kit.state.put("told", _once(shift.number, shift.node.id, turn), shift.tally.data, ttl=KEEP)  # antes: quem morrer aqui não deixa um nó pronto sem a conta dele
 
         def edit(run: dict[str, Any]) -> dict[str, Any] | None:
             nodes, mine = run["nodes"], run["nodes"].get(shift.node.id, {})
             if mine.get("by") != shift.mine["by"]:
                 return None
-            nodes[shift.node.id] = {**mine, "next": 0, **ends, "by": "", "until": 0, "tally": shift.tally.data}
+            nodes[shift.node.id] = {**mine, "next": 0, **ends, "by": "", "until": 0, "tally": turn}
             for node in self._engine.pipeline.nodes:
                 if nodes.get(node.id, {}).get("state") == "wait" and all(nodes.get(one, {}).get("state") == "done" for one in node.after):
                     nodes[node.id]["state"] = "ready"
             state = _standing(nodes)
-            return {**run, "state": state, "ended": now if state == "failed" else None, "touched": now}
-        return self._kit.change("run", shift.key, edit)
+            run = {**run, "state": state, "ended": now if state == "failed" else None, "touched": now}
+            return {**run, "held": _holds(run, held, stands)} if held else run
+        return self._change(shift.key, edit)
+
+    def _count(self, run: dict[str, Any], id: str) -> None:
+        """Soma o que este nó tem a contar. O que a corrida trouxe só é contado como esperando pelo nó que a segura."""
+        turn, held = run["nodes"].get(id, {}).get("tally", 0), run.get("held") or {}
+        told = self._kit.state.get("told", once := _once(run["id"], id, turn)) if turn else None
+        if told is None:
+            return
+        if (held.get("node"), held.get("turn")) == (id, turn):
+            incident, rows = held["incident"], held["rows"]
+            self._let_go(run["id"], *held["was"])
+            [(source, [entry, *_])] = run["inputs"].items()
+            self._kit.state.put(f"held:{incident}", f"run-{run['id']}", {
+                "run": run["id"], "source": source, "file": entry["file"], "only": entry.get("only"), "rows": rows, "at": run["touched"],
+                "why": held["why"], "title": f"Run {run['id']}"})
+            told.data["count"]["held"] = rows
+            told.data["incidents"][incident] |= {"count": rows, "waiting": rows}
+        self._engine.desk.note(told.data, once=once)
+        self._kit.state.delete("told", once)
 
     def _told(self, run: dict[str, Any], id: str, *, again: bool = True) -> None:
         """Conta o que este nó fez e chama os que ele soltou. Tudo sai do documento, então refazer dá na mesma. `again` falso: se ele mesmo ainda não
         acabou, quem o chama de novo é a mensagem que toma conta do contêiner."""
-        node = run["nodes"].get(id, {})
-        if node.get("tally") and node["state"] != "running":
-            self._engine.desk.note(node["tally"], once=f"run-{run['id']}.{id}.{node['turn']:04d}")
+        self._count(run, id)
         freed = [one.id for one in self._engine.pipeline.next(id) if "started" not in run["nodes"].get(one.id, {})]
         self._push(run, [*freed, id] if again else freed)
 
@@ -362,7 +437,8 @@ class Runs:
             keep = node.get("keep")
             if keep:
                 self._kit.change("cursor", id, lambda old: None if old.get("at", 0) > run["at"] else {**old, **keep, "at": run["at"]})
-        self._kit.change("run", _key(number), lambda old: {**old, "state": "done", "ended": now} if old["state"] == "running" else None)
+        self._let_go(number, *_holding(run))
+        self._change(_key(number), lambda old: {**old, "state": "done", "ended": now} if old["state"] == "running" else None)
         self._kit.state.delete("active", _key(number))
         self._answers(run, "good")
         self._engine.hands.log("", f"run {number} finished", run=number)
@@ -385,6 +461,11 @@ class Runs:
             files = self._kit.files
             files.delete([file.key for number in gone for part in ("answers", "evidence") for file in files.list(f"runs/{number}/{node.id}/{part}/")])
 
+    def told(self, run: Mapping[str, Any], id: str) -> dict[str, Any]:
+        """O que este nó contou, enquanto ninguém somou."""
+        doc = self._kit.state.get("batch", _once(run["id"], id, run["nodes"][id].get("tally", 0)))
+        return doc.data["tally"] if doc else {}
+
     def _due(self, number: int, id: str, dead: bool) -> float | None:
         """Quando este nó pode começar, ou None quando não há mais o que fazer nele; aí conta e chama os próximos, porque quem fez pode ter morrido
         antes disso. `dead`: o contêiner que estava com ele morreu, então outro pode pegá-lo já."""
@@ -393,7 +474,7 @@ class Runs:
             if not dead or mine.get("state") != "running":
                 return None
             return {**run, "nodes": {**run["nodes"], id: {**mine, "until": 0}}}
-        run = self._kit.change("run", _key(number), edit)
+        run = self._change(_key(number), edit)
         due = _due(run["nodes"][id]) if run and run["state"] in OPEN and id in run["nodes"] else None
         if run and due is None:
             self._told(run, id)
@@ -416,9 +497,9 @@ class Runs:
             if run["state"] not in OPEN and run["touched"] < now - STUCK:
                 self._kit.state.delete("active", doc.key)
             elif run["state"] == "waiting" and back:
-                self._push(self._kit.change("run", doc.key, signed), run["nodes"])
+                self._push(self._change(doc.key, signed), run["nodes"])
             elif run["state"] in OPEN and run["touched"] < now - STUCK and any(_overdue(node, now) for node in run["nodes"].values()):
-                self._push(self._kit.change("run", doc.key, lambda old: _again(old, now)), run["nodes"])
+                self._push(self._change(doc.key, lambda old: _again(old, now)), run["nodes"])
         return min(soon, default=None)
 
     def _number(self, once: str) -> tuple[int, float]:
@@ -439,6 +520,10 @@ class Runs:
 
 def _key(number: int) -> str:
     return f"{9_999_999_999_999 - number:013d}-{number}"
+
+
+def _once(number: int, id: str, turn: int) -> str:
+    return f"run-{number}.{id}.{turn:04d}"
 
 
 def _job(number: int, id: str) -> str:
@@ -464,6 +549,21 @@ def _again(run: dict[str, Any], now: float) -> dict[str, Any]:
 def _overdue(node: Mapping[str, Any], now: float) -> bool:
     due = _due(node)
     return due is not None and due <= now
+
+
+def _holds(run: Mapping[str, Any], held: dict[str, Any], stands: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Quem segura o que a corrida trouxe, agora que mais um nó parou. É um só: as linhas são as mesmas. `stands`: quem as segurava até aqui."""
+    old = run.get("held")
+    if old and old == stands and (old["incident"] == held["incident"] or
+                                  old.get("node") != held["node"] and run["nodes"].get(old.get("node"), {}).get("state") == "failed"):
+        return old
+    return {**held, "was": [one for one in _holding(run) if one["incident"] != held["incident"]]}
+
+
+def _holding(run: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Os motivos por que ela já parou, o último primeiro."""
+    held = run.get("held")
+    return [{name: value for name, value in held.items() if name != "was"}, *held.get("was", ())] if held else []
 
 
 def _standing(nodes: Mapping[str, Mapping[str, Any]]) -> str:

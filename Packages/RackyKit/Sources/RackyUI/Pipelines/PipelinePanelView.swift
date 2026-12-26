@@ -12,6 +12,8 @@ struct PipelinePanelArea: View {
     let page: PipelinePage
     let isLow: Bool
     @FocusState private var isFocused: Bool
+    /// O foco também chega sozinho, quando a janela abre ou uma folha fecha: só quem usou o teclado vê o anel.
+    @State private var byKeyboard = false
     @Environment(\.actionRegistry) private var registry
 
     var body: some View {
@@ -24,22 +26,30 @@ struct PipelinePanelArea: View {
         .frame(maxWidth: .infinity)
         .background(DS.Color.panel)
         .overlay(alignment: .top) { PipelineRule() }
-        .focusable()
-        .focused($isFocused)
-        .focusEffectDisabled()
-        .overlay { if isFocused { Rectangle().strokeBorder(DS.Color.locate, lineWidth: PipelineBoxMetrics.focus).allowsHitTesting(false) } }
-        .onKeyPress(.leftArrow) { step(-1) }
-        .onKeyPress(.rightArrow) { step(1) }
-        .onChange(of: isFocused) { controller.isInPanel = isFocused }
+        // Uma vista invisível à parte, como na lateral: o que mora dentro do que tem o foco herda `isFocused` e desenharia o anel também.
+        .background {
+            Color.clear
+                .focusable()
+                .focused($isFocused)
+                .focusEffectDisabled()
+                .onKeyPress(.leftArrow) { step(-1) }
+                .onKeyPress(.rightArrow) { step(1) }
+        }
+        .overlay { if hasKeyboard { Rectangle().strokeBorder(DS.Color.locate, lineWidth: PipelineBoxMetrics.focus).allowsHitTesting(false) } }
+        .onChange(of: isFocused) { byKeyboard = isFocused && (byKeyboard || NSApp.currentEvent?.type == .keyDown) }
+        .onChange(of: hasKeyboard) { controller.isInPanel = hasKeyboard }
         .onDisappear { controller.isInPanel = false }
-        .onChange(of: controller.panelFocus) { isFocused = true }
+        .onChange(of: controller.panelFocus) { (byKeyboard, isFocused) = (true, true) }
         .a11y(.pipelinesPanel, label: page.panel.tabs?.title)
         .accessibilityElement(children: .contain)
     }
 
+    private var hasKeyboard: Bool { isFocused && byKeyboard }
+
     /// As setas andam de aba em aba.
     private func step(_ by: Int) -> KeyPress.Result {
-        guard isFocused, let doc = page.panel.tabs, let now = doc.tabs.firstIndex(where: { $0.id == page.panelPlace?.tab ?? doc.tab }) else { return .ignored }
+        byKeyboard = true
+        guard isFocused, let doc = page.panel.tabs, let now = doc.tabs.firstIndex(where: { $0.id == page.panel.tab(of: doc) }) else { return .ignored }
         guard doc.tabs.indices.contains(now + by) else { return .handled }
         Task { await registry?.performFromUI(.pipelinesSelect, .select("\(page.name)|\(doc.node)|\(doc.tabs[now + by].id)")) }
         return .handled
@@ -78,7 +88,7 @@ private struct PipelinePanelTabs: View {
     }
 
     @ViewBuilder private func tabs(_ doc: PanelDoc) -> some View {
-        let live = page.isLive, place = page.panel.place, wanted = page.panel.isStill ? place?.tab : doc.tab
+        let live = page.isLive, place = page.panel.place, wanted = page.panel.tab(of: doc)
         if live {
             HStack(spacing: DS.Space.s2) {
                 PipelineMark(doc.mark, size: P.subject)

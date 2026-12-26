@@ -195,15 +195,16 @@ struct PipelineDataBody: View {
     let page: PipelinePage
     let doc: PanelDoc
     let data: PanelDoc.Rows
-    @State private var room: CGFloat = 0
 
-    var body: some View {
+    var body: some View { GeometryReader { list($0.size.width) } }
+
+    private func list(_ room: CGFloat) -> some View {
         let live = page.isLive, chosen = page.panel.row ?? data.selected, height = live ? P.dataRowLive : P.dataRow
         let inside = max(0, room - P.paddingH * 2), split = PipelineSides.data.widths(inside), isWide = split != nil
         let sheet = data.source == nil ? inside : split?.0 ?? inside
         let picks = doc.node != "pipeline" && (data.source != nil || data.table.rows.contains { !$0.key.isEmpty })
         let sides = isWide ? AnyLayout(HStackLayout(alignment: .top, spacing: P.dataGap)) : AnyLayout(VStackLayout(alignment: .leading, spacing: P.dataGapV))
-        PipelineListScroll(ids: data.table.rows.map(\.key), height: height, above: P.paddingV + P.dataHead + DSMetrics.hairline) { window in
+        return PipelineListScroll(ids: data.table.rows.map(\.key), height: height, above: P.paddingV + P.dataHead + DSMetrics.hairline) { window in
             sides {
                 VStack(spacing: 0) {
                     table(window, sheet - DSMetrics.hairline * 2, chosen, height, live, picks)
@@ -214,11 +215,19 @@ struct PipelineDataBody: View {
             }
             .padding(.horizontal, P.paddingH).padding(.vertical, P.paddingV)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
     }
 
+    /// Com mais colunas do que cabem, a tabela anda para o lado dentro da moldura dela.
     private func table(_ window: PipelineVisibleRows, _ wide: CGFloat, _ chosen: String?, _ height: CGFloat, _ live: Bool, _ picks: Bool) -> some View {
-        let columns = data.table.columns, widths = Self.widths(columns, data.table.rows, wide)
+        let columns = data.table.columns, needs = Self.needs(columns, data.table.rows, live), shares = Self.widths(columns, data.table.rows, wide)
+        let fits = zip(shares, needs).allSatisfy { $0 >= min($1, P.dataLeast) }
+        return ScrollView(.horizontal) { grid(window, fits ? shares : needs, chosen, height, live, picks) }
+            .scrollDisabled(fits)
+            .modifier(PipelineFramed())
+    }
+
+    private func grid(_ window: PipelineVisibleRows, _ widths: [CGFloat], _ chosen: String?, _ height: CGFloat, _ live: Bool, _ picks: Bool) -> some View {
+        let columns = data.table.columns
         return VStack(spacing: 0) {
             HStack(spacing: 0) {
                 ForEach(Array(columns.enumerated()), id: \.offset) { index, column in
@@ -232,7 +241,15 @@ struct PipelineDataBody: View {
                 PipelineDataRow(name: page.name, row: row, columns: columns, widths: widths, isOn: row.key == chosen && picks, isLive: live, isLast: isLast, picks: picks)
             }
         }
-        .modifier(PipelineFramed())
+    }
+
+    /// O que cada coluna pede para se ler inteira, até um limite.
+    private static func needs(_ columns: [DocTable.Column], _ rows: [DocTable.Row], _ live: Bool) -> [CGFloat] {
+        columns.enumerated().map { index, column in
+            let cells = rows.prefix(50).map { index < $0.cells.count ? $0.cells[index] : "" }
+            let text = max(pipelineWidest([column.label], .cellMedium), pipelineWidest(cells, column.mono ? .cellMono : index == 0 ? .bodyMedium : .cell))
+            return min(P.dataMost, text + (live ? P.feedH : P.dataPadding) * 2)
+        }
     }
 
     /// O nome da linha é a coluna maior; data e número são estreitas; o que sobra é dos textos.

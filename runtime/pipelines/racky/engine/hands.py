@@ -18,7 +18,7 @@ from typing import Any, Protocol
 
 from racky import model, values
 from racky.connect import auth, cookies
-from racky.engine.kit import Kit, day, digest
+from racky.engine.kit import DAY, Kit, day, digest
 from racky.engine.worker import PACKAGES, hosts
 from racky.ports import PlaceError, Unavailable, newest_first_key
 
@@ -38,7 +38,7 @@ class Trouble(Exception):
 
     def __init__(self, kind: str, text: str, *, after: float | None = None, **more: Any):
         super().__init__(text)
-        self.kind, self.text, self.after = kind, text, after
+        self.kind, self.text, self.after = kind, text, after if after is None else min(after, DAY)  # veja `Kit.ahead`
         self.more = {name: value for name, value in more.items() if value}  # file, line, code, trace, row, title
         self.requests: list[dict[str, Any]] = []
 
@@ -62,10 +62,12 @@ class Hands:
             value = message.get("value", value)
         return value
 
-    def pages(self, node: model.Node, deadline: float, **job: Any) -> Iterator[dict[str, Any]]:
-        """As páginas de um `fetch`, na hora em que saem, só com as tabelas que este pipeline quer."""
-        for message in self._run(node, "fetch", deadline, job):
-            if "page" in message:
+    def pages(self, node: model.Node, deadline: float, answers: list[Any] | None = None, **job: Any) -> Iterator[dict[str, Any]]:
+        """As páginas de um `fetch`, na hora em que saem, só com as tabelas que este pipeline quer. `answers`: onde deixar, no fim, o que o app respondeu."""
+        for message in self._run(node, "fetch", deadline, {**job, "answers": True if answers is not None else None}):
+            if answers is not None and "answers" in message:
+                answers[:] = message["answers"]
+            elif "page" in message:
                 page = message["page"]
                 yield {**page, "tables": {table: rows for table, rows in page["tables"].items() if table in node.tables}}
 
@@ -79,6 +81,18 @@ class Hands:
     def takes(self, node: model.Node) -> str:
         """O nome do primeiro argumento da função de um passo: `row` ou `rows`."""
         return self._read(Path(self._pipeline().folder or ".") / (node.code or "")).get(_function(node), "rows")
+
+    def good(self, node: model.Node, answers: list[Any]) -> None:
+        """Guarda o que o app respondeu a uma busca ao vivo que deu certo: é com isso que um conserto compara. Com algo quebrado ficam as de antes."""
+        after = ""
+        try:
+            while docs := self._kit.state.list("incident", after=after, limit=100):
+                if any(doc.data["state"] == "open" for doc in docs):
+                    return
+                after = docs[-1].key
+            self._put_answers(f"answers/{node.id}/", answers)
+        except PlaceError as error:
+            self.log(node.id, f"What {node.title} answered could not be kept: {error}", "warn")
 
     def has(self, connector: model.Connector, function: str) -> bool:
         return function in self._read(Path(connector.folder or ".") / "connector.py")
@@ -136,6 +150,8 @@ class Hands:
                     raise _trouble(message["error"])
                 elif "done" in message:
                     self._left(node, job, message["done"])
+                    if job.get("answers"):
+                        yield {"answers": message["done"].get("answers") or []}
                 else:
                     yield message
 
@@ -146,13 +162,17 @@ class Hands:
                 auth.remember(node.connection, self._kit.secrets, job["access"]["cookies"], cookies.reaching(last["cookies"], hosts(job)))
                 for held in [one for one in self._access if one[0] == node.connection]:
                     self._access.pop(held, None)
-            if answers := last.get("answers"):
-                folder = f"runs/{job['run']}/{node.id}/answers/"
-                self._kit.files.delete([file.key for file in self._kit.files.list(folder)])  # as de uma tentativa anterior desta corrida
-                for number, answer in enumerate(answers, 1):
-                    self._kit.files.put(f"{folder}{number}.json", values.dumps(answer).encode(), type="application/json")
+            if job.get("run") and (answers := last.get("answers")):
+                self._put_answers(f"runs/{job['run']}/{node.id}/answers/", answers)
         except PlaceError as error:
             self.log(node.id, f"What {node.title} answered could not be kept: {error}", "warn")
+
+    def _put_answers(self, folder: str, answers: list[Any]) -> None:
+        """No lugar das que estavam ali."""
+        names = [f"{folder}{number}.json" for number in range(1, len(answers) + 1)]
+        for name, answer in zip(names, answers):
+            self._kit.files.put(name, values.dumps(answer).encode(), type="application/json")
+        self._kit.files.delete([file.key for file in self._kit.files.list(folder) if file.key not in names])
 
     def _evidence(self, node: model.Node, job: Mapping[str, Any]) -> None:
         """A foto, o HTML e os pedidos de uma visita que deu errado vão para a corrida antes de o rascunho sumir. Quem escreveu ali pode ter sido o código

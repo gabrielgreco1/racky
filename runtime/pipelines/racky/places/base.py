@@ -215,7 +215,8 @@ class Command:
             done = subprocess.run([self.program, *arguments], input=stdin or "", capture_output=True, text=True, timeout=timeout or self.timeout,
                                   env={**os.environ, **self.env})
         except FileNotFoundError:
-            raise PlaceError(f"{self.program} is not installed on this Mac.") from None
+            cloud = {"aws": "AWS", "gcloud": "Google Cloud", "az": "Azure"}.get(name := os.path.basename(self.program))
+            raise PlaceError(f"The {cloud} tool is not installed on this Mac. Install it in Connections." if cloud else f"{name} is not installed on this Mac.") from None
         except subprocess.TimeoutExpired:
             raise PlaceError(f"{self.program} {' '.join(arguments[:3])} took too long.") from None
         self.ran.append({"command": [self.program, *arguments], "code": done.returncode, "at": started, "seconds": round(time.time() - started, 2), "changes": changes})

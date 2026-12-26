@@ -71,6 +71,27 @@ class Runs(unittest.TestCase):
         world.settle(600)
         self.assertEqual([row["collected_on"] for row in world.box.rows("orders")], ["2033-05-23"])
 
+    def test_what_arrived_on_two_days_is_of_two_runs(self):
+        """Um pedido chega antes da meia-noite e outro logo depois, antes de a corrida do primeiro abrir. E o que esperou uma pausa é do dia em que chegou."""
+        world = World(self, [source("shop", tables=["orders"]), step("dated", "shop"), box("orders", "dated", key=["order_id"])], mode="runs", zone=ZONE,
+                      files=DATED)
+        world.clock.at = at(23, 23, 59) + 30
+        for id in (1, 2):
+            world.send("shop", {"id": id}, type="orders/create")
+            world.clock.pass_time(31)
+        world.place.queue.waiting.reverse()  # a fila não promete ordem
+        world.settle(600)
+        world.engine.pause(True)
+        for id in (3, 4):
+            world.clock.at = at(22 + id, 10)
+            world.send("shop", {"id": id}, type="orders/create")
+            world.minutes()
+        world.clock.at = at(28, 9)
+        world.engine.pause(False)
+        world.settle(600)
+        self.assertEqual({row["order_id"]: row["collected_on"] for row in world.box.rows("orders")},
+                         {"1": "2033-05-23", "2": "2033-05-24", "3": "2033-05-25", "4": "2033-05-26"})
+
 
 class Live(unittest.TestCase):
     def test_each_event_has_its_own_day(self):

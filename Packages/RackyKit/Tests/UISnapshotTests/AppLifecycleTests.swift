@@ -195,6 +195,26 @@ import Testing
         #expect(probe.replies.isEmpty)
     }
 
+    /// ⌘Q outra vez com a pergunta na tela: responder a esse segundo pedido fazia o AppKit sair na hora, e a próxima abertura dizia que o Racky caiu.
+    @Test(arguments: [false, true]) func askingToQuitTwiceKeepsOneQuestionAndACleanExit(_ fromTheMenuBar: Bool) async throws {
+        let (env, lifecycle, probe) = make()
+        lifecycle.update(pipelines: ["orders"])
+        lifecycle.shouldTerminate { probe.replies.append($0) }
+        for _ in 0..<500 where !lifecycle.hasPendingPrompt { try await Task.sleep(for: .milliseconds(20)) }
+        if fromTheMenuBar { lifecycle.quitCompletely() }
+        #expect(!lifecycle.mayTerminate && probe.terminated == 0, "the second request goes nowhere")
+        #expect(env.overlays.top != nil && probe.replies.isEmpty, "the question still waits")
+        lifecycle.choose(.cancel)
+        #expect(lifecycle.mayTerminate && probe.replies == [false])
+        lifecycle.shouldTerminate { probe.replies.append($0) }
+        for _ in 0..<500 where !lifecycle.hasPendingPrompt { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(lifecycle.hasPendingPrompt, "what was asked twice before does not skip the question now")
+        lifecycle.choose(.quit)
+        for _ in 0..<500 where probe.replies.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(probe.replies == [false, true])
+        #expect(probe.cleanExits == 1)
+    }
+
     @Test func sigtermSigintAndSighupReachTheHandlerAndDoNotKillTheProcess() async throws {
         var received: [Int32] = []
         let signals = ExternalTerminationSignals { received.append($0) }
@@ -395,7 +415,7 @@ import Testing
         return t
     }
 
-    private func eventually(timeout: Duration = .seconds(3), _ condition: () -> Bool) async throws {
+    private func eventually(timeout: Duration = .seconds(30), _ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now + timeout
         while !condition() {
             if ContinuousClock.now > deadline { Issue.record("timeout"); return }

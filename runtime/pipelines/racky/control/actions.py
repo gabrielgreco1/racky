@@ -7,6 +7,7 @@ trabalho; cada linha confere o que veio, chama a peça certa e responde com uma 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import re
 from collections.abc import Callable, Iterator, Mapping
@@ -20,6 +21,7 @@ from racky.control.jobs import PATIENCE
 from racky.control.parts import Doc, Parts
 from racky.control.server import Problem
 from racky.control.store import Change, Planned
+from racky.control.views.panel import also
 from racky.engine import hold
 from racky.engine.core import Engine
 from racky.model import Node
@@ -112,19 +114,29 @@ class Actions:
         incident, shelf, seen = _text(args, "incident"), self._parts.store.of(name), self._parts.watch.seen(name)
         about = seen.open.get(incident, {}) if seen else {}
         if about.get("kind") != "shape":
-            with self._engine(name) as engine:
-                many = engine.discard(incident, by="The person")
-            shelf.who(who.level, "discard", **self._session(who), incident=incident)
-            return {"say": f"{words.many(many, 'row')} discarded." if many else "Nothing is waiting here any more."}
+            def throw() -> Doc:
+                self._parts.approvals.confirm(who, f"Discard what is waiting in {name}", [
+                    f"{words.many(about.get('waiting') or 0, 'row')} {'is' if about.get('waiting') == 1 else 'are'} deleted forever."])
+                with self._engine(name) as engine:
+                    many = engine.discard(incident, by="The person")
+                shelf.who(who.level, "discard", **self._session(who), incident=incident)
+                return {"say": f"{words.many(many, 'row')} discarded." if many else "Nothing is waiting here any more."}
+            return self._confirmed(name, who, f"discard:{name}:{incident}", throw)
         lost = {id: one for id, one in seen.open.items() if id == incident or args.get("all") is True and one.get("kind") == "shape" and one["node"] == about["node"]}
-        with self._engine(name) as engine:
-            for id in lost:
-                engine.discard(id, by="The person")
         names = [words.short(str(one.get("field") or "This field"), 60) for one in lost.values()]
-        if about.get("back"):
-            return {"say": "It stays as it is." if about.get("waiting") == 1 else "They stay as they are."}
-        shelf.who(who.level, "empty", **self._session(who), node=about["node"], names=names)
-        return {"say": f"{words.listed(names)} can be empty from now on."}
+        said = f"{words.listed(names)} can be empty from now on."
+
+        def leave() -> Doc:
+            if not about.get("back"):
+                self._parts.approvals.confirm(who, f"Change what {name} accepts", [said])
+            with self._engine(name) as engine:
+                for id in lost:
+                    engine.discard(id, by="The person")
+            if about.get("back"):
+                return {"say": "It stays as it is." if about.get("waiting") == 1 else "They stay as they are."}
+            shelf.who(who.level, "empty", **self._session(who), node=about["node"], names=names)
+            return {"say": said}
+        return self._confirmed(name, who, f"empty:{name}:{incident}:{args.get('all') is True}", leave)
 
     def _test_event(self, name: str, args: Doc, who: Who) -> Doc:
         look = self._parts.watch.look(name)
@@ -178,7 +190,18 @@ class Actions:
         keep, place = args.get("keep_data") is not False, _text(args, "place", needed=False)
         if place and place not in words.PLACES:
             raise Problem("Choose AWS, Google Cloud, Azure or this Mac.")
-        return self._planned(name, who, f"removal:{name}:{place}:{keep}", lambda by: self._parts.plans.removal(name, by, keep_data=keep, place=place))
+        shelf = self._parts.store.of(name)
+        if who.person and not place and shelf.deployment is None and not shelf.others:
+            said = f"Its folder is still in {shelf.link.folder}."
+
+            def forget() -> Doc:
+                self._parts.approvals.confirm(who, f"Take {name} off the list", ["It runs nowhere.", said])
+                self._parts.plans.forget(name)
+                return {"say": f"{name} is off the list. {said}"}
+            return self._confirmed(name, who, f"forget:{name}", forget)
+        done = self._planned(name, who, f"removal:{name}:{place}:{keep}", lambda by: self._parts.plans.removal(name, by, keep_data=keep, place=place))
+        shelf.who(who.level, "remove", **self._session(who), **({"place": place} if place else {}))
+        return done
 
     def _planned(self, name: str, who: Who, key: str, make: Callable[[str], Planned | Change]) -> Doc:
         made = self._job(key, who, lambda: make("person" if who.person else "agent"))
@@ -204,15 +227,17 @@ class Actions:
 
     def _approved(self, name: str, who: Who, what: Doc, hash: str, told: tuple[str, list[str]], use: Callable[[Any], None]) -> Doc | None:
         """O sim entra no registro antes de valer: apagar um pipeline leva a pasta em que ele seria anotado."""
+        read = f"{next(iter(what.values()))}/{hash}"
+
         def do() -> None:
-            approval = self._parts.approvals.take(who, hash, *told)
+            approval = self._parts.approvals.take(who, read, *told)
             self._parts.store.of(name).who(who.level, f"{next(iter(what))}.approve", **self._session(who), **what, hash=hash)
             try:
                 use(approval)
             except Exception:
-                self._parts.approvals.offered(who, hash)  # nada começou, e o que ela leu continua na tela
+                self._parts.approvals.offered(who, read)  # nada começou, e o que ela leu continua na tela
                 raise
-        return self._confirmed(name, who, f"approve:{name}:{hash}", do)
+        return self._confirmed(name, who, f"approve:{name}:{read}", do)
 
     def _discard_plan(self, name: str, args: Doc, who: Who) -> None:
         self._parts.plans.discard(name, _text(args, "plan"))
@@ -244,16 +269,17 @@ class Actions:
             self._parts.store.of(name).who(who.level, "rollback", **self._session(who), version=number)
         return self._confirmed(name, who, f"rollback:{name}:{number}", do)
 
-    def _confirmed(self, name: str, who: Who, key: str, do: Callable[[], None]) -> Doc | None:
+    def _confirmed(self, name: str, who: Who, key: str, do: Callable[[], Doc | None]) -> Doc | None:
         """No app o clique basta. Da página, o Mac pergunta e a pessoa tem cinco minutos: o pedido não espera tudo isso, e o resto aparece na tela."""
-        if who.level == "app":
+        if who.level != "web":
             return do()
 
-        def work() -> bool:
-            do()
+        def work() -> Doc:
+            said = do() or {}
             self._parts.watch.changed(name)
-            return True
-        return None if self._job(key, who, work) else {"say": CONFIRM}
+            return said
+        said = self._job(key, who, work)
+        return {"say": CONFIRM} if said is None else said or None
 
     # O desenho e os ajustes ---------------------------------------------------------------------------------------------------------------
     def _move(self, name: str, args: Doc, who: Who) -> None:
@@ -267,9 +293,20 @@ class Actions:
         node, values = _text(args, "node"), args.get("values")
         if not isinstance(values, dict) or not values:
             raise Problem("Nothing changed.")
-        said = self._parts.changes.settings(name, node, values, who)
-        self._parts.store.of(name).who(who.level, "settings.save", **self._session(who), node=node, names=sorted(values))
-        return {one: said[one] for one in ("say", "open") if one in (said or {})}
+        look = self._parts.watch.look(name)
+        title = next((words.visible(one.title) for one in look.nodes if one.id == node), "")
+        told = [f"{words.sentence(field.rpartition('.')[2].replace('_', ' '))}: "
+                f"{value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}" for field, value in values.items()]
+
+        def sure() -> None:
+            self._parts.approvals.confirm(who, f"Change the settings of {title + ' in ' if title else ''}{name}", told)
+
+        def do() -> Doc:
+            said = self._parts.changes.settings(name, node, values, who, sure) or {}
+            self._parts.store.of(name).who(who.level, "settings.save", **self._session(who), node=node, names=sorted(values))
+            return {one: said[one] for one in ("say", "open") if one in said}
+        asked = hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()[:16]
+        return self._confirmed(name, who, f"settings:{name}:{node}:{asked}", do) or {}
 
     # Com o agente -------------------------------------------------------------------------------------------------------------------------
     def _add(self, name: str, args: Doc, who: Who) -> None:
@@ -308,8 +345,9 @@ class Actions:
         asked = {one: _text(args, one, needed=False) for one in ("node", "connection", "provider", "place")}
         return {"open": f"sign-in/{self._parts.signin.begin(who, pipeline=name, **asked)}"}
 
-    def _seen(self, name: str, args: Doc, who: Who) -> None:
+    def _seen(self, name: str, args: Doc, who: Who) -> Doc:
         self._parts.watch.saw(name, _text(args, "id"))
+        return {"open": f"panel/{name}/steps/{_text(args, 'node')}/{_text(args, 'tab')}"}
 
     # Por dentro ---------------------------------------------------------------------------------------------------------------------------
     @contextlib.contextmanager
@@ -345,7 +383,7 @@ TABLE: dict[str, _Act] = {
     "test_event": _Act(Actions._test_event, True, ("node",)), "release": _Act(Actions._release, True, ("incident",)), "discard": _Act(Actions._discard, keeps=None),
     "place.choose": _Act(Actions._choose_place, False, ("place",)), "place.account": _Act(Actions._choose_account, False, ("account", "region")),
     "place.use": _Act(Actions._use_choice, False, ("choice",)), "place.step": _Act(Actions._step, True, ("node", "runs")),
-    "plan.make": _Act(Actions._plan, True), "remove": _Act(Actions._remove, True, ("place",)),
+    "plan.make": _Act(Actions._plan, True), "remove": _Act(Actions._remove, True, None),
     "plan.approve": _Act(Actions._approve_plan, keeps=None), "plan.discard": _Act(Actions._discard_plan, False, ("plan",)),
     "fix.approve": _Act(Actions._approve_change, keeps=None), "fix.discard": _Act(Actions._discard_change, False, ("fix",)), "fix.keep": _Act(Actions._keep_fix, False, ("plan",)),
     "auto_fix": _Act(Actions._auto_fix, keeps=None), "rollback": _Act(Actions._rollback, keeps=None),
@@ -387,9 +425,10 @@ def _of_plan(planned: Planned) -> tuple[str, list[str]]:
     title = {"create": f"Create {plan.pipeline} {where}", "code": f"Use new code in {plan.pipeline}", "remove": f"Delete {plan.pipeline} {where}"}[plan.does]
     account = [f"Account: {plan.account.name}" + (f", {plan.region}" if plan.region else "")] if plan.place != "mac" else []
     items = sorted(plan.items, key=lambda item: ("replace", "delete").index(item.change) if item.change in ("replace", "delete") else 2)
-    return title, [*account, *plan.warnings, *planned.undoes, *(f"{_DOES[item.change]} {item.service}: {item.name}" + (", open to the internet" if item.public else "") for item in items), plan.cost]
+    return title, [*account, plan.cost, *also(planned), *plan.warnings, *(f"{_DOES[item.change]} {item.service}: {item.name}" + (", open to the internet" if item.public else "") for item in items)]
 
 
 def _of_change(name: str, change: Change) -> tuple[str, list[str]]:
-    lines = [change.title, change.why, change.undoes, *(f"New address: {one['host']}" for one in change.hosts), *(f"Changes {one['file']}" for one in change.files)]
+    lines = [change.undoes, *(f"New address: {one['host']}" for one in change.hosts), *(f"Changes {one['file']}" for one in change.files),
+             *(words.sentence(one) for one in change.auto.split("; ")), change.title, change.why]     # o que o Racky conferiu antes do que o agente escreveu
     return f"Use new code in {name}", [line for line in lines if line]

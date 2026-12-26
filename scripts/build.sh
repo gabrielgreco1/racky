@@ -7,7 +7,7 @@
 #             keychain efêmero de CI: procura e assina por nome nele, sem confiança de usuário), RACKY_BUILD_DIR (padrão build/Racky),
 #             RACKY_MARKETING_VERSION (CFBundleShortVersionString; padrão o MARKETING_VERSION do project.yml), RACKY_BUILD_NUMBER
 #             (CFBundleVersion; padrão a contagem de commits), RACKY_SIGN_TIMESTAMP=1 (carimbo de tempo seguro da Apple no codesign;
-#             necessário para notarizar com Developer ID; padrão --timestamp=none, funciona offline).
+#             necessário para notarizar com Developer ID; padrão --timestamp=none, funciona offline), RACKY_BUILD_JOBS (quantas tarefas ao mesmo tempo; padrão o que o Xcode quiser).
 #   Efeitos : embute o plist do LaunchAgent do daemon (Contents/Library/LaunchAgents); compila o app (xcodebuild Release, Swift 6 estrito, warnings como erro) e os executáveis SPM
 #             racky/rackyd (swift build -c release), embute-os em Contents/MacOS e Contents/Helpers e assina de dentro
 #             para fora (racky, rackyd, app), SEM --deep, com --options runtime. Só o APP leva entitlement
@@ -50,7 +50,8 @@ mkdir -p "$OUT"
 echo "build: xcodebuild Release (app)"
 xcodebuild -project Racky.xcodeproj -scheme Racky -configuration Release \
   -derivedDataPath "$DD" -skipPackagePluginValidation -destination 'platform=macOS,arch=arm64' ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-  CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$BUILD_NUMBER" ${VERSION_ARGS[@]+"${VERSION_ARGS[@]}"} SWIFT_ENABLE_EXPLICIT_MODULES=NO build \
+  CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$BUILD_NUMBER" ${VERSION_ARGS[@]+"${VERSION_ARGS[@]}"} SWIFT_ENABLE_EXPLICIT_MODULES=NO \
+  ${RACKY_BUILD_JOBS:+-jobs "$RACKY_BUILD_JOBS"} build \
   | { if command -v xcbeautify >/dev/null 2>&1; then xcbeautify; else cat; fi; } \
   > "$OUT/xcodebuild.log" 2>&1 || { tail -40 "$OUT/xcodebuild.log" >&2; fail "xcodebuild falhou (log: $OUT/xcodebuild.log)"; }
 tail -3 "$OUT/xcodebuild.log"
@@ -82,7 +83,7 @@ if [ "$IDENT" = "-" ]; then SWIFT_EXTRA=(-Xswiftc -DRACKY_ALLOW_ADHOC_PEERS); fi
 
 echo "build: swift build -c release (racky, rackyd, rackyd-launch)"
 for prod in racky rackyd rackyd-launch; do
-  swift build -c release --package-path Packages/RackyKit --product "$prod" ${SWIFT_EXTRA[@]+"${SWIFT_EXTRA[@]}"}
+  swift build -c release --package-path Packages/RackyKit --product "$prod" ${RACKY_BUILD_JOBS:+--jobs "$RACKY_BUILD_JOBS"} ${SWIFT_EXTRA[@]+"${SWIFT_EXTRA[@]}"}
 done
 BIN="$(swift build -c release --package-path Packages/RackyKit --show-bin-path)"
 

@@ -317,6 +317,12 @@ class Chat(Case):
         self.until(page, f"document.querySelector('.chat').innerText.includes('Drawing {self.drawings}')")
         return page.evaluate("document.querySelector('.prose').innerHTML")
 
+    def test_what_racky_told_the_agent_keeps_its_lines(self):
+        page = self.chat()
+        self.change("chat/s-1", messages=self.said("2 things happened.\n- The plan was approved.\n- The first data came.", role="note"))
+        self.until(page, "document.querySelector('.noted')?.textContent.startsWith('2 things')")
+        self.assertEqual(page.locator(".noted").inner_text().split("\n"), ["2 things happened.", "- The plan was approved.", "- The first data came."])
+
     def test_the_small_markdown(self):
         page = self.chat()
         for text, drawn in (("# A\n### B", "<h3>A</h3><h4>B</h4>"), ("a **b *c*** d", "<p>a <strong>b <em>c</em></strong> d</p>"),

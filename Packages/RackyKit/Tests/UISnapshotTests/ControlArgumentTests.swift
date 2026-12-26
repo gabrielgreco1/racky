@@ -30,7 +30,7 @@ import Testing
             return "opened"
         }
         var reported: [(ActionID, String)] = []
-        registry.onUIFailure = { reported.append(($0, $1)) }
+        registry.onUIFailure = { reported.append(($0, $2)) }
         await registry.performFromUI(.projectNewSession, .press)
         #expect(reported.count == 1 && reported.first?.1 == "Project not found")
         await registry.performFromUI(.projectNewSession, .select(UUID().uuidString))

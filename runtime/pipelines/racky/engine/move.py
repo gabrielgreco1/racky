@@ -16,7 +16,7 @@ import zipfile
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
-from racky.engine.books import Books
+from racky.engine.books import Books, gone
 from racky.engine.desk import Desk
 from racky.engine.hold import PAUSED
 from racky.engine.kit import DAY, KEEP, USED, Kit
@@ -83,6 +83,9 @@ class _Move:
             run = old.state.get("run", doc.key)
             if run and run.data["state"] in OPEN:
                 raise PlaceError(f"Run {run.data['id']} is not finished. Let it finish or stop it first.")
+        for doc in _all(old, "incident"):
+            if stopped := next((held.data["run"] for held in _all(old, f"held:{doc.key}") if "run" in held.data), None):  # as corridas ficam: o que esta segura ficaria com ela
+                raise PlaceError(f"Run {stopped} stopped with rows that did not arrive. Repair it, or discard them, before moving.")
         Books(old, Desk(old), Turns(old)).settle()  # quem trabalhou por último deixa a soma para o relógio, que pode só passar daqui a um minuto
         depth = old.queue.depth()
         if depth.dead:
@@ -196,9 +199,11 @@ def _ttl(part: str, key: str, data: Mapping[str, Any]) -> int | None:
         return None if "v" in data else KEEP  # a linha de uma tabela fica; a anotação de um aviso que saiu, não
     if kind == "match":
         return KEEP if "gone" in data else None  # de quem é um valor vale para sempre; que alguém foi apagado, enquanto um aviso atrasado pode chegar
+    if kind == "incident":
+        return gone(data)
     if kind == "count":
         return 400 * DAY if key.startswith("day:") else None
-    return {"seen": KEEP, "notice": KEEP, "incident": KEEP * 6, "sent": SENT, "waits": KEEP * 3}.get(kind)
+    return {"seen": KEEP, "notice": KEEP, "sent": SENT, "waits": KEEP * 3}.get(kind)
 
 
 def _all(kit: Kit, part: str, after: str = "", until: str | None = None) -> Iterator[Doc]:

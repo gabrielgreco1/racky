@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import io
 import json
+import tokenize
 from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from typing import Any
@@ -23,6 +25,14 @@ def one_of(table: str) -> str:
     """O nome de uma linha desta tabela: "orders" → "order", "deliveries" → "delivery"; "" quando não dá para saber."""
     name = table.replace("_", " ")
     return "" if not name.endswith("s") or name.endswith("ss") else name[:-3] + "y" if name.endswith("ies") else name[:-1]
+
+
+def disguised(code: bytes) -> bool:
+    """O Python leria este arquivo de um jeito, e a pessoa de outro: uma linha que diz outra codificação faz de um comentário uma linha de código."""
+    try:
+        return tokenize.detect_encoding(io.BytesIO(code).readline)[0] not in ("utf-8", "utf-8-sig")
+    except SyntaxError:
+        return True
 
 
 def type_of(value: Any) -> str | None:

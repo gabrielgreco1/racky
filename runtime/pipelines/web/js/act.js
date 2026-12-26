@@ -1,6 +1,6 @@
 // O que acontece quando a pessoa clica numa `Action` (05-telas.md). As `ui.*` são daqui; as outras vão para o serviço.
 
-import {confirm, say, sheet} from "./over.js";
+import {calm, confirm, say, sheet} from "./over.js";
 import {Refusal, get, send} from "./net.js";
 import {expect, renew} from "./panel-doc.js";
 import {replay} from "./replay.js";
@@ -58,16 +58,21 @@ export async function act(action, to = here()) {
 /** O que troca o plano ou o conserto que a própria pessoa tem na tela: o novo entra sem perguntar. */
 const SWAPS = /^(place\..+|plan\.(make|discard)|remove|fix\.(discard|keep))$/;
 /** O que só vale com um sim no app: o serviço segura a resposta até a pessoa confirmar lá. */
-const CONFIRMED = /^((plan|fix)\.approve|rollback)$/;
+const CONFIRMED = /^((plan|fix)\.approve|rollback|discard|connection\.remove)$/;
+const created = () => !!page()?.menu?.some(({id}) => id === "pause" || id === "unpause");
+/** Um ajuste só espera o sim no que já roda; `remove`, no que não existe em lugar nenhum e sai da lista na hora. */
+const asks = (id, args, to) => CONFIRMED.test(id) || (id === "auto_fix" && args.on) || (id === "settings.save" && created())
+  || (id === "remove" && !args.place && !created() && about(to).pipeline === state.at.name);
 
 /** Manda uma ação. Não repete sozinho: a pessoa decide se clica de novo. */
 export async function post(to, id, args = {}, values) {
   const body = {id, args, ...(values ? {values} : {})}, same = to + JSON.stringify(body);
   if (going.has(same)) return null;
   going.add(same);
+  calm();
   let hush = () => {};
   const there = setTimeout(() => {
-    if (CONFIRMED.test(id) || (id === "auto_fix" && args.on)) hush = say({text: "Confirm on this Mac.", stay: true});
+    if (asks(id, args, to)) hush = say({text: "Confirm on this Mac.", stay: true});
   }, 300);
   if (SWAPS.test(id)) expect();
   try {

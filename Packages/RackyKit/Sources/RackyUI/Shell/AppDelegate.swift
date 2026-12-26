@@ -5,7 +5,7 @@ import AppKit
 /// Ciclo de vida AppKit da casca (00 T5): cria o `MainWindowController` e o menu principal.
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let env = AppEnvironment()
+    fileprivate let env = AppEnvironment()
     private var windowController: MainWindowController?
     private let log = LogFacade(.app, category: "lifecycle")
     private var termination: ExternalTerminationSignals?
@@ -26,6 +26,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         // Daqui em diante esta é a dona da pasta: quem ainda escuta em `app.sock` é a instância anterior saindo (F41).
         env.ownsInstanceLock = true
         if env.headless { MainWindowController.invisibleForTests = true }
+        MainWindowController.isOutOfSight = env.isRehearsal
+        if env.isRehearsal { NSApp.setActivationPolicy(.accessory) }
         NSApp.appearance = NSAppearance(named: .darkAqua)
         // Telas de fixture (dev e evidência) não leem nem gravam o frame salvo do usuário.
         env.restorePending = true
@@ -87,5 +89,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { env.lifecycle.leaveBackground() }
         return true
+    }
+}
+
+/// O `NSApp` do Racky. Um segundo pedido de saída (⌘Q, Dock) com a pergunta do primeiro na tela fazia o AppKit sair na hora, sem ouvir o delegate:
+/// a saída limpa não ficava marcada, e a próxima abertura dizia que o Racky caiu.
+public final class RackyApplication: NSApplication {
+    public override func terminate(_ sender: Any?) {
+        if let delegate = delegate as? AppDelegate, !delegate.env.lifecycle.mayTerminate { return }
+        super.terminate(sender)
     }
 }

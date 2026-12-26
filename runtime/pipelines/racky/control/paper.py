@@ -25,6 +25,7 @@ class Paper:
     bad: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     more: list[str] = field(default_factory=list)   # linhas e log, no fim
+    refused: bool = False
 
     def must(self, ok: bool, good: str, bad: str) -> None:
         (self.good if ok else self.bad).append(good if ok else bad)
@@ -46,7 +47,7 @@ class Paper:
         lines += ["", "To know:", *(f"- {one}" for one in self.notes)] if self.notes else []
         lines += ["", f"The person has to read this one: {waits}."] if waits and not self.bad else []
         marked = tuple({"text": one, "state": state} for state, some in (("bad", self.bad), ("ok", self.good)) for one in some)
-        return Report(not self.bad, marked, "\n".join([*lines, *self.more, "", end]).strip(), rows, says, waits)
+        return Report(not self.bad, marked, "\n".join([*lines, *self.more, "", end]).strip(), rows, says, waits, self.refused)
 
 
 def one_line(row: Mapping[str, Any]) -> str:

@@ -73,7 +73,7 @@ main:focus-visible, .panel:focus-visible, .dialog:focus-visible, .sheet:focus-vi
 .row { display: flex; align-items: center; gap: 8px; }
 .row.end { justify-content: flex-end; }
 
-.choices { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--raised); }
+.choices { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: 8px; background: var(--raised); }
 .choices button { display: flex; align-items: center; gap: 7px; min-height: 28px; padding: 0 10px; border-radius: 6px; color: var(--ink-2); font-weight: 500;
   white-space: nowrap; }
 .choices button:hover { background: #23252a; }

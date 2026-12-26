@@ -195,7 +195,7 @@ class Alerts:
         together = many > MANY or many > len(ready) or many > 1 and "last" not in turn.kept  # a primeira vez: o que já valia sai de uma vez
         if together and ready:
             self._note(alert, turn=turn.number, many=many)
-            said = "; ".join([text for _, text, _ in cited[:SHOWN]] + ([f"and {many - SHOWN} more"] if many > SHOWN else []))
+            said = "; ".join([text.rstrip(".") for _, text, _ in cited[:SHOWN]] + ([f"and {many - SHOWN} more"] if many > SHOWN else []))
             cited = [("", f"{many} rows in {node.title}: {said}", min(since for _, _, since in cited))]
         for to in alert.to if ready else ():
             self._send(alert, to, turn.number, at, cited, many if together else 1, tally)

@@ -38,13 +38,16 @@ Leitura e conferência: `racky/model.py`. Quem roda o código: `racky/engine/wor
   Sem `auth`: aberto. `"optional": true`: funciona dos dois jeitos. Pedir só os escopos das `tables` que o nó usa: `scopes` pode ser `{"orders": [...], "*": [...], "write": [...]}`.
   `write` = os que só um nó de destino pede: quem só lê nunca pede permissão de escrever.
 - `settings`: o que a pessoa escolhe: `{"name", "title", "hint", "needed"?, "on"?, "type"?, "options"?}`. `"on": "connection"` vale para a conta inteira (loja); sem isso é da
-  fonte e mora em `node.config`. `type`: text (padrão), number, choice, list, time, switch, object. O `check` confere `config` com esta lista.
-- `receives.id/type/time`: `header:nome` ou `body:caminho`. Sem id próprio do app, o motor usa o resumo SHA-256 do corpo. O `id` é o da ENTREGA: a Shopify dá o mesmo
+  caixa e mora em `node.config`. Num app que lê e grava, `"on": "read"` só aparece numa fonte e `"write"` só num destino. `type`: text (padrão), number, choice, list, time, switch, object. O `check` confere `config` com esta lista.
+- `receives.id/type/time`: `header:nome` ou `body:caminho`. O `id` pode ser dois, com ` + ` no meio: o Google Calendar numera os avisos de cada canal, e um canal novo
+  conta de novo do 1. Sem id próprio do app, o motor usa o resumo SHA-256 do corpo. O `id` é o da ENTREGA: a Shopify dá o mesmo
   `x-shopify-event-id` a avisos diferentes da mesma ação, e com ele um deles sumiria. No conector `webhook`, o que a pessoa escolheu no nó (`signature`, `type`, `id`, `time`) vale no lugar daqui.
 - `register`: `api` (o conector cria o webhook sozinho) ou `hand` (a tela mostra o endereço e onde colar, em `"where"`). Quem chama e onde o segredo fica: `03-motor.md`.
 - `gives`: tabela → chave e campos. `from`: caminho com ponto, `[0]`, e `|` para alternativa; sem `from`, o nome da coluna. `type`: um de
   `racky.clean.TYPES`. `needed`: sem ele o evento é segurado, nunca gravado pela metade. A tela "Field → Column → Value" sai daqui.
 - `says`: a frase da faixa ao vivo, com colunas prontas.
+- `docs`: obrigatório, as páginas oficiais de onde o conector saiu. Num site inclui a página que mostra o dado, dentro de `hosts`: quando ele muda de cara, é ela que o serviço abre para quem vai
+  consertar ver (`06-servico.md`, "Conserto"). `connector new --site <endereço>` já põe ali o endereço dado.
 - `built`: só nos conectores que vêm com o Racky. Num conector do pipeline o `check` recusa o campo: "testado" é fato do serviço, guardado no estado e ligado ao resumo da pasta.
 - `logo`: id de `brands.json`, ou `logo.svg`/`logo.png` (até 200 KB) na pasta. Num conector do pipeline ele só entra por `racky pipeline logo <app> --from <url>`, que grava
   `"logo": {"file", "from", "sha256"}`; arquivo com outro resumo é recusado: "A logo is never drawn. Run racky pipeline logo." Sem logo oficial: a tela mostra as
@@ -78,6 +81,7 @@ Destino que fala com gente (Slack, e-mail) declara também `"once": true`: o mot
 `sign_in`, `hurry`, `scratch`, `text`, `dial`. Leia a classe `Context` em `worker.py`.
 Fuso que é um fato da conta, e não uma escolha (projeto antigo do Mixpanel grava hora no fuso dele), é campo da conexão; todo o resto usa `ctx.zone`.
 Site que precisa de navegador (`runs: "browser"`): `with ctx.browser() as page:` devolve a página do Playwright com o login guardado. Veja `07-agentes.md`.
+A página abre os `hosts` do conector; arquivos de outros endereços (fontes, imagens, scripts) só por `https:` e nunca de um programa deste Mac ou da rede de casa.
 Regras: escrever duas vezes a mesma coisa dá o mesmo resultado; nome de tabela e coluna passam por aspas do próprio banco; a coluna `_v` (inteiro) é nossa.
 
 ## Exemplos (`samples/`)

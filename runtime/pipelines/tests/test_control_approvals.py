@@ -45,6 +45,13 @@ class TheYes(unittest.TestCase):
         self.parts.now.pass_(0.2)
         self.take()
 
+    def test_a_clock_that_went_back_does_not_lock_the_button(self):
+        self.read()
+        self.parts.now.pass_(-3600)
+        self.assertIn("Read it first", self.refused())   # não dá para saber há quanto tempo está na tela: conta de novo
+        self.parts.now.pass_(1.5)
+        self.take()
+
     def test_it_counts_only_where_it_was_read(self):
         self.read(who=PAGE)
         self.assertIn("Read it first", self.refused())

@@ -12,7 +12,7 @@ struct PipelineFixBody: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: P.fixGap) {
-            if let why = fix.why, !why.isEmpty { Text(verbatim: why).pipelineParagraph(.body).foregroundStyle(DS.Color.textPrimary).textSelection(.enabled) }
+            if let why = fix.why, !why.isEmpty { Text(verbatim: why).pipelineParagraph(.note).foregroundStyle(DS.Color.pipelineSecond).textSelection(.enabled) }
             PipelineFlow(gap: P.testedGap, lineGap: P.testedGapV) {
                 PipelineLine(String(localized: "Tested first", bundle: .module), .body, DS.Color.textSecondary)
                 ForEach(Array(fix.tested.enumerated()), id: \.offset) { _, check in

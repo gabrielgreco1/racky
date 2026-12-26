@@ -5,6 +5,7 @@
 import {post, receiver, select} from "./act.js";
 import {button, mark, tone} from "./bits.js";
 import {icon} from "./icons.js";
+import {Markdown} from "./markdown.js";
 import {flipFix, Switch} from "./review.js";
 import {redraw, state} from "./state.js";
 import {steady} from "./steady.js";
@@ -51,7 +52,7 @@ const Job = (one, name) => h("button.quiet.job", {key: one.node, type: "button",
 
 function Message(kind, title, text, how, logo) {
   if (kind === "user") return h("div.from-you.row-of", null, text);
-  if (kind === "say") return h("div.says-it.row-of", null, text);
+  if (kind === "say") return h("div.says-it.row-of", null, Markdown(text));
   return h("div.fact.row-of", null, logo ? h("span.fact-mark", null, mark(JSON.parse(logo), 16)) : h("span.dot", {class: tone(how)}),
     h("div", null, title && h("div.fact-title", null, title), text && h("div.fact-text", null, text)));
 }

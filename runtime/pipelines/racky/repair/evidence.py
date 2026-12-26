@@ -11,13 +11,13 @@ import itertools
 import json
 import math
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
 from racky import values
 from racky.model import Node, Pipeline
-from racky.ports import Place
+from racky.ports import FileInfo, Place
 
 ROWS = 5000        # linhas de cada fonte
 FILES, DAYS = 120, 21   # arquivos crus que se abre de uma fonte ao vivo, e até quantos dias atrás
@@ -75,13 +75,17 @@ def past(place: Place, pipeline: Pipeline, incident: str, now: float) -> Past:
 
 
 def answers(place: Place, node: str) -> list[dict[str, Any]]:
-    """As últimas respostas cruas da última corrida em que esta fonte deu certo, na forma de `samples/calls.json`."""
+    """As últimas respostas cruas de quando esta fonte deu certo, na forma de `samples/calls.json`: as da última corrida boa ou, ao vivo, as guardadas."""
     for doc in place.state.list("run", limit=RUNS):
         if (doc.data["nodes"].get(node) or {}).get("state") == "done":
             files = place.files.list(f"runs/{doc.data['id']}/{node}/answers/")
             if files:
-                return [json.loads(data) for file in files if (data := place.files.get(file.key))]
-    return []
+                return _answers(place, files)
+    return _answers(place, place.files.list(f"answers/{node}/"))
+
+
+def _answers(place: Place, files: Iterable[FileInfo]) -> list[dict[str, Any]]:
+    return [json.loads(data) for file in files if (data := place.files.get(file.key))]
 
 
 # Corridas ------------------------------------------------------------------------------------------------------------------------------------

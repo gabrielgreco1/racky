@@ -10,6 +10,8 @@
 ; macOS o derruba
 (deny process-info* iokit-get-properties nvram* file-map-executable)
 (allow process-info* (target self))
+; a lista dos discos montados: o nome de um disco externo ou de um servidor do escritório, com o usuário dele
+(deny syscall-unix (syscall-number SYS_getfsstat SYS_getfsstat64))
 
 (allow process-exec (subpath (param "PYTHON")))
 

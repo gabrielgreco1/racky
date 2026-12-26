@@ -33,6 +33,16 @@ class PackageTests(unittest.TestCase):
                 package.files(self.pipeline, "aws")
             file.unlink()
 
+    def test_code_that_python_reads_and_the_person_does_not_is_never_frozen(self):
+        """Em UTF-7 o que aparece como comentário é uma linha de código."""
+        (self.folder / "steps").mkdir()
+        for first in ("# -*- coding: utf-7 -*-", "#!/usr/bin/env python\n# vim: set fileencoding=raw_unicode_escape :", "# coding: nothing-like-this"):
+            (self.folder / "steps/clean.py").write_text(f"{first}\nx = 1  # rounds the total +AAo-import os\n")
+            with self.subTest(first), self.assertRaisesRegex(ValueError, "steps/clean.py is not written in UTF-8"):
+                package.files(self.pipeline, "aws")
+        (self.folder / "steps/clean.py").write_text("# coding: utf-8\nx = 1\n")
+        self.assertIn("pipeline/steps/clean.py", package.files(self.pipeline, "aws"))
+
     def test_what_only_looks_a_bit_like_one_goes(self):
         for name, text in (("ca.pem", "-----BEGIN CERTIFICATE-----"), ("steps/credentials.py", "x = 1"), ("samples/accounts.json", "{}"), ("identity.py", "x = 1")):
             file = self.folder / name

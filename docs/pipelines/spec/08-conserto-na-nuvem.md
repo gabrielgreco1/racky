@@ -3,6 +3,9 @@
 O pipeline roda na nuvem da pessoa. Quando algo quebra com o Mac fechado, a própria nuvem chama o Claude, prova o conserto e, se ela deixou, aplica. Com o app aberto quem conserta é o serviço
 (`06-servico.md`, "Conserto"). As regras do que é um conserto honesto são as mesmas, no mesmo arquivo: `racky/repair/locks.py`.
 
+**Isto é contrato: o conserto na nuvem ainda não foi escrito.** Prontos: o campo `limits.repair_usd_per_day`, as travas (`locks.py`), as respostas guardadas (`replay.py`), a prova sem credencial (`evidence.py`),
+`meta/app`, que o serviço grava a cada minuto, e o que ele faz ao ler `fix/<id>` (`control/fix.py`). Faltam o pensador, o juiz, os preços do modelo, os dois papéis em `racky/places/` e a chamada no motor.
+
 Desligado até a pessoa pôr um teto por dia (`limits.repair_usd_per_day` acima de 0). Enquanto nada quebra custa zero.
 
 ## Três papéis, três identidades

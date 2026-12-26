@@ -114,8 +114,10 @@ import Testing
         #expect(pairs.contains { $0.hasPrefix("developer_instructions=") && $0.contains("racky pipeline") })
         for type in types {
             #expect(pairs.contains { $0.hasPrefix("agents.\(type).description=") })
-            let file = try #require(pairs.first { $0.hasPrefix("agents.\(type).config_file=") }?.split(separator: "\"").last.map(String.init))
-            #expect(try String(contentsOfFile: file, encoding: .utf8).hasPrefix("developer_instructions = "))
+            let start = "agents.\(type).config_file="
+            let line = try #require(pairs.first { $0.hasPrefix(start) })
+            let file = try #require(line.split(separator: "\"").last)
+            #expect(try String(contentsOfFile: String(file), encoding: .utf8).hasPrefix("developer_instructions = "))
         }
         #expect(pairs.contains(#"projects={"\#(house.folder)"={trust_level="trusted"}}"#))
         let theirs = try await house.start(.codex, .build, folder: house.root.appendingPathComponent("elsewhere").path).after("-c")

@@ -4,7 +4,7 @@ import {mark, tone} from "./bits.js";
 import {icon} from "./icons.js";
 import {Code, Markdown} from "./markdown.js";
 import {get, send} from "./net.js";
-import {say} from "./over.js";
+import {calm, say} from "./over.js";
 import {Opening} from "./pages.js";
 import {doc, set, state} from "./state.js";
 import {h, part} from "./view.js";
@@ -119,6 +119,7 @@ async function tell(event, id, key) {
   const form = event.currentTarget, text = state.drafts.get(key) ?? "";
   if (!text.trim() || form.querySelector("[readonly]") || form.hasAttribute("aria-busy")) return;
   form.setAttribute("aria-busy", "true");
+  calm();
   try {
     await post(id, {text});
     if (state.drafts.get(key) === text) {

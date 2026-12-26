@@ -133,6 +133,7 @@ public actor PipelineServer {
     // MARK: As voltas
 
     private static let closing = "Racky is closing. Open it again to use pipelines."
+    static let full = "This Mac has no free disk space left, so pipelines could not start. Free up some space and try again."
     private static let broken = "This copy of Racky is missing a part. Install Racky again."
 
     private enum Turn {
@@ -162,6 +163,10 @@ public actor PipelineServer {
             case .refused(let text):
                 log.error("did not start: \(text)")
                 return text
+            // O próprio serviço morreu sem espaço para gravar: tentar de novo sozinho só repete.
+            case .fell(let line) where line.contains("No space left on device"):
+                log.error("stopped: \(line)")
+                return Self.full
             case .fell(let line):
                 falls = ContinuousClock.now - began > setup.steady ? 1 : falls + 1
                 log.error("stopped, \(falls) in a row: \(line)")
@@ -191,6 +196,7 @@ public actor PipelineServer {
             show(.starting)
             folder = try await BlockingIOBridge.run { Result { try copy.prepare() } }.get()
         } catch {
+            if !(error is PinnedPython.Failure), DiskSpace.isFull(error) { return .refused(Self.full) }
             return .refused((error as? any LocalizedError)?.errorDescription ?? "Racky could not get pipelines ready: \(error.localizedDescription)")
         }
 
@@ -277,6 +283,15 @@ public actor PipelineServer {
     static func lastLine(_ errors: String) -> String {
         errors.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.last { !$0.isEmpty }.map { String($0.prefix(300)) }
             ?? "It ended without saying why."
+    }
+
+    /// O serviço já rodou nesta casa: antes da primeira vez não existe pasta nenhuma.
+    public static func isUsed(_ home: URL) -> Bool { FileManager.default.fileExists(atPath: home.appendingPathComponent("pipelines", isDirectory: true).path) }
+
+    /// O registro do serviço; nil = ele ainda não chegou a rodar.
+    public static func log(in home: URL) -> URL? {
+        let file = home.appendingPathComponent("pipelines/service.log")
+        return FileManager.default.fileExists(atPath: file.path) ? file : nil
     }
 
     /// Algum pipeline roda neste Mac? O registro do serviço diz, sem precisar dele de pé.

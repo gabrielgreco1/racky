@@ -160,14 +160,14 @@ def orders(view: str) -> dict[str, Any]:
     links = [("shop", "one-table"), ("prices", "one-table"), ("carrier", "one-table"), ("one-table", "orders"), ("orders", "late-orders")]
     base = {"rev": 1, "name": "orders-sync", "client": None, "mode": "live", "place": "mac", "badge": {"text": "Live", "tone": "good"}, "views": customer()["views"], "view": view, "places": None, "actions": [],
             "menu": menu("orders-sync", place="this Mac"), "notice": None, "select": {"node": "shop", "tab": "arrives"},
-            "strip": {"kind": "live", "on": True, "mark": logo("email"), "title": "Supplier e-mail", "text": "New price list, 412 rows", "count": "96 events today", "action": act("ui.hold_view", "Pause", "plain", icon="pause")}}
+            "strip": {"kind": "live", "on": True, "mark": logo("email"), "title": "Supplier e-mail", "text": "New price list, 412 rows", "count": "96 events today", "action": act("ui.hold_view", "Freeze this line", "plain", icon="pause")}}
     if view == "where":
         boxes = [card(i, logo(m), t, x) for i, m, t, x in sources] + [card("one-table", logo("python"), "One table", "price and shipment of each order"), card("orders", logo("postgres"), "orders", "Postgres table"), card("late-orders", icon("alert"), "Late orders", "tells you once")]
         return base | {"places": places("mac"), "strip": {"kind": "where", "selected": "today", "text": "Works while this Mac is on and Racky is open. Free.", "options": [{"id": "today", "label": "Today"}]},
                        "canvas": layout.here({"id": "mac", "mark": logo("mac"), "title": "This Mac", "text": "everything runs here"}, boxes, links), "select": {"node": "shop", "tab": "plan"}}
     tiles = [{"id": i, "shape": "tile", "mark": logo(m), "title": t, "label": {"shop": "Shopify", "prices": "Email", "carrier": "Carrier"}[i], "state": "ok", "progress": None, "by": None, "drag": False} for i, m, t, _ in sources]
     peek = lambda id, text, mark="racky": {"id": id, "shape": "service", "state": "ok", "drag": False, "rows": [{"mark": logo("mac"), "title": "This Mac", "text": text, "tone": "neutral"}]}  # noqa: E731
-    groups = [layout.Group("asked", icon("clock"), "APIs and databases", [tiles[0]], peek("service:asked", "asks every 5 minutes"), colors={"shop": facts.COLORS["shopify"]}),
+    groups = [layout.Group("asked", icon("clock"), "APIs and databases", [tiles[0]], peek("service:asked", "asks every 5 min"), colors={"shop": facts.COLORS["shopify"]}),
               layout.Group("mail", icon("mail"), "E-mail", [tiles[1]], peek("service:mail", "looks every minute")),
               layout.Group("sites", icon("monitor"), "No API", [tiles[2]], peek("service:sites", "opens the site"), colors={"carrier": facts.OWN})]
     cards = [card("one-table", logo("python"), "One table", "price and shipment of each order", body=[{"type": "join", "to": "Order 5821", "marks": [logo("shopify"), logo("email"), logo("@orders-sync/carrier_portal")]}]),
@@ -185,7 +185,7 @@ def versions() -> dict[str, Any]:
                 "action": None if now else act("rollback", "Go back", "outline", args={"version": version}, ask=f"Go back to version {version}? It goes live right away.")}
     return panel("pipeline", logo("python"), "hotel-prices", [("versions", "Versions"), ("settings", "Settings")], "versions", {"kind": "versions", "rows": [
         row(7, "Dec 23, 06:41", "You", "Fix for hotels.example: prices moved to an API"), row(6, "Dec 20, 14:10", "You", "New check: rows within 10%", "Undoes the fix of Dec 23 to hotels.example"),
-        row(5, "Dec 12, 06:03", "Claude, by itself", "Fix for hotels.example: new class name", "Undoes the fix of Dec 23 to hotels.example")]})
+        row(5, "Dec 12, 06:03", "Claude, by itself", "Fix for hotels.example: new class name", "Undoes the fix of Dec 23 to hotels.example and 1 more")]})
 
 
 def nothing_to_fix() -> dict[str, Any]:
@@ -314,7 +314,7 @@ def late() -> dict[str, Any]:
     from fixtures.build_views import home
     doc = home("10 apps, live", "neutral", False)
     return doc | {"needs": [{"id": "vault", "pipeline": None, "title": "Keychain", "text": "Racky needs it to run hotel-prices", "tone": "info", "action": act("vault.unlock", "Unlock", "primary")},
-                           {"id": "orders-sync:notice:n-1", "pipeline": "orders-sync", "title": "orders-sync", "text": "3 orders are late", "tone": "warn", "action": act("ui.select", "See", args={"pipeline": "orders-sync", "node": "orders", "tab": "data"})}],
+                           {"id": "orders-sync:notice:n-1", "pipeline": "orders-sync", "title": "orders-sync", "text": "3 orders are late", "tone": "warn", "action": act("notice.seen", "See", args={"id": "n-1", "node": "orders", "tab": "data"})}],
                   "pipelines": [row | ({"dot": "warn"} if row["name"] == "orders-sync" else {}) for row in doc["pipelines"]]}
 
 

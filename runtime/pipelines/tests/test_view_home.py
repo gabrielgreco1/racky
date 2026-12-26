@@ -4,7 +4,7 @@ import dataclasses
 from racky.control.look import Look
 from racky.control.parts import Missing, Stage
 from racky.control.store import Repair
-from racky.control.views import home, pipeline
+from racky.control.views import agent, home, pipeline
 from tests import looks
 from tests.test_view_pipeline import Case
 
@@ -44,6 +44,15 @@ class ExampleTests(Case):
 
 
 class NeedsTests(Case):
+    def test_one_that_cannot_run_does_not_say_it_is_live(self):
+        for look in (looks.orders(seen={"stopped": "The disk of this Mac is full."}), looks.simple("ads-spend", {"at": "07:30"}, [8, 10], "mac")):
+            row = home.document([looks.change(look, seen={"stopped": "The disk of this Mac is full."})], None)["pipelines"][0]
+            self.assertEqual((row["text"], row["dot"]), ("Not running", "bad"))
+        self.assertEqual(self.texts(looks.orders(seen={"stopped": "The disk of this Mac is full."}))[0], ("The disk of this Mac is full.", "See"))
+        self.assertEqual(home.calls(looks.orders(seen={"stopped": "The disk of this Mac is full."})), {
+            "orders-sync:off": "The disk of this Mac is full. It is not running, and starts again by itself when this is solved."})
+        self.assertEqual(home.topic(looks.orders(seen={"stopped": "x"}), "orders-sync:off"), "pipeline/orders-sync/steps")
+
     def texts(self, look):
         return [(one["text"], one["action"]["label"]) for one in home.needs(look)]
 
@@ -96,6 +105,28 @@ class NeedsTests(Case):
             "2 fields from Shopify changed", "See them", "held:total", *["2 fields from Shopify changed. 1 order was saved without them."] * 2))
         repair = Repair("r-1", "total", "shopify", "claude", looks.NOW, session="s-1")
         self.assertEqual(home.needs(looks.customer(plans=(), missing=(), repairs=(repair,), seen={"incidents": {**lost("total"), **lost("note")}})), [])
+
+    def test_a_message_that_waits_for_the_terminal_is_not_a_question(self):
+        why = "There is a message you did not finish in the terminal of Claude Code. Send it or clear it first."
+        look = looks.customer(plans=(), missing=(), session={"state": "asks", "text": why, "said": "", "session": "s-7"})
+        self.assertEqual(self.texts(look), [("A message for the agent waits", "Open")])
+        [need] = agent.document(look)["needs"]
+        self.assertEqual((need["text"], need["action"]["label"], need["action"]["args"]), (why, "Open", {"topic": "chat/s-7"}))
+
+    def test_every_button_leaves_the_drawing_of_where_it_runs(self):
+        """O painel de lá só tem Plan, Code e Terminal: sem a vista, o botão não abria nada."""
+        looks_ = [looks.hotel("review"), looks.many(missing=tuple(Missing(id, id, id, (id,), "new", "x") for id in looks.ALL_NEW))]
+        going = [need["action"] for look in looks_ for need in home.needs(look)] + [one for look in looks_ for one in home.facts.menu(look)]
+        tabs = {one["args"]["tab"].partition(":")[0]: one["args"].get("view") for one in going if one["id"] == "ui.select" and one["args"].get("tab")}
+        self.assertEqual(tabs, {"fix": "steps", "arrives": "steps", "versions": "steps", "settings": "steps"})
+
+    def test_an_alert_opens_the_box_that_says_it_whole(self):
+        long = "30 rows in Postgres: " + "; ".join(f"Order {number} is late" for number in range(20))
+        for name, known, opens in (("its own box", {"alert": "late-orders"}, ("late-orders", "logs")), ("a box that left", {"alert": "gone"}, ("orders", "data"))):
+            with self.subTest(name):
+                [need] = home.needs(looks.orders(missing=(), seen={"notices": ({"key": "n-1", "node": "orders", "text": long, **known},)}))
+                self.assertEqual((need["action"]["id"], need["action"]["args"]), ("notice.seen", {"id": "n-1", "node": opens[0], "tab": opens[1]}))
+                self.assertLessEqual(len(need["text"]), 90)
 
     def test_what_is_being_solved_is_not_asked_again(self):
         self.assertEqual(self.texts(looks.hotel("review")), [("Fix ready", "Review")])

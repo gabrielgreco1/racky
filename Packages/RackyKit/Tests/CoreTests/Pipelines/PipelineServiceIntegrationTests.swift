@@ -24,7 +24,7 @@ struct PipelineServiceIntegrationTests {
         await MainActor.run { page.place["t1"] = .init(provider: .claude, id: "0b6c1f8e-3f0a-4d57-9f0e-6f3a5a1c2d10", folder: "/tmp/x") }
         let chats = await PipelineChats(
             host: page, sessions: sessions, claudeProjects: projects.deletingLastPathComponent(), codexSessions: house.home.appendingPathComponent("codex"),
-            status: { .init(computers: 1, agents: [.init(.claude, .in), .init(.codex, .missing)], rows: []) }, wanted: { await server.bridge.linked }) { await server.bridge.push($0) }
+            status: { .init(computers: 1, agents: [.init(.claude, .in), .init(.codex, .missing)], rows: []) }) { await server.bridge.push($0) }
         let seen = ComputerRow(snapshot: .init(name: "hotels-1", state: .inUse, display: "on_demand", control: .agent, proxy: "direct", url: "https://hotels.example/rooms"), thumbnail: Data([1, 2, 3]))
         let computers = PipelineComputers(home: house.home, scheduler: { nil }, agents: { [PipelineComputerLook(seen, agent: "Codex", inCloud: false, session: "t1")].compactMap { $0 } }) { await server.bridge.push($0) }
         await server.attach([PipelineVault(try await house.vault()), PipelineMac(host: window, home: house.home) { environment }, sessions, computers, chats])

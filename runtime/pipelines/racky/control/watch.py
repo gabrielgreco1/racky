@@ -496,9 +496,9 @@ class _Eye:
                 return
             self._marks |= {"told": [*(told or ()), *(one["key"] for one in fresh or new.notices)][-ALL:]}
             shelf.write("notices.json", self._marks)          # antes de mandar: melhor perder uma notificação que repetir. O aviso segue em Needs You
-        said = [words.short(str(one.get("text") or one.get("title") or ""), 200) for one in fresh]
-        for text in said[::-1] if len(said) <= AT_ONCE else [f"{len(said)} new alerts. The last one: {said[0]}"]:
-            self._tell(text)
+        said = [(words.short(str(one.get("text") or one.get("title") or ""), 200), f"notice:{one['key']}") for one in fresh]
+        for text, about in said[::-1] if len(said) <= AT_ONCE else [(f"{len(said)} new alerts. The last one: {said[0][0]}", said[0][1])]:
+            self._tell(text, about)
 
     def _call(self, shelf: Shelf) -> None:
         """O que parou e só a pessoa resolve: uma notificação, quando já dura. O que se resolveu sai da lista, e se parar de novo ela é chamada de novo."""
@@ -515,12 +515,15 @@ class _Eye:
                 self._marks |= {"called": [*left, *fresh]}
                 shelf.write("notices.json", self._marks)
         for id in fresh if len(fresh) <= AT_ONCE else ():
-            self._tell(calls[id])
+            self._tell(calls[id], id)
         if len(fresh) > AT_ONCE:
-            self._tell(f"{len(fresh)} things need you. The first one: {calls[fresh[0]]}")
+            self._tell(f"{len(fresh)} things need you. The first one: {calls[fresh[0]]}", fresh[0])
 
-    def _tell(self, text: str) -> None:
-        self._parts.bridge.ask("notify", {"title": self.name, "text": words.short(text, 300), "open": f"pipeline/{self.name}/steps"})
+    def _tell(self, text: str, about: str) -> None:
+        """`about`: o pedido de Needs You de que se fala. O clique abre a mesma caixa que o botão dele."""
+        from racky.control.views import home
+        topic = home.topic(self._watch.look(self.name), about)
+        self._parts.bridge.ask("notify", {"title": self.name, "text": words.short(text, 300), "open": topic})
 
 
 def _data(state: Any, part: str, key: str) -> Doc | None:

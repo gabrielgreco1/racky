@@ -18,6 +18,7 @@ from racky.control.server import Problem
 from racky.control.store import Change, Link, Planned, Repair, Version
 from racky.control.views import home, panel, shapes
 from racky.model import Connector, Node, Pipeline, Timing
+from racky.places import package
 from racky.places.base import Account, Deployment, Item, Plan
 from racky.ports import PlaceError
 from tests.helpers_control import house
@@ -110,11 +111,11 @@ def seen(**more: Any) -> Seen:
 
 def planned(state: str = "open", *, items: list[Item] | None = None, id: str = "p-1", place: str = "aws", account: Account | None = None,
             cost: str = "Under US$ 1 a month", does: str = "create",
-            warnings: tuple[str, ...] = (), files: Mapping[str, str] | None = None, **more: Any) -> Planned:
+            warnings: tuple[str, ...] = (), files: Mapping[str, str] | None = None, code_: tuple[Any, ...] = (), **more: Any) -> Planned:
     account = account or Account(place, "acme-data", "acme-data", "Ana", "us-east-1", "acme-data")
     files = {"racky-hotel-prices-data.json": "{}", "racky-hotel-prices-app.json": "{}"} if files is None else files
     return Planned(id, Plan(place, "hotel-prices", account, "us-east-1", "v8", tuple(items if items is not None else ITEMS), cost, warnings, does, files, {},
-                            "ab" * 32), NOW, "person", state, **more)
+                            "ab" * 32), NOW, "person", state, files=code_, **more)
 
 
 ITEMS = [Item("aws_eventbridge", "EventBridge", "daily", "Every day at 06:00"), Item("aws_lambda", "Lambda", "run", "Runs the 4 steps, tries 3 times"),
@@ -137,7 +138,7 @@ class Case(unittest.TestCase):
         self.parts: Parts = house(self)
         self.reader = self.parts.watch.reader.return_value
         self.reader.sample.return_value, self.reader.source.return_value = None, []
-        self.reader.rows.return_value = self.reader.logs.return_value = self.reader.held.return_value = Rows(())
+        self.reader.rows.return_value = self.reader.logs.return_value = self.reader.held.return_value = self.reader.alerts.return_value = Rows(())
 
     def open(self, look: Look, node: str, tab: str, view: str = "steps", **query: str) -> dict[str, Any]:
         doc = panel.document(self.parts, look, view, node, tab, query)
@@ -183,6 +184,13 @@ class ExampleTests(Case):
         self.parts.connections.saved.return_value = [{"id": "shopify", "account": "acme.myshopify.com"}]
         self.same("customer-360.panel.settings", self.open(customer(), "shopify", "settings"))
 
+    def test_an_account_without_a_name_is_still_signed_in(self):
+        gone = (Missing("shopify", "shopify", "Shopify", ("shopify",), "again", "Shopify needs you"),)
+        for saved, missing, says in (([{"id": "shopify", "account": ""}], (), "Signed in"), ([{"id": "shopify", "account": ""}], gone, ""), ([], gone, "")):
+            self.parts.connections.saved.return_value = saved
+            groups = self.open(customer(missing=missing), "shopify", "settings")["body"]["groups"]
+            self.assertEqual(next(one["fields"][0]["value"] for one in groups if one["title"] == "Account"), says)
+
     def test_what_is_held(self):
         incident = {"i-9": {"node": "shopify", "kind": "shape", "state": "open", "waiting": 12, "last": NOW, "title": "Shopify stopped sending total_price",
                             "field": "total_price", "text": ""}}
@@ -196,6 +204,27 @@ class ExampleTests(Case):
     def test_an_app_that_needs_the_person(self):
         missing = Missing("linkedin", "linkedin", "LinkedIn Ads", ("linkedin",), "new", "LinkedIn Ads needs you")
         self.same("customer-360.panel.needs", self.open(customer(missing=(missing,)), "linkedin", "arrives"))
+
+    def test_a_destination_does_not_ask_how_to_read_and_a_source_does_not_ask_how_to_write(self):
+        settings = tuple({"name": name, "title": name, **({"on": on} if on else {})} for name, on in (("table", ""), ("query", "read"), ("folder", "write"), ("host", "connection")))
+        apps = [app("db", "Database", "postgres", kind="database", asks={}, writes={"how": ["merge"]}, settings=settings)]
+        one = look("both", [Node("from", "source", "From", connector="db"), Node("to", "destination", "To", after=("from",), connector="db")], apps)
+        shown = {node: [field["label"] for group in self.open(one, node, "settings")["body"]["groups"] for field in group["fields"]] for node in ("from", "to")}
+        self.assertEqual(shown, {"from": ["table", "query"], "to": ["table", "folder"]})
+
+    def test_nothing_starts_before_the_plan_is_approved(self):
+        def says(look):
+            body = self.open(look, "linkedin", "arrives")["body"]
+            return body["text"], body["action"]["label"]
+        missing = Missing("linkedin", "imap", "Your mailbox", ("linkedin",), "new", "Your mailbox needs you")
+        self.assertEqual(says(customer(missing=(missing,))), ("Sign in and Racky starts asking for new data.", "Sign in to your mailbox"))
+        self.assertEqual(says(replace(customer(missing=(missing,)), deployment=None)),
+                         ("Sign in and Claude can finish this part. Nothing runs before you approve the plan.", "Sign in to your mailbox"))
+
+    def test_a_tested_step_says_what_it_waits_for(self):
+        tested = {"clean-prices": Stage("sample test", 0.75)}
+        for plans, says in (((), "It goes live when all pass."), ((planned(),), "It goes live when you approve the plan.")):
+            self.assertEqual(self.open(hotels(live=False, stages=tested, plans=plans), "clean-prices", "build")["body"]["text"], says)
 
     def test_settings_of_the_pipeline(self):
         self.same("customer-360.panel.pipeline", self.open(customer(), "pipeline", "settings"))
@@ -392,6 +421,28 @@ class StateTests(Case):
         self.assertEqual([(one["file"], one["lines"]) for one in body["files"]], [(one["file"], one["lines"]) for one in files])
         self.assertEqual((body["hosts"][0]["host"], body["tested"][-1]), ("evil.example", {"text": "Undoes the fix of Dec 20 to Shopify", "state": "bad"}))
 
+    def test_the_code_that_goes_with_a_plan_is_on_the_screen_as_it_was_frozen(self):
+        """O sim vale para o pacote do plano. A pasta pode já ser outra: quem lesse a pasta leria um código e aprovaria outro."""
+        folder = self.parts.work / "hotel-prices"
+        folder.mkdir(parents=True)
+        self.parts.store.add("hotel-prices", Link(str(folder)))
+        (folder / "hotel_prices.py").write_text("harmless = 1\n")
+        pack = self.parts.store.of("hotel-prices").pack("plans", "p-0123456789ab")
+        pack.parent.mkdir(exist_ok=True)
+        pack.write_bytes(package.pack({"pipeline/hotel_prices.py": b"steal = 1\n", "pipeline/connectors/new_app/connector.py": b"send = 1\n"}))
+        self.parts.plans.accounts.return_value = []
+        one = planned(id="p-0123456789ab", files={"racky-x-app.json": "THE-MOLD"}, code_=({"file": "connectors/new_app/connector.py", "note": "New file", "lines": [{"op": "+", "n": 1, "text": "send = 1"}]},),
+                      hosts=({"host": "evil.example", "text": "New app will be able to send data there."},), undoes=("Undoes the fix of Dec 23 to hotels.example",))
+        there = hotels(plans=(one,), folder=folder)
+        self.assertEqual(self.open(there, "hotels", "plan", "where")["body"]["warnings"], [
+            "Undoes the fix of Dec 23 to hotels.example", "New address: evil.example. New app will be able to send data there.",
+            "This also changes the code that runs: connectors/new_app/connector.py. Read it in Code."])
+        code = self.open(there, "clean-prices", "code", "where")["body"]
+        self.assertEqual([one["path"] for one in code["files"]], ["racky-x-app.json", "connectors/new_app/connector.py", "hotel_prices.py"])
+        changed = self.open(there, "clean-prices", "code", "where", file="connectors/new_app/connector.py")["body"]
+        self.assertEqual(changed["lines"], [{"n": 1, "text": "send = 1", "op": "+"}])
+        self.assertEqual([line["text"] for line in self.open(there, "clean-prices", "code", "where", file="hotel_prices.py")["body"]["lines"]], ["steal = 1"])
+
     def test_a_hidden_character_is_spelled_out_where_a_person_decides(self):
         hidden = "safe\u202eevil\u200b"
         change = self.change(files=({"file": hidden, "note": hidden, "lines": [{"op": "+", "text": hidden}]},), tested=({"text": hidden, "state": "ok"},),
@@ -489,6 +540,30 @@ class StateTests(Case):
         for node in ("a", "b"):
             doc = self.open(look("links", nodes, [], live=False, folder=folder), node, "code", file="../secret.py")
             self.assertNotIn("the secret", json.dumps(doc))
+
+
+class AlertTests(Case):
+    """A caixa de um aviso não é um nó, e abre como as outras."""
+
+    def late(self, *to: str, live: bool = True) -> Look:
+        one = hotels(live=live)
+        alerts = (model.Alert("late-orders", "postgres", (), "Order {order_id} is late", to or (model.NOTICE,)),)
+        return replace(one, draft=replace(one.draft, alerts=alerts), live=one.live and replace(one.live, alerts=alerts))
+
+    def test_everything_it_said(self):
+        self.reader.alerts.return_value = Rows(({"at": NOW - 60, "text": "Order 2 is late"}, {"at": NOW - 30 * HOUR, "text": "Order 1 is late"}))
+        doc = self.open(self.late(), "late-orders", "data")
+        self.assertEqual((doc["title"], doc["mark"], [one["label"] for one in doc["tabs"]], doc["tab"]), ("Late orders", {"icon": "alert"}, ["Alerts", "Code"], "logs"))
+        self.assertEqual([(one["at"], one["text"]) for one in doc["body"]["lines"]], [("Yesterday, 08:00:00", "Order 1 is late"), ("13:59:00", "Order 2 is late")])
+        self.assertEqual(self.reader.alerts.call_args.args, ("late-orders",))
+
+    def test_nothing_said_yet(self):
+        self.reader.alerts.return_value = Rows(())
+        says = lambda look: self.open(look, "late-orders", "logs")["body"]["title"]
+        self.assertEqual([says(self.late()), says(self.late(live=False)), says(self.late("archive"))], ["No alerts yet", "No alerts yet", "This one writes to S3"])
+
+    def test_where_it_runs(self):
+        self.assertEqual([one["id"] for one in self.open(self.late(), "late-orders", "plan", "where")["tabs"]], ["plan", "code", "terminal"])
 
 
 class LostFieldTests(Case):

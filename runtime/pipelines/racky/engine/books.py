@@ -131,7 +131,12 @@ class Books:
 
     def _book(self, turn: int, part: str, key: str, what: Any, add: Callable[[dict[str, Any], Any], dict[str, Any]]) -> dict[str, Any]:
         return self._kit.change(part, key, lambda old: None if old.get("turn", 0) >= turn else {**add(old, what), "turn": turn},
-                                ttl=400 * 86400 if key.startswith("day:") else KEEP * 6 if part == "incident" else None)
+                                ttl=400 * 86400 if key.startswith("day:") else gone if part == "incident" else None)
+
+
+def gone(incident: Mapping[str, Any]) -> int | None:
+    """Por quantos segundos um incidente ainda fica: o que segura alguma coisa não some da tela antes dela."""
+    return None if incident.get("waiting") else KEEP * 6
 
 
 def later(kit: Kit, destination: str) -> None:

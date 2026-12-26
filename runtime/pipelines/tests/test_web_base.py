@@ -69,7 +69,7 @@ class Safe(WebCase):
         doc["canvas"]["nodes"].append({"id": "later", "shape": "constructor", "x": 0, "y": 0, "w": 9, "h": 9, "state": "ok"})
         page = self.open("/hotel-prices")
         self.send(STEPS, doc)
-        self.until(page, "document.querySelector('.badge').classList.contains('t-neutral')")
+        self.until(page, "document.querySelector('.badge')?.classList.contains('t-neutral')")
         self.assertEqual(page.get_by_text("Later").count(), 0)
         self.assertEqual(page.locator("[data-node=later]").count(), 0)
 
@@ -283,6 +283,19 @@ class Service(WebCase):
         self.until(page, "!document.querySelector('.notice')")
         self.wrong = [line for line in self.wrong if "ERR_FAILED" not in line]
 
+    def test_windows_side_by_side_do_not_block_each_other(self):
+        """O navegador abre 6 ligações por endereço, somando as janelas. Todas visíveis, a última ainda abre, e um clique nela ainda sai."""
+        page = self.open("/hotel-prices")
+        for _ in range(4):
+            page = page.context.new_page()
+            page.set_default_timeout(8000)
+            page.goto(f"{self.home}/hotel-prices#code={self.server.gate.code()}")
+            self.until(page, "document.querySelector('.panel > .body:not([inert])')?.textContent && document.querySelector('.messages')")
+        page.locator("[data-agent-field]").fill("Every order")
+        page.get_by_role("button", name="Send").click()
+        self.until(page, "document.querySelector('[data-agent-field]').value === ''")
+        self.assertEqual(len(self.asked("ask")), 1)
+
     def test_waits_between_tries(self):
         """1, 2, 4, 8 e 15 segundos, com o relógio do navegador na mão do teste."""
         page = self.open("/", code=False, wait="document.querySelector('.locked')")      # sem sessão a página não abre ligação nenhuma: só a do teste
@@ -465,6 +478,18 @@ class Sizes(WebCase):
         tops = page.evaluate("['.needs', '.head', '.hold', '.panel', '.agent'].map((one) => document.querySelector(one).getBoundingClientRect().top)")
         self.assertEqual((tops, page.evaluate("[document.querySelector('.hold').offsetHeight, document.documentElement.scrollWidth]")),
             (sorted(tops), [360, 700]))
+
+    def test_every_place_to_run_is_within_reach_on_a_phone(self):
+        page = self.open("/hotel-prices/where", size=(390, 844))
+        self.assertEqual(page.evaluate("[document.querySelectorAll('.head .choices button').length, [...document.querySelectorAll('.head button')].filter((el) => el.getBoundingClientRect().right > innerWidth).length]"), [6, 0])
+
+    def test_the_head_grows_when_its_buttons_do_not_fit(self):
+        """1280 por 720 com um nome comprido: "Watch it being built" desce para outra linha e ficava por cima da faixa."""
+        page = self.open("/customer-360", size=(1280, 720))
+        self.change("pipeline/customer-360/steps", client={"name": "Acme Outdoor Store", "letter": "A", "color": "#5b5bd6"})
+        self.until(page, "document.querySelector('.head').textContent.includes('Outdoor')")
+        self.assertGreaterEqual(page.evaluate("""(() => { const head = document.querySelector('.head').getBoundingClientRect();
+            return head.bottom - Math.max(...[...document.querySelectorAll('.head button')].map((el) => el.getBoundingClientRect().bottom)); })()"""), 11)
 
     def test_low_window_keeps_the_panel_closed(self):
         page = self.open("/hotel-prices", size=(1440, 640))

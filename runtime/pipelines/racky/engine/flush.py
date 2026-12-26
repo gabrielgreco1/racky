@@ -90,11 +90,11 @@ class Flush:
         return kept.get("last", 0) + min(rhythm.every * slow, 3600) if rhythm else 0
 
     def _stale(self, kept: dict[str, Any]) -> bool:
-        return bool(kept.get("stale")) and self._kit.now() >= kept["ask"]
+        return bool(kept.get("stale")) and not self._kit.ahead(kept["ask"])
 
     def _due(self, node: model.Node, kept: dict[str, Any]) -> list[str]:
         """Os arquivos da próxima volta; nenhum quando ainda não é hora."""
-        if self._kit.now() < self._rhythm(node, kept):
+        if self._kit.ahead(self._rhythm(node, kept)):
             return []
         mark = self._kit.state.get("lock", LATER + node.id)  # antes de listar: o que chegar depois da lista deixa outra marca
         files = [file.key for file in self._kit.files.list(f"stage/{node.id}/", limit=FILES)]

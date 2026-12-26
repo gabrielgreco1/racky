@@ -39,6 +39,7 @@ class Task:
     first: bool = True              # nenhuma tentativa desta tarefa valeu ainda
     tries: int = 0
     deaths: int = 0
+    before: dict[str, Any] = field(default_factory=dict)  # REPEATED: a ficha da primeira vez que este id veio
     left: list[int] | None = None   # numa página, as linhas que faltam
     # Preenchido pelo trabalho
     then: dict[str, Any] = field(default_factory=lambda: {"state": "done"})
@@ -49,6 +50,11 @@ class Task:
     put: list[dict[str, Any]] = field(default_factory=list)    # {"part", "key", "doc"}: fichas que passam a existir
     drop: list[dict[str, str]] = field(default_factory=list)   # {"part", "key"}: fichas que deixam de existir
     send: list[dict[str, Any]] = field(default_factory=list)   # mensagens que saem
+
+    @property
+    def file(self) -> dict[str, str]:
+        """Onde está o que este aviso disse, para comparar com outro que venha com o mesmo id."""
+        return {"file": self.message.body["file"]} if self.message.body.get("t") == "event" else {}
 
     def again_in(self, seconds: float, *, tries: int, left: list[int] | None = None) -> None:
         """Ainda não acabou: volta depois, só com o que falta."""
@@ -76,6 +82,7 @@ class Desk:
             doc = state.get(task.part, task.id)
             old = doc.data if doc else {"state": "new", "first": True, "nonce": task.nonce}
             if old["nonce"] != task.nonce:  # mesmo que quem estava com o primeiro tenha morrido: a mensagem dele ainda está na fila
+                task.before = old
                 return REPEATED
             if old["state"] == "done":
                 return FINISHED
@@ -88,7 +95,7 @@ class Desk:
                     continue
             mine = {"state": "working", "batch": batch.id, "until": batch.until, "nonce": task.nonce, "first": old.get("first", False),
                     "tries": old.get("tries", 0), "deaths": old.get("deaths", 0) + again, "left": old.get("left"),
-                    "again": again or old.get("again", task.again)}
+                    "again": again or old.get("again", task.again), **task.file}
             try:
                 state.put(task.part, task.id, mine, expect=doc.version if doc else ABSENT, ttl=KEEP)
             except Conflict:
@@ -100,7 +107,7 @@ class Desk:
     def close(self, batch: Batch, tasks: Iterable[Task], tally: dict[str, Any]) -> bool:
         """Faz o lote valer e confirma as mensagens. False: demoramos demais, outro assumiu e nada daqui vale."""
         tasks, now = list(tasks), self._kit.now()
-        ends = [{"part": task.part, "id": task.id, "then": {**task.then, "nonce": task.nonce, **({} if task.wait is None else {"next": now + task.wait})},
+        ends = [{"part": task.part, "id": task.id, "then": {**task.then, "nonce": task.nonce, **task.file, **({} if task.wait is None else {"next": now + task.wait})},
                  "feed": task.feed, "put": task.put, "drop": task.drop, "send": task.send}
                 for task in tasks]
         version = self._commit(batch.id, {"until": batch.until, "tasks": ends, "tally": tally})

@@ -5,7 +5,7 @@ import time
 import unittest
 from pathlib import Path
 
-from racky.control.parts import Stage
+from racky.control.parts import Missing, Stage
 from racky.control.views import agent, build, home, pipeline, shapes
 from tests import looks
 
@@ -92,6 +92,13 @@ class HonestTests(Case):
         self.assertEqual(boxes(looks.customer(live=None, deployment=None, seen=None, stages=stages, plans=(looks.plan("customer-360"),)))["shopify"]["state"],
                          "waiting")
 
+    def test_a_pipeline_that_was_just_turned_on_waits_for_data_and_not_for_an_agent(self):
+        """Entre o sim e a primeira leitura o último passo de construção ainda é o teste. Ninguém está construindo nada."""
+        yes = looks.customer().deployment.at
+        for at, says in ((yes - 60, "waiting"), (yes + 60, "building")):
+            look = looks.customer(stages={"shopify": Stage("real test", 0.85, at=at), "clean": Stage("sample test", 0.75, at=at)}, missing=(), seen={"nodes": {}, "into": {}})
+            self.assertEqual([boxes(look)[id]["state"] for id in ("shopify", "clean")], [says, says])
+
     def test_a_new_app_on_a_live_pipeline_does_not_look_live(self):
         live = looks.customer_design()
         old = dataclasses.replace(live, nodes=tuple(dataclasses.replace(node, after=tuple(id for id in node.after if id != "carrier")) for node in live.nodes
@@ -101,6 +108,16 @@ class HonestTests(Case):
 
     def test_an_agent_that_changes_a_live_app_leaves_it_green(self):
         self.assertEqual(boxes(looks.customer(stages={"shopify": Stage("code", 0.65, "claude")}))["shopify"]["state"], "ok")
+
+    def test_an_app_that_does_not_answer_is_told_while_racky_asks_again(self):
+        """Racky pergunta de novo por até 45 minutos antes de parar: sem uma palavra, a pessoa vê "Live" e um dado velho."""
+        def says(**doc):
+            nodes = {**looks.customer().seen.nodes, "shopify": looks.arrived(**doc)}
+            return pipeline.document(looks.customer(seen={"nodes": nodes}), "steps")["notice"]
+        self.assertEqual(says(state="waiting", text="Shopify is not answering"),
+                         {"tone": "neutral", "text": "Shopify is not answering. Racky keeps trying, and nothing is lost.", "action": None})
+        self.assertIsNone(says())
+        self.assertIsNone(says(state="waiting", text="Waiting for the first event", real=None))
 
     def test_zero_and_one(self):
         nothing, one = {"customers": {"rows": 0, "at": looks.NOW - 7200}}, {"customers": {"rows": 1, "at": looks.NOW}}
@@ -149,7 +166,8 @@ class HeadTests(Case):
         self.assertEqual(self.head(looks.customer(seen={"problem": "no_answer", "at": looks.at("08:12:00", "2026-12-21")}))[1],
                          "No answer from AWS since Dec 21, 08:12. The pipeline keeps running there.")
         stopped = pipeline.document(looks.orders(seen={"stopped": "The disk of this Mac is full."}), "steps")
-        self.assertEqual((stopped["notice"]["text"], stopped["strip"]["on"]), ("The disk of this Mac is full.", False))
+        self.assertEqual((stopped["notice"]["text"], stopped["strip"]["on"], stopped["badge"]), (
+            "The disk of this Mac is full.", False, {"text": "Not running", "tone": "bad"}))
 
     def test_a_pause_that_ended_by_itself_is_over(self):
         limit = {"why": "Daily limit reached", "at": looks.NOW - 90, "until": looks.NOW - 1}
@@ -165,6 +183,18 @@ class HeadTests(Case):
                 ("failed", "remove", "Removal stopped")):
             self.assertEqual(self.head(looks.customer(plans=(looks.plan("customer-360", state=state, does=does),)))[0], badge)
 
+    def test_who_signed_in_counts_before_the_first_row(self):
+        """Antes de ir ao ar nada chega: o número é de quem já entrou, e não de quem já trouxe dado."""
+        look = looks.customer(live=None, deployment=None, seen=None)
+        sources = [node for node in look.nodes if node.kind == "source" and node.connection]
+        waits = tuple(Missing(node.connection, node.connector, node.title, (node.id,), "new", f"{node.title} needs you") for node in sources)
+        self.assertEqual(self.head(looks.change(look, missing=waits))[0], "0 of 10 connected")
+        self.assertEqual(self.head(looks.change(look, missing=waits[1:]))[0], "1 of 10 connected")
+        design = dataclasses.replace(look.draft, nodes=tuple(dataclasses.replace(node, connection="") if node.id == "carrier" else node for node in look.draft.nodes))
+        for stage, says in (("real test", "0 of 10 connected"), ("ready", "1 of 10 connected")):
+            open_site = looks.change(look, draft=design, missing=tuple(one for one in waits if one.nodes != ("carrier",)), stages={"carrier": Stage(stage, 1.0)})
+            self.assertEqual(self.head(open_site)[0], says, "a site without a sign-in is connected when it is ready")
+
     def test_everything_connected(self):
         self.assertEqual(self.head(looks.orders())[0], "Live")
 
@@ -175,6 +205,10 @@ class HeadTests(Case):
         self.assertEqual(action["off"], "Run 213 stopped before it read everything.")
 
     def test_what_is_left_in_another_place_can_be_removed(self):
+        nowhere = pipeline.document(looks.customer(deployment=None), "steps")["menu"][-1]
+        self.assertEqual((nowhere["label"], nowhere["ask"]), ("Remove", "Take customer-360 off the list? It runs nowhere. Its folder stays on this Mac."))
+        kept = pipeline.document(looks.customer(deployment=None, others=(looks.deployed("customer-360", "gcp"),)), "steps")["menu"]
+        self.assertEqual([one["label"] for one in kept if one["id"] == "remove"], ["Remove from Google Cloud"])
         menu = pipeline.document(looks.customer(others=(looks.deployed("customer-360", "gcp"),)), "steps")["menu"]
         self.assertEqual([(one["label"], one.get("args")) for one in menu[-2:]], [("Remove from AWS", None), ("Remove from Google Cloud", {"place": "gcp"})])
 
@@ -196,6 +230,11 @@ class WhereTests(Case):
         look = looks.moving(deployment=looks.deployed("hotel-prices"), live=looks.hotel_design())
         states = {id: box["state"] for id, box in boxes(look, "where").items()}
         self.assertEqual((states["hotels"], states["clean-prices"]), ("new", "ok"))
+
+    def test_how_often_fits_in_the_box_of_this_mac(self):
+        """"asks every 15 minutes" aparecia cortado."""
+        nodes = [looks.source("shop", "postgres", {"every": "15m"}, config={"table": "t"}), {"id": "out", "kind": "destination", "connector": "sqlite", "config": {"table": "t"}, "key": ["id"], "after": ["shop"]}]
+        self.assertEqual(boxes(looks.look(looks.draw("mac", nodes, place="mac")), "steps")["service:asked"]["rows"][0]["text"], "asks every 15 min")
 
     def test_many_apps_on_this_mac_become_groups(self):
         nodes = [looks.source(f"app-{n}", "postgres", {"every": "5m"}, config={"table": "t"}) for n in range(9)]
@@ -266,10 +305,10 @@ class RoughTests(Case):
         nodes.append({"id": "out", "kind": "destination", "connector": "sqlite", "config": {"table": "t"}, "key": ["id"], "after": ["step-198"]})
         for mode in ("live", "runs"):
             look = looks.look(looks.draw("huge", nodes, good=False, mode=mode, place="mac"), seen={})
-            began = time.perf_counter()
+            began = time.process_time()   # o trabalho feito: o relógio conta também o que os outros programas fazem
             for view in ("steps", "where"):
                 self.assertGreaterEqual(len(pipeline.document(look, view)["canvas"]["nodes"]), 200)
-            self.assertLess(time.perf_counter() - began, 1.0)
+            self.assertLess(time.process_time() - began, 1.0)
 
     def test_an_unknown_logo_shows_letters(self):
         nodes = [looks.source("erp", "acme_erp", {"every": "5m"})]

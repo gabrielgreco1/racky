@@ -113,7 +113,7 @@ public struct BridgeRequest: Decodable, Equatable, Sendable, CustomStringConvert
     private static func page(_ key: DocKey, _ args: DocReader) throws -> URL {
         let text: String = try args.need(key)
         if let site = URL(webPage: text) { return site }
-        guard let url = URL(string: text), url.scheme == "http", let host = url.host(), host.wholeMatch(of: /localhost|127\.0\.0\.1|\[?::1\]?|[a-z0-9-]+\.localhost/) != nil
+        guard let url = URL(string: text), url.scheme == "http", let host = url.host(), host.wholeMatch(of: /localhost|127\.0\.0\.1|\[?::1\]?|[a-z0-9.-]+\.localhost/) != nil
         else { throw args.wrong(key, "only a site, or a page of this Mac") }
         return url
     }
@@ -150,8 +150,8 @@ public enum BridgeAnswer: Encodable, Equatable, Sendable {
     }
     public static func sessionFailed(_ text: String) -> Self { .done(.object(["state": .text("failed"), "text": .text(text)])) }
 
-    /// `session.tell`.
-    public enum Told: String, Sendable { case typed, resumed }
+    /// `session.tell`. `waits` = o terminal está ocupado e nada foi escrito: `session/<id>` diz por quê, e quando ele ficar livre o serviço manda de novo.
+    public enum Told: String, Sendable { case typed, resumed, waits }
     public static func told(_ how: Told) -> Self { .done(.object(["how": .text(how.rawValue)])) }
     /// `chat.send`.
     public static let sent = Self.done(.object(["sent": .flag(true)]))
@@ -287,11 +287,9 @@ public enum BridgePush: Encodable, Equatable, Sendable {
             public var title: String
             public var text: String
             public var state: Login
-            /// O login também está na máquina da nuvem da pessoa.
-            public var cloud: Bool
 
-            public init(id: DocAgent, title: String, text: String, state: Login, cloud: Bool) {
-                self.id = id; self.title = title; self.text = text; self.state = state; self.cloud = cloud
+            public init(id: DocAgent, title: String, text: String, state: Login) {
+                self.id = id; self.title = title; self.text = text; self.state = state
             }
         }
         /// Uma sessão fora de pipeline, para "Agents" na lateral.
@@ -302,7 +300,7 @@ public enum BridgePush: Encodable, Equatable, Sendable {
 
             public init(id: String, mark: DocMark, title: String) { self.id = id; self.mark = mark; self.title = title }
         }
-        /// Computadores ligados agora.
+        /// Computadores ligados agora na nuvem.
         public var computers: Int
         public var agents: [Agent]
         public var rows: [Row]

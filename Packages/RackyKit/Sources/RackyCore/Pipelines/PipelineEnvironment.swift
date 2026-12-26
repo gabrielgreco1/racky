@@ -7,7 +7,7 @@ public enum PipelineEnvironment {
     /// - Parameters:
     ///   - app: o ambiente com que o app nasceu.
     ///   - login: o do shell da pessoa.
-    ///   - userHome: a casa dela; `contained` = uma casa de mentira, onde os programas do Mac não valem.
+    ///   - userHome: a casa dela; `contained` = uma casa de mentira, onde os programas do Mac não valem, nem o navegador.
     ///   - git: o git de verdade; sem ele a variável não existe, e o serviço nunca tenta o atalho da Apple, que abriria um diálogo.
     public static func make(app: [String: String], login: [String: String], userHome: URL, contained: Bool, helper: String?, git: URL?) -> [String: String] {
         var folders = (login["PATH"] ?? "").split(separator: ":").map(String.init)
@@ -19,7 +19,7 @@ public enum PipelineEnvironment {
         }
         var made = [
             "HOME": userHome.path, "USER": NSUserName(), "LANG": login["LANG"] ?? "en_US.UTF-8", "TMPDIR": NSTemporaryDirectory(),
-            "BROWSER": "/usr/bin/open", "PATH": folders.joined(separator: ":"),
+            "BROWSER": contained ? userHome.path + "/bin/open" : "/usr/bin/open", "PATH": folders.joined(separator: ":"),
         ]
         made["RACKY_HELPER"] = helper
         made["RACKY_GIT"] = git?.path

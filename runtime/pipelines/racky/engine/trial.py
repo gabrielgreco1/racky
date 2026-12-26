@@ -110,15 +110,16 @@ class Trial:
             for body in bodies:
                 if body["t"] == "node" and body["run"] == number:
                     engine.runs.work(Message("", body), deadline)
-        nodes, trouble = engine.runs.read(number)["nodes"], None
+        run, trouble = engine.runs.read(number), None
+        nodes = run["nodes"]
         made = {id: self._saved(node.get("files") or ()) for id, node in nodes.items()}
         for node in engine.pipeline.order():
             mine = nodes.get(node.id, {})
             self._stage(node.id, [row for before in node.after for row in made.get(before, ())], () if node.kind == "destination" else made.get(node.id, ()))
-            found = mine.get("error") or (mine["tally"]["incidents"][mine["incident"]]["about"] if mine.get("incident") else None)
+            found = mine.get("error") or (engine.runs.told(run, node.id)["incidents"][mine["incident"]]["about"] if mine.get("incident") else None)
             if found and trouble is None:
                 trouble = {name: value for name, value in found.items() if name not in ("incident", "at", "run")}
-        return trouble, (nodes[source.id].get("tally") or {}).get("nodes", {}).get(source.id, {}).get("changes", [])
+        return trouble, engine.runs.told(run, source.id).get("nodes", {}).get(source.id, {}).get("changes", [])
 
     def _saved(self, files: Iterable[str]) -> Rows:
         found: Rows = []

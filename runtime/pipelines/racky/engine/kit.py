@@ -54,7 +54,8 @@ class Kit:
         here = [contextvars.copy_context() for _ in items]  # a versão do código e as mudanças anotadas são as de quem chamou
         return list(self._pool.map(lambda context, item: context.run(do, item), here, items))
 
-    def change(self, part: str, key: str, edit: Callable[[dict[str, Any]], dict[str, Any] | None], *, ttl: int | None = None) -> dict[str, Any]:
+    def change(self, part: str, key: str, edit: Callable[[dict[str, Any]], dict[str, Any] | None], *,
+               ttl: int | Callable[[dict[str, Any]], int | None] | None = None) -> dict[str, Any]:
         """Lê, muda e grava; se alguém gravou no meio, começa de novo. `edit` devolve o documento novo, ou None para não mexer."""
         while True:
             doc = self.state.get(part, key)
@@ -62,7 +63,7 @@ class Kit:
             if new is None:
                 return doc.data if doc else {}
             try:
-                self.state.put(part, key, new, expect=doc.version if doc else ABSENT, ttl=ttl)
+                self.state.put(part, key, new, expect=doc.version if doc else ABSENT, ttl=ttl(new) if callable(ttl) else ttl)
                 return new
             except Conflict:
                 continue
@@ -70,6 +71,11 @@ class Kit:
     def day(self, at: float | None = None) -> str:
         """O dia deste instante, ou o de agora, no fuso do pipeline: o de `ctx.day`, dos contadores e do teto."""
         return day(self.now() if at is None else at, self._zone())
+
+    def ahead(self, at: float) -> bool:
+        """Esta hora ainda vai chegar. Nada aqui espera mais de um dia: uma hora mais longe foi marcada com a data do Mac adiantada, e esperar por ela
+        pararia o pipeline calado."""
+        return 0 < at - self.now() <= DAY
 
     def later(self, message: Message, seconds: float) -> None:
         """Volta daqui a pouco sem que nada tenha dado errado: ainda não era a hora, ou outro está nisso. É uma mensagem nova, porque a fila conta

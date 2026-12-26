@@ -119,6 +119,22 @@ struct PipelineServerTests {
         await server.stop()
     }
 
+    /// O disco enche com o serviço de pé: cinco quedas diriam `OSError: [Errno 28]`, e só a pessoa resolve.
+    @Test func aFullDiskSaysWhatToDo() async throws {
+        let house = try PipelineHouse()
+        defer { house.remove() }
+        try house.plays(["die OSError: [Errno 28] No space left on device: '/x/service.json'"])
+        let server = PipelineServer(try house.setup())
+        await server.attach([])
+        await #expect(throws: PipelineProblem(.stopped, text: "This Mac has no free disk space left, so pipelines could not start. Free up some space and try again.")) {
+            try await server.endpoint()
+        }
+        #expect(house.keys.count == 1, "it does not insist")
+        await server.retry()
+        #expect(try await server.endpoint().key == house.keys[1])
+        await server.stop()
+    }
+
     @Test func aServiceThatSaysNothingIsStoppedAndStartedAgain() async throws {
         let house = try PipelineHouse()
         defer { house.remove() }
@@ -138,7 +154,7 @@ struct PipelineServerTests {
         var setup = try house.setup()
         let ready = Mutex(false), python = try #require(setup.python), go = AsyncStream<Void>.makeStream()
         setup.python = { step in
-            guard ready.withLock({ $0 }) else { throw PipelineMac.Refusal("x") }
+            guard ready.withLock({ $0 }) else { throw PinnedPython.Failure.download(.unreachable(host: "github.com")) }
             step(.downloading(done: 25, total: 100))
             for await _ in go.stream { break }
             step(.preparing)
@@ -147,7 +163,9 @@ struct PipelineServerTests {
         let server = PipelineServer(setup), seen = Seen()
         await seen.watch(server)
         await server.attach([])
-        await #expect(throws: PipelineProblem.self) { try await server.endpoint() }
+        let offline = "Racky couldn't reach github.com to get Python. Check the internet connection and try again."
+        await #expect(throws: PipelineProblem(.stopped, text: offline)) { try await server.endpoint() }
+        #expect(PipelineServer.log(in: house.home) == nil, "there is no log to open yet")
         ready.withLock { $0 = true }
         await server.retry()
         try await eventually("progress") { await seen.states.contains(.preparing(progress: 0.25)) }
@@ -176,6 +194,7 @@ struct PipelineServerTests {
         #expect(Set(made.keys) == ["HOME", "USER", "LANG", "TMPDIR", "BROWSER", "PATH", "RACKY_HELPER", "RACKY_CONTROL_DEV", "RACKY_CONTROL_PROGRAMS"], "nothing else of the shell, and no git means no variable")
         let plain = PipelineEnvironment.make(app: ["RACKY_CONTROL_PROGRAMS": "/fake"], login: login, userHome: home, contained: true, helper: nil, git: URL(fileURLWithPath: "/usr/local/bin/git"))
         #expect(plain["RACKY_CONTROL_PROGRAMS"] == nil && plain["PATH"] == login["PATH"] && plain["RACKY_GIT"] == "/usr/local/bin/git")
+        #expect(made["BROWSER"] == "/usr/bin/open" && plain["BROWSER"] == "/Users/ana/bin/open", "a pretend home never opens the browser of who is testing")
     }
 
     private static func connect(_ port: Int) throws {

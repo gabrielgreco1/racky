@@ -355,6 +355,7 @@ class Live(Case):
         wrong = self.harness.connector(self.folder(), "shop", live=self.doc("k-wrong-0123456789"))
         self.assertNotIn("k-wrong", repr(wrong))
         self.assertIn("401", self.bad(wrong)[0])
+        self.assertEqual((wrong.refused, report.refused), (True, False))
         self.parts.vault.read.assert_not_called()
 
     def test_a_login_the_person_gave_to_another_pipeline(self):

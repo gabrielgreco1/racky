@@ -31,6 +31,7 @@ from racky.places.base import Account, Deployment, Item, Plan
 
 NAME = re.compile(r"[a-z][a-z0-9-]{1,38}[a-z0-9]")
 ID = re.compile(r"[a-z]{1,3}-[a-z0-9]{6,24}")
+_OURS = re.compile(r"[a-z]-[0-9a-f]{17}")     # os ids que `new_id` faz: a hora e um sorteio
 SHELVES = ("plans", "changes", "repairs")
 RECORDS = ("deployment.json", "deployment.copy.json")
 GONE = ".gone-"
@@ -104,6 +105,8 @@ class Planned:
     missing: tuple[str, ...] = ()   # conexões em que ainda faltava entrar para este lugar quando ele foi feito
     base: str = ""                  # sha256 do que rodava: outro no lugar = o plano desfaria o que mudou
     left: tuple[str, ...] = ()      # ao apagar: o nome do que ainda está na conta
+    files: tuple[Mapping[str, Any], ...] = ()   # o código que vai junto com os recursos e é diferente do que roda, como em `Change.files`
+    hosts: tuple[Mapping[str, str], ...] = ()   # e cada endereço que ninguém disse ainda à pessoa
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,8 +275,7 @@ class Shelf:
             return None
 
     def write(self, name: str, data: Any) -> None:
-        with _room():
-            save(self.folder / name, _text(data, indent=1))
+        save(self.folder / name, _text(data, indent=1))
 
     def _object(self, name: str) -> dict[str, Any]:
         data = self.read(name)
@@ -296,7 +298,8 @@ class Shelf:
     def new_id(self, kind: str) -> str:
         """`p-…` plano, `c-…` mudança, `r-…` conserto. Em ordem de criação, também dentro do mesmo milésimo: o mais novo é o que a tela mostra."""
         with self._lock:
-            self._last = max(int(self.now() * 1000), self._last + 1)
+            kept = (int(file.stem[2:13], 16) for shelf in SHELVES for file in (self.folder / shelf).glob("?-*.json") if _OURS.fullmatch(file.stem))
+            self._last = max(int(self.now() * 1000), self._last + 1, *(one + 1 for one in kept))    # o relógio do Mac pode ter voltado
             return f"{kind}-{self._last:011x}{secrets.token_hex(3)}"
 
     @property
@@ -408,18 +411,19 @@ class Shelf:
 
 def save(file: Path, data: bytes) -> None:
     """Grava inteiro ou nada, só para a pessoa."""
-    file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    part = file.with_name(f".{file.name}.{secrets.token_hex(4)}")
-    handle = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        with os.fdopen(handle, "wb") as out:
-            out.write(data)
-            out.flush()
-            _sync(out.fileno())
-        os.replace(part, file)
-    except BaseException:
-        part.unlink(missing_ok=True)
-        raise
+    with _room():
+        file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        part = file.with_name(f".{file.name}.{secrets.token_hex(4)}")
+        handle = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(handle, "wb") as out:
+                out.write(data)
+                out.flush()
+                _sync(out.fileno())
+            os.replace(part, file)
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
 
 
 def same_place(one: Deployment, other: Deployment | None) -> bool:

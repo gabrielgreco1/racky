@@ -12,9 +12,11 @@ public struct PipelineChatLook: Equatable, Sendable {
     /// O que ele pergunta, nas palavras do aviso dele; "" = só o terminal mostra.
     public var question: String
     public var place: ConversationPlace
+    /// Quando ele avisou que está como está.
+    public var since: Date?
 
-    public init(id: String, title: String, text: String, session: PipelineSessionLook, question: String = "", place: ConversationPlace) {
-        self.id = id; self.title = title; self.text = text; self.session = session; self.question = question; self.place = place
+    public init(id: String, title: String, text: String, session: PipelineSessionLook, question: String = "", place: ConversationPlace, since: Date? = nil) {
+        self.id = id; self.title = title; self.text = text; self.session = session; self.question = question; self.place = place; self.since = since
     }
 
     public static func text(agent: String, launch: PipelineLaunch?, folder: String) -> String {
@@ -51,25 +53,18 @@ public final class PipelineChats: PipelineBridgePart {
     private let teller: PipelineTeller
     private var files: [String: (place: ConversationPlace, file: ConversationFile)] = [:]
     private var looks: [String: PipelineChatLook] = [:]
+    /// Olha os arquivos enquanto o serviço ouve.
     private var reading: Task<Void, Never>?
+    private var isHeard = false
 
     /// - Parameter sessions: quem escreve nos terminais; uma fila só para cada um.
-    /// - Parameter wanted: o serviço está ouvindo? Sem ele ninguém lê arquivo nenhum.
     public init(
         host: any PipelineChatHost, sessions: PipelineSessions, claudeProjects: URL, codexSessions: URL, pace: Duration = .milliseconds(500),
-        status: @escaping @MainActor () async -> BridgePush.AppStatus, wanted: @escaping @Sendable @concurrent () async -> Bool,
-        push: @escaping @Sendable @concurrent (BridgePush) async -> Void
+        status: @escaping @MainActor () async -> BridgePush.AppStatus, push: @escaping @Sendable @concurrent (BridgePush) async -> Void
     ) {
         self.host = host; self.sessions = sessions; self.claudeProjects = claudeProjects; self.codexSessions = codexSessions; self.pace = pace; self.status = status
         self.push = push
         teller = PipelineTeller(push: push)
-        reading = Task { [weak self] in
-            for beat in 0... {
-                try? await Task.sleep(for: pace)
-                if Task.isCancelled { return }
-                if await wanted() { await self?.look(again: beat % 4 == 0) }
-            }
-        }
     }
 
     isolated deinit { reading?.cancel() }
@@ -93,17 +88,37 @@ public final class PipelineChats: PipelineBridgePart {
     }
 
     @MainActor public func current() async -> [BridgePush] {
+        isHeard = true
         var all: [BridgePush] = [.sessions(await rows()), .status(await status())]
         for look in host?.chats() ?? [] {
             looks[look.id] = look
             all.append(.chat(await document(look)))
         }
         for one in all { await teller.told(one) }
+        reading?.cancel()
+        // Só depois do retrato, para nenhuma leitura contar o que ele já conta; e só se ninguém foi embora enquanto ele era feito.
+        reading = !isHeard ? nil : Task { [weak self, pace] in
+            for beat in 0... {
+                try? await Task.sleep(for: pace)
+                if Task.isCancelled { return }
+                await self?.look(again: beat % 4 == 0)
+            }
+        }
         return all
+    }
+
+    @MainActor public func rest() async {
+        isHeard = false
+        reading?.cancel()
+        reading = nil
+        files = [:]
+        looks = [:]
+        await teller.rest()
     }
 
     /// Alguma coisa mudou nas sessões, nos computadores ou nos logins.
     public func changed() {
+        guard isHeard else { return }
         let now = Dictionary((host?.chats() ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for (id, look) in now where looks[id] != look { tell(id) }
         for id in looks.keys where now[id] == nil {
@@ -150,7 +165,7 @@ public final class PipelineChats: PipelineBridgePart {
         // Um Claude Code interrompido só conta isso no arquivo.
         for look in host?.chats() ?? [] where files[look.id] == nil { _ = await page(of: look) }
         return (host?.chats() ?? []).map {
-            .init(id: $0.id, mark: Self.mark($0.place.provider), title: $0.title, text: $0.text, state: badge($0, stopped: files[$0.id]?.file.page.stopped == true))
+            .init(id: $0.id, mark: Self.mark($0.place.provider), title: $0.title, text: $0.text, state: badge($0, files[$0.id]?.file.page))
         }
     }
 
@@ -172,7 +187,7 @@ public final class PipelineChats: PipelineBridgePart {
         case .working, .idle, .failed, .ended: nil
         }
         return BridgeChat(
-            id: look.id, title: look.title, mark: Self.mark(look.place.provider), state: badge(look, stopped: page.stopped), messages: page.messages, older: page.older,
+            id: look.id, title: look.title, mark: Self.mark(look.place.provider), state: badge(look, page), messages: page.messages, older: page.older,
             asks: asks ? .init(text: Self.question(look), where: "Answer in Racky") : nil, ask: .init(placeholder: "Write to \(agent)", off: off),
             screen: screen.map { String($0.suffix(ConversationParser.longest)) })
     }
@@ -200,8 +215,10 @@ public final class PipelineChats: PipelineBridgePart {
     // MARK: Palavras
 
     /// O Claude Code interrompido não avisa que parou: quem conta é o arquivo dele.
-    private func badge(_ look: PipelineChatLook, stopped: Bool) -> DocBadge {
-        switch look.session.state {
+    private func badge(_ look: PipelineChatLook, _ page: ConversationPage?) -> DocBadge {
+        // Voltou a trabalhar depois disso: o arquivo é que ainda não foi lido.
+        let stopped = page?.stopped == true && look.since.map { $0.timeIntervalSince1970 <= page?.messages.last?.at ?? 0 } ?? true
+        return switch look.session.state {
         case .working where !stopped: .init(text: "Working", tone: .ai)
         case .asks: .init(text: "Waiting for you", tone: .info)
         case .starting: .init(text: "Starting", tone: .neutral)
@@ -228,8 +245,8 @@ public final class PipelineChats: PipelineBridgePart {
 }
 
 extension BridgePush.AppStatus.Agent {
-    /// O que se sabe do login de um agente neste Mac. Se ele também está na máquina da nuvem, o app não sabe.
+    /// O que se sabe do login de um agente neste Mac.
     public init(_ id: DocAgent, _ state: Login) {
-        self.init(id: id, title: id == .claude ? "Claude Code" : "Codex", text: id == .claude ? "Your Claude plan" : "Your ChatGPT plan", state: state, cloud: false)
+        self.init(id: id, title: id == .claude ? "Claude Code" : "Codex", text: id == .claude ? "Your Claude plan" : "Your ChatGPT plan", state: state)
     }
 }

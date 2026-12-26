@@ -304,6 +304,13 @@ final class SidebarModel {
         return true
     }
 
+    /// A sessão passa a ser a escolhida sem tirar a pessoa da página em que ela está.
+    func selectBehind(_ id: UUID) {
+        guard session(id) != nil else { return }
+        selectedSession = id
+        persist()
+    }
+
     /// Sai da sessão que acabou de ser arquivada ou apagada: vai para a vizinha visível (a seguinte, senão a anterior) ou, sem
     /// nenhuma, deixa a seleção vazia (a landing volta).
     func leave(session id: UUID) {

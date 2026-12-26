@@ -66,7 +66,7 @@ Do Mac: `connect(deployment)` monta o MESMO `Place` com o login da pessoa. É as
 - `job` sem navegador usa `python:3.14-slim` do Docker Hub, nos três. `browser` usa a imagem pública do Playwright na versão fixa. O código vem de `Files`, então trocar código não
   refaz imagem. A imagem do Playwright só existe no plano quando algum nó pede. Roda `python -m racky.places.<lugar>.entry job`.
 - O Cloud Run não aceita imagem de `mcr.microsoft.com`: no Google ela passa por um repositório do Artifact Registry do projeto, com linha própria no plano. Preferir o que não precisa de build.
-- **Conserto na nuvem** (`limits.repair_usd_per_day` acima de 0): duas identidades a mais, `@think` e `@judge`, como diz `08-conserto-na-nuvem.md`. Sem teto, nada disso existe na conta. O plano mostra o
+- **Conserto na nuvem** (`limits.repair_usd_per_day` acima de 0; ainda não escrito, nada disto existe em `racky/places/`): duas identidades a mais, `@think` e `@judge`, como diz `08-conserto-na-nuvem.md`. Sem teto, nada disso existe na conta. O plano mostra o
   teto por dia e o passo que só a pessoa faz uma vez (liberar o modelo na conta).
 
 ## Particular
@@ -82,6 +82,8 @@ Do Mac: `connect(deployment)` monta o MESMO `Place` com o login da pessoa. É as
   sem casa da pessoa, sem outro programa, rede só pelo nosso intermediário, que confere os `hosts` do conector e recusa endereço privado, com UMA exceção: exatamente o `host:porta` que a
   PESSOA digitou numa conexão `database` ou `mail`, lido da conexão no cofre (nunca de `connector.json` nem de um comando), e só para o nó daquela conexão. Em desenvolvimento,
   `RACKY_CONTROL_DEV=1` libera `*.localhost`, também com `http://`. Se o teste do sandbox falhar, recusa rodar. Um processo por nó, some depois de 60 s parado.
+  Um pedido grava no máximo 8 GB (ou metade do que está livre), e a mensagem de erro e o log que saem dele têm teto. O macOS não deixa fechar três coisas: ele sabe se um caminho
+  existe (não o que há dentro), vê o nome do Mac e pode criar memória compartilhada antiga (SysV), que só fala com outro processo que saiba a chave.
 
 ## Testes
 - `tests/ports_contract.py`: todo lugar passa, com servidor de mentira que confere a assinatura e o formato do pedido, e com o emulador em `tests/live/`.

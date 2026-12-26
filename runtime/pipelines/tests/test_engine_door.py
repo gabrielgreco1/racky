@@ -77,6 +77,17 @@ class Receiving(unittest.TestCase):
         self.assertEqual((raw["body"], raw["query"], raw["address"]), (ORDER, {"page": "2"}, "/in/shop"))
         self.assertEqual(self.world.state.dump("trace")[digest("raw/shop/2033-05-18/e1.json")]["address"], "/in/shop")
 
+    def test_an_app_that_counts_from_one_again(self):
+        """O Google Calendar numera os avisos de cada canal, e um canal dura uma semana: o aviso 1 do canal novo não é o do antigo."""
+        shop = json.loads(FILES["connectors/shop/connector.json"])
+        shop["receives"]["id"] = "header:x-channel + header:x-number"
+        world = World(self, [source("shop"), box("log", "shop", how="append")], files={"connectors/shop/connector.json": json.dumps(shop)})
+        for channel, number in (("a", "1"), ("a", "2"), ("a", "2"), ("b", "1"), ("b", None), ("b", None)):
+            headers = {"X-Token": TOKEN, "X-Type": "orders/create", "X-Channel": channel, **({"X-Number": number} if number else {})}
+            world.engine.receive(WebRequest("POST", f"/in/shop/{KEY}", {}, headers, b'{"id": 1}'))
+        world.minutes()
+        self.assertEqual((world.count()["events"], world.count()["repeated"]), (4, 2))
+
     def test_an_id_that_looks_like_a_path(self):
         for id in ("../../code/x", "a/b", "a:b", "a" * 900, "é"):
             self.world.send("shop", {"id": id[:20], "status": "paid"}, type="orders/create", id=id)

@@ -209,7 +209,7 @@ private struct PipelineAccountEnds: View {
                     PipelineLine(state.text, .bodyMedium, PipelineTone(state.tone).text).fixedSize().padding(.horizontal, padding).frame(height: height)
                 }
                 .buttonStyle(StatusStyle(tone: state.tone))
-                .modifier(anchored(Text("\(card.title): \(state.text)", bundle: .module), state.text))
+                .modifier(anchored(Text(verbatim: "\(card.title): \(state.text)"), state.text))
             }
         } else if !card.menu.isEmpty {
             // lint-ui: allow buttons abre o menu da conta; cada item dispara a própria ação
@@ -219,7 +219,7 @@ private struct PipelineAccountEnds: View {
         }
         if let action = card.action {
             PipelineActionButton(action: action, target: .connections, size: isSmall ? .card : .regular)
-                .accessibilityLabel(Text("\(card.title): \(action.label)", bundle: .module))
+                .accessibilityLabel(Text(verbatim: "\(card.title): \(action.label)"))
         }
     }
 

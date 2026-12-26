@@ -71,6 +71,20 @@ class LastWord(unittest.TestCase):
         self.assertEqual(doc["row"], {"id": "1", "total": "999", "phone": "1", "note": None})
         self.assertLess(len(json.dumps(doc)), 4000)
 
+    def test_a_person_that_a_hundred_tables_know(self):
+        """Trinta e cinco apps, cada um com três tabelas das mesmas trinta colunas: o que já foi dito passa de 300 KB, e a linha tem 1 KB."""
+        place = memory_place()
+        rows, table = Rows(Kit(place, place.clock)), Table("people", KEY, {})
+        told = [word(f"app-{n}.table_{t}:{'record' * 3}-{r}", n * 100 + t * 10 + r, **{f"column_{c}": f"value {n} {t} {r}" for c in range(30)})
+                for n in range(35) for t in range(3) for r in range(3)]
+        random.Random(3).shuffle(told)
+        for at in range(0, len(told), 15):
+            rows.merge(table, "1", told[at:at + 15])
+        [row] = place.state.dump("row:people").values()
+        self.assertEqual(row["row"], {"id": "1", **{f"column_{c}": "value 34 2 2" for c in range(30)}})
+        rows.merge(table, "1", [word(f"app-34.table_2:{'record' * 3}-2", 9999, deleted=True)])
+        self.assertEqual(place.state.dump("row:people")["1"]["row"]["column_7"], "value 34 2 1")  # e ainda sabe o que a outra dizia
+
     def test_any_order_gives_the_same_row(self):
         """Contra um modelo que não guarda nada pela metade: olha todas as palavras de uma vez."""
         chance = random.Random(5)

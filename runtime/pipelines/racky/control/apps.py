@@ -430,7 +430,7 @@ def _mark(one: Connector, pipeline: str = "") -> Doc:
     """O logo do app, ou as iniciais enquanto um conector novo não tem o oficial."""
     if one.logo in ("logo.svg", "logo.png") and pipeline:
         return {"logo": f"@{pipeline}/{one.app}"}
-    return {"logo": one.logo} if one.logo in standard.brands() else {"letters": re.sub(r"[^\w]", "", one.title)[:2].upper() or "?"}
+    return {"logo": one.logo} if one.logo in standard.brands() else {"letters": words.initials(one.title)}
 
 
 # O logo ---------------------------------------------------------------------------------------------------------------------------------

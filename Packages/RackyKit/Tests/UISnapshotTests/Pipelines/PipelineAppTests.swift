@@ -99,6 +99,40 @@ struct PipelineAppTests {
         try await wait("fechou") { env.overlays.top == nil }
     }
 
+    /// Um login é digitado de ponta a ponta com o Tab: nem a senha nem o que vem depois dela pode cair no vazio.
+    @Test func tabWalksThroughTheFieldsOfASignIn() async throws {
+        let (env, controller, home) = try await open()
+        let window = try #require(controller.window)
+        defer { window.close(); try? FileManager.default.removeItem(at: home) }
+        env.pipelines.open("hotel-prices")
+        env.pipelines.hear(.document(.pipeline("hotel-prices", view: "steps"), .pipeline(try PipelineExample.pipeline("hotel-prices.review"))), isHome: false)
+        env.pipelines.hear(.document(.agent("hotel-prices"), .agent(try PipelineExample.read("hotel-prices.agent.review"))), isHome: false)
+        await VisualBatchTests.settle(200)
+        env.pipelines.present(.signIn("s1"))
+        // Como a caixa de e-mail: um segredo entre dois campos comuns.
+        var form = try #require(try JSONSerialization.jsonObject(with: PipelineExample.data("sign-in.key")) as? [String: Any])
+        let one = try #require((form["fields"] as? [[String: Any]])?.first)
+        form["fields"] = [("user", false), ("password", true), ("host", false)].map { id, secret in one.merging(["id": id, "secret": secret]) { $1 } }
+        let doc = try JSONDecoder().decode(SignInDoc.self, from: JSONSerialization.data(withJSONObject: form)), fields = doc.fields.map(\.id)
+        env.pipelines.hear(.document(.signIn("s1"), .signIn(doc)), isHome: false)
+        try await wait("the form") { env.elements.snapshot().find(.overlayPipelineSignInField(fields[0]))?.frame != nil }
+        OffscreenAppKit.makeKeyBehind(window)
+        func typing() -> AnyObject? { (window.firstResponder as? NSText)?.delegate }
+        try await wait("a field has the keyboard") { typing() != nil }
+        for (index, field) in fields.enumerated() {
+            window.sendEvent(try key(String(index), 0, in: window))
+            try await wait("typed in \(field)") { env.pipelines.sheet.typed[field] == String(index) }
+            let before = typing()
+            window.sendEvent(try key("\t", 48, in: window))
+            try await wait("Tab leaves \(field)") { typing() != nil && typing() !== before }
+        }
+        let first = typing()
+        window.sendEvent(try key("\u{19}", 48, in: window))
+        try await wait("Shift-Tab goes back, around the first field") { typing() != nil && typing() !== first }
+        window.sendEvent(try key("z", 6, in: window))
+        try await wait("typed in the last field") { env.pipelines.sheet.typed[fields[fields.count - 1]]?.contains("z") == true }
+    }
+
     /// O canvas é uma parada só do Tab: dentro dele andam as setas, Enter escolhe, 0, + e - aproximam.
     @Test func theCanvasIsUsedWithTheKeyboard() async throws {
         let (env, controller, home) = try await open()
@@ -127,8 +161,24 @@ struct PipelineAppTests {
         #expect(page.selection?.node == "clean-prices")
         try await press("+", 24)
         #expect(canvas.isZoomed)
+        // Quem escreve ao agente escreve: os mesmos sinais só valem com o foco no desenho.
+        env.pipelines.hear(.document(.agent("hotel-prices"), .agent(try PipelineExample.read("hotel-prices.agent.review"))), isHome: false)
+        await VisualBatchTests.settle(200)
+        let scale = canvas.scale, field = try #require(Self.fields(window.contentView).max { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX })
+        #expect(window.makeFirstResponder(field))
+        await VisualBatchTests.settle(100)
+        for (text, code) in [("0", 29), ("-", 27), ("+", 24)] as [(String, UInt16)] { try await press(text, code) }
+        #expect(canvas.scale == scale)
+        #expect(env.pipelines.drafts.texts[PipelineDrafts.agent("hotel-prices")] == "0-+")
+        env.pipelines.focusCanvas()
+        await VisualBatchTests.settle(200)
         try await press("0", 29)
         #expect(!canvas.isZoomed)
+    }
+
+    private static func fields(_ view: NSView?) -> [NSTextView] {
+        guard let view else { return [] }
+        return ((view as? NSTextView).map { $0.isEditable ? [$0] : [] } ?? []) + view.subviews.flatMap { fields($0) }
     }
 
     /// O mouse de verdade: um clique escolhe, e arrastar em "Where it runs" manda o passo para a outra faixa.

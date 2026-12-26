@@ -1,7 +1,7 @@
 {
  "rev": 1,
  "status": null,
- "here": 0,
+ "here": [],
  "new": {
   "id": "ui.new",
   "label": "New pipeline",

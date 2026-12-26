@@ -2,10 +2,12 @@
 connector.json: {"racky": 1, "app": "<folder>", "title", "logo": "logo.svg", "kind": "app", "about", "hosts": ["api.example.com"], "auth", "settings", "asks": {"every": "15m"},
   "gives": {"orders": {"key": ["order_id"], "fields": {"order_id": {"from": "id", "type": "id", "needed": true}, "total": {"from": "amount.value", "type": "money"}}}}, "docs": ["<official pages>"]}
 - `hosts`: the only addresses the code can reach.
+- `docs`: where you read how it works. For a website, the page that shows the data too, with its whole address and inside `hosts`: when the site changes, a repair opens that page to see what is there now.
 - `auth`, the first one that the app has: {"provider": "google", "scopes": [...]} for a sign-in Racky knows · {"oauth": {"authorize": "https://...", "token": "https://...", "scopes": [...], "where": "<page where the person creates the app>",
   "rotates": true}} for any other app with OAuth (`rotates`: the refresh token changes at each use) · {"fields": [{"name": "key", "title", "secret": true, "where": "<page of the key>"}], "send": {"headers": {"Authorization": "Bearer {key}"}}} ·
   {"session": {"start": "https://.../login"}} for a website with a login. Ask only for the scopes you use, and only to read.
 - `gives`: `from` is a path with dots, [0] and | for alternatives. Types: id, text, name, email, phone, money, number, integer, percent, boolean, date, time, url, country, currency, document, json.
+  The app gave a field a new name? Keep the old one too: "from": "delivered_on | delivered_at". Rows from before still arrive, and a renamed field never breaks what works.
   A date like 03/04 or a number like 1.234 needs "day_first" or "decimal" in the field.
 connector.py: only what JSON cannot say. It returns what the app sent, as it came: `gives` names and cleans.
   def test(ctx): one cheap call that proves the sign-in; returns {"account": "..."}.

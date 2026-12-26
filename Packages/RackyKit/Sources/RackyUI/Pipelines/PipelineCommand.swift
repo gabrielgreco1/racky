@@ -60,7 +60,7 @@ struct PipelineActionButton: View {
 
     var body: some View {
         let command = PipelineCommand(action, on: target)
-        ActionButton(.pipelinesDo, id: .pipelinesAction(action.id), argument: command.argument, tooltip: action.off ?? (isBare ? action.label : nil)) {
+        ActionButton(.pipelinesDo, id: .pipelinesAction(action.id), argument: command.argument, tooltip: action.off ?? (isBare ? action.label : nil), name: action.label) {
             HStack(spacing: size == .strip ? M.stripButtonGap : M.buttonGap) {
                 if let icon = action.icon { PipelineIcon(icon, size: isBare ? M.bareIcon : M.buttonIcon) }
                 if !isBare { Text(verbatim: action.label).pipelineFont(action.style == .primary ? .bodyStrong : .bodyMedium).lineLimit(1).fixedSize() }

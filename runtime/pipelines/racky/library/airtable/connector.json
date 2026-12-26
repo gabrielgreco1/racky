@@ -15,7 +15,7 @@
   "settings": [
     {"name": "base", "title": "Address", "hint": "Open the table in Airtable and copy the address.", "needed": true},
     {"name": "table", "title": "Table", "hint": "Its name, like Orders. Empty uses the one in the address. To write, a new name creates it."},
-    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings every record."}
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings every record.", "on": "read"}
   ],
   "receives": {
     "signature": {"scheme": "hmac", "header": "x-airtable-content-mac", "prefix": "hmac-sha256=", "key": "base64"},

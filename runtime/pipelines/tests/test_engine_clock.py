@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import collections
 import datetime as dt
 import unittest
 
 from racky.engine.clock import DEAD, DEAD_LETTERS
 from racky.ports import Unavailable
-from tests.test_engine_world import AT, ORDERS, World, box, source
+from tests.test_engine_world import AT, ORDERS, World, box, source, step
 
 ROWS = [{"email": "ana@x.com", "plan": "gold"}]
 
@@ -87,6 +88,49 @@ class Asking(unittest.TestCase):
         world.restart()
         world.minutes(4)
         self.assertEqual((self.asked(world), len(world.box.rows("plans"))), (1, 1))
+
+
+class AheadAndBack(unittest.TestCase):
+    """A pessoa pôs a data do Mac um ano para a frente, para testar outra coisa, e voltou: o que foi marcado naquela hora não espera um ano."""
+
+    def travel(self, world: World) -> None:
+        world.minutes(2)
+        world.clock.at += 365 * 86400
+        world.minutes(2)
+        world.clock.at -= 365 * 86400
+
+    def test_it_goes_on_asking_and_the_newest_wins(self):
+        world = World(self, asking(every="5m"))
+        world.fill(ROWS)
+        self.travel(world)
+        asked = len(world.code.did("fetch", "sheet"))
+        world.fill([{"email": "ana@x.com", "plan": "silver"}])
+        world.minutes(6)
+        self.assertEqual(len(world.code.did("fetch", "sheet")), asked + 2)
+        self.assertEqual([row["plan"] for row in world.box.rows("plans")], ["silver"])
+
+    def test_the_run_of_the_next_day_is_there(self):
+        sheet = {name: value for name, value in source("sheet").items() if name != "start"}
+        world = World(self, [sheet, box("plans", "sheet", key=["email"])], mode="runs", schedule={"at": "08:00", "zone": "America/Sao_Paulo"})
+        world.fill(ROWS)
+        self.travel(world)
+        before = len(world.code.did("fetch", "sheet"))
+        for _ in range(3):
+            world.minutes(2)
+            world.clock.at += 86400
+        self.assertEqual(len(world.code.did("fetch", "sheet")), before + 2)
+
+    def test_a_destination_that_was_resting(self):
+        world = World(self, ORDERS)
+        world.minutes(2)
+        world.clock.at += 365 * 86400
+        world.code.wrong = lambda job: {"kind": "retry"} if job["do"] == "write" else None
+        world.send("shop", {"id": 1, "order_id": 1}, type="orders/create")
+        world.settle()
+        world.code.wrong = lambda job: None
+        world.clock.at -= 365 * 86400
+        world.minutes(3)
+        self.assertEqual(len(world.box.rows("orders")), 1)
 
 
 class Nothing(unittest.TestCase):
@@ -229,6 +273,39 @@ class Tidy(unittest.TestCase):
         self.assertEqual(world.state.dump("seen:shop"), {})  # venceram
         self.assertEqual([part for part, _ in world.state.all if part.startswith("seen:")], [])  # e o Mac apagou
         self.assertEqual(len(world.box.rows("orders")), 2)
+
+    def test_a_year_of_work_does_not_pile_up(self):
+        """Um pedido e uma lista que muda a cada quatro dias. Do primeiro ano para o segundo só cresce o que conta cada dia, que fica 400."""
+        for mode in ("live", "runs"):
+            world = World(self, [source("shop"), source("sheet", start={"every": "6h"}), step("clean", "shop"), box("orders", "clean", key=["order_id"]),
+                                 box("log", "clean", "sheet", how="append")], mode=mode, files={"steps.py": "def clean(row):\n    return row\n"}, name="mac")
+            sizes = []
+            for turn in range(200):
+                world.fill([{**ROWS[0], "plan": str(turn)}])
+                world.send("shop", {"id": turn % 5, "status": str(turn)}, type="orders/create")
+                world.minutes(3)
+                world.clock.pass_time(4 * 86400)
+                if turn in (99, 199):
+                    sizes.append(collections.Counter(part for part, _ in world.state.all))
+            self.assertEqual({part: (sizes[0][part], many) for part, many in sizes[1].items() if many > sizes[0][part] and part != "count"}, {}, mode)
+            self.assertGreater(sizes[1]["feed"], 0)
+            world.close()
+
+    def test_what_waits_stays_on_screen_until_it_leaves(self):
+        """Ninguém consertou em 200 dias. O problema não some da tela enquanto segura um pedido, e quem solta fica sabendo que a cópia já não existe."""
+        world = World(self, [source("shop"), step("clean", "shop"), box("orders", "clean", key=["order_id"])], name="mac",
+                      files={"steps.py": "def clean(row):\n    return row['nope']\n"})
+        world.send("shop", {"id": 1, "status": "paid"}, type="orders/create")
+        world.minutes()
+        for _ in range(3):
+            world.clock.pass_time(70 * 86400)
+            world.minutes()
+        [(title, wrong)] = world.incidents().items()
+        self.assertEqual((title, wrong["waiting"], world.held()), ("Clean stopped on an error", 1, 1))
+        (world.folder / "steps.py").write_text("def clean(row):\n    return row\n")
+        world.restart().release(wrong["id"])
+        world.minutes(2)
+        self.assertEqual([(one["text"], one["waiting"]) for one in world.incidents().values()], [("The saved copy of this is gone.", 1)])
 
 
 if __name__ == "__main__":

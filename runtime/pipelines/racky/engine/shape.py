@@ -50,6 +50,7 @@ class _Seen:
 
     names: dict[str, str]                                      # coluna → onde ela vem escrita
     keys: list[str]                                            # onde vem o que diz uma linha da outra
+    short: dict[str, str]                                      # as `needed` que ainda não vieram em linha nenhuma
     rows: int = 0
     records: set[str] = field(default_factory=set)
     has: dict[str, int] = field(default_factory=dict)          # coluna → em quantas linhas veio
@@ -75,8 +76,11 @@ class Reading:
         seen = self._tables.get(table)
         if seen is None:  # sem um campo `needed` a linha já fica segurada, com o motivo
             seen = self._tables[table] = _Seen({column: how.get("from") or column for column, how in fields.items() if not how.get("needed")},
-                                               [fields.get(column, {}).get("from") or column for column in what.get("key") or ()])
+                                               [fields.get(column, {}).get("from") or column for column in what.get("key") or ()],
+                                               {column: how.get("from") or column for column, how in fields.items() if how.get("needed")})
         seen.rows, seen.file, seen.name = seen.rows + 1, file or seen.file, name
+        if seen.short:
+            seen.short = {column: path for column, path in seen.short.items() if clean.filled(raw, path) is None}
         if seen.keys:
             seen.records.add(digest(*(str(clean.filled(raw, path)) for path in seen.keys), size=12))
             if len(seen.records) > 50 * KEYS:
@@ -91,6 +95,19 @@ class Reading:
             seen.has[column] = seen.has.get(column, 0) + 1
             if file:
                 seen.good[column] = file
+
+    def short(self) -> bool:
+        """Faltou algum campo?"""
+        return any(seen.names.keys() - seen.has.keys() for seen in self._tables.values())
+
+    def usual(self, kit: Kit, source: str) -> bool:
+        """Veio tudo que costuma vir? Só uma leitura assim serve de exemplo do que o app respondia quando estava tudo bem."""
+        for table, seen in self._tables.items():
+            doc = kit.state.get(f"shape:{source}", table)
+            known = doc.data["fields"] if doc else {}
+            if seen.short or any(one["has"] and one["has"] >= USUAL * one["of"] and column not in seen.has for column, one in known.items() if column in seen.names):
+                return False
+        return True
 
     def into(self, tally: dict[str, Any], source: str, app: str, at: float, *, event: bool = False, hold: bool = False, past: bool = False,
              whole: bool = False) -> None:
@@ -114,6 +131,7 @@ class Shapes:
     def __init__(self, kit: Kit, turn: int, tallies: list[dict[str, Any]]):
         self._kit, self._turn = kit, turn
         self._found: list[dict[str, Any]] = []
+        self._noted: set[tuple[str, str]] = set()  # (incidente, arquivo) anotados nesta volta
         self.back: dict[str, dict[str, Any]] = {}  # incidente → {"source", "since"}: o app voltou a mandar a coluna, e ninguém consertou nada
         self._docs: dict[str, dict[str, Any]] = {}
         entries: dict[str, list[tuple[dict[str, Any], str]]] = {}
@@ -155,8 +173,10 @@ class Shapes:
     def _read(self, source: str, table: str, doc: dict[str, Any], entry: Mapping[str, Any], new: Mapping[str, Any], day: str) -> None:
         records, whole = new["records"], new.get("whole", False)
         said = digest(values.dumps([records, new["rows"], sorted(new["has"].items()), sorted(new["odd"])]), size=12)
-        if records and not new.get("event") and said == doc.get("sum"):
-            return  # a mesma busca de antes, com os mesmos registros
+        if records and not new.get("event") and said == doc.get("sum"):  # a mesma busca de antes, com os mesmos registros
+            for known in (one for one in doc["fields"].values() if one["since"]):
+                known["since"] = min(known["since"], new["at"])  # duas corridas leram a mesma coisa, e a primeira só foi contada agora
+            return
         before = doc.get("keys") or ()
         same = whole and 2 * len({*records} & {*before}) > max(len(records), len(before))
         doc |= {"recent": [*doc["recent"], {name: new.get(name) for name in ("records", "file", "who", "hold", "at")}][-RECENT:],
@@ -179,7 +199,7 @@ class Shapes:
             else:
                 missed, unread = 0 if new.get("past") else math.ceil(fresh / GONE), min(fresh, odd)
             known |= {"lost": known["lost"] + new["rows"], "back": known["back"] + 1, "run": known["run"] + missed, "odd": known["odd"] + unread,
-                      "since": known["since"] or new["at"]}
+                      "since": min(known["since"] or new["at"], new["at"])}
             usual = known["of"] >= ENOUGH and known["has"] >= USUAL * known["of"]
             if known.get("incident"):
                 self._hold(source, known["incident"], [new], why, {}, day)
@@ -208,13 +228,18 @@ class Shapes:
 
     def _hold(self, source: str, incident: str, readings: list[Mapping[str, Any]], why: str, about: dict[str, Any], day: str) -> None:
         now, files = self._kit.now(), [one for one in readings if one["file"]]
-        held = [one for one in files if one.get("hold")]
-        for one in held:
+        held = []
+        for one in (one for one in files if one.get("hold")):
+            before = self._kit.state.get(f"held:{incident}", safe_key(one["file"]))
+            if (incident, one["file"]) in self._noted or before and not before.data["id"].endswith(f".{self._turn}"):
+                continue  # o destino não respondeu, e o mesmo aviso foi lido outra vez
+            self._noted.add((incident, one["file"]))
+            held.append(one)
             self._kit.state.put(f"held:{incident}", safe_key(one["file"]), {
                 "source": source, "file": one["file"], "only": None, "rows": 1, "at": now, "counted": True, "feed": "", "title": one["who"],
                 "why": why, "id": f"{one['file']}!{incident}.{self._turn}"})  # o mesmo pedido pode ter perdido mais de uma
         self._found.append({"day": day, "count": {"held": len(held)}, "incidents": {incident: {
-            "waiting": len(held), "count": len(readings), "about": about, "first": readings[0]["at"], "last": now,
+            "waiting": len(held), "count": len(readings), "about": about, "first": min(one["at"] for one in readings), "last": now,
             "examples": [{"file": one["file"], "at": now} for one in files]}}})
 
     def _about(self, app: str, table: str, column: str, path: str, new: Mapping[str, Any], known: Mapping[str, Any]) -> dict[str, Any]:

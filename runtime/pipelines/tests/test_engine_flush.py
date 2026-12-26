@@ -219,6 +219,16 @@ class Columns(unittest.TestCase):
         self.assertEqual((world.state.dump("count")["dest:orders"]["rows"], world.count("dest:orders")["at"]), (0, written))
         self.assertEqual(len(world.code.did("count", "orders")), 2)
 
+    def test_a_destination_that_cannot_count_is_asked_once_a_day(self):
+        world = World(self, ORDERS)
+        world.code.wrong = lambda job: {"kind": "stop", "text": "This app does not count."} if job["do"] == "count" else None
+        world.send("shop", {"id": 1}, type="orders/create")
+        world.minutes(30)
+        self.assertEqual(len(world.code.did("count", "orders")), 1)
+        world.clock.pass_time(86400)
+        world.minutes(30)
+        self.assertEqual(len(world.code.did("count", "orders")), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

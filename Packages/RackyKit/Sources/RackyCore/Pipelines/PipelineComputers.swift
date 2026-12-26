@@ -61,6 +61,7 @@ public actor PipelineComputers: PipelineBridgePart {
     private let teller: PipelineTeller
     private var runs: [String: Run] = [:]
     private var closed = false
+    private var isHeard = false
     private let log = LogFacade(.app, category: "pipelines")
 
     /// - Parameter home: `$RACKY_HOME`.
@@ -86,13 +87,20 @@ public actor PipelineComputers: PipelineBridgePart {
     }
 
     public func current() async -> [BridgePush] {
+        isHeard = true
         let now = BridgePush.computers(await items())
         await teller.told(now)
         return [now]
     }
 
+    public func rest() async {
+        isHeard = false
+        await teller.rest()
+    }
+
     /// Alguma coisa mudou nos computadores dos agentes.
     public func changed() async {
+        guard isHeard else { return }
         await teller.changed("computers") { [weak self] in (await self?.items()).map(BridgePush.computers) }
     }
 

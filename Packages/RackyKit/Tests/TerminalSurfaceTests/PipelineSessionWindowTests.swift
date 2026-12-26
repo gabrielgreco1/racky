@@ -2,6 +2,7 @@ import RackyProtocol
 import RackyStore
 import AppKit
 import Foundation
+import Synchronization
 import Testing
 
 @testable import RackyCore
@@ -12,6 +13,13 @@ import Testing
 /// Os avisos de estado, que no app vêm dos hooks, quem dá é o teste.
 @MainActor
 @Suite(.serialized, .tags(.integration), .timeLimit(.minutes(2)), .offscreenAppKit) struct PipelineSessionWindowTests {
+    /// O que o serviço ouviu das sessões.
+    private nonisolated final class Told: Sendable {
+        private let kept = Mutex<[BridgePush.SessionState]>([])
+        var last: BridgePush.SessionState? { kept.withLock { $0.last } }
+        func add(_ one: BridgePush) { if case .session(_, let state) = one { kept.withLock { $0.append(state) } } }
+    }
+
     @MainActor private final class Rig {
         let harness: DaemonHarness
         let root: URL
@@ -22,10 +30,11 @@ import Testing
         let attention: AttentionCoordinator
         let window: PipelineSessionWindow
         let part: PipelineSessions
+        let told = Told()
         var clicked = false
         var forward = 0
 
-        init(patience: Duration = .seconds(10)) async throws {
+        init(patience: Duration = .seconds(60)) async throws {
             root = URL(fileURLWithPath: "/tmp/rk-sessions-\(UUID().uuidString.prefix(8).lowercased())", isDirectory: true).resolvingSymlinksInPath()
             for folder in ["bin", "work", "home"] { try FileManager.default.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true) }
             let program = root.appendingPathComponent("bin/claude")
@@ -43,7 +52,7 @@ import Testing
             store = try await RackyStore.open(paths: StorePaths(root: root.appendingPathComponent("store")))
             attention = AttentionCoordinator(notifier: RecordingNotificationCenter())
             window = PipelineSessionWindow(workspace: workspace, sidebar: sidebar, store: store, attention: attention)
-            part = PipelineSessions(host: window, patience: patience) { _ in }
+            part = PipelineSessions(host: window, patience: patience, pause: .milliseconds(100)) { [told] in told.add($0) }
             window.bringForward = { [weak self] in self?.forward += 1 }
             window.wasClicked = { [weak self] _ in self?.clicked ?? false }
             workspace.sessionLookup = { [sidebar] in sidebar.session($0) }
@@ -53,12 +62,13 @@ import Testing
             attention.addListener { [part] in part.changed() }
             await workspace.attach(store: store)
             await sidebar.attach(store: store)
+            _ = await part.current()  // o serviço ouve
         }
 
         var log: [String] { ((try? String(contentsOf: root.appendingPathComponent("log"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
 
-        func start(_ prompt: String = "Build it") async -> (answer: BridgeAnswer?, id: String) {
-            let begin = BridgeRequest.SessionStart(pipeline: "hotel-prices", mode: .build, folder: root.path + "/work", title: "hotel-prices", provider: .claude, prompt: prompt)
+        func start(_ prompt: String = "Build it", mode: BridgeRequest.SessionStart.Mode = .build) async -> (answer: BridgeAnswer?, id: String) {
+            let begin = BridgeRequest.SessionStart(pipeline: "hotel-prices", mode: mode, folder: root.path + "/work", title: "hotel-prices", provider: .claude, prompt: prompt)
             async let answer = part.answer(.sessionStart(begin), port: 1)
             try? await eventually("the agent started", timeout: .seconds(30)) { self.workspace.agentTerminals.contains { $0.currentRunID != nil } && !self.log.isEmpty }
             say(.working)
@@ -141,8 +151,22 @@ import Testing
     @Test func aClickInTheAppBringsItToTheFront() async throws {
         let rig = try await Rig()
         rig.clicked = true
-        _ = await rig.start()
+        _ = await rig.start(mode: .worker)
         #expect(rig.sidebar.selectedSession != nil && rig.forward == 1)
+        await rig.finish()
+    }
+
+    /// Criou um pipeline: a página dele fica, com a conversa ao lado, e o terminal é o que aparece quando ela sai.
+    @Test func theSessionOfANewPipelineIsChosenBehindItsPage() async throws {
+        let rig = try await Rig()
+        var left = 0
+        rig.sidebar.onSelected = { _ in left += 1 }
+        rig.window.uncover = { left += 1 }
+        rig.clicked = true
+        let (_, id) = await rig.start()
+        #expect(rig.sidebar.selectedSession.map { rig.workspace.sessionID(of: rig.workspace.agentTerminals[0]) == $0 } == true)
+        #expect(left == 0 && rig.forward == 0, "the page stays")
+        #expect(rig.window.look(id)?.state == .working)
         await rig.finish()
     }
 
@@ -151,9 +175,12 @@ import Testing
         let (_, id) = await rig.start()
         rig.say(.done)
         rig.key("my half")
-        #expect(await tell(rig, id, "From the service") == .failed("There is a message you did not finish in the terminal of Claude Code. Send it or clear it first."))
+        #expect(await tell(rig, id, "From the service") == .told(.waits))
+        try await eventually("the screen says why") { rig.told.last?.text.hasPrefix("There is a message you did not finish") == true }
+        #expect(rig.told.last?.state == .asks)
         rig.key("\r")
         try await eventually("theirs, whole") { rig.log.last == "sent my half" }
+        try await eventually("free again, and nobody asked") { rig.told.last?.state == .idle }
         #expect(await tell(rig, id, "From the service") == .told(.typed))
         try await eventually("ours, after") { rig.log.last == "sent From the service" }
         await rig.finish()
@@ -167,8 +194,12 @@ import Testing
         rig.key("/ask\r")
         try await eventually("asking") { rig.log.last == "sent /ask" }
         try await Task.sleep(for: .milliseconds(300))
-        guard case .failed? = await tell(rig, id, "From the service") else { Issue.record("it must not type"); return await rig.finish() }
+        #expect(await tell(rig, id, "From the service") == .told(.waits))
+        try await Task.sleep(for: .milliseconds(500))
         #expect(rig.log.last == "sent /ask", "nobody answered for the person")
+        #expect(rig.told.last?.state == .asks, "it still waits, though the agent never said that it asks")
+        rig.key("\r")
+        try await eventually("the person answered") { rig.told.last?.state == .working }
         await rig.finish()
     }
 
@@ -179,7 +210,7 @@ import Testing
         try Data((#"{"type":"user","uuid":"u1","timestamp":"2026-12-24T14:00:00.000Z","message":{"role":"user","content":"Build it"}}"# + "\n").utf8).write(to: file)
         let chats = PipelineChats(
             host: rig.window, sessions: rig.part, claudeProjects: rig.root.appendingPathComponent("projects"), codexSessions: rig.root.appendingPathComponent("sessions"),
-            status: { .init(computers: 0, agents: [], rows: []) }, wanted: { false }, push: { _ in })
+            status: { .init(computers: 0, agents: [], rows: []) }, push: { _ in })
         func read() async -> BridgeChat? {
             guard case .chat(let chat)? = await chats.answer(.chatRead(session: id, before: nil), port: 1) else { return nil }
             return chat

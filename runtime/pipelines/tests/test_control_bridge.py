@@ -15,7 +15,7 @@ from tests.fake_app import DIE, SILENCE, FakeApp, Refuse, Twice
 from tests.helpers_control import house
 
 ROW = {"id": "s-1", "mark": {"logo": "claude"}, "title": "customer-360", "text": "Claude Code", "state": {"text": "Working", "tone": "ai"}}
-STATUS = {"computers": 1, "agents": [{"id": "claude", "title": "Claude Code", "text": "Your Claude plan", "state": "in", "cloud": True}], "rows": []}
+STATUS = {"computers": 1, "agents": [{"id": "claude", "title": "Claude Code", "text": "Your Claude plan", "state": "in"}], "rows": []}
 CHAT = {"id": "s-1", "title": "customer-360", "mark": {"logo": "claude"}, "state": {"text": "Working", "tone": "ai"}, "older": None, "asks": None,
         "ask": {"placeholder": "Write to Claude Code", "off": None}, "messages": [{"id": "m1", "role": "user", "text": "Hi", "tool": None, "at": 1_798_120_800.0}]}
 SESSION = {"state": "working", "text": "Running Bash", "said": "I will split this."}
@@ -132,9 +132,8 @@ class AskTests(BridgeCase):
             self.bridge.answer(next(line)["id"], {"ok": True})
             self.assertIsNone(asked.end())
 
-    def test_a_person_has_five_minutes_and_the_rest_twenty_seconds(self):
-        self.assertEqual({op for op, about in OPS.items() if about.wait != 20}, {"person.confirm", "window.sign_in", "vault.unlock"})
-        self.assertEqual(PERSON, 300)
+    def test_a_person_has_minutes_and_the_rest_twenty_seconds(self):
+        self.assertEqual({op: about.wait for op, about in OPS.items() if about.wait != 20}, {"person.confirm": 300, "vault.unlock": 300, "window.sign_in": 900})
         self.app()
         with unittest.mock.patch.dict(OPS, {"open": bridge.Op(OPS["open"].args, OPS["open"].value, 0.02)}):
             self.assertEqual(self.ask("open", {"url": "https://a.example"}).end().text, LATE)

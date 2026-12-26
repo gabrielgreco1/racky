@@ -17,11 +17,12 @@ from collections.abc import Iterable
 
 from racky.http import near
 
-_REQUEST = re.compile(r"CONNECT \[?([^\s\[\]/@]+?)\]?:(\d{1,5}) HTTP/1\.[01]")
+_REQUEST = re.compile(r"CONNECT \[?([^\s\[\]/@]{1,253}?)\]?:(\d{1,5}) HTTP/1\.[01]")
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _INTERNET_6 = ipaddress.ip_network("2000::/3")  # `is_global` deixa passar redes locais antigas, que ficam fora daqui (fec0::, ::a.b.c.d)
 HEAD = 8192     # bytes do pedido de túnel
 PATIENCE = 8.0  # segundos por tentativa: tem que caber nos 30 s que o cliente HTTP espera
+TOLD = 100      # endereços recusados que um pedido conta no log
 ROOM = 64       # túneis ao mesmo tempo: cada um custa duas threads do serviço
 
 
@@ -107,7 +108,8 @@ class Proxy:
                     server = self._reach(host, port)
                 except Refused as no:
                     with self._lock:
-                        self._refusals[str(no)] = None
+                        if len(self._refusals) < TOLD:
+                            self._refusals[str(no)] = None
                     answer = f"HTTP/1.1 {no.status} {no}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
                     client.sendall(answer.encode("latin-1", "replace"))
                     return

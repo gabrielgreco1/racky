@@ -3,8 +3,8 @@ import Foundation
 
 /// Os segredos das conexões, no cofre do app (`vault.*` da ponte). Um por vez e na ordem dos pedidos.
 ///
-/// Só `vault.unlock`, que vem de um clique em "Unlock", pode abrir o diálogo do Keychain: uma corrida de madrugada que precisa de um segredo
-/// espera, com um aviso, em vez de deixar um pedido de senha na tela.
+/// Só um gesto da pessoa pode abrir o diálogo do Keychain: o clique em "Unlock" (`vault.unlock`) ou abrir uma tela de Pipelines, como já é na área
+/// Data. Uma corrida de madrugada que precisa de um segredo espera, com um aviso, em vez de deixar um pedido de senha na tela.
 public actor PipelineVault: PipelineBridgePart {
     private let vault: SecretVault
     private var last: Task<Void, Never>?
@@ -80,6 +80,12 @@ public actor PipelineVault: PipelineBridgePart {
             if let old = try await find(name) { try await vault.delete(id: old.id) }
             return .vault(.ok)
         } catch { return .failed(Self.trouble) }
+    }
+
+    /// A pessoa abriu uma tela daqui: ler a chave agora poupa um "Unlock" a cada vez que o Racky abre. Quem nunca guardou nada não é perguntado.
+    public func personIsHere() async {
+        guard await vault.keyAccess() == .notRead, let kept = try? await vault.list(), kept.contains(where: { Self.ours($0.name) }) else { return }
+        _ = await unlock()
     }
 
     private func unlock() async -> BridgeAnswer {

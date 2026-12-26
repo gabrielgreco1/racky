@@ -5,7 +5,7 @@ import {button, mark} from "./bits.js";
 import {icon} from "./icons.js";
 import {Search} from "./lists.js";
 import {send} from "./net.js";
-import {say, sheet} from "./over.js";
+import {calm, say, sheet} from "./over.js";
 import {go, redraw, set, state} from "./state.js";
 import {h} from "./view.js";
 
@@ -59,6 +59,7 @@ async function create(event, {ask, name, client, place, agent}) {
   if (creating || !ask.trim()) return;
   const press = event.currentTarget.querySelector("footer .do");
   creating = true;
+  calm();
   press.setAttribute("aria-busy", "true");
   try {
     const made = await send("/api/pipelines", {ask: ask.trim(), name: name.trim(), client: client.trim(), place, agent});

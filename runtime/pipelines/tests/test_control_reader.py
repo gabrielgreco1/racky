@@ -9,6 +9,7 @@ from typing import Any
 from racky.control.reader import Reader
 from racky.control.server import Problem
 from tests.helpers_control import house
+from tests.test_engine_keep import BOTH, STEPS
 from tests.test_engine_world import ORDERS, PEOPLE, TOKEN, World, box, check, source, step
 
 BROKEN = {"steps.py": "def price(row, ctx):\n    ctx.log('looking at ' + row['order_id'])\n    if row['status'] == 'bad':\n"
@@ -106,6 +107,17 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual((came["shop"]["method"], came["shop"]["address"]), ("POST", "/in/shop"))
         self.assertEqual([one["source"] for one in reader.source("people", row["_key"])], ["chat", "shop"])      # a mais nova primeiro
 
+    def test_a_row_rebuilt_by_another_app_still_says_whose_it_is(self):
+        """O passo relê o pedido guardado quando a pessoa muda: o último a mexer foi o cadastro, e a linha é da loja."""
+        world = World(self, BOTH[0], files=STEPS)
+        world.send("shop", {"id": 7, "status": "paid"}, type="orders/create")
+        world.minutes(2)
+        world.send("people", {"id": 1, "name": "Ana"}, type="customers/create")
+        world.minutes(2)
+        reader = self.reader(world)
+        [row] = reader.rows("orders").rows
+        self.assertEqual((row["names"], [(one["source"], one["columns"]) for one in reader.source("orders", row["_key"])]), ("Ana", [("people", []), ("shop", [])]))
+
     # Log
     def test_the_log_newest_first_by_node_and_by_run(self):
         world = World(self, PRICED, files=BROKEN)
@@ -177,6 +189,19 @@ class ReaderTests(unittest.TestCase):
         world.settle(60)
         [one] = self.reader(world).held("paused").rows
         self.assertEqual((one["source"], one["title"]), ("shop", "orders/create"))
+
+    def test_what_an_alert_said_newest_first_and_only_its_own(self):
+        def when(status: str) -> dict[str, Any]:
+            return {"from": "orders", "when": [{"rule": "one_of", "field": "status", "values": [status]}], "text": "Order {order_id} is " + status, "every": "15m"}
+        world = World(self, ORDERS, alerts={"late": when("late"), "lost": when("lost")}, zone="UTC")
+        for number, status in enumerate(("late", "lost", "late", "late")):
+            world.send("shop", {"id": number, "status": status}, type="orders/create")
+            world.minutes(16)
+        reader = self.reader(world)
+        self.assertEqual([one["text"] for one in reader.alerts("late").rows], ["Order 3 is late", "Order 2 is late", "Order 0 is late"])
+        for limit in (1, 2, 3):
+            said = [one["text"] for page in self.pages(lambda after: reader.alerts("late", after=after, limit=limit)) for one in page]
+            self.assertEqual(said, ["Order 3 is late", "Order 2 is late", "Order 0 is late"], limit)
 
     # Lugar
     def test_a_place_that_does_not_answer_says_so_without_the_words_of_a_machine(self):
