@@ -340,6 +340,7 @@ private struct PipelineAddList: View {
     let name: String
     let doc: AddDoc?
     @Environment(\.pipelineSheetRoom) private var room
+    @Environment(\.actionRegistry) private var registry
 
     private struct Offer: Identifiable {
         var id: String
@@ -355,7 +356,8 @@ private struct PipelineAddList: View {
         let label = String(localized: "Search", bundle: .module)
         VStack(alignment: .leading, spacing: 0) {
             PipelineEntry(
-                text: $sheet.search, id: .overlayPipelineAddSearch, label: label, placeholder: label, height: S.field, radius: P.boxRadius, icon: .search, focus: 1)
+                text: $sheet.search, id: .overlayPipelineAddSearch, label: label, placeholder: label, height: S.field, radius: P.boxRadius, icon: .search, focus: 1,
+                submit: { Task { await chooseFirst() } })
                 .onChange(of: sheet.search) { controller.search() }
                 .padding(.horizontal, S.padding).padding(.top, S.top).padding(.bottom, S.gap)
             if let doc {
@@ -375,6 +377,14 @@ private struct PipelineAddList: View {
                 Color.clear.frame(height: S.offer)
             }
         }
+    }
+
+    /// Return escolhe o primeiro do que foi escrito. Sem nada escrito não há o que escolher.
+    private func chooseFirst() async {
+        guard let doc = await controller.found(), let offer = offers(doc).first else { return }
+        let command = PipelineCommand(offer.action, on: .pipeline(name))
+        guard offer.action.off == nil, !controller.busy.contains(command) else { return }
+        await registry?.performFromUI(.pipelinesAdd, command.argument, explainingRefusal: true)
     }
 
     private func offers(_ doc: AddDoc) -> [Offer] {

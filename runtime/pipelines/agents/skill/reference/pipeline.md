@@ -13,7 +13,8 @@
 - `connection` is a name you choose, one per account: `mail-acme`. Two nodes of the same account share one name.
 - `zone` was written by Racky: "today", "late" and the day of an order are counted there. A cloud needs "region": the one that `racky pipeline look` says. This Mac has no region and no webhook.
 - `tables`: a ready app has several (Shopify: orders, customers, refunds). Name only the ones you need: what you name is what comes, and all of it goes to the next node.
-- `add`: a column the ready app has not named yet. `from` is a path in the raw row that `racky pipeline apps <app>` prints. The columns of a file that came by e-mail are in `data`.
+- `add`: a column the ready app has not named yet. `from` is a path in the raw row that `racky pipeline apps <app>` prints. The columns of a file that came by e-mail are in `data`: name here each one you use, with every name seen so far, and
+  `"needed": true` on what a row is useless without: `"sku": {"from": "data.Code | data.CODE", "type": "id", "needed": true}`. When the sender renames a column Racky holds those rows and has it fixed. Never look inside `data` in a step: there the rows would vanish and nobody would know.
 - Not in the raw row either (the items of a Shopify order, for example)? `racky pipeline connector new shopify` puts a copy of the ready connector in connectors/shopify/, with its logo and samples, and this pipeline uses the copy.
   Give that folder to one racky-pipeline-connector and say what is missing. Never start a second connector from zero for an app that Racky has.
 - `key` on a source says what tells one kept row from another. Without it, the key of the table.

@@ -370,6 +370,35 @@ class Live(Case):
         self.assertIn("with no rows yet", report.text)
 
 
+class Sheets(Case):
+    """Uma planilha que chega por e-mail, com os nomes de coluna que o fornecedor quis."""
+
+    ADD = {"attachments": {"sku": {"from": "data.Código | data.CODIGO", "type": "id", "needed": True},
+                           "cost": {"from": "data.Preço de custo | data.CUSTO UNIT. (R$)", "type": "money", "decimal": ","}}}
+    ROWS = [{"message_id": "m1", "file": "a.csv", "line": 1, "received_at": "2026-12-01T09:00:00Z", "data": {"Código": "A-1", "Preço de custo": "1.200,50"}},
+            {"message_id": "m2", "file": "b.csv", "line": 1, "received_at": "2026-12-02T09:00:00Z", "data": {"CODIGO": "A-2", "CUSTO UNIT. (R$)": "R$ 30,00"}}]
+    STEP = 'def costs(row, ctx):\n    return {"sku": row["sku"], "cost": row["cost"]}\n'
+
+    def told(self, step: str = STEP, **more: Any) -> Any:
+        prices = {"id": "prices", "kind": "source", "connector": "imap", "connection": "mail", "start": {"every": "1m"}, "tables": ["attachments"], **more}
+        nodes = [prices, {"id": "costs", "kind": "step", "after": ["prices"], "code": "steps/costs.py", "function": "costs"}, {**table("costs"), "key": ["sku"]}]
+        return self.harness.story(pipeline(self.parts, files={**APPS, "steps/costs.py": step, "samples/story.json": {"prices": {"attachments": self.ROWS}}}, nodes=nodes))
+
+    def test_a_column_of_the_sheet_is_read_from_the_row_as_it_will_be(self):
+        report = self.told(add=self.ADD)
+        self.good(report)
+        self.assertEqual(report.rows["table"], [{"sku": "A-1", "cost": "1200.50"}, {"sku": "A-2", "cost": "30.00"}])
+
+    def test_a_step_that_looks_inside_the_sheet_by_itself_is_red(self):
+        step = 'def costs(row, ctx):\n    data = row["data"]\n    return {"sku": data.get("Código") or data.get("CODIGO"), "cost": 1}\n'
+        self.assertIn('steps/costs.py looks inside "data" of prices by itself', " ".join(self.bad(self.told(step))))
+        self.assertIn('"needed": true', " ".join(self.bad(self.told(step))))
+
+    def test_a_sheet_whose_columns_may_all_be_missing_is_red(self):
+        add = {"attachments": {name: {**how, "needed": False} for name, how in self.ADD["attachments"].items()}}
+        self.assertIn('No column of prices that comes from "data" is "needed": true', " ".join(self.bad(self.told(add=add))))
+
+
 class Stories(unittest.TestCase):
     def test_the_stage_knows_no_login(self):
         with self.assertRaises(PermissionError):

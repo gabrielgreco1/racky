@@ -218,7 +218,7 @@ class Fix:
             with self._lock:
                 self._sessions[born["session"]] = name, repair.id
             self._set(shelf, repair.id, session=born["session"], text=f"{_who(repair)} is waiting for you" if born["state"] == "asks" else "")
-            shelf.log("fact", title=f"{_who(repair)} is fixing {self._title(name, repair)}", text="", tone="ai", node=repair.node)
+            shelf.log("fact", title=f"{_who(repair)} started to fix {self._title(name, repair)}", text="", tone="ai", node=repair.node)
             if early := self._parts.bridge.pushed(f"session/{born['session']}"):
                 if early["state"] == "idle" and early.get("said"):
                     self._worked.add(born["session"])        # a primeira vez dela já acabou

@@ -68,7 +68,9 @@ credenciais NUNCA ficam aqui: moram em `$RACKY_HOME/pipelines/<name>/` e no cofr
   conector dá mais de uma: sem isso, reembolsos cairiam na tabela de pedidos.
 - **`add`** (fonte): `{tabela: {coluna: {"from", "type", ...}}}`, coluna a mais tirada da linha crua, com o mesmo formato de `gives`. Vale mais que a de `gives`
   com o mesmo nome. O `check` recusa um `from` que não existe em `samples/<tabela>.json`, mesmo que exista no exemplo do webhook. Coluna que é da pessoa
-  (de um banco, ou dentro de `data` de um arquivo) não está no exemplo da biblioteca e não é conferida.
+  (de um banco, ou dentro de `data` de um arquivo) não está no exemplo da biblioteca e não é conferida. As de `data` dizem todos os nomes já vistos
+  (`data.Código | data.CODIGO`) e ao menos uma é `needed` ou `key`: no dia em que o fornecedor troca o nome, o motor segura as linhas e abre um conserto.
+  `racky pipeline test` recusa um passo que olha dentro de `data` por conta própria, porque ali as linhas sumiriam em silêncio.
 - **Nome que começa com `_`** é do Racky (`_v`, `_table`, `_deleted`…): o motor tira da linha antes do destino. O `check` recusa em `key`, `match`, `add` e `gives`; num passo, dê outro nome à coluna.
 - **`keep`** (fonte): o motor guarda a linha atual de cada `key` (a do nó; sem ela, a da tabela) e qualquer passo lê todas com `ctx.rows("<fonte>")`, em `live` e
   em `runs`. É assim que um pedido acha o preço da semana passada. O passo procura nos dois sentidos: preço que chega busca os pedidos dele e os manda de novo.

@@ -227,7 +227,7 @@ class SessionTests(Case):
         [asked] = self.told("session.start")
         self.assertEqual((asked["mode"], asked["folder"], asked["provider"]), ("repair", str(self.folder), "claude"))
         self.assertTrue(asked["title"].endswith(": fix Clean"), "the person knows the box by its name, not by its id")
-        self.assertEqual([one["title"] for one in self.shelf.lines("build.jsonl")][-1], "Claude is fixing Clean")
+        self.assertEqual([one["title"] for one in self.shelf.lines("build.jsonl")][-1], "Claude started to fix Clean")
         self.assertNotIn("total", asked["prompt"], "nothing from outside in the first message")
         self.assertEqual((self.folder / "code/steps/clean.py").read_bytes(), self.running[CLEAN])
         self.assertTrue((self.folder / "code/connectors/sqlite/connector.py").is_file())

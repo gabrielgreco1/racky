@@ -796,12 +796,12 @@ class SignIns:
         if not need.pipeline:
             return
         told, lines = [f"The person signed in to {flow.subject} (connection {need.connection})."], []
-        if landed := (self._read(need.connection) or {}).get("landed"):
-            told.append(f"{words.OUTSIDE} the site then showed {words.middle(landed, 200)}")
         for node in need.nodes:
             if node.kind == "source" and _of(need, node).asks is not None and self._ready(_of(need, node)):
                 shown, says = self._first_page(need, node)
                 lines, told = [*lines, *shown], [*told, says]
+        if landed := (self._read(need.connection) or {}).get("landed"):
+            told.append(f"{words.OUTSIDE} the site then showed {words.middle(landed, 200)}")
         self.parts.agents.tell(need.pipeline, " ".join(told))
         if lines:
             self._show(flow, turn, text=f"{text}. This is what came:", steps=[{"text": line} for line in lines])

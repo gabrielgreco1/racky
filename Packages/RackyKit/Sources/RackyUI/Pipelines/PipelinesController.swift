@@ -99,6 +99,8 @@ public final class PipelinesController {
     /// O que se pede ao serviço sem ser um botão de documento. Trocado nos testes.
     @ObservationIgnored var source = PipelineSource()
     @ObservationIgnored private var searching: Task<Void, Never>?
+    /// O que estava escrito quando veio a lista que está na folha.
+    @ObservationIgnored private var listed: String?
     @ObservationIgnored private var listeners: [Task<Void, Never>] = []
     @ObservationIgnored private var watched: [PipelineTopic] = []
 
@@ -534,6 +536,18 @@ public final class PipelinesController {
     }
 
     /// A busca é do serviço: é ele que sabe oferecer um conector que ainda não existe.
+    /// A lista do que está escrito agora: a da tela pode ainda ser a de uma letra atrás. nil = nada escrito, ou a pessoa escreveu mais.
+    func found() async -> AddDoc? {
+        let words = sheet.search, kind = sheet.kind
+        guard words.contains(where: { !$0.isWhitespace }) else { return nil }
+        var seen: Task<Void, Never>?
+        while let last = searching, last != seen {  // a busca da última letra troca a de antes enquanto se espera
+            await last.value
+            seen = last
+        }
+        return sheet.search == words && sheet.kind == kind && listed == words ? sheet.addDoc : nil
+    }
+
     func search(after wait: Duration = .milliseconds(200)) {
         guard let kind = sheet.kind, case .add(let name, let what, let after) = kind else { return }
         searching?.cancel()
@@ -543,7 +557,7 @@ public final class PipelinesController {
             let words = sheet.search
             do {
                 let doc = try await source.add(name, what, after, words.isEmpty ? nil : words)
-                if !Task.isCancelled, sheet.kind == kind { sheet.addDoc = doc }
+                if !Task.isCancelled, sheet.kind == kind { (sheet.addDoc, listed) = (doc, words) }
             } catch let why as PipelineProblem {
                 guard !Task.isCancelled, sheet.kind == kind else { return }
                 if sheet.addDoc == nil { leaveSheet() }

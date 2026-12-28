@@ -99,6 +99,29 @@ struct PipelineAppTests {
         try await wait("fechou") { env.overlays.top == nil }
     }
 
+    /// Return na busca escolhe o que a pessoa escreveu, e não o primeiro da lista de uma letra atrás.
+    @Test func returnWaitsForTheListOfWhatIsWritten() async throws {
+        let (env, controller, home) = try await open()
+        defer { controller.window?.close(); try? FileManager.default.removeItem(at: home) }
+        let pipelines = env.pipelines, add: AddDoc = try PipelineExample.read("add")
+        var other = add
+        other.items.removeFirst()
+        pipelines.source.add = { [other] _, _, _, words in
+            if words == "broken" { throw PipelineProblem(.slow) }
+            try await Task.sleep(for: .milliseconds(50))
+            return words == nil ? add : other
+        }
+        pipelines.present(.add(pipeline: "hotel-prices", kind: "app", after: nil))
+        try await wait("a lista") { pipelines.sheet.addDoc == add }
+        #expect(await pipelines.found() == nil, "nothing written, nothing to choose")
+        pipelines.sheet.search = "shop"
+        pipelines.search()
+        #expect(await pipelines.found() == other)
+        pipelines.sheet.search = "broken"
+        pipelines.search()
+        #expect(await pipelines.found() == nil, "the list on the screen is of the search before")
+    }
+
     /// Um login é digitado de ponta a ponta com o Tab: nem a senha nem o que vem depois dela pode cair no vazio.
     @Test func tabWalksThroughTheFieldsOfASignIn() async throws {
         let (env, controller, home) = try await open()

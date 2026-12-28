@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from racky import checks, values
+from racky import checks, clean, values
 from racky.engine import worker
 from racky.engine.core import STOPPED, Engine
 from racky.engine.kit import day, digest
@@ -53,7 +53,8 @@ class Stage:
     def __init__(self, pipeline: Pipeline, story: Story, now: float, packages: Path | None = None):
         self.now, self.packages = now, packages
         self.pipeline = _rehearsal(pipeline)
-        self.story = {source.id: {table: list((story.get(source.id) or {}).get(table) or ()) for table in source.tables} for source in pipeline.of("source")}
+        self.story = {source.id: {table: _added((story.get(source.id) or {}).get(table) or (), source.add.get(table, {})) for table in source.tables}
+                      for source in pipeline.of("source")}
         self._folder = tempfile.TemporaryDirectory(prefix="racky-story-")
         self._homes = itertools.count(1)
         self.sandbox = Sandboxed(Path(self._folder.name).resolve() / "scratch", most=2)
@@ -84,6 +85,11 @@ class Stage:
         finally:
             engine.close()
             mac.close(place)
+
+
+def _added(rows: Sequence[Mapping[str, Any]], add: Mapping[str, Mapping[str, Any]]) -> Rows:
+    """As linhas da história. Uma coluna de `add` que ela não diz pelo nome sai de onde sairia de verdade: de dentro da linha da planilha."""
+    return [{**clean.item(row, {column: how for column, how in add.items() if column not in row})[0], **row} for row in rows]
 
 
 def _rehearsal(pipeline: Pipeline) -> Pipeline:

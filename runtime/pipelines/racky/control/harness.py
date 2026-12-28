@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import json
+import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -31,6 +32,7 @@ from racky.repair import replay
 
 SECONDS = 60          # de uma leitura, com amostras ou de verdade
 STORY = "samples/story.json"
+_DATA = re.compile(r"""["']data["']""")
 
 Rows = list[dict[str, Any]]
 
@@ -57,6 +59,7 @@ class Harness:
         if wrong := _wrong_story(pipeline, told, main):
             paper.bad += [f"{file}: {one}" for one in wrong]
             return paper.report(end, "steps")
+        paper.bad += _unwatched(pipeline) if main else []
         theater = stage.Stage(pipeline, told, self._parts.now(), self._packages(pipeline))
         try:
             return self._told(theater, pipeline, until, whole, main, paper, end)
@@ -360,6 +363,27 @@ def _until(pipeline: Pipeline, until: str) -> Pipeline:
     path = {until, *pipeline.upstream(until)}
     return dataclasses.replace(pipeline, nodes=tuple(node for node in pipeline.nodes if node.id in path),
                                alerts=tuple(one for one in pipeline.alerts if one.node in path))
+
+
+def _unwatched(pipeline: Pipeline) -> list[str]:
+    """Quem manda a planilha troca o nome de uma coluna sem avisar. Só o que está em `add` o motor confere: um passo que procura sozinho na linha
+    não acha, segue, e a tabela fica errada em silêncio."""
+    found = []
+    for node in pipeline.of("source"):
+        for table in node.tables:
+            fields = pipeline.connectors[node.connector or ""].gives[table].get("fields") or {}
+            if (fields.get("data") or {}).get("type") != "json":
+                continue
+            inside = {column: how for column, how in node.add.get(table, {}).items() if str(how.get("from", "")).startswith("data.")}
+            alone = [step for step in pipeline.of("step") if step.code and pipeline.folder and node.id in pipeline.upstream(step.id)
+                     and _DATA.search((pipeline.folder / step.code).read_text("utf-8", "replace"))]
+            if inside and any(how.get("needed") or column in node.key for column, how in inside.items()) or not inside and not alone:
+                continue
+            example = f'"add": {{"{table}": {{"sku": {{"from": "data.Code | data.CODE", "type": "id", "needed": true}}}}}}'
+            found.append((f'{alone[0].code} looks inside "data" of {node.id} by itself' if not inside else f'No column of {node.id} that comes from "data" is "needed": true')
+                         + ". The day whoever sends the file renames a column, its rows would vanish and nobody would know. Name in pipeline.json each column "
+                         f"you use, with every name seen so far: {example}, and read row[\"sku\"] in the step. Then Racky holds what it cannot read and has it fixed.")
+    return found
 
 
 def _wrong_story(pipeline: Pipeline, told: Any, main: bool) -> list[str]:
