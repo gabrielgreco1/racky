@@ -142,9 +142,9 @@ class MakeTest(Case):
     def test_names_and_addresses_that_are_not(self) -> None:
         for name in ("../x", "Acme Shop", "a/b", "", "x" * 60, "acme.json"):
             self.refuses("lowercase", self.apps.make, "daily-orders", name, "")
-        for site in ("http://acme.example", "https://localhost/x", "https://127.0.0.1", "https://acme.example:8443/", "https://ana:key@acme.example/",
+        for site in ("ftp://acme.example", "https://localhost/x", "https://127.0.0.1", "https://acme.example:8443/", "https://ana:key@acme.example/",
                      "https://", "file:///etc/hosts", "https://[::1", "https://acme.example:x/"):
-            self.refuses("whole address", self.apps.make, "daily-orders", "portal", site)
+            self.refuses("as it is on the internet", self.apps.make, "daily-orders", "portal", site)
         self.assertEqual([one.name for one in (self.root / "connectors").iterdir()], ["acme"])
 
     def test_a_link_does_not_take_a_file_out_of_the_folder(self) -> None:

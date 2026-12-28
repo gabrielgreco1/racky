@@ -486,6 +486,16 @@ class ConnectorTest(Case):
         self.parts.signin.begin.assert_called_once_with(AGENT, pipeline="daily-orders", connection="carrier-main")
         self.assertIn("start its scraper when Racky tells you", said)
 
+    def test_the_address_of_a_site_is_taken_as_people_paste_it(self) -> None:
+        self.draw({"pipeline.json": drawn("carrier-main")})
+        folder = Path(self.parts.store.of("daily-orders").link.folder) / "connectors"
+        for app, given in (("one", "http://portal.carrier.example/list?page=1"), ("two", "portal.carrier.example/list?page=1")):
+            self.ok("connector", "new", app, "--site", given)
+            about = json.loads((folder / app / "connector.json").read_text())
+            self.assertEqual((about["hosts"], about["docs"]), (["portal.carrier.example"], ["https://portal.carrier.example/list?page=1"]), given)
+        for given in ("ftp://portal.carrier.example/", "https://ana@portal.carrier.example/", "https://127.0.0.1/", "http://localhost/", "https://portal.carrier.example:8443/", "carrier"):
+            self.assertIn("as it is on the internet", self.no(1, "connector", "new", "three", "--site", given), given)
+
     def test_site_opens_only_the_addresses_of_that_site(self) -> None:
         self.draw(carrier(SITE, connection="carrier-main"))
         self.parts.computers.site.return_value = Report(True, (), "GET /api/shipments 4 KB")

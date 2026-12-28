@@ -12,6 +12,7 @@ connector.json: {"racky": 1, "app": "<folder>", "title", "logo": "logo.svg", "ki
 connector.py: only what JSON cannot say. It returns what the app sent, as it came: `gives` names and cleans.
   def test(ctx): one cheap call that proves the sign-in; returns {"account": "..."}.
   def fetch(ctx): one page per yield: yield {"orders": [...]}. ctx.cursor is where it stopped last time (None the first time); set it BEFORE each yield. ctx.config, ctx.values.
+  The app tells you that something was deleted (a status, a list of deleted ones)? Yield it with "_deleted": True and its key: {**order, "_deleted": order["status"] == "deleted"}. Racky takes that row out of the final table.
   ctx.http.get(url, params={...}, headers={...}) -> .json(), .text, .headers, .status. It signs, waits and tries again by itself. Never import another HTTP library.
 samples/<table>.json: a list of raw items, as the app sends them, with invented people at example.com.
 samples/calls.json: the calls your fetch makes, with the answers the official docs show, so that Racky can run fetch before anybody signs in:

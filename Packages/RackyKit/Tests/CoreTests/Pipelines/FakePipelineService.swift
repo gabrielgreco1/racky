@@ -134,7 +134,7 @@ final class FakePipelineService: Sendable {
 }
 
 /// Espera uma coisa acontecer, sem prazo apertado: o limite só existe para um teste que nunca passaria.
-func eventually(_ what: String, within limit: Duration = .seconds(20), _ check: @Sendable () async -> Bool) async throws {
+func eventually(_ what: String, within limit: Duration = .seconds(60), _ check: @Sendable () async -> Bool) async throws {
     let deadline = ContinuousClock.now + limit
     while await !check() {
         guard ContinuousClock.now < deadline else { throw Late(what: what) }

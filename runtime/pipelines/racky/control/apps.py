@@ -81,7 +81,7 @@ class Apps:
         if not APP.fullmatch(app):
             raise Problem(f"Name it with lowercase letters, numbers and _, like "
                           f"{re.sub('[^a-z0-9]+', '_', app.lower()).strip('_0123456789')[:39] or 'acme_shop'}.")
-        host = _site(site) if site else ""
+        site, host = _site(site) if site else ("", "")
         folder, ready = _folder(shelf.link.folder, app), _library().get(app)
         node = next((one for one in look.folder(Path(shelf.link.folder), name)[0].nodes if one.connector == app), None)
         with shelf.turn:
@@ -299,17 +299,20 @@ def _folder(root: str, app: str) -> Path:
     return place
 
 
-def _site(address: str) -> str:
-    """O endereço que o site tem na internet, só o nome."""
+def _site(address: str) -> tuple[str, str]:
+    """(o endereço da página, o nome do site). Quem cola `http://` ou só o nome quer o mesmo site, com https."""
+    text = address.strip() if "://" in address else f"https://{address.strip()}"
     try:
-        parts = urllib.parse.urlsplit(address)
+        parts = urllib.parse.urlsplit(text)
         host = (parts.hostname or "").lower()
-        good = parts.scheme == "https" and _HOST.fullmatch(host) and not parts.username and parts.port in (None, 443)
+        good = parts.scheme in ("http", "https") and _HOST.fullmatch(host) and not parts.username and parts.port in (None, 80, 443)
+        if racky.http.near(host) and not parts.username:
+            return text, parts.netloc.lower()
     except ValueError:
         good = None
     if not good:
-        raise Problem("Say the whole address of the site, like --site https://portal.example.com/shipments.")
-    return host
+        raise Problem("Say the address of the site as it is on the internet, without a port or a user, like --site https://portal.example.com/shipments.")
+    return urllib.parse.urlunsplit(("https", host, parts.path, parts.query, "")), host
 
 
 _HOST = re.compile(r"(?!localhost$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]")
