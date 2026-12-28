@@ -81,6 +81,7 @@ class Agents:
     JOIN = 5.0            # segundos: o que acontecer nesse tempo vira um recado só
     LEFT = 90.0           # segundos parado, com subagentes escrevendo e algo por fazer: o Racky lembra
     NOBODY = 25.0         # o mesmo, quando nenhum começou ainda, ou quando está tudo escrito
+    NUDGES = 3            # lembretes da mesma coisa, com a pasta igual; depois quem fica sabendo é a pessoa
 
     def __init__(self, parts: Parts):
         self.parts = parts
@@ -282,7 +283,7 @@ class Agents:
             return self._hold(name)
         with self._lock:
             about = self._about(shelf)
-            shelf.write("agent.json", about | {"waiting": about["waiting"][len(lines):], "held": False, "state": "working", "text": "", "at": self.parts.now()})
+            shelf.write("agent.json", about | {"waiting": about["waiting"][len(lines):], "held": False, "state": "working", "text": "", "stalled": False, "at": self.parts.now()})
         self.parts.watch.changed(name)
 
     def _hold(self, name: str, *more: str) -> None:
@@ -295,7 +296,7 @@ class Agents:
         for name in self.parts.store.names():
             shelf = self.parts.store.of(name)
             if shelf.link.session in known:
-                self._keep(name, **_state(state))
+                self._keep(name, **_state(state), **({} if state["state"] == "idle" else {"stalled": False}))
                 if state["state"] == "idle":
                     self._remind(name, self._patience(shelf))
                 if state["state"] not in ("asks", "starting") and self._about(shelf)["held"]:
@@ -311,8 +312,8 @@ class Agents:
                 timer.start()
 
     def _unattended(self, name: str) -> None:
-        """A vez acabou, e o que falta não espera a pessoa. O Codex não acorda quando um subagente termina, e às vezes para no meio. Uma vez por estado da
-        pasta: quem não andou com o recado não anda com outro."""
+        """A vez acabou, e o que falta não espera a pessoa. O Codex não acorda quando um subagente termina, e às vezes para no meio. Ele
+        pode responder ao recado sem mexer na pasta (mandou alguém conferir), e parar de novo: por isso até três vezes pela mesma coisa."""
         with self._lock:
             self._reminds.pop(name, None)
         if name not in self.parts.store.names():
@@ -326,8 +327,11 @@ class Agents:
             return self._remind(name, most - quiet)
         due = self.parts.cli.due(name)
         seen = f"{look.fingerprint(root)} {due}"
-        if due and about["reminded"] != seen:
-            self._keep(name, reminded=seen)
+        times = about["nudges"] if about["reminded"] == seen else 0
+        if due and times >= self.NUDGES:
+            self._keep(name, stalled=True)
+        elif due:
+            self._keep(name, reminded=seen, nudges=times + 1)
             self.tell(name, f"Nothing has moved for a while, and this is not finished. Next: {due}. If a subagent of yours is still working, end your turn: it comes first.")
 
     def _patience(self, shelf: Shelf) -> float:
@@ -341,7 +345,7 @@ class Agents:
         asks = next((one for one in about["workers"] if one["state"] == "asks"), None)
         if asks and about["state"] != "asks":
             return {"state": "asks", "text": f"{words.AGENTS[asks['agent']]} is waiting for you", "said": "", "session": asks["session"]}
-        return {"state": about["state"] or "idle", "text": about["text"], "said": about["said"], "session": session} if session or about["state"] else None
+        return {"state": about["state"] or "idle", "text": about["text"], "said": about["said"], "session": session, "stalled": about["stalled"]} if session or about["state"] else None
 
     # Um trabalhador de outro agente --------------------------------------------------------------------------------------------------------
     def worker(self, name: str, app: str, *, agent: str, brief: str) -> None:
@@ -571,7 +575,7 @@ class Agents:
 
     # Por dentro -------------------------------------------------------------------------------------------------------------------------
     def _about(self, shelf: Shelf) -> Doc:
-        return {"state": "", "text": "", "said": "", "at": 0.0, "command": 0.0, "known": 0.0, "waiting": [], "held": False, "reminded": "", "workers": [], **(shelf.read("agent.json") or {})}
+        return {"state": "", "text": "", "said": "", "at": 0.0, "command": 0.0, "known": 0.0, "waiting": [], "held": False, "reminded": "", "nudges": 0, "stalled": False, "workers": [], **(shelf.read("agent.json") or {})}
 
     def _keep(self, name: str, **new: Any) -> None:
         shelf = self.parts.store.of(name)

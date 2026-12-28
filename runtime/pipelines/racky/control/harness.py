@@ -34,6 +34,7 @@ from racky.repair import replay
 SECONDS = 60          # de uma leitura, com amostras ou de verdade
 LATER = 10            # mudanças das datas de `ctx.again` que se mostram
 MODELS, LOOK = 3000, 15   # linhas e segundos para conhecer os outros modelos de uma planilha que muda de coluna
+LETTER = 1200             # letras do e-mail que trouxe a planilha
 STORY = "samples/story.json"
 _DATA = re.compile(r"""["']data["']""")
 
@@ -322,18 +323,23 @@ class Harness:
             paper.log(read.logs)
             return paper.report(end, "connector")
         rows = reading.cleaned(read.rows)
-        inside = names([rows])
-        if inside and len(read.rows) >= ENOUGH:              # cem linhas são duas planilhas, e o fornecedor tem três modelos
-            more = reading.run("fetch", min(until, time.time() + LOOK), access, near, most=MODELS)
-            inside = names([rows, reading.cleaned(more.rows)])
+        inside, letter = names([rows]), ""
+        mail = connector.kind == "mail" and "emails" in connector.gives and "emails" not in node.tables
+        if inside and (mail or len(read.rows) >= ENOUGH):     # cem linhas são duas planilhas, e o fornecedor tem três modelos
+            more = reading.run("fetch", min(until, time.time() + LOOK), access, near, most=MODELS, tables=[*node.tables, *(["emails"] if mail else [])])
+            letters = [row for row in more.rows if mail and row["_table"] == "emails"]
+            inside = names([rows, reading.cleaned([row for row in more.rows if row not in letters])])
+            letter = next((words.short(str(row["text"]), LETTER) for row in reversed(letters) if row.get("text")), "")
         paper.good.append(f"{connector.title} answered: {words.many(len(rows), 'row')} in the first {words.many(read.pages, 'page')}" if rows
                           else f"{connector.title} answered, with no rows yet")
         if rows and reading.pipeline:
             self._parts.store.of(reading.pipeline).learned(node.id, codes.of(rows))
         _compared(reading, read.rows, paper, "what came")
+        if letter:
+            paper.notes.append(f"The e-mail that brings the file says: {json.dumps(letter, ensure_ascii=False)}")
         paper.rows("What came, with the names of gives", rows)
         paper.log(read.logs)
-        return dataclasses.replace(paper.report(end, "connector", {node.id: rows}), inside=inside)
+        return dataclasses.replace(paper.report(end, "connector", {node.id: rows}), inside=inside, letter=letter)
 
     # Um conserto --------------------------------------------------------------------------------------------------------------------------
     def judge(self, name: str, node: str, new: Files, incident: str) -> Report:

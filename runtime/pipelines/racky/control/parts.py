@@ -71,6 +71,7 @@ class Report:
     waits: str = ""                                             # `judge`: por que este conserto, mesmo certo, não entra sozinho; "" = pode
     refused: bool = False                                       # o app não aceitou o login; um conector que quebrou por outro motivo não é isto
     inside: Mapping[str, list[str]] = field(default_factory=dict)            # `first_page`: coluna de texto livre → os nomes que ela tem de verdade
+    letter: str = ""                                            # o texto do último e-mail que trouxe um arquivo: é nele que o fornecedor explica a planilha
 
 
 @dataclass(frozen=True, slots=True)

@@ -338,6 +338,14 @@ class SessionTests(Case):
         self.notice()
         return self.repair
 
+    def test_codex_is_told_how_to_save_a_file(self):
+        """O terminal dele abre só para leitura, e ele acreditou que não podia escrever em lugar nenhum: achou o conserto e desistiu seis vezes."""
+        self.shelf.link = replace(self.shelf.link, agent="codex")
+        self.begun()
+        [asked] = self.told("session.start")
+        self.assertEqual(asked["provider"], "codex")
+        self.assertIn("replace_text and write_file of Racky. They work here", asked["prompt"])
+
     def test_the_folder_and_the_session(self):
         repair = self.begun()
         self.assertEqual((repair.state, repair.session, repair.node, repair.incident, repair.agent), ("working", "s-9", "clean", "i-1", "claude"))

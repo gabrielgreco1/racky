@@ -137,7 +137,8 @@ def topic(look: Look, id: str) -> str:
 def gone(look: Look) -> bool:
     """O agente parou e deixou alguma coisa pela metade."""
     working = look.session is not None and look.session["state"] in ("starting", "working", "asks")
-    return not working and any(stage.name == "stopped" for stage in look.stages.values())
+    stalled = look.session is not None and look.session.get("stalled") and look.session["state"] == "idle"
+    return bool(stalled) or not working and any(stage.name == "stopped" for stage in look.stages.values())
 
 
 def over(look: Look, who: str) -> str:

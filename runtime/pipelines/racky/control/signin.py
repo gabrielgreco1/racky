@@ -1252,8 +1252,9 @@ def _came(report: Report, node: Node) -> list[dict[str, Any]]:
 
 def _inside(report: Report) -> str:
     """Quem desenhou antes de alguém entrar adivinhou, ou nem escreveu, estas colunas: a pessoa não tem de ditar o que o Racky já leu."""
-    return "; ".join(f'"{words.short(column, 40)}" has {", ".join(json.dumps(words.short(name, 60), ensure_ascii=False) for name in names[:40])}'
-                     for column, names in report.inside.items())
+    return "; ".join([*(f'"{words.short(column, 40)}" has {", ".join(json.dumps(words.short(name, 60), ensure_ascii=False) for name in names[:40])}'
+                        for column, names in report.inside.items()),
+                      *([f"the e-mail that brings the file says {json.dumps(report.letter, ensure_ascii=False)}"] if report.letter else [])])
 
 
 def _full(rows: Sequence[Mapping[str, Any]]) -> dict[str, float]:

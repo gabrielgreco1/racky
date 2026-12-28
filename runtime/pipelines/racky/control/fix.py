@@ -44,6 +44,8 @@ NOT_CODE = ("sign_in", "retry", "engine", "crash")   # nenhum código resolve
 GAVE_UP, UNSAID = "cannot fix:", "The agent did not say what it changed."
 FIRST = ("Read REPAIR.md in this folder and do what it says. Everything you need is here. Work only with files in this folder, and end your turn when the "
          "change is ready.")
+# O terminal do Codex abre só para leitura, de propósito, e ele conclui que não pode escrever nada: uma vez leu tudo, achou o conserto certo e desistiu.
+HANDS = {"codex": " Save files with the tools replace_text and write_file of Racky. They work here: the read-only file system of this session is only about its terminal."}
 
 
 class Fix:
@@ -261,7 +263,7 @@ class Fix:
             self._set(shelf, repair.id, session=OPENING)
             try:
                 born = self._parts.bridge.ask("session.start", {"pipeline": name, "mode": "repair", "folder": str(self._folder(shelf, repair.id)),
-                                                                "title": f"{name}: fix {self._title(name, repair.node)}", "provider": repair.agent, "prompt": FIRST})
+                                                                "title": f"{name}: fix {self._title(name, repair.node)}", "provider": repair.agent, "prompt": FIRST + HANDS.get(repair.agent, "")})
             except Problem as problem:
                 born = {"state": "failed", "text": problem.text}
             if born["state"] == "failed":

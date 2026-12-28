@@ -168,6 +168,11 @@ class NeedsTests(Case):
         self.assertEqual(self.texts(look), [("Creation stopped", "See"), ("Claude stopped before the end", "Continue")])
         self.assertEqual(home.document([look], None)["pipelines"][0]["dot"], "bad")
 
+    def test_who_does_not_answer_the_reminders_is_said(self):
+        """Tudo escrito e testado, o plano por fazer, e o agente quieto depois de três recados."""
+        for state, stalled, found in (("idle", True, [("Claude stopped before the end", "Continue")]), ("idle", False, []), ("working", True, [])):
+            self.assertEqual(self.texts(looks.orders(missing=(), session={"state": state, "text": "", "said": "", "stalled": stalled})), found)
+
     def test_the_limit_of_the_plan_is_said(self):
         limit = "You’ve hit your usage limit. Try again at 6:54 PM."
         for text, said in ((limit, "Claude stopped: You’ve hit your usage limit"), ("rate_limit", "Claude stopped: your plan reached its limit"),

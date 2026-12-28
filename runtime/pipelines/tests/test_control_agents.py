@@ -405,21 +405,29 @@ class StageTest(Case):
         self.agents.news("daily-orders")
         self.assertEqual(self.stage(), ("code", 0.65))
 
-    def test_what_is_left_to_do_is_said_once(self) -> None:
-        """O Codex encerrou a vez com três partes por fazer, e depois com tudo escrito e nada testado: ele não acorda quando um subagente termina."""
+    def test_what_is_left_to_do_is_said_again_and_then_the_person_knows(self) -> None:
+        """O Codex encerrou a vez com três partes por fazer, e depois com tudo escrito e nada testado: ele não acorda quando um subagente termina. E um dia
+        respondeu ao recado pedindo uma conferência, que não mudou arquivo nenhum."""
         self.agents.LEFT = self.agents.NOBODY = 0.05
         self.parts.cli.due.return_value = "start one subagent for each part"
-        for said in ("The shop still needs to be built.", "Yes."):
-            self.agents.heard("s-1", {"state": "idle", "text": "", "said": said})
+        def quiet() -> None:
+            self.agents.heard("s-1", {"state": "idle", "text": "", "said": "The shop still needs to be built."})
             self.parts.now.pass_(120)
-            time.sleep(0.4)
-        self.assertEqual(len(self.told), 1, "the folder did not change")
+        for times in (1, 2, 3):
+            quiet()
+            until(lambda: len(self.told) == times)
+        self.assertFalse(self.agents.state("daily-orders")["stalled"])
+        quiet()
+        until(lambda: self.agents.state("daily-orders")["stalled"])
+        self.assertEqual(len(self.told), 3, "the folder did not change")
+        self.agents.heard("s-1", {"state": "working", "text": "", "said": ""})
+        self.assertFalse(self.agents.state("daily-orders")["stalled"])
         self.assertIn("Next: start one subagent for each part. If a subagent of yours is still working, end your turn", self.told[0]["text"])
         self.parts.cli.due.return_value = "racky pipeline test"
         self.agents.heard("s-1", {"state": "idle", "text": "", "said": "All written."})
         self.parts.now.pass_(120)
-        until(lambda: len(self.told) == 2)
-        self.assertIn("Next: racky pipeline test.", self.told[1]["text"])
+        until(lambda: len(self.told) == 4)
+        self.assertIn("Next: racky pipeline test.", self.told[3]["text"])
 
     def test_nothing_is_said_when_it_is_the_person_s_turn(self) -> None:
         self.agents.LEFT = self.agents.NOBODY = 0.05

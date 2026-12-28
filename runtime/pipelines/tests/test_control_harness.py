@@ -418,6 +418,25 @@ class Live(Case):
         self.assertEqual(first.inside, {"line": ["Código", "Cód."]})
         self.assertLess(len(first.rows["shop"]), 200, "the screen still counts the first page only")
 
+    def test_the_words_of_the_mail_that_brings_the_sheet_reach_the_agent(self):
+        """A planilha repetia três códigos, e só o texto do e-mail dizia qual linha vale: o agente deixou o custo de vinte pedidos vazio."""
+        self.parts.vault.read.return_value = json.dumps(self.doc())
+        code = """def fetch(ctx):
+    for day in (1, 2):
+        given = {"files": [{"id": day, "data": {"Código": "BK-1"}}], "emails": [{"id": day, "text": f"List {day}.\\nA code that comes twice: the last line counts."}]}
+        yield {table: given[table] for table in ctx.tables}
+"""
+        fields = lambda **more: {"about": "x", "key": ["id"], "fields": {"id": {"type": "id", "needed": True}, **more}}
+        folder = self.folder(code, kind="mail", gives={"files": fields(data={"type": "json"}), "emails": fields(text={"type": "text"})})
+        draft = json.loads((folder / "pipeline.json").read_text())
+        draft["nodes"][0]["tables"] = ["files"]
+        (folder / "pipeline.json").write_text(json.dumps(draft))
+        first = self.harness.first_page("daily-orders", "shop")
+        self.good(first)
+        self.assertEqual(first.letter, "List 2. A code that comes twice: the last line counts.")
+        self.assertEqual({row["_table"] for row in first.rows["shop"]}, {"files"})
+        self.assertIn("the last line counts", first.text)
+
     def test_a_login_just_typed(self):
         report = self.harness.connector(self.folder(), "shop", live=self.doc())
         self.assertEqual(self.good(report), ["Shop accepted the sign-in of Acme"])

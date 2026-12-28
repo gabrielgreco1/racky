@@ -12,5 +12,6 @@ def one_table(row, ctx):       # one row at a time. Return a row, a list of rows
 - Values arrive typed: Decimal, date, datetime (UTC). Never use float for money. `ctx.config` = the config of this node. `ctx.zone` = the time zone of the pipeline: use it to turn a time into a day, never write one in the code. `ctx.log("...")` shows in `test`.
 - `from racky import clean`: clean.money("R$ 1.249,90", decimal=","), clean.date("23/12/26", day_first=True), clean.time, clean.phone, clean.email, clean.latest(rows, ["sku"], "received_at").
   A value that can be read in two ways raises clean.Unclear: look at more rows or say it in your report. Do not guess.
+- The same code on two lines of one list, with two values: which one counts is a rule of whoever sends it. `racky pipeline show <source>` brings what the e-mail with the file says. Nothing there: say it in your report, so that the person is asked.
 - No network, no files, no other program. Same input twice = same output twice.
 Try it: racky pipeline test --until <node>. It uses samples/story.json for sources that are not ready yet. Your own cases: tests/step-<name>.json, run with --story.
