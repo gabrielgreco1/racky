@@ -124,4 +124,7 @@ pessoa acharia. `tests/live/reference/` é o pipeline como um agente o deixaria;
 A prova que dá nome a esta página é `tests/live/agent_run.py`: um Claude Code novo, só com a habilidade e o comando, recebe UMA frase e entrega esse pipeline. Gasta o plano de quem roda, então só roda quando alguém pede.
 Em 28 de dezembro de 2026 ele passou as três partes, sem ninguém corrigir nada no meio: a tabela certa em 4,1 minutos (um subagente para a loja, um para o site, um para a junção e um que tenta quebrar); a planilha do dia
 seguinte com outros nomes de coluna, consertada, aos 5,1; e o site da transportadora em outro endereço, consertado e aprovado, aos 6,8. Foi a décima segunda rodada: cada uma que parou antes virou correção, com teste.
-**Falta** o mesmo com o Codex, e com apps e nuvens de verdade.
+O Claude Code passou outra vez no mesmo dia: 4,6, 5,6 e 7,4 minutos.
+O Codex passou as três no mesmo dia: a tabela certa aos 8,8 minutos, a planilha nova aos 10,5 e o site consertado, na primeira tentativa, aos 12,0. Precisou ser chamado de novo várias vezes no caminho: ele não acorda
+quando um subagente termina, e quem o chama é o serviço.
+**Falta** o mesmo com apps e nuvens de verdade.
