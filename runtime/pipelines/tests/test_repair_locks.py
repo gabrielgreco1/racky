@@ -41,7 +41,8 @@ def rows(count: int = 10, **columns: Any) -> list[dict[str, Any]]:
 
 class Code(unittest.TestCase):
     def found(self, **changed: Any) -> locks.Found:
-        return locks.code(files(), files(**changed), "clean")
+        """Como o Mac pergunta: o que ninguém conhece espera a pessoa. O lado da nuvem está em `test_repair_uses.py`."""
+        return locks.code(files(), files(**changed), "clean", strict=False)
 
     def step(self, old: str, new: str) -> locks.Found:
         assert old in CLEAN
@@ -268,7 +269,7 @@ class Place(unittest.TestCase):
         tree = ast.parse(Path(locks.__file__).read_text("utf-8"))
         names = {one.name for node in ast.walk(tree) if isinstance(node, ast.Import)
                  for one in node.names} | {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
-        self.assertEqual({name for name in names if name.startswith("racky")}, {"racky"})
+        self.assertEqual({name for name in names if name.startswith("racky")}, {"racky", "racky.repair", "racky.repair.uses"})
         self.assertEqual(names & {"os", "io", "socket", "subprocess", "urllib", "tempfile", "shutil"}, set())
 
 

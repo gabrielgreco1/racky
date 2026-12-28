@@ -22,6 +22,7 @@ AGENTS = {"claude": "Claude", "codex": "Codex", "cloud": "Claude, in your cloud"
 STEPS_VIEW, WHERE_VIEW = "Steps", "Where it runs"
 _HIDDEN = re.compile("[\u00ad\u034f\u115f\u1160\u17b4\u17b5\u3164\uffa0\ufe00-\ufe0f]|[\U000e0000-\U000e0fff]")
 _EMOJI = re.compile("((?<=[\u203c-\u3299\U0001f000-\U0001faff#*0-9])\ufe0f|(?<=[\ufe0f\U0001f000-\U0001faff])\u200d(?=[\u2640-\u27a1\U0001f000-\U0001faff]))")
+_MARKS = re.compile(r"`([^`\n]+)`|\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*")
 _COLOR = re.compile("\x1b\\[[0-9;:?]*[A-Za-z]")
 
 
@@ -115,6 +116,11 @@ def said(text: str, most: int) -> str:
     text = _COLOR.sub("", text.replace("\r\n", "\n"))
     cut = "…" if len(text) > most else ""
     return "".join(part if n % 2 else visible(part) for n, part in enumerate(_EMOJI.split(text[:most]))) + cut
+
+
+def plain(text: str) -> str:
+    """Sem as marcas de Markdown que um agente põe numa frase que a tela desenha como texto: `código` e **negrito**."""
+    return _MARKS.sub(lambda found: found[1] or found[2], text)
 
 
 def tidy(data: Any, most: int) -> Any:

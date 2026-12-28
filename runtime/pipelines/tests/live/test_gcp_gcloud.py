@@ -9,6 +9,7 @@ import warnings
 
 from racky.places.base import Command, CommandFailed, SignInNeeded
 from racky.places.gcp import build, clear, session
+from racky.places.gcp.names import CALLER
 from racky.places.gcp.recipe import APIS, IMAGES, deletion
 from racky.places.gcp.token import signed_in
 from tests.fakes.gcp import live
@@ -60,6 +61,25 @@ class RealGcloud(Case):
         self.removed(made)
         found.append(("remove the data", self.cloud.picture()))
         return found
+
+    def test_the_fix_with_the_mac_closed_goes_on_and_off(self):
+        """São os únicos comandos de um papel do projeto, e a única permissão sem condição ao lado de outras com."""
+        def life(take_over):
+            same = {"nodes": {"sheet": {"config": {"file": "sheet.jsonl"}}}}  # a pasta do teste muda, e com ela mudaria o resumo do código
+            made, found = self.made(self.pipeline(**same)), []
+            if take_over:
+                self.take_over()
+            for limits in ({"repair_usd_per_day": 2}, {}):
+                made = self.made(self.pipeline(limits=limits, **same), made)
+                found.append(self.cloud.picture())
+            self.cloud.things[f"roles/{CALLER}"]["deleted"] = True
+            self.made(self.pipeline(limits={"repair_usd_per_day": 2}, **same), made)
+            return [*found, self.cloud.picture()]
+        expected = life(False)
+        self.doCleanups()
+        self.setUp()
+        for wanted, found in zip(expected, life(True), strict=True):
+            self.assertEqual(found, wanted)
 
     def refused(self, *arguments, stdin=""):
         with self.assertRaises(CommandFailed) as stopped:

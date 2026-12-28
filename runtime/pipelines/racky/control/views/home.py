@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from racky import values
@@ -13,6 +13,8 @@ from racky.control.parts import Missing
 from racky.control.views import facts
 from racky.control.views.facts import Doc, act
 
+_WHY = {"rate_limit": "your plan reached its limit", "billing_error": "your plan has a payment problem", "authentication_failed": "it needs you to sign in again",
+        "overloaded": "its service is too busy now", "server_error": "its service had a problem"}
 CONTINUE = act("ask", "Continue", args={"text": "Continue from where you stopped."})
 CALLS = {"sign-in": "It goes on from where it stopped as soon as you sign in.", "held": "The others went on.", "stopped": "Nothing that arrived is lost.",
          "limit": "What arrives waits until midnight.", "off": "It is not running, and starts again by itself when this is solved."}   # o que só a pessoa resolve, e o que dizer disso numa notificação
@@ -90,13 +92,27 @@ def needs(look: Look) -> list[Doc]:
     if facts.stopped(look) == facts.LIMIT:
         found.append(need("limit", facts.LIMIT, "warn", act("allow.today", "Allow more today")))
     for notice in look.seen.notices if look.seen else ():
-        drawn = notice.get("alert") in [one.id for one in look.pipeline.alerts]       # na caixa do aviso está a frase inteira
+        if "fix" in notice:
+            found += _fixed(look, notice, need, first)
+            continue
+        drawn = notice.get("alert") in [one.id for one in look.pipeline.alerts]       # na caixa do aviso está o texto inteiro
         node, tab = (notice["alert"], "logs") if drawn else (str(notice.get("node") or first), "data")
-        found.append(need(f"notice:{notice['key']}", words.short(str(notice.get("text") or notice.get("title") or ""), 90), "warn",
+        found.append(need(f"notice:{notice['key']}", words.short(str(notice.get("text") or notice.get("title") or "").partition("\n")[0], 90), "warn",
                           act("notice.seen", "See", args={"id": notice["key"], "node": node, "tab": tab})))
     if gone(look):
-        found.append(need("stopped", f"{who} stopped before the end", "warn", CONTINUE))
+        found.append(need("stopped", words.short(over(look, who).partition(". ")[0], 90), "warn", CONTINUE))
     return found
+
+
+def _fixed(look: Look, notice: Any, need: Callable[[str, str, str, Doc], Doc], first: str) -> list[Doc]:
+    """Um conserto que entrou no ar com o Mac fechado: "See" abre a diferença, e "Go back" o desfaz. Quem já voltou não precisa mais do aviso."""
+    change = next((one for one in look.changes if one.state == "applied" and one.incident == notice["fix"]), None)
+    since = next((one.number for one in look.versions if change and one.change == change.id), 0)
+    if since and any(one.kind == "rollback" and one.number > since for one in look.versions):
+        return []
+    see = act("notice.seen", "See", args={"id": notice["key"], "node": str(notice.get("node") or first), "tab": "fix"})
+    other = facts.undo(look, change) if change else None
+    return [need(f"notice:{notice['key']}", words.short(str(notice.get("text") or ""), 90), "info", see) | ({"other": other} if other else {})]
 
 
 def calls(look: Look) -> dict[str, str]:
@@ -122,6 +138,13 @@ def gone(look: Look) -> bool:
     """O agente parou e deixou alguma coisa pela metade."""
     working = look.session is not None and look.session["state"] in ("starting", "working", "asks")
     return not working and any(stage.name == "stopped" for stage in look.stages.values())
+
+
+def over(look: Look, who: str) -> str:
+    """Por que ele parou, quando se sabe: o limite do plano tem hora para voltar. O Claude Code dá só um código."""
+    why = look.session["text"].strip() if look.session and look.session["state"] == "failed" else ""
+    why = why if " " in why else _WHY.get(why, "")
+    return f"{who} stopped: {why}" if why else f"{who} stopped before the end"
 
 
 def asking(look: Look) -> str:
@@ -166,9 +189,9 @@ def _sign_ins(look: Look) -> list[tuple[str, str, str, Doc]]:
 def _broken(look: Look) -> list[tuple[str, str, str, str, str, str]]:
     """O que parou ou está guardado. Um servidor que não responde volta sozinho: não é pedido para a pessoa."""
     found = []
-    working = look.repair.incident if look.repair else ""
+    mended, working = look.mending
     covered = {change.incident for change in look.ready}
-    solving = {change.node for change in look.ready} | ({look.repair.node} if look.repair else set())
+    solving = {change.node for change in look.ready} | {mended}
     for id, one in (look.seen.open if look.seen else {}).items():
         kind, node, waiting = one.get("kind"), str(one.get("node") or ""), one.get("waiting", 0)
         if kind in ("retry", "sign_in") or id == working or id in covered:
@@ -176,9 +199,9 @@ def _broken(look: Look) -> list[tuple[str, str, str, str, str, str]]:
         if kind == "shape":  # uma linha por app: quem conserta um campo conserta os outros
             if node not in solving:
                 solving.add(node)
-                found.append((f"held:{id}", changed(look, one), "warn", *(("See them", node, f"held:{id}") if waiting else ("See", node, f"fix:{id}"))))
+                found.append((f"held:{id}", changed(look, one), "warn", *((see(waiting), node, f"held:{id}") if waiting else ("See", node, f"fix:{id}"))))
         elif kind in facts.HELD and waiting:
-            found.append((f"held:{id}", waiting_(look, one), "warn", "See them", node, f"held:{id}"))
+            found.append((f"held:{id}", waiting_(look, one), "warn", see(waiting), node, f"held:{id}"))
         elif kind not in facts.HELD:
             found.append((f"stopped:{id}", words.short(str(one.get("title") or "A step stopped"), 100), "bad", "See", node, "logs"))
     return found
@@ -187,6 +210,10 @@ def _broken(look: Look) -> list[tuple[str, str, str, str, str, str]]:
 def rows(look: Look, incident: Any) -> str:
     """"12 orders"."""
     return words.many(incident.get("waiting", 0), *_unit(look, incident))
+
+
+def see(many: int) -> str:
+    return "See it" if many == 1 else "See them"
 
 
 def waiting_(look: Look, incident: Any) -> str:

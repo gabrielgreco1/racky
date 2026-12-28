@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from racky.model import Connector, Node, Pipeline
+from racky.places import repair
+from racky.places.azure import fix
 from racky.places.azure.names import address
 from racky.places.azure.ports import StorageQueue
 from racky.places.base import Item
@@ -55,8 +57,11 @@ def receives(pipeline: Pipeline) -> bool:
 
 
 def parts(pipeline: Pipeline, subscription: str, names: Mapping[str, str], person: Person, memory: int, instances: int) -> list[Part]:
+    """`names` só traz os do conserto (`names.FIX`) quando ele está ligado."""
     at = {what: address(subscription, names, what) for what in names}
-    heavy = long_nodes(pipeline)
+    heavy, fixes = long_nodes(pipeline), fix.JOBS.values() if "queues" in names else ()
+    does = ["Reads and writes its own data and sign-ins", *(["starts the container job"] if heavy else []),
+            *(["leaves orders for the two jobs of the fix, which it cannot start or change"] if fixes else [])]
     return [
         _part("azure", "Resource group", names["group"], "Holds everything below", at["group"]),
         _part("azure_functions", "Function App", names["app"], _does(pipeline), at["app"],
@@ -67,18 +72,44 @@ def parts(pipeline: Pipeline, subscription: str, names: Mapping[str, str], perso
                  f"Runs {_steps(heavy)}, then stops. Starts from the public {_image(heavy)} image", at["job"]),
            _part("azure_container_apps", "Container environment", names["environment"],
                  "Where the job runs. Free while it is empty", at["environment"])] if heavy else ()),
+        *(_fixing(pipeline.name, subscription, names, at) if fixes else ()),
         *_stored(names["storage"], at["storage"]),
         _part("azure_keyvault", "Key Vault", names["vault"], "Holds the sign-ins this pipeline uses", at["vault"]),
         _part("azure_logs", "Log store", names["logs"], "Errors, for 30 days. At most 1 GB a day", at["logs"]),
         _part("azure_monitor", "Monitoring", names["insights"],
               "Sends errors to the log store. Azure may add its own free alert to it", at["insights"]),
         _part("azure_identity", "Identity", names["identity"], "How the pipeline proves who it is, without a password", at["identity"]),
-        _part("azure_identity", "Permissions", "This pipeline",
-              f"Reads and writes its own data and sign-ins{', and starts the container job' if heavy else ''}", at["identity"],
-              grants=[(at[what], role) for what, role in GRANTS if what != "job" or heavy]),
+        _part("azure_identity", "Permissions", "This pipeline", ", and ".join(does), at["identity"],
+              grants=[*((at[what], role) for what, role in GRANTS if what != "job" or heavy),
+                      *((fix.queue(subscription, names, job), fix.ASKS) for job in fixes)]),
         _part("azure_identity", "Permissions", person.name,
               "Lets you see and change the data and sign-ins of this pipeline", at["storage"],
               grants=[(at["storage"], BLOB), (at["storage"], QUEUE), (at["storage"], TABLE), (at["vault"], SECRETS)]),
+    ]
+
+
+def _fixing(pipeline: str, subscription: str, names: Mapping[str, str], at: Mapping[str, str]) -> list[Part]:
+    """O conserto com o Mac fechado. A linha de cada identidade leva as permissões dela nos arquivos e na fila, com o endereço exato."""
+    id, title = fix.role(subscription, pipeline)
+    order = f"An order for the job of the same name waits here. Azure looks every {fix.POLL} seconds"
+    return [
+        _part("azure_container_apps", "Container job", names["think"], "Asks Claude for the fix when something breaks, then turns off",
+              at["think"]),
+        _part("azure_container_apps", "Container job", names["judge"], "Tries the fix on data you already have, with no sign-in, "
+              "then turns off. Azure does not close the internet for it", at["judge"]),
+        _part("azure_container_apps", "Container environment", names["fix"], "Where these two jobs run. Free while it is empty", at["fix"]),
+        _part("azure_storage", "Storage account", names["queues"],
+              f"Only the two queues of the fix. An order that does not start in {repair.WAITS // 60} minutes is erased", at["queues"],
+              f"{at['queues']}/queueServices/default"),
+        *(_part("azure_queue", "Queue", job, order, fix.queue(subscription, names, job)) for job in fix.JOBS.values()),
+        _part("azure_identity", "Identity", names["think_identity"], f"Calls Claude. {repair.ADDS}, and takes orders from its own queue",
+              at["think_identity"], *fix.of_job(subscription, pipeline, names, "think")),
+        _part("azure_identity", "Identity", names["judge_identity"],
+              "Reads and writes only the files of a fix, and takes orders from its own queue", at["judge_identity"],
+              *fix.of_job(subscription, pipeline, names, "judge")),
+        # O Azure pode citar o papel pela assinatura ou pelo grupo do pedido.
+        _part("azure_identity", "Role", title, "Lets who has it read files and add new ones, and nothing else",
+              fix.role_at(subscription, pipeline), f"{at['group']}/providers/Microsoft.Authorization/roleDefinitions/{id}"),
     ]
 
 
@@ -117,8 +148,9 @@ def compare(said: Mapping[str, Any], parts: Sequence[Part], person: Person, ther
 
 def _whose(one: Mapping[str, Any], where: str, parts: Sequence[Part], person: Person) -> int | None:
     """A linha de que este recurso faz parte. Uma permissão é da linha de quem a recebe, e só se o papel é um dos que ela diz."""
-    if _GRANT not in where:
-        return next((place for place, part in enumerate(parts) if not part.grants and where in part.ids), None)
+    exact = next((place for place, part in enumerate(parts) if not part.grants and where in part.ids), None)
+    if exact is not None or _GRANT not in where:
+        return exact
     given = (one.get("after") or {}).get("properties") or {}
     grant = where.partition(_GRANT)[0], str(given.get("roleDefinitionId", "")).rpartition("/")[2].lower()
     whose = person.name if given.get("principalId") == person.id else "This pipeline"

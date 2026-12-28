@@ -34,6 +34,7 @@ struct PipelinePanelArea: View {
                 .focusEffectDisabled()
                 .onKeyPress(.leftArrow) { step(-1) }
                 .onKeyPress(.rightArrow) { step(1) }
+                .accessibilityHidden(true)  // as abas já são botões
         }
         .overlay { if hasKeyboard { Rectangle().strokeBorder(DS.Color.locate, lineWidth: PipelineBoxMetrics.focus).allowsHitTesting(false) } }
         .onChange(of: isFocused) { byKeyboard = isFocused && (byKeyboard || NSApp.currentEvent?.type == .keyDown) }
@@ -42,6 +43,7 @@ struct PipelinePanelArea: View {
         .onChange(of: controller.panelFocus) { (byKeyboard, isFocused) = (true, true) }
         .a11y(.pipelinesPanel, label: page.panel.tabs?.title)
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: page.panel.tabs?.title ?? ""))
     }
 
     private var hasKeyboard: Bool { isFocused && byKeyboard }

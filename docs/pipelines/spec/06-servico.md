@@ -53,7 +53,7 @@ nuvem só saem da pasta `RACKY_CONTROL_PROGRAMS` (programas de mentira). Sem ess
   chaves evitam engano, não ataque.
 - Na nuvem o código do conector roda com os direitos do motor: vê as conexões e o estado DAQUELE pipeline e fala com qualquer endereço. Lá `hosts` é promessa conferida antes no Mac, não muro. Por isso cada
   pipeline tem papel e segredos só dele.
-- Endereço aprovado pode receber qualquer coisa, inclusive a chave.
+- Endereço aprovado pode receber qualquer coisa, inclusive a chave. Numa prova de conserto, não: ali só sai leitura (`control/readonly.py`).
 - A sessão da página é controle do Mac: o chat escreve num agente com terminal.
 - Todos os agentes usam a mesma chave: o registro diz "an agent", não qual.
 - Agente pode rodar, repetir, soltar segurados e pausar o que já foi aprovado. Repetir pode mandar um aviso de novo só para destino sem `once`.
@@ -112,6 +112,7 @@ O que não está aqui é só da pessoa (app e web). "agente" = aceita também `a
 | `question {text, options, node}` · `answer {question, text}` | | agente · **pessoa** | |
 | `fix.start {incident}` | | pessoa | "Fix with Claude" para o que não virou conserto sozinho |
 | `sign_in {provider?, node?, connection?, place?}` | | agente (só pede), pessoa | o agente cria o aviso "needs you"; quem entra é a pessoa → `{"ok", "open": "sign-in/<id>"}` |
+| `ui.open_file {path, line?}` | | pessoa | um arquivo da pasta do pipeline, no editor: o serviço confere o caminho e pede ao app |
 | `notice.seen {id, node, tab}` | | pessoa | o "See" de um aviso: ele sai de Needs You, e a resposta abre a caixa dele, com tudo que ele já disse |
 Em `connections/actions`: `sign_in`, `connection.use {id}`, `connection.remove {connection}` (com `ask` que lista os pipelines que param), `pages.close`,
 `pipeline.adopt {place, account, pipeline}` ("Bring it here", de um pipeline nosso criado de outro Mac).
@@ -135,7 +136,7 @@ $RACKY_HOME/pipelines/
     plans/<id>.json, plans/<id>.zip, plans/<id>/   o plano, o pacote congelado e o molde
     changes/<id>.json, changes/<id>.zip            conserto, mudança ou ajuste proposto, congelado
     repairs/<id>.json, repairs/<id>.zip            o registro do conserto e o código de onde ele partiu: fora da pasta, porque o agente escreve nela
-    repairs/<id>/      code/ (cópia do que está rodando), evidence/, REPAIR.md, SAYS.md; some 30 dias depois de acabar, ou assim que nada do pipeline existe, porque tem linhas de verdade da pessoa
+    repairs/<id>/      code/ (cópia do que está rodando), evidence/, REPAIR.md, SAYS.md; quando quem conserta é a sessão que já trabalha na pasta do pipeline, fica em `.racky/repairs/<id>/` dela: o Codex só escreve na pasta em que nasceu; some 30 dias depois de acabar, ou assim que nada do pipeline existe, porque tem linhas de verdade da pessoa
     build.jsonl        recados, etapas, perguntas e respostas
     who.jsonl          quem aprovou, pausou, soltou, mudou
     view.json          posição das caixas          choice.json    escolha do Claude e da pessoa de onde cada passo roda
@@ -149,6 +150,8 @@ O nome do pipeline é único na casa. Outra pasta com o mesmo nome: `racky pipel
 - Propor congela: `package` monta o zip da pasta (ou da cópia do conserto) em `changes/<id>.zip`. `hash` = SHA-256 inteiro dele. É esse zip que o arnês testou e que vai para `Files`; a pasta não é lida de novo.
 - A tela mostra TODOS os arquivos diferentes do zip que está rodando, inclusive `pipeline.json`, e todo endereço novo em `hosts`. Isso vale igual para um plano: `Planned` guarda os arquivos e os endereços que
   mudaram, `warnings` os diz, e a aba Code mostra o zip congelado, nunca a pasta.
+- `Plan.steps` = o que só a pessoa pode fazer (aceitar os termos do modelo): `{"text", "title", "url"}`, escritos pelo Racky em `racky/places/`. A tela põe o botão `title`, que abre `url` pela `ui.open`; um endereço que não é
+  `https` fica sem botão. O sim que vem da página mostra os textos também no Mac.
 - O pacote só leva `.py` em UTF-8 e sem declarar outra codificação: senão o que a pessoa lê não seria o que o Python roda.
 - **Morrer no meio.** Depois de publicar, a versão no histórico é a última escrita. Sem ela, `absorb` refaz tudo na volta: pasta, registro, o sim da mudança e o que esperava por ela.
 - Mudança só de código (conversa, conector sem login novo, ajuste): `plan.make` faz uma mudança (`kind: "change"`, aba "Change", botão "Approve and use it"), igual nos quatro lugares, em segundos. Fonte nova com
@@ -156,7 +159,8 @@ O nome do pipeline é único na casa. Outra pasta com o mesmo nome: `racky pipel
 - Aprovado: publica, solta os segurados, aplica na pasta do pipeline. Arquivo igual ao da base = escreve. Mudou nesse meio tempo = junta com `git merge-file`; conflito = fica o da pessoa, e a tela avisa.
 - **Desfazer sem querer.** Antes de todo plano e mudança, compara o resumo de cada arquivo com `versions.jsonl`. Arquivo que volta a um conteúdo antigo: primeira linha do plano, em warn: "Undoes the fix of Dec 23
   to shopify", com o botão "Keep the fix".
-- Conserto feito na nuvem com o app fechado: `meta/code` mudou. O serviço baixa aquele zip, põe em `versions.jsonl` e aplica na pasta como um conserto aprovado, antes de aceitar plano ou mudança.
+- Conserto feito na nuvem com o app fechado: `meta/code` mudou. O serviço baixa aquele zip, põe em `versions.jsonl` e aplica na pasta como um conserto aprovado, antes de aceitar plano ou mudança. Cria também a mudança
+  (`by: "cloud"`, `state: "applied"`), com a diferença: é o que a aba Fix mostra e o que "Go back" desfaz. Não solta nada: o motor de lá já soltou.
 - Versão nova que falha ao abrir: o motor segue na anterior e abre incidente.
 
 ## Planos (`control/plans.py`, `control/approvals.py`)
@@ -204,7 +208,7 @@ e nunca é reenviado. Arquivo grande vai por caminho em `tmp/`, nunca dentro do 
 | `notify {title, text, open}` | notificação do macOS; `open` é um tópico |
 | `person.confirm {title, lines}` → `{ok}` | mostra o que será feito e pede Touch ID ou a senha do Mac |
 `session` nestes pedidos é o id que `session.start` devolveu ou o `terminal` que veio em `/api/cli`: o app acha a sessão pelos dois.
-O app empurra: `POST /api/bridge/push {"topic", "doc"}` com `chat/<id>`, `sessions`, `computers`, `status` e `session/<id>` = `{"state": "starting"|"working"|"idle"|"asks"|"failed"|"ended", "terminal", "text", "said"}` (`said` = a última
+O app empurra: `POST /api/bridge/push {"topic", "doc"}` com `chat/<id>`, `sessions`, `computers`, `status` e `session/<id>` = `{"state": "starting"|"working"|"idle"|"asks"|"failed"|"ended", "terminal", "text", "said"}` (em `failed`, `text` é o motivo, como o limite do plano e a hora em que volta: a tela o mostra com "Continue"; `said` = a última
 fala do agente), a cada mudança.
 
 `sessions` e `computers` = `{"rows": [...]}` e `{"items": [...]}`, no formato de `05-telas.md`. `status` = `{"computers": 1` (só os da nuvem), "agents": [{"id": "claude"|"codex", "title": "Claude Code", "text": "Your Claude plan",
@@ -227,7 +231,7 @@ data, `for: [{"pipeline", "app", "hosts"}]` e em que lugares vale.
   `create(secrets)`. Chave e provedor que não troca: copiados, com linha própria no plano.
 - **Entrar de novo** vale para onde a fonte roda: na nuvem o serviço grava com `connect(deployment).secrets.put`, põe `source/<id>` em `ok` e a fonte recomeça. Só então a tela diz "Connected".
 - Sair (`connection.remove`): apaga do cofre e das nuvens onde foi copiada; os pipelines que a usam mostram "needs you".
-- Depois do login, o serviço lê sozinho uma página de verdade, compara com `gives` e guarda o que veio: tabela, linhas, porcentagem preenchida de cada coluna. É a etapa `real test`.
+- Depois do login, o serviço lê sozinho uma página de verdade, compara com `gives` e guarda o que veio: tabela, linhas, porcentagem preenchida de cada coluna. É a etapa `real test`. Nenhuma linha não prova nada: a etapa fica como estava.
 
 ## `racky pipeline` (`control/cli.py`)
 O comando em Swift é um cano: acha a porta em `service.json` (só manda a chave se `service.lock` está preso e o `pid` vive), manda `args` para `/api/cli`, imprime e sai com o código. Serviço parado: pede ao app
@@ -239,8 +243,9 @@ racky pipeline apps [<palavras>|<app>]   o que o Racky já conecta e as conexõe
 racky pipeline guide [<página>]          pipeline, modes, alerts, steps, connector, site, cloud, repair
 racky pipeline check [<name>]            "To build (normal while you work)" sai 0; "Wrong (fix now)" sai 1; sempre com o id do nó
 racky pipeline ask "<pergunta>" [--options "A|B"] [--node ..]
+racky pipeline brief <nó>                o recado inteiro para quem constrói uma parte: pasta, pedido e respostas como a pessoa escreveu, colunas, vizinhos, o que ler, quando acabou
 racky pipeline connector new <app> [--site <endereço>] | check <app> | try <app> [--live] | remove <app>
-racky pipeline site <nó> <endereço>      abre com o login guardado e lista os pedidos que trouxeram dado, com o JSON, foto e HTML
+racky pipeline site <nó> <endereço>      abre com o login guardado, ou sem nenhum se o app não é um site com login, e lista os pedidos que trouxeram dado, com o JSON, foto e HTML; sem JSON, o texto da página
 racky pipeline logo <app> --from <url>   o único jeito de pôr um logo
 racky pipeline note "<título>" [--text ..] [--app <nó>] [--stage docs|failed] [--idea]      --idea: oferece um passo em Add a step
 racky pipeline connect [<conexão>]       pede na tela os logins que faltam, um por conta; volta na hora
@@ -280,11 +285,13 @@ Claude to continue."
 3. Abre uma sessão própria nessa pasta (`mode: "repair"`), com primeira mensagem fixa que só tem nomes nossos. Ela só lê e escreve arquivos dali: sem terminal, sem rede, sem outras ferramentas. O agente muda `code/`, escreve
    `SAYS.md` (uma frase para a pessoa) e termina a vez.
 4. É o SERVIÇO que roda o arnês, no sandbox do Mac, e devolve o resultado na mesma sessão. Até 6 voltas ou 20 minutos.
-   - Fonte: roda o `fetch` novo de verdade (só leitura, login guardado), do começo e com o `cursor` do código velho, e compara a SAÍDA com a última corrida boa: pelo menos 90% das mesmas chaves, as mesmas colunas
+   - Fonte: roda o `fetch` novo de verdade (login guardado; `readonly.py` só deixa sair leitura: GET sem dado de linha, e POST igual ao que o código aprovado já fazia; o que não pôde sair é provado só com amostras e espera a pessoa), do começo e com o `cursor` do código velho, e compara a SAÍDA com a última corrida boa: pelo menos 90% das mesmas chaves, as mesmas colunas
      preenchidas, todas as conferências. Coluna que mudou na maioria das linhas iguais reprova (o site diz "Handed over", o código continua dando `DELIVERED`).
    - O que esperava numa fonte: um aviso passa de novo pelo código novo. Uma linha de PÁGINA foi guardada como a busca velha a leu, e limpar de novo não a conserta: ela passa se está certa, ou se a busca
      nova traz o mesmo registro certo, que anda no lugar dela (não vale para `bug`, `crash` e `sign_in`, como em `newer.py`). Busca que não leu tudo: "can only be read again after this goes live", e espera a pessoa.
    - Passo: os segurados, as amostras e as entradas da última corrida boa, no código velho e no novo. Nenhuma linha boa muda, o corte de linhas fica dentro de 10%.
+   - Passo com `ctx.again`: a história e a última corrida boa andam também até as datas marcadas (até 12), nos dois códigos. Tirar a chamada, mudar a data ou o que muda naquele dia reprova. Se nenhuma linha
+     tem data que ainda vem, não dá para comparar: espera a pessoa.
    - As travas moram só em `racky/repair/locks.py`: recebem arquivos e linhas e dizem, numa frase cada, o que não passa (`bad`) ou só passa com a pessoa lendo (`waits`). `judge.py` roda os dois códigos no sandbox e as chama.
    - Os dois: `tests/`, nenhuma conferência some ou afrouxa, `key`, `needed` e `auth` iguais. `hosts` novo é permitido, aparece em destaque e nunca é automático.
    - Endereço novo é testado só com amostras, com login ou sem: o código pode trazer linhas escritas nele, e nada sai para lá antes do sim. Código novo de `write`, e tudo que as travas acham novo mas não errado, passa e espera a pessoa:
@@ -293,17 +300,19 @@ Claude to continue."
 5. Passou: vira mudança (`changes/<id>`, "Fix ready"), Needs You, notificação. A pessoa aprova: publica, solta os segurados, aplica na pasta.
 6. **`auto_fix`** só aplica se, além do passo 4: mudou só o arquivo do nó que quebrou; nenhum `import` novo; nenhuma chamada nova a `ctx.http.post|put|patch|delete`, `ctx.dial`, `ctx.values` ou `ctx.now`; endereços iguais; no
    máximo 3 por dia. Senão espera a pessoa. Cada um aplicado fica na tela com o diff até ela abrir, com "Go back" ao lado. Ligar pede confirmação. O liga/desliga mora em `meta/auto_fix` do lugar, com quem ligou e quando,
-   nunca na pasta do pipeline.
+   nunca na pasta do pipeline. **"Go back" de um conserto que entrou sozinho é um não que fica:** o próximo daquela parte, para o mesmo tipo de incidente, espera a pessoa ("you went back from the last fix of this part"). O serviço
+   grava `asks` = `{"<nó>": ["<tipo>"]}` na mesma ficha, antes de voltar (`racky/engine/asks.py`). Sai quando ela aprova um conserto daquela parte, ou desliga e liga de novo.
 7. Conserto pedido no terminal da pessoa ("fix hotel-prices"): `racky pipeline fix start|try|propose`, com as mesmas travas. Duas horas sem um `try` = acabou.
 
-**Com o Mac fechado**, se a pessoa pôs um teto por dia, quem conserta é a própria nuvem, com as mesmas travas: `08-conserto-na-nuvem.md`, a parte dela ainda não escrita. O serviço grava `meta/app` a cada minuto (a nuvem só começa 10 minutos depois da
-última), não começa outro enquanto `fix/<id>` está `thinking` ou `judging`, traz o que ficou `ready` para `changes/` e mostra o que foi `applied` com o diff e "Go back".
+**Com o Mac fechado**, se a pessoa pôs um teto por dia, quem conserta é a própria nuvem, com as mesmas travas: `08-conserto-na-nuvem.md`. Escrito e testado com um modelo de mentira e nuvens de mentira; ainda não rodou numa nuvem de verdade. O serviço grava `meta/app` a cada minuto (a nuvem só começa 10 minutos depois da
+última), não começa outro enquanto `fix/<id>` está `thinking` ou `judging` (e para o deste Mac se os dois nasceram juntos), traz o que ficou `ready` para `changes/` e mostra o que foi `applied` com o diff e "Go back".
+Quem lê o que ela deixou é `away.py`: confere caminho, tamanho, travas e SHA-256, e não roda nada. Um incidente que a nuvem já tentou hoje, ou com este mesmo código, não é tentado de novo sozinho: "Fix with Claude" espera o clique.
 
 ## Arquivos e donos
 De todos: `gate.py server.py stream.py` · `parts.py` (o que cada peça promete às outras: comece por ele) · `store.py` · `look.py` (a foto de um pipeline, de onde sai toda tela) · `jobs.py` · `words.py` · `folder.py` ·
 `views/shapes.py views/layout.py`.
 Cada peça é uma classe `X(parts)`: `service.py __main__.py` · `watch.py reader.py peek.py` · `actions.py approvals.py` · `views/*.py` · `bridge.py vault.py chat.py` · `signin.py connections.py` · `plans.py changes.py` ·
-`fix.py dossier.py` · `harness.py judge.py story.py reading.py paper.py` · `computers.py` · `agents.py cli.py guide.py apps.py`. Uma peça fala com outra por `parts`.
+`fix.py away.py dossier.py` · `harness.py judge.py story.py reading.py readonly.py codes.py paper.py` · `computers.py` · `agents.py cli.py guide.py apps.py`. Uma peça fala com outra por `parts`.
 
 ## Testes
 Cada peça sozinha numa casa de mentira (`tests/helpers_control.py`: disco de verdade, um dublê conferido no lugar das outras). Todas juntas: servidor de verdade numa porta livre, lugar do Mac numa pasta

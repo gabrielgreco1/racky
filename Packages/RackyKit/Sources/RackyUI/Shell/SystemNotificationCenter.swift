@@ -5,7 +5,7 @@ import UserNotifications
 
 /// Implementação real de `NotificationCentering` (06 §3.5, 03 §9.2): `UNUserNotificationCenter` com delegate.
 /// **Nunca** pede autorização por conta própria: `authorization()` só lê o estado e `requestAuthorization()` só roda
-/// quando o usuário aperta `Allow Notifications` em Settings › Notifications. Só existe dentro do app com bundle;
+/// quando o usuário aperta `Allow Notifications` em Settings › Notifications ou aprova o primeiro pipeline. Só existe dentro do app com bundle;
 /// testes e o modo `RACKY_NOTIFICATIONS=fake` usam `RecordingNotificationCenter`.
 // SAFETY: o único estado mutável (`handler`, `installed`) fica atrás de `Mutex`; `UNUserNotificationCenter` é thread-safe.
 nonisolated final class SystemNotificationCenter: NSObject, NotificationCentering, UNUserNotificationCenterDelegate, @unchecked Sendable {

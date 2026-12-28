@@ -66,8 +66,10 @@ Do Mac: `connect(deployment)` monta o MESMO `Place` com o login da pessoa. É as
 - `job` sem navegador usa `python:3.14-slim` do Docker Hub, nos três. `browser` usa a imagem pública do Playwright na versão fixa. O código vem de `Files`, então trocar código não
   refaz imagem. A imagem do Playwright só existe no plano quando algum nó pede. Roda `python -m racky.places.<lugar>.entry job`.
 - O Cloud Run não aceita imagem de `mcr.microsoft.com`: no Google ela passa por um repositório do Artifact Registry do projeto, com linha própria no plano. Preferir o que não precisa de build.
-- **Conserto na nuvem** (`limits.repair_usd_per_day` acima de 0; ainda não escrito, nada disto existe em `racky/places/`): duas identidades a mais, `@think` e `@judge`, como diz `08-conserto-na-nuvem.md`. Sem teto, nada disso existe na conta. O plano mostra o
-  teto por dia e o passo que só a pessoa faz uma vez (liberar o modelo na conta).
+- **Conserto na nuvem** (`limits.repair_usd_per_day` acima de 0; `racky/places/repair.py` e cada nuvem): duas identidades a mais, `@think` e `@judge`, como diz `08-conserto-na-nuvem.md`. Sem teto, nada disso existe na conta. O plano mostra o
+  teto por dia e, em `Plan.steps`, o que só a pessoa faz uma vez (aceitar os termos do modelo). Na AWS, guardar as mensagens por 30 dias, que o modelo pede, é uma linha do plano: o Racky liga depois do sim, e fica ligado depois de apagar. Escrito e testado com um modelo de mentira e nuvens de mentira; ainda não rodou numa nuvem de verdade.
+  No Google e no Azure o juiz tem internet; na AWS não. O papel do Google é do projeto e fica depois de apagar. No Azure, sem o modelo publicado, nada é criado: o plano diz como publicar, e a pessoa planeja de novo. O motor
+  nunca grava em `code/`: quem publica um conserto é o `@think`, que lê `code/` e cria a versão nova (`08`, "Publicar"). Em `crashes`, `where` pode ser `@think` ou `@judge`.
 
 ## Particular
 - **AWS** (nota `aws.md`): dois moldes, `racky-<nome>-data` (o bucket e a tabela: o que fica quando a pessoa guarda os dados) e `racky-<nome>-app` (o resto). Function URL precisa das DUAS permissões. Falha parcial de lote devolve

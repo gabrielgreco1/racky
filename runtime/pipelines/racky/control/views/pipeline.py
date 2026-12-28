@@ -39,6 +39,8 @@ def _badge(look: Look) -> Doc:
         return {"text": "Running", "tone": "neutral"}
     if look.repair:
         return {"text": f"{words.AGENTS.get(look.repair.agent, 'Claude').split(',')[0]} is fixing it", "tone": "ai"}
+    if look.mending[0]:
+        return {"text": facts.IN_CLOUD, "tone": "ai"}
     if home.needs(look):
         return {"text": "Waiting for you", "tone": "info"}
     return steps.badge(look)
@@ -81,10 +83,10 @@ def _notice(look: Look) -> Doc | None:
     for id, one in seen.open.items():
         title, node, waiting = words.short(str(one.get("title") or ""), 160), one.get("node"), one.get("waiting", 0)
         if one.get("kind") == "shape":
-            see = ("See them", f"held:{id}") if waiting else ("See", f"fix:{id}")
+            see = (home.see(waiting), f"held:{id}") if waiting else ("See", f"fix:{id}")
             return warn(f"{home.changed(look, one)}. {home.without(look, one)}".rstrip(), act("ui.select", see[0], args={"node": node, "tab": see[1]}))
         if one.get("kind") in facts.HELD and waiting:
-            return warn(f"{home.waiting_(look, one)}. {title}.", act("ui.select", "See them", args={"node": node, "tab": f"held:{id}"}))
+            return warn(f"{home.waiting_(look, one)}. {title}.", act("ui.select", home.see(waiting), args={"node": node, "tab": f"held:{id}"}))
         if one.get("kind") not in (*facts.HELD, "sign_in") and look.pipeline.mode == "live":
             rest = f" {words.many(waiting, 'row')} {'is' if waiting == 1 else 'are'} waiting and nothing was lost." if waiting else " Nothing was lost."
             return warn(f"{title}.{rest}", act("ui.select", "See", args={"node": node, "tab": "logs"}))

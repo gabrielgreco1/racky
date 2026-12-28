@@ -13,6 +13,7 @@ import datetime as dt
 import json
 import re
 import urllib.parse
+from collections.abc import Callable
 from typing import Any, Protocol
 
 from tests.fakes.gcp.firestore import only
@@ -27,7 +28,8 @@ _ROBOT = "ya29.of-the-account."
 _ROOT = f"projects/{PROJECT}"
 _NEEDS = {"firestore": "firestore", "storage": "storage", "pubsub": "pubsub", "secrets": "secretmanager", "run": "run", "run_v1": "run",
           "monitoring": "monitoring", "scheduler": "cloudscheduler", "artifacts": "artifactregistry", "iam": "iam", "logs": "logging",
-          "sql": "sqladmin", "bigquery": "bigquery", "agents": "workloadidentity"}
+          "sql": "sqladmin", "bigquery": "bigquery", "agents": "workloadidentity",
+          "aiplatform": "aiplatform"}
 _QUOTA = {"firestore", "secrets", "run", "run_v1", "monitoring", "scheduler", "artifacts", "logs", "sql"}
 ROLES = {
     "roles/owner": set(),  # o da pessoa: o dela não é conferido
@@ -35,20 +37,23 @@ ROLES = {
     "roles/pubsub.publisher": {"pubsub.topics.publish"},
     "roles/pubsub.subscriber": {"pubsub.subscriptions.consume"},
     "roles/storage.objectViewer": {"storage.objects.get", "storage.objects.list"},
+    "roles/storage.objectCreator": {"storage.objects.create"},
     "roles/storage.objectUser": {"storage.objects.get", "storage.objects.list", "storage.objects.create", "storage.objects.delete"},
     "roles/secretmanager.secretAccessor": {"secretmanager.versions.access"},
     "roles/secretmanager.secretVersionManager": {f"secretmanager.versions.{verb}" for verb in ("add", "destroy", "get", "list")},
-    "roles/run.jobsExecutorWithOverrides": {"run.jobs.runWithOverrides", "run.executions.cancel"},
+    "roles/run.jobsExecutor": {"run.jobs.run", "run.executions.cancel"},
+    "roles/run.jobsExecutorWithOverrides": {"run.jobs.run", "run.jobs.runWithOverrides", "run.executions.cancel"},
     "roles/run.viewer": {"run.jobs.get", "run.executions.get", "run.services.get"},
     "roles/run.servicesInvoker": {"run.routes.invoke"},
     "roles/iam.serviceAccountTokenCreator": {"iam.serviceAccounts.getOpenIdToken"},
 }
-_MOMENT = {"etag", "revision", "ready", "generation", "client.knative.dev/nonce", "next", "lastAttemptTime", "status"}
+_MOMENT = {"etag", "revision", "ready", "generation", "client.knative.dev/nonce", "resourceVersion", "next", "lastAttemptTime", "status"}
 _NAMES = {  # o que cada nome aceita
     "serviceAccounts": r"[a-z][a-z0-9-]{4,28}[a-z0-9]", "b": r"(?!goog)(?!.*g[o0]{2}g)[a-z0-9][a-z0-9_.-]{1,61}[a-z0-9]",
     "databases": r"\(default\)|[a-z][a-z0-9-]{2,61}[a-z0-9]", "topics": r"(?!goog)[A-Za-z][\w.~+%-]{2,254}", "secrets": r"[\w-]{1,255}",
     "subscriptions": r"(?!goog)[A-Za-z][\w.~+%-]{2,254}", "repositories": r"[a-z]([a-z0-9-]{0,61}[a-z0-9])?",
     "services": r"[a-z]([a-z0-9-]{0,47}[a-z0-9])?", "jobs": r"[a-z]([a-z0-9-]{0,61}[a-z0-9])?", "clocks": r"[\w-]{1,500}",
+    "roles": r"[\w.]{3,64}",
 }
 
 
@@ -78,6 +83,7 @@ class Cloud(FakeGoogle):
         self.regions = [REGION, "southamerica-east1"]
         self.containers: Containers = containers(self)
         self.operations: dict[str, dict[str, Any]] = {}
+        self.claude: Callable[[dict[str, Any]], Any] = lambda body: {}  # o que o modelo responde
         self._etag = 0
 
     # Para os testes ----------------------------------------------------------------------------------------------------------------
@@ -207,12 +213,18 @@ class Cloud(FakeGoogle):
             bucket = parts[4 if upload else 3]
             file = asked.query["name"] if upload else urllib.parse.unquote(parts[5]) if len(parts) > 5 else ""
             full = f"projects/_/buckets/{bucket}/objects/{file}" if file else f"projects/_/buckets/{bucket}"
+            if file and asked.method == "GET" and file not in self.objects.get(bucket, ()):  # só quem lista fica sabendo que ele não existe
+                return [("storage.objects.get", f"b/{bucket}", full),
+                        ("storage.objects.list", f"b/{bucket}", f"projects/_/buckets/{bucket}")]
             verbs = ["create", *(["delete"] if file in self.objects.get(bucket, ()) else [])] if upload else \
                 ["delete"] if asked.method == "DELETE" else ["get" if file else "list"]
             return [(f"storage.objects.{verb}", f"b/{bucket}", full) for verb in verbs]
+        if service == "aiplatform":
+            return [("aiplatform.endpoints.predict", "", "")]
         verb = {"publish": "pubsub.topics.publish", "access": "secretmanager.versions.access", "addVersion": "secretmanager.versions.add",
                 "GET versions": "secretmanager.versions.list", "destroy": "secretmanager.versions.destroy",
-                "run": "run.jobs.runWithOverrides", "cancel": "run.executions.cancel"}.get(name)
+                "run": f"run.jobs.run{'WithOverrides' if name == 'run' and asked.json() else ''}",
+                "cancel": "run.executions.cancel"}.get(name)
         if service == "run" and not verb and "/executions/" in path:
             verb = "run.executions.get"
         at = 6 if service == "run" else 4
@@ -223,10 +235,15 @@ class Cloud(FakeGoogle):
             for one in self.policies.get(place, {}).get("bindings", ()):
                 when = one.get("condition", {}).get("expression", "")
                 member = f"serviceAccount:{account}"
-                if permission in ROLES[one["role"]] and member in one["members"] and _holds(when, full):
+                if permission in self._allows(one["role"]) and member in one["members"] and _holds(when, full):
                     if self.now() >= self.since[place, one["role"], member, when] + self.lag:
                         return True
         return False
+
+    def _allows(self, role: str) -> set[str]:
+        """Os papéis que o projeto criou são `projects/<projeto>/roles/<nome>`. Apagado, um deles não dá mais nada."""
+        made = self.things.get(role.removeprefix(f"{_ROOT}/"), {}) if role.startswith(f"{_ROOT}/") else {}
+        return set() if made.get("deleted") else set(made.get("includedPermissions", ())) or ROLES.get(role, set())
 
     def _policy(self, key: str, verb: str, asked: Asked) -> Any:
         held = self.policies.setdefault(key, {"etag": self._tag(), "bindings": []})
@@ -245,7 +262,7 @@ class Cloud(FakeGoogle):
         for one in new.get("bindings", ()):
             if "condition" in one and new.get("version") != 3:
                 raise Wrong(400, "INVALID_ARGUMENT", "Policies with conditions must have version 3.")
-            if one["role"] not in ROLES:
+            if one["role"] not in ROLES and not self._allows(one["role"]):
                 raise Wrong(400, "INVALID_ARGUMENT", f"Role {one['role']} is not supported for this resource.")
             for member in one["members"]:
                 if member.startswith("serviceAccount:"):
@@ -312,6 +329,8 @@ class Cloud(FakeGoogle):
             taken = f"Service account {body['accountId']} already exists within project {_ROOT}."
             return self._make(f"serviceAccounts/{email}", {**body["serviceAccount"], "name": f"{_ROOT}/serviceAccounts/{email}",
                                                            "email": email, "projectId": PROJECT}, taken)
+        if path.startswith(f"v1/{_ROOT}/roles"):
+            return self._roles(asked, path)
         key, verb = _split(path, rf"v1/projects/(?:{PROJECT}|-)/(serviceAccounts/[^/:]+)(?::(\w+))?")
         if key not in self.things:
             raise Wrong(404, "NOT_FOUND", f"Unknown service account: {key}")
@@ -321,6 +340,26 @@ class Cloud(FakeGoogle):
             self._drop(key)
             return {}
         return self.things[key]
+
+    def _roles(self, asked: Asked, path: str) -> Any:
+        """Um papel apagado ainda aparece, segura o nome por semanas e pode voltar."""
+        key, verb = _split(path, rf"v1/{_ROOT}/(roles(?:/[^/:]+)?)(?::(\w+))?")
+        if (asked.method, key) == ("POST", "roles"):
+            body = asked.json()
+            only(body, "roleId", "role")
+            only(body["role"], "title", "description", "includedPermissions", "stage", "name", "etag")
+            return self._make(f"roles/{body['roleId']}", {**body["role"], "name": f"{_ROOT}/roles/{body['roleId']}"},
+                              f"A role named {body['roleId']} in {_ROOT} already exists.")
+        role = self._found(key)
+        if verb == "undelete" and not role.pop("deleted", False):
+            raise Wrong(400, "FAILED_PRECONDITION", "The role is not deleted.")
+        return role
+
+    def _aiplatform(self, asked: Asked, path: str) -> Any:
+        """O Claude servido pelo Google: só no endereço exato do modelo."""
+        if (asked.method, path) != ("POST", f"v1/{_ROOT}/locations/global/publishers/anthropic/models/claude-opus-5-6:rawPredict"):
+            raise Wrong(404, "NOT_FOUND", path)
+        return self.claude(asked.json())
 
     def _projects(self, asked: Asked, path: str) -> Any:
         if path == "v1/projects":

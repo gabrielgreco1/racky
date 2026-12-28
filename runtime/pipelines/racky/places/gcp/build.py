@@ -17,15 +17,15 @@ from racky.engine import swap
 from racky.engine.opening import GOODBYE, opening
 from racky.http import Client, Unreachable
 from racky.model import Pipeline
-from racky.places import package
+from racky.places import package, repair
 from racky.places.base import CommandFailed, Deployment, NotApproved, Plan, Save, Say, Unfinished
 from racky.places.gcp import listing, look, planner, record
 from racky.places.gcp.containers import NONCE
 from racky.places.gcp.crashes import crashes
-from racky.places.gcp.look import KINDS, Thing, World
+from racky.places.gcp.look import KINDS, SHARED, Thing, World
 from racky.places.gcp.names import webhook
 from racky.places.gcp.planner import Draft
-from racky.places.gcp.recipe import APIS, CLOCK, HOME, IMAGES, RIGHTS, RUN, Act
+from racky.places.gcp.recipe import APIS, CLOCK, HOME, IMAGES, LAST, RIGHTS, RUN, Act
 from racky.places.gcp.session import PATIENCE, Order, Session, reason
 from racky.ports import Place, PlaceError, Unavailable
 
@@ -51,7 +51,8 @@ class Build:
         draft = planner.again(self._google, self._pipeline, self._content, plan)
         self._session.check(draft.commands())
         self._running = draft.live.code
-        self._things |= {thing: "made" for thing in listing.lines(draft.recipe) if thing[0] != "database" and draft.world.get(*thing) is not None}
+        self._things |= {thing: "made" for thing in listing.lines(draft.recipe)
+                         if thing[0] not in SHARED and draft.world.get(*thing) is not None}
         try:
             self._everything(draft, sign_ins)
         except PlaceError as error:
@@ -81,6 +82,7 @@ class Build:
         if not draft.live.paused:
             self._say("Waiting for the clock to wake the pipeline. This takes up to a minute")
             self._wait_for_clock(place, tick)
+        self._stage(draft, LAST)
         self._clean(place, draft)
         self._state = "ready"
         self._patiently(lambda: record.write(place.files, self._made()))
@@ -185,12 +187,20 @@ class Build:
                 self._session.sleep(5)
             if self._session.now() >= until:
                 self._say(f"The app behind {source} may still have the old address. Take it out there.")
+        if any(kind == "job" for kind, _ in draft.stale) and f"job:{repair.THINK}" not in self._names:
+            self._drop_repairs(place)
         for thing, orders in draft.stale.items():
             self._say(f"Removing the {KINDS[thing[0]].title} {thing[1]}")
             for order in orders:
                 self._change(order)
             self._things.pop(thing, None)
             self._save(self._made())
+
+    def _drop_repairs(self, place: Place) -> None:
+        """Desligado o conserto, saiu também a regra que apagava estes arquivos. Vem antes dos comandos: quem parar no meio volta aqui."""
+        for folder in repair.KEEP_DAYS:
+            while some := self._patiently(functools.partial(place.files.list, folder)):
+                self._patiently(functools.partial(place.files.delete, [one.key for one in some]))
 
     # A conferência -----------------------------------------------------------------------------------------------------------------
     def _check(self, place: Place) -> None:
@@ -283,7 +293,7 @@ class Build:
 def _doing(act: Act, order: Order) -> str:
     title = f"{KINDS[act.kind].title} {act.name}"
     if act.grant:
-        return f"Giving a permission on the {title}"
+        return f"{'Taking back' if act.leaves else 'Giving'} a permission on the {title}"
     if act.kind == "documents":
         return "Telling Firestore to delete what expired"
     if act.stage == RUN:

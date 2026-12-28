@@ -7,6 +7,7 @@ import json
 import random
 import threading
 import unittest
+from dataclasses import replace
 
 from racky.engine.kit import Kit
 from racky.engine.rows import Rows, Table, Word, changed, line, row_key, tell
@@ -98,6 +99,41 @@ class LastWord(unittest.TestCase):
                 self.assertEqual(({k: v for k, v in doc["row"].items() if k != "id" and v is not None}, doc["deleted"]), expected, words)
                 self.assertEqual(shown(*order, *order), doc)  # dizer tudo outra vez não muda nada
 
+    def test_saying_the_same_thing_again_is_not_a_correction(self):
+        doc = shown(word("shop", 10, phone="1", city="Rio"), word("chat", 20, phone="2"), word("shop", 30, phone="1", city="Recife"))
+        self.assertEqual((doc["row"]["phone"], doc["row"]["city"], doc["from"]["phone"]), ("2", "Recife", ["chat", 20]))
+        self.assertEqual(tell(doc, [word("shop", 40, phone="3")], KEY)["row"]["phone"], "3")  # agora mudou: é uma palavra nova
+        back = shown(word("shop", 10, phone="1"), word("shop", 15, phone="9"), word("chat", 20, phone="2"), word("shop", 30, phone="1"))
+        self.assertEqual(back["row"]["phone"], "1")  # disse outra coisa no meio: voltar atrás também é mudar
+
+    def test_a_new_order_that_carries_the_old_phone_is_not_a_correction(self):
+        doc = shown(word("shop.customers", 5, phone="1"), word("chat", 20, phone="2"),
+                    *(word(f"shop.orders:{number}", 30 + number, phone="1", total=str(number)) for number in range(20)))
+        self.assertEqual((doc["row"]["phone"], doc["row"]["total"]), ("2", "19"))
+        self.assertEqual(tell(doc, [word("shop.orders:77", 90, phone="3")], KEY)["row"]["phone"], "3")
+        self.assertEqual(shown(word("shop.customers", 5, phone="1"), *(word(f"shop.orders:{number}", 6 + number, phone="7") for number in range(4)), word("chat", 20, phone="2"),
+                               *(word(f"shop.orders:{number}", 30 + number, phone="1") for number in range(4, 20)))["row"]["phone"], "1")  # a loja tinha mudado, e voltou
+
+    def test_what_is_repeated_is_not_forgotten_nor_deleted_by_an_old_notice(self):
+        doc = shown(word("shop.orders:1", 10, phone="1"), word("shop.orders:1", 30, phone="1"), word("shop.orders:1", 20, deleted=True))
+        self.assertEqual((doc["row"]["phone"], doc["from"]["phone"]), ("1", ["shop", 30]))  # disse de novo depois de apagado: vale, desde aí
+        self.assertTrue(tell(doc, [word("shop.orders:1", 30, deleted=True)], KEY)["deleted"])
+        rows = [word("chat", 12, phone="2")]
+        for turn in range(20):  # um cadastro que se repete todo dia, entre pedidos com outros telefones
+            rows += [word("shop.people:1", 1 + turn * 10, phone="1"), word(f"shop.people:{turn + 2}", 13 + turn * 10, phone=str(turn + 20))]
+        self.assertEqual(shown(*rows, word("chat", 500, phone="5"), word("shop.people:1", 501, phone="1"))["row"]["phone"], "5")
+
+    def test_the_same_money_again_is_not_a_correction(self):
+        words = [word("shop", 10, total="249.9"), word("bank", 20, total="200"), word("shop", 30, total="249.90")]
+        self.assertEqual(tell({}, words, KEY, {"total": "decimal"})["row"]["total"], "200")
+        self.assertEqual(tell({}, words, KEY, {"total": "text"})["row"]["total"], "249.90")
+
+    def test_a_row_kept_by_the_version_before_goes_on(self):
+        old = {"row": {"id": "1", "phone": "1"}, "v": 5, "deleted": False, "trace": {}, "gone": {}, "from": {"id": ["shop", 30], "phone": ["shop", 30]},
+               "said": {"id": {"shop": 30, "chat": 20}, "phone": {"shop": 30, "chat": 20}}, "under": {"id": {"chat": "1"}, "phone": {"chat": "2"}}}
+        self.assertEqual(tell(old, [word("chat", 25, phone="2")], KEY)["row"]["phone"], "1")  # a hora que ela tinha vale como está
+        self.assertEqual(tell(old, [word("shop", 40, phone="1"), word("chat", 35, phone="3")], KEY)["row"]["phone"], "3")
+
     def test_the_same_money_written_differently_is_not_a_change(self):
         types = {"total": "decimal", "code": "text"}
         self.assertEqual(changed({"row": {"total": "249.9", "code": "1.0"}}, {"row": {"total": "249.90", "code": "1.00"}}, types), {"code"})
@@ -108,13 +144,48 @@ def simple(words: list[Word]) -> tuple[dict, bool]:
     for one in words:
         if one.deleted:
             gone[one.who] = max(one.at, gone.get(one.who, -1))
-    last: dict[str, dict[str, tuple[float, object]]] = {}
+    told: dict[str, dict[str, list[tuple[float, object]]]] = {}
     for one in sorted(words, key=lambda one: one.at):
         if not one.deleted and one.at > gone.get(one.who, -1):
             for name, value in one.values.items():
-                last.setdefault(name, {})[one.who] = (one.at, value)
-    row = {name: max((value is not None, at, who, value) for who, (at, value) in told.items())[3] for name, told in last.items() if name != "id"}
-    return {name: value for name, value in row.items() if value is not None}, bool(gone) and not last
+                told.setdefault(name, {}).setdefault(one.who, []).append((one.at, value))
+    row = {name: newest(told[name]) for name in told.keys() - {"id"}}
+    return {name: value for name, value in row.items() if value is not None}, bool(gone) and not told
+
+
+def newest(told: dict[str, list[tuple[float, object]]]) -> object:
+    """O valor que aparece numa coluna: {registro: [(hora, o que disse), ...em ordem]}. A última MUDANÇA de um app, e não a última vez que ele falou."""
+    found, runs, best = [], {}, (-1, -1, "", None)
+    for who, said in told.items():
+        since = next(at for place, (at, _) in enumerate(said) if all(value == said[-1][1] for _, value in said[place:]))
+        found.append((since, who, said[-1], max((at for at, _ in said if at < since), default=-1)))
+    for since, who, (last, value), other in sorted(found, key=lambda one: one[:2]):  # desde quando este app diz isto, por qualquer registro dele
+        app = who.partition(":")[0].partition(".")[0]
+        start, before = runs.get(app, (since, None))
+        start = start if value == before and other < start else since
+        if value is not None:
+            runs[app] = start, value
+            best = max(best, (start, last, who, value))
+    return best[3]
+
+
+class Joined(unittest.TestCase):
+    def test_two_rows_of_one_person_remember_since_when_each_thing_was_said(self):
+        """Dobrar uma linha dentro da outra dá a mesma coisa que ter ouvido tudo na mesma linha."""
+        chance = random.Random(8)
+        for _ in range(200):
+            place = memory_place()
+            rows, table = Rows(Kit(place, place.clock)), Table("people", KEY, {})
+            told = [word(chance.choice(("shop.orders:1", "shop.orders:2", "chat")), at, deleted=chance.random() < 0.1, phone=chance.choice((None, "x", "y")))
+                    for at in chance.sample(range(100), 6)]
+            other = [replace(one, values={**one.values, "id": "2"}) for one in told if one.who == "chat"]
+            for id, words in (("1", [one for one in told if one.who != "chat"]), ("2", other)):
+                for one in words:
+                    rows.merge(table, id, [one])
+            rows.join(table, "2", "1")
+            doc, expected = place.state.dump("row:people")["1"], shown(*told)
+            self.assertEqual({name: doc.get(name) for name in ("said", "heard", "gone")}, {name: expected.get(name) for name in ("said", "heard", "gone")}, told)
+            self.assertEqual(doc["row"].get("phone"), expected["row"].get("phone"), told)
 
 
 class Saved(unittest.TestCase):
@@ -175,6 +246,18 @@ class ThroughTheEngine(unittest.TestCase):
         world.send("shop", {"id": 1, "status": "shipped", "note": None}, type="orders/updated", at=world.clock.at - 3)
         world.settle()
         self.assertEqual(world.box.rows("orders"), [{"order_id": "1", "status": "shipped", "note": "gift"}])
+
+    def test_the_app_that_only_repeats_does_not_undo_a_correction(self):
+        """A pessoa corrige o nome no chat, e a loja manda o cadastro de novo com o nome velho e outro total."""
+        world = World(self, [source("shop"), source("chat"), step("match", "shop", "chat", match={"by": ["phone"], "into": "customer_id"}),
+                             box("people", "match", key=["customer_id"])])
+        phone = "+5511987654301"
+        for app, body in (("shop", {"id": 1, "phone": phone, "name": "Ana", "total_spent": "1.00"}), ("chat", {"phone": phone, "name": "Ana Lima", "text": "fix it"}),
+                              ("shop", {"id": 1, "phone": phone, "name": "Ana", "total_spent": "2.00"})):
+            world.clock.pass_time(10)
+            world.send(app, body)
+            world.settle()
+        self.assertEqual([(row["name"], row["total"]) for row in world.box.rows("people")], [("Ana Lima", "2.00")])
 
     def test_two_records_of_one_app_are_one_person_and_neither_erases_the_other(self):
         world = World(self, [source("shop"), step("match", "shop", match={"by": ["email"], "into": "customer_id"}), box("people", "match", key=["customer_id"])])

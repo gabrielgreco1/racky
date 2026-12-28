@@ -294,6 +294,16 @@ class TalkTest(Case):
         self.agents.answer("daily-orders", ids[0], "Yes")
         self.agents.ask("daily-orders", "One more?", [], "")
 
+    def test_who_told_all_they_know_is_not_asked_again(self) -> None:
+        """Um Codex de verdade fez a mesma pergunta com outras palavras quinze vezes, e a pessoa respondia sempre o mesmo."""
+        for words_ in ("Where are the old orders?", "Which system has the old orders?"):
+            self.agents.answer("daily-orders", self.agents.ask("daily-orders", words_, [], ""), "I do not know")
+        with self.assertRaisesRegex(Problem, "already told you what they know.* racky pipeline note"):
+            self.agents.ask("daily-orders", "What is the address of the old orders?", [], "")
+        self.agents.ask("daily-orders", "Leave the old orders out?", ["Yes", "No"], "")
+        (Path(self.parts.store.of("daily-orders").link.folder) / "steps/clean.py").write_text("def clean(row, ctx):\n    return {**row, 'paid': True}\n")
+        self.agents.ask("daily-orders", "Who hears about a late order?", [], "")   # o trabalho andou: outra pergunta é outra pergunta
+
     def test_news_is_what_the_person_did_since_the_last_command(self) -> None:
         shelf = self.parts.store.of("daily-orders")
         id = self.agents.ask("daily-orders", "Which shop?", [], "")
@@ -394,6 +404,37 @@ class StageTest(Case):
         self.assertEqual((found.name, found.progress, found.text), ("stopped", 0.65, "Stopped. Ask Claude to continue."))
         self.agents.news("daily-orders")
         self.assertEqual(self.stage(), ("code", 0.65))
+
+    def test_what_is_left_to_do_is_said_once(self) -> None:
+        """O Codex encerrou a vez com três partes por fazer, e depois com tudo escrito e nada testado: ele não acorda quando um subagente termina."""
+        self.agents.LEFT = self.agents.NOBODY = 0.05
+        self.parts.cli.due.return_value = "start one subagent for each part"
+        for said in ("The shop still needs to be built.", "Yes."):
+            self.agents.heard("s-1", {"state": "idle", "text": "", "said": said})
+            self.parts.now.pass_(120)
+            time.sleep(0.4)
+        self.assertEqual(len(self.told), 1, "the folder did not change")
+        self.assertIn("Next: start one subagent for each part. If a subagent of yours is still working, end your turn", self.told[0]["text"])
+        self.parts.cli.due.return_value = "racky pipeline test"
+        self.agents.heard("s-1", {"state": "idle", "text": "", "said": "All written."})
+        self.parts.now.pass_(120)
+        until(lambda: len(self.told) == 2)
+        self.assertIn("Next: racky pipeline test.", self.told[1]["text"])
+
+    def test_nothing_is_said_when_it_is_the_person_s_turn(self) -> None:
+        self.agents.LEFT = self.agents.NOBODY = 0.05
+        self.parts.cli.due.return_value = ""
+        self.agents.heard("s-1", {"state": "idle", "text": "", "said": ""})
+        self.parts.now.pass_(120)
+        time.sleep(0.4)
+        self.assertEqual(self.told, [])
+
+    def test_who_is_writing_gets_more_time(self) -> None:
+        shelf = self.parts.store.of("daily-orders")
+        self.assertEqual(self.agents._patience(shelf), self.agents.LEFT)
+        for part in ("carrier", "clean"):
+            self.agents.proved("daily-orders", part, "sample test")
+        self.assertEqual(self.agents._patience(shelf), self.agents.NOBODY)
 
     def test_writing_a_file_is_a_sign_of_life(self) -> None:
         self.parts.now.pass_(700)

@@ -111,7 +111,8 @@ class Planned:
 
 @dataclass(frozen=True, slots=True)
 class Repair:
-    """Um conserto andando em `repairs/<id>/`. A ficha fica ao lado da pasta, e não nela: ali quem escreve é o agente."""
+    """Um conserto andando em `repairs/<id>/`, ou em `.racky/repairs/<id>/` da pasta do pipeline quando quem conserta é a sessão que já trabalha nela (`here`).
+    A ficha e o código de partida ficam sempre aqui, fora do alcance: na pasta quem escreve é o agente."""
 
     id: str
     incident: str
@@ -123,6 +124,7 @@ class Repair:
     round: int = 0
     text: str = ""              # o que a tela diz agora
     change: str = ""
+    here: bool = False
 
 
 class Store:
@@ -266,6 +268,15 @@ class Shelf:
     def choose(self, **new: Any) -> None:
         with self._lock:
             self.write("choice.json", self.choice | new)
+
+    @property
+    def codes(self) -> dict[str, Any]:
+        """Fonte → a forma dos códigos que ela já mandou de verdade, ver `codes.py`."""
+        return self._object("codes.json")
+
+    def learned(self, node: str, codes: Mapping[str, Any]) -> None:
+        with self._lock:
+            self.write("codes.json", self.codes | {node: codes})
 
     def read(self, name: str) -> Any:
         """Um JSON desta pasta, ou None. Arquivo estragado vale como ausente: quem escreve troca o arquivo inteiro, então só estraga quem mexeu."""

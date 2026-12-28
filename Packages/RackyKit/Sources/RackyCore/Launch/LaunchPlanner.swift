@@ -49,6 +49,8 @@ public struct LaunchPlanInput: Sendable {
     public var appSocketPath: String
     /// Conteúdo das injeções por lançamento. Só vale quando `slice >= .slice2` (feature flag de fatia).
     public var injection: LaunchInjection?
+    /// O `racky` deste app, para o fim do `PATH`.
+    public var helperPath: String?
     /// Recado que acompanha uma retomada.
     public var resumeMessage: String?
 
@@ -106,10 +108,11 @@ public enum LaunchPlanner {
             for name in PipelineInjection.cloudSignIns { captured[name] = nil; launch.env[name] = nil }
             overrides.merge(pipeline.environment(path: launch.env["PATH"] ?? captured["PATH"], launchDirectory: input.launchDirectory)) { _, new in new }
         }
-        let composed = composer.compose(
+        var composed = composer.compose(
             captured: captured, terminalID: input.terminalID, runID: input.runID,
             profileEnv: launch.env, overrides: overrides
         )
+        if let helper = input.helperPath { composed.env["PATH"] = composed.env["PATH"].map { withHelper($0, helper) } }
 
         var updated = spec
         updated.profileID = profile?.id ?? spec.profileID
@@ -124,6 +127,13 @@ public enum LaunchPlanner {
             warnings: output.warnings + composed.warnings, files: output.files,
             launchDirectory: input.launchDirectory, profile: profile, spec: updated
         )
+    }
+
+    /// No fim: um programa da pessoa com o mesmo nome continua sendo o dela.
+    private static func withHelper(_ path: String, _ helper: String) -> String {
+        let folder = (helper as NSString).deletingLastPathComponent
+        guard !path.isEmpty, folder.hasPrefix("/"), !folder.contains(":"), !path.split(separator: ":").contains(Substring(folder)) else { return path }
+        return path + ":" + folder
     }
 
     /// Campos do spec vencem os do perfil; `extraArgs` somam (perfil primeiro); env: perfil, depois `envOverrides`.

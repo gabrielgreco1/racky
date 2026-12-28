@@ -10,6 +10,7 @@ import ast
 import collections
 import contextlib
 import os
+import re
 import stat
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -51,6 +52,7 @@ class Hands:
     def __init__(self, kit: Kit, code: Code, pipeline: Callable[[], model.Pipeline]):
         self._kit, self._code, self._pipeline = kit, code, pipeline
         self._functions: dict[tuple[str, int], dict[str, str]] = {}
+        self._dates: dict[Path, set[str]] = {}  # pasta → os nós dela que chamam `ctx.again`
         self._access: dict[tuple[str, str], tuple[float, dict[str, Any], str]] = {}  # (conexão, pasta do conector) → (até quando vale, acesso, token)
         self._refused: dict[str, str] = {}                                           # conexão → o token que o app recusou
         self._log: collections.deque[dict[str, Any]] = collections.deque()  # no Mac várias threads escrevem ao mesmo tempo
@@ -71,12 +73,23 @@ class Hands:
                 page = message["page"]
                 yield {**page, "tables": {table: rows for table, rows in page["tables"].items() if table in node.tables}}
 
-    def step(self, node: model.Node, rows: list[dict[str, Any]], deadline: float, **job: Any) -> list[tuple[dict[str, Any], int]]:
-        """Cada linha que saiu, com o lugar da linha que entrou. Num passo que pede `rows` o que sai é de todas, e o lugar é sempre 0."""
+    def step(self, node: model.Node, rows: list[dict[str, Any]], deadline: float, asked: list[Any] | None = None, **job: Any) -> list[tuple[dict[str, Any], int]]:
+        """Cada linha que saiu, com o lugar da linha que entrou. Num passo que pede `rows` o que sai é de todas, e o lugar é sempre 0. `asked`: onde deixar o que
+        ele marcou com `ctx.again`."""
         batch = values.encode({**row, "_trace": [str(at)]} for at, row in enumerate(rows))
         whole = self.takes(node) != "row"
-        return [({name: value for name, value in row.items() if name != "_trace"}, 0 if whole else int(row["_trace"][0]))
-                for row in values.decode(self.call(node, node.kind, deadline, batch=batch, **job) or {})]
+        made = self.call(node, node.kind, deadline, batch=batch, **job) or {}
+        if asked is not None:
+            asked += made.get("again") or ()
+        return [({name: value for name, value in row.items() if name != "_trace"}, 0 if whole else int(row["_trace"][0])) for row in values.decode(made)]
+
+    def dates(self, node: model.Node) -> bool:
+        """O código deste nó chama `ctx.again`?"""
+        pipeline = self._pipeline()
+        folder = pipeline.folder or Path()
+        if folder not in self._dates:
+            self._dates[folder] = dated(pipeline)
+        return node.id in self._dates[folder]
 
     def takes(self, node: model.Node) -> str:
         """O nome do primeiro argumento da função de um passo: `row` ou `rows`."""
@@ -233,6 +246,17 @@ class Hands:
         except (OSError, SyntaxError):
             return {}  # quem roda o arquivo dá o erro completo, com a linha
         return self._functions[key]
+
+
+def dated(pipeline: model.Pipeline) -> set[str]:
+    """Os nós cujo código chama `ctx.again`. Conta também o arquivo auxiliar que qualquer um pode usar: o que não é de nó nenhum."""
+    folder = pipeline.folder
+    if folder is None:
+        return set()
+    files = {str(file.relative_to(folder)) for file in folder.rglob("*.py")
+             if file.relative_to(folder).parts[0] not in ("connectors", "tests", PACKAGES) and re.search(rb"\.again\b", file.read_bytes())}
+    shared = files - {node.code for node in pipeline.nodes if node.code}
+    return {node.id for node in pipeline.nodes if node.code and (shared or node.code in files)}
 
 
 def hurried(begun: float, deadline: float, now: float) -> bool:

@@ -98,6 +98,8 @@ class Nodes:
                 kept += rows if node.keep else ()
                 good = []
                 for row in rows:
+                    if row.late:  # criado e apagado na mesma página, ou o contrário: numa corrida só o último conta
+                        continue
                     if asked and row.record in last:
                         moved.add(last.pop(row.record))
                     if node.keep and row.data.get("_deleted"):
@@ -139,11 +141,12 @@ class Nodes:
             names, pages = (_page(prefix, number) for number in itertools.count(1)), 0
             done, first, before = kept["raw"], kept["cursor"], self._kit.now()
             for page in self._engine.hands.pages(node, shift.deadline, cursor=first, **shift.job):
-                pages += len(trace.page(self._kit, node, names, before, page))
+                files = trace.page(self._kit, node, names, before, page)
+                pages += len(files)
                 if page["cursor"] != kept["cursor"]:
                     kept = {"raw": [*done, {"prefix": prefix, "pages": pages}], "cursor": page["cursor"], "whole": False}
                     version = state.put("cursor", part, kept, expect=version, ttl=KEEP)
-                before = self._kit.now()
+                before = max(self._kit.now(), before + trace.APART * len(files))
             late = hurried(shift.begun, shift.deadline, before)
             if not late or kept["cursor"] == first:  # sem cursor, perguntar de novo só traria o mesmo começo
                 kept = {"raw": [*done, {"prefix": prefix, "pages": pages}], "cursor": kept["cursor"], "whole": True}

@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from racky.places import repair
 from racky.places.gcp import names as naming
 from racky.places.gcp.api import Google, Refused
 from racky.ports import ABSENT, ANY, Conflict, Depth, Doc, FileInfo, Message, Place, PlaceError, Unavailable, newest_first_key
@@ -127,6 +128,32 @@ class StorageFiles:
 
     def _path(self, key: str) -> str:
         return f"storage/v1/b/{self._bucket}/o/{urllib.parse.quote(key, safe='')}"
+
+
+class FixFiles(StorageFiles):
+    """Para o pensador e o juiz, que não podem listar: o Google não diz a eles que um arquivo não existe, diz que é proibido. As pastas de
+    cada um são conferidas antes (`repair.Drawer`), então aqui proibido é o que ainda não chegou."""
+
+    def put(self, key: str, data: bytes, *, if_absent: bool = False, type: str = "application/octet-stream") -> bool:
+        """Só criam: por cima de um arquivo que já está lá, o Google pode dizer que falta a permissão de apagar, e não que ele existe."""
+        try:
+            return super().put(key, data, if_absent=if_absent, type=type)
+        except Refused as error:
+            if if_absent and error.status == 403 and "storage.objects.delete" in str(error):
+                return False
+            raise
+
+    def get(self, key: str) -> bytes | None:
+        try:
+            return super().get(key)
+        except Refused as error:
+            if error.status == 403:
+                return None
+            raise
+
+    def holds(self, key: str, data: bytes) -> bool:
+        """Quem não lê o que grava não sabe de quem é o que já está lá. Na dúvida é de outro: parar é melhor que pagar duas vezes."""
+        return False
 
 
 def _absent(error: Refused) -> bool:
@@ -569,7 +596,9 @@ class ManagerSecrets:
 
 
 class RunJobs:
-    """Um Cloud Run job por nó longo ou com navegador. O pedido vai num arquivo: variável de ambiente é pequena e aparece no console."""
+    """Um Cloud Run job por nó longo ou com navegador, e um para cada papel do conserto. O pedido vai num arquivo: variável de ambiente é
+    pequena e aparece no console. O de um conserto vai depois de começar, num arquivo com o nome da execução, onde quem conserta lê: o motor
+    não tem permissão de mudar nada ao começar um destes."""
 
     def __init__(self, google: Google, files: StorageFiles, names: Mapping[str, str]):
         self._google = google
@@ -581,12 +610,17 @@ class RunJobs:
         job = self._names.get(f"job:{node}")
         if job is None:
             raise PlaceError(f'The step "{node}" has no container in Google Cloud yet. Update the pipeline there first.')
-        file = f"jobs/{secrets.token_hex(12)}.json"
-        self._files.put(file, text_of(payload).encode(), type="application/json")
-        asked = {"overrides": {"containerOverrides": [{"env": [{"name": "RACKY_JOB", "value": file}]}]}}
+        order, asked = text_of(payload).encode(), dict[str, Any]()
+        if node not in repair.READS:
+            file = f"jobs/{secrets.token_hex(12)}.json"
+            self._files.put(file, order, type="application/json")
+            asked = {"overrides": {"containerOverrides": [{"env": [{"name": "RACKY_JOB", "value": file}]}]}}
         self._google.close()  # numa conexão já usada, se ela cair, o cliente HTTP refaz o pedido sozinho: seriam dois contêineres
         started = self._google.call("run", "POST", f"{self._path}/{job}:run", json=asked, repeat=False).json()
-        return f"{job}/{started['metadata']['name'].rpartition('/')[2]}"
+        run = started["metadata"]["name"].rpartition("/")[2]
+        if node in repair.READS:
+            self._files.put(f"{repair.ORDERS}{run}.json", order, type="application/json")
+        return f"{job}/{run}"
 
     def state(self, job: str) -> str:
         try:

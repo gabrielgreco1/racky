@@ -70,6 +70,7 @@ class Report:
     says: Mapping[str, list[str]] = field(default_factory=dict)              # destino que fala com gente → os textos que mandaria
     waits: str = ""                                             # `judge`: por que este conserto, mesmo certo, não entra sozinho; "" = pode
     refused: bool = False                                       # o app não aceitou o login; um conector que quebrou por outro motivo não é isto
+    inside: Mapping[str, list[str]] = field(default_factory=dict)            # `first_page`: coluna de texto livre → os nomes que ela tem de verdade
 
 
 @dataclass(frozen=True, slots=True)
@@ -478,6 +479,9 @@ class Actions(Protocol):
 
 class Cli(Protocol):
     """`cli.py`."""
+
+    def due(self, name: str) -> str:
+        """O que o agente ainda tem a fazer sem a pessoa, ou ""."""
 
     def run(self, args: Sequence[str], cwd: str, terminal: str, who: Who) -> Doc:
         """{"out", "err", "code"}. Nunca lança por culpa de quem chamou."""

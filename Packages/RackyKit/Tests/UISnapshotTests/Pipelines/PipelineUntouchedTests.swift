@@ -53,6 +53,7 @@ import Testing
         await VisualBatchTests.settle(1_500)
         #expect(env.elements.snapshot().find(.sidebarNavPipelines)?.frame != nil, "the row is there")
         #expect(await isOff(env))
+        #expect(env.fakeNotifier?.requestCount == 0, "macOS asks nothing")
         #expect(env.pipelineSessionWindow != nil, "the app did open its data")
         #expect(try await children().filter { $0.contains(home.path) && ($0.lowercased().contains("python") || $0.contains("start.py")) } == [])
         await env.stop()

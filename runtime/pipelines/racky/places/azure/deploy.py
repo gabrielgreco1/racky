@@ -77,10 +77,10 @@ class AzureDeployer:
         lista do grupo diz: dá para apagar, e para planejar de novo."""
         pipeline = group["tags"][clear.PIPELINE]
         there = {one["id"].lower() for one in self._session.arm(account.id).inside(group["name"])} | {group["id"].lower()}
-        every = names.names(account.id, pipeline)
+        every = names.names(account.id, pipeline) | names.fix(account.id, pipeline)
         have = {what: name for what, name in every.items() if names.address(account.id, every, what).lower() in there}
         known = Deployment("azure", pipeline, account, group["location"], "", 0.0, state="creating",
-                           names={what: name for what, name in every.items() if what in have or what not in names.HEAVY},
+                           names={what: name for what, name in every.items() if what in have or what not in (*names.HEAVY, *names.FIX)},
                            things=tuple(names.things(account.id, pipeline, have)))
         copy = None
         if "storage" in have:

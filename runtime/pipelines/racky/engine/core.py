@@ -17,6 +17,7 @@ from racky.engine import clock, hold, shape, trace
 from racky.engine.alerts import Alerts
 from racky.engine.away import Away
 from racky.engine.books import Books, Tally
+from racky.engine.dates import Dates, woke
 from racky.engine.desk import Desk
 from racky.engine.door import Asked, Door, WebRequest, WebResponse
 from racky.engine.flush import Flush
@@ -53,6 +54,7 @@ class Engine:
         self.landing, self.live, self.flush = Landing(self), Live(self), Flush(self)
         self.poll, self.runs, self.clock, self.alerts = Poll(self), Runs(self), clock.Clock(self), Alerts(self)
         self.door, self.hooks, self.away, self.limit, self.newer = Door(self), Hooks(self), Away(self), Limit(self), Newer(self)
+        self.dates = Dates(self)
 
     @property
     def pipeline(self) -> model.Pipeline:
@@ -255,8 +257,8 @@ class Engine:
         self.kit.each(back, messages)
 
     def _count(self) -> None:
-        """Num pipeline de corridas o relógio pode só passar amanhã: quem trabalha por último não deixa nada por somar."""
-        self.books.settle() if self.pipeline.mode == "runs" else self.books.fold()
+        """Num pipeline de corridas o relógio pode só passar amanhã: quem trabalha por último não deixa nada por somar. Nem quem soltou o que esperava."""
+        self.books.settle() if self.desk.freed() or self.pipeline.mode == "runs" else self.books.fold()
 
     def _some(self, messages: list[Message], deadline: float) -> set[str]:
         """Faz um grupo de mensagens do mesmo tipo. Devolve os destinos que ficaram com linhas para descarregar."""
@@ -275,7 +277,7 @@ class Engine:
             self.newer.work(first, deadline)
             return set()
         node = next((node for node in self.pipeline.nodes if node.id == (body.get("source") or body.get("to") or body.get("node"))), None)
-        if node is None:
+        if node is None or woke(body) and not node.code:
             self.swap.look(now=True)
             self.kit.each(self.stray, messages)
             return set()
@@ -318,6 +320,6 @@ def _apart(messages: list[Message]) -> list[list[Message]]:
     processo de novo."""
     groups: dict[Any, list[Message]] = {}
     for message in messages:
-        together = message.body.get("t") in ("event", "rows") and message.deliveries == 1
+        together = message.body.get("t") in ("event", "rows") and message.deliveries == 1 and not woke(message.body)
         groups.setdefault(message.body["source"] if together else message.id, []).append(message)
     return list(groups.values())

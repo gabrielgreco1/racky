@@ -38,7 +38,7 @@ extension PipelinesController {
         try registry.register(.pipelinesPlace) { [unowned self] argument in
             let parts = try parts(argument, 3, .pipelinesPlace)
             // Escolher onde um passo roda abre o plano dele no painel, que é onde está o preço e o porquê.
-            page(parts[0]).select(parts[1], tab: page(parts[0]).selection?.tab ?? "plan")
+            page(parts[0]).select(parts[1], tab: "plan")
             return try await drop(parts[1], of: parts[0], sending: "place.step", ["runs": .text(parts[2]), "why": .text("")])
         }
         for (id, act) in [

@@ -32,6 +32,7 @@ from racky.ports import PlaceError
 ROWS, LINES, HELD = 50, 200, 50       # quantos vêm por vez: linhas de tabela, de log e do que está segurado
 MOST_LINES, WIDEST = 5000, 2000       # de um arquivo na tela, e de uma linha dele
 BODY, CELL = 400, 200                 # linhas do corpo de um aviso, e letras de uma célula
+SET = ("fixing without asking is off", "the pipeline is paused")     # por que um conserto da nuvem não entrou sozinho, sem nada a ver com o código dele
 ALONE = ("retry", "sign_in")          # não se conserta com código: um volta sozinho, o outro espera a pessoa entrar
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 NUMBERS, MOMENTS = ("integer", "decimal"), ("date", "time")
@@ -140,13 +141,14 @@ class _Panel:
         held = [(self._about("held", waits), "Waiting", self.held)] if (waits := self._holding()) else []
         if look.pipeline.mode == "runs":
             return [*held, fix, data, code, logs, *([settings] if self.app else [])]
-        if not pending and (wrong and _shows(wrong[1]) or look.repair and look.repair.node == node.id):
+        if not pending and (wrong and _shows(wrong[1]) or look.mending[0] == node.id):
             pending = [fix]
+        done = [] if pending or facts.alone(look, node.id) is None else [fix]          # já vale: fica no fim, para quem quer ler
         if node.kind == "source":
             table = self._table()
             return [*pending, *held, ("arrives", "What arrives", self.arrives), ("live", "Live", self.live),
-                    *([("data", words.sentence(table_of(table)), self.data)] if table else []), code, settings]
-        return [*pending, *held, data, settings, logs] if node.kind == "destination" else [*pending, *held, data, code, logs]
+                    *([("data", words.sentence(table_of(table)), self.data)] if table else []), code, settings, *done]
+        return [*pending, *held, data, settings, logs, *done] if node.kind == "destination" else [*pending, *held, data, code, logs, *done]
 
     def _change(self) -> Change | None:
         """O código novo deste nó: o que já está na tela, ou o mais antigo dos que esperam. Um sem nó aparece no pipeline, no horário e na primeira
@@ -312,13 +314,17 @@ class _Panel:
         lines = words.visible(text).split("\n")
         lines = lines[:-1] if len(lines) > 1 and not lines[-1] else lines
         shown = [{"n": number, "text": _cut(line), "op": None} for number, line in enumerate(lines[:MOST_LINES], 1)]
+        first = 1
+        if path == "pipeline.json" and self.node and path not in changed and (block := _block(text, self.node.id)):
+            first, last = block                             # um nó sem código é o pedaço dele, com o número de linha de verdade
+            shown, lines = [{"n": n, "text": _cut(lines[n - 1]), "op": None} for n in range(first, last + 1)][:MOST_LINES], lines[first - 1:last]
         if path in changed:
             lines, shown = [], [{"n": line["n"], "text": words.visible(line["text"]), "op": line["op"]} for line in changed[path]]
         body = {"kind": "code", "files": [{"path": one, "label": template(self.look.place, one) if one in made else one if one in changed
                                            else one.rpartition("/")[2]} for one in paths], "file": path, "editable": False, "lines": shown}
         here = within(self.look.draft.folder, path) if self.look.draft.folder else None     # o que veio com o Racky não está na pasta da pessoa
         return Tab(body, f"The first {MOST_LINES:,} lines" if len(lines) > MOST_LINES else None,
-                   [act("ui.open_file", "Open in editor", args={"path": path})] if path not in made and here and here.is_file() else [])
+                   [act("ui.open_file", "Open in editor", args={"path": path, **({"line": first} if first > 1 else {})})] if path not in made and here and here.is_file() else [])
 
     def _frozen(self, planned: Planned | None, path: str) -> str:
         """O arquivo como está no pacote do plano que espera um sim: é ele que vai rodar, e a pasta pode já ser outra."""
@@ -377,7 +383,7 @@ class _Panel:
         found = self.parts.watch.reader(look.name).alerts(alert.id, after=self.query.get("after", ""), limit=LINES)
         if not found.rows:
             return Tab(_empty("No alerts yet", "It tells you once, on this Mac, and they stay here."))
-        return Tab({"kind": "logs", "lines": [{"at": self._when(one), "text": words.short(one["text"], 1000), "tone": "warn"} for one in reversed(found.rows)],
+        return Tab({"kind": "logs", "lines": [{"at": self._when(one), "text": words.short(text, 1000), "tone": "warn"} for one in reversed(found.rows) for text in one["text"].split("\n")],
                     "more": found.more or None})
 
     def _ours(self, since: float, until: float | None) -> Iterator[tuple[float, str, str]]:
@@ -394,24 +400,36 @@ class _Panel:
     def fix(self) -> Tab:
         change, replaced = self._open_change()
         if change is None:
-            return self._no_fix()
+            alone = None if self._wrong() or self.look.mending[0] == self.id else facts.alone(self.look, self.id)
+            return self._alone(alone) if alone else self._no_fix()
         hosts = [{"host": words.visible(one["host"]), "text": words.visible(one["text"])} for one in change.hosts]
         label = "Approve and resume" if change.kind == "fix" else "Approve and use it"
         if hosts:
             label = "Approve with new address" if len(hosts) == 1 else "Approve with new addresses"
         tested = [{"text": words.visible(one["text"]), "state": one["state"]}
                   for one in change.tested] or [{"text": "Not tested with real data yet", "state": "waiting"}]
-        reads = [words.sentence(words.visible(one)) for one in change.auto.split("; ") if one and not (hosts and one.startswith("it talks to a new address"))]
-        body = {"kind": "fix", "why": words.visible(change.why) or None, "warnings": reads,
-                "tested": [*tested, *([{"text": words.visible(change.undoes), "state": "bad"}] if change.undoes else [])],
-                "files": [{"mark": logo("python") if one["file"].endswith(".py") else icon("file"), "file": words.visible(one["file"]),
-                           "note": words.visible(one["note"]),
-                           "lines": [{"op": line["op"], "text": words.visible(line["text"])} for line in one["lines"]]} for one in change.files],
-                "hosts": hosts or None, "held": self._waits(change, label), "hash": change.sha256}
+        reads = [words.sentence(words.visible(one)) for one in change.auto.split("; ") if one and one not in SET and not (
+            hosts and one.startswith("it talks to a new address"))]
+        body = self._read(change) | {"warnings": reads, "tested": [*tested, *([{"text": words.visible(change.undoes), "state": "bad"}] if change.undoes else [])],
+                                     "hosts": hosts or None, "held": self._waits(change, label)}
         if replaced:
             return Tab(body, newer=self._newer("The fix changed" if change.kind == "fix" else "The change is different now", "fix"))
         return Tab(body, actions=[act("fix.discard", "Discard", "plain", args={"fix": change.id}),
                                   act("fix.approve", label, "primary", args={"fix": change.id, "hash": change.sha256})])
+
+    def _read(self, change: Change) -> Doc:
+        """O que mudou, para ler. Os endereços e o que falta provar são de quem ainda pode dizer não."""
+        tested = [{"text": words.visible(one["text"]), "state": one["state"]} for one in change.tested]
+        return {"kind": "fix", "why": words.visible(change.why) or None, "warnings": [], "tested": tested, "hosts": None, "held": None, "hash": change.sha256,
+                "files": [{"mark": logo("python") if one["file"].endswith(".py") else icon("file"), "file": words.visible(one["file"]),
+                           "note": words.visible(one["note"]),
+                           "lines": [{"op": line["op"], "text": words.visible(line["text"])} for line in one["lines"]]} for one in change.files]}
+
+    def _alone(self, change: Change) -> Tab:
+        """Um conserto que já vale e que ninguém aprovou: lê-se igual, e o botão é o de voltar."""
+        undo, body = facts.undo(self.look, change), self._read(change)
+        body["tested"] = body["tested"] or [{"text": "Every check passed in the cloud", "state": "ok"}]      # sem isso o motor de lá não o põe no ar
+        return Tab(body, f"Live since {words.moment(change.at, self.look.now, self.zone)}", [undo] if undo else [])
 
     def _waits(self, change: Change, label: str) -> str | None:
         """O que anda de novo com este sim. Um botão que já diz "resume" não precisa da frase numa corrida."""
@@ -427,13 +445,19 @@ class _Panel:
         if look.repair and look.repair.node == self.id:
             return Tab(_empty(f"{words.AGENTS.get(look.repair.agent, 'Claude').split(',')[0]} is fixing it",
                               words.short(look.repair.text, CELL) or "The change shows up here for you to approve."))
+        if look.mending[0] == self.id:
+            alone = look.seen and look.seen.auto_fix and look.seen.auto_fix.get("on")
+            return Tab(_empty(facts.IN_CLOUD, "It goes live by itself if every check passes. If not, it waits here for you." if alone else
+                              "The change shows up here for you to approve."))
         if not wrong or wrong[1].get("kind") == "sign_in":
             return Tab(_empty("Nothing to fix", "When a run breaks, the change shows up here for you to approve."))
         id, one = wrong
         start = act("fix.start", f"Fix with {facts.agent(look)}", "primary", args={"incident": id}) if one.get("kind") not in ALONE else None
+        tried = look.seen.healed(id) if look.seen else {}
+        why = f"Claude tried in the cloud and could not fix it. {words.short(str(tried.get('says') or ''), 200)}".rstrip() if tried.get("state") == "gave_up" else ""
         if one.get("kind") == "shape":
-            return Tab(_empty(home.changed(look, one), words.short(self._gone(one), 300), start), actions=[self._may_lack(id, one)])
-        return Tab(_empty(words.short(one["title"], 100), words.short(one["text"], 300), start))
+            return Tab(_empty(home.changed(look, one), " ".join(filter(None, (words.short(self._gone(one), 300), why))), start), actions=[self._may_lack(id, one)])
+        return Tab(_empty(words.short(one["title"], 100), why or words.short(one["text"], 300), start))
 
     def _gone(self, one: Mapping[str, Any]) -> str:
         """O que a pessoa precisa saber dos campos que sumiram: o que isso faz na tabela dela e, quando dá para ver, o nome novo."""
@@ -473,7 +497,9 @@ class _Panel:
         keep = {"on": planned.keep_data, "label": "Keep my tables and files"}
         body = {"kind": "plan", "question": self._question(planned), "does": plan.does,
                 "columns": [_doing(planned, look.deployment is not None), "Name", "Detail"], "rows": rows,
-                "warnings": [words.visible(one) for one in (*lost, *also(planned), *plan.warnings)], "accounts": [] if mac else self._accounts(planned),
+                "warnings": [words.visible(one) for one in (*lost, *also(planned), *plan.warnings)],
+                "steps": [{"text": words.visible(one["text"]), "action": act("ui.open", words.visible(one["title"]), args={"url": one["url"]})
+                           if one["url"].startswith("https://") else None} for one in plan.steps], "accounts": [] if mac else self._accounts(planned),
                 "files": [{"path": words.visible(path), "label": template(plan.place, path)} for path in _molds(plan.files)],
                 "keep_data": keep if plan.does == "remove" and planned.keep_data is not None else None,
                 "cost": words.visible(plan.cost), "hash": plan.hash}
@@ -554,7 +580,7 @@ class _Panel:
         rows = [{"id": one["key"], "mark": facts.mark(self.look, nodes.get(one["source"], self.node)), "title": words.short(one["title"], 100) or "Event",
                  "text": words.short(one["text"], 300), "at": words.clock(one["at"], self.zone, seconds=True)} for one in found.rows]
         fix = [act("fix.start", f"Fix with {facts.agent(self.look)}", args={"incident": incident})] if about.get("kind") not in ALONE and not (
-            about.get("back") or self._change() or self.look.repair) else []
+            about.get("back") or self._change() or self.look.mending[0]) else []
         if about.get("kind") == "shape":  # já foram gravadas, sem o campo: mandar de novo só adianta com o conserto, que faz isso sozinho
             return Tab({"kind": "held", "rows": rows, "more": found.more or None}, f"{words.count(len(rows))} of {words.count(waiting)}",
                        [self._may_lack(incident, about), *fix])
@@ -576,9 +602,8 @@ class _Panel:
         lost = [] if current else undone(look.versions, one.files)
         worst = next((version for version in lost if version.kind == "fix"), lost[0] if lost else None)
         by = {"app": "You", "web": "You", "auto": f"{facts.agent(look)}, by itself"}.get(one.by, words.AGENTS["cloud"])
-        back = act("rollback", "Go back", "outline", args={"version": one.number}, ask=f"Go back to version {one.number}? It goes live right away.")
         return {"version": one.number, "at": words.sentence(words.moment(one.at, look.now, self.zone)), "by": by, "why": words.short(one.why, 300),
-                "current": current, "action": None if current or look.deployment is None else back,
+                "current": current, "action": None if current or look.deployment is None else facts.back(one.number),
                 "text": words.short(undoing(worst, look.versions, look.pipeline, look.now) + (f" and {len(lost) - 1} more" if len(lost) > 1 else ""), 300) if worst else None}
 
     def build(self) -> Tab:
@@ -621,6 +646,9 @@ class _Panel:
     def _pipeline_settings(self) -> list[Doc]:
         pipeline, look = self.look.pipeline, self.look
         fixing = [_field("repair.agent", "Who fixes it", "choice", look.link.agent, options=list(facts.CODES.items()))]
+        if look.place != "mac":
+            help = f"Up to this many dollars a day, in your {words.PLACES[look.place]} account. 0 waits for your Mac."
+            fixing.append(_field("limits.repair_usd_per_day", "Fix with this Mac closed", "number", pipeline.limits.get("repair_usd_per_day", 0), help))
         most = pipeline.limits.get("events_per_day", model.EVENTS_PER_DAY)
         about = [_field("zone", "Time zone", "text", pipeline.zone),
                  _field("limits.events_per_day", "Events a day", "number", most, "Racky pauses when it gets there. Nothing is lost.")]
@@ -795,6 +823,19 @@ def _host(address: str) -> str:
 
 def _asked(one: Mapping[str, Any]) -> str:
     return f"{one['method']} {_host(one['address'])}".strip()
+
+
+def _block(text: str, id: str) -> tuple[int, int] | None:
+    """A primeira e a última linha do objeto deste nó dentro de "nodes", como a pessoa escreveu."""
+    try:
+        whole, start = json.JSONDecoder(), text.index("[", re.search(r'"nodes"\s*:', text).end()) + 1  # type: ignore[union-attr]
+        while (at := text.find("{", start)) >= 0 and not text[start:at].strip(" \t\r\n,"):
+            node, start = whole.raw_decode(text, at)
+            if node.get("id") == id:
+                return text.count("\n", 0, at) + 1, text.count("\n", 0, start) + 1
+    except (ValueError, AttributeError):   # um rascunho pela metade: aparece inteiro
+        pass
+    return None
 
 
 def _cut(line: str) -> str:

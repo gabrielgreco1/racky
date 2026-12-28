@@ -30,7 +30,7 @@ private struct PipelineBoxes<Box: View>: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            PipelineLabels(stage: canvas.stage, isHolding: canvas.hand != nil, k: canvas.sharp)
+            PipelineLabels(stage: canvas.stage, isHolding: canvas.hand != nil, k: canvas.sharp).allowsHitTesting(false)
             ForEach(canvas.boxes) { one in
                 PipelinePlaced(box: one, canvas: canvas) { box(one) }
             }

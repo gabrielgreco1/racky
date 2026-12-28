@@ -27,6 +27,7 @@ from racky.control.store import Change, Planned, Store, Version
 from racky.engine import swap
 from racky.places import package
 from racky.places.base import Account, Approval, Deployment, Item, Plan
+from racky.ports import PlaceError
 from tests.helpers_control import AGENT, PAGE, PERSON, house, pipeline
 from tests.memory_place import memory_place
 
@@ -398,6 +399,48 @@ class AloneTests(RunningCase):
         self.clock.pass_(86400)
         self.assertEqual(self.alone(b"x = 9\n"), "applied")
 
+    def breaks(self, incident: str, kind: str) -> str:
+        self.place.state.put("incident", incident, {"node": "clean", "kind": kind, "state": "open"})
+        return incident
+
+    @property
+    def asks(self) -> Any:
+        return self.place.state.get("meta", "auto_fix").data.get("asks")
+
+    def test_after_going_back_the_next_one_like_it_waits_until_the_person_approves_one(self):
+        self.breaks("i-1", "bug"), self.breaks("i-2", "bug"), self.breaks("i-3", "shape")
+        self.assertEqual(self.alone(incident="i-1"), "applied")
+        self.changes.rollback("daily-orders", 1, PERSON)
+        self.assertEqual(self.asks, {"clean": ["bug"]})
+        self.assertIn("you went back from the last fix", self.alone(b"x = 2\n", incident="i-2"))
+        self.assertEqual(self.alone(b"x = 3\n", incident="i-3"), "applied", "another kind of problem")
+        self.yes(self.propose(self.on_air() | {CLEAN: b"x = 4\n"}, incident="i-2"))
+        self.assertEqual(self.asks, {})
+        self.assertEqual(self.alone(b"x = 5\n", incident="i-2"), "applied")
+
+    def test_going_back_over_two_fixes_remembers_both_kinds(self):
+        self.alone(incident=self.breaks("i-1", "bug"))
+        self.alone(b"x = 2\n", incident=self.breaks("i-2", "shape"))
+        self.changes.rollback("daily-orders", 1, PERSON)
+        self.assertEqual(self.asks, {"clean": ["bug", "shape"]})
+
+    def test_an_incident_that_is_gone_counts_for_every_kind(self):
+        self.alone(incident="i-9")
+        self.changes.rollback("daily-orders", 1, PERSON)
+        self.assertIn("you went back", self.alone(b"x = 2\n", incident=self.breaks("i-2", "shape")))
+
+    def test_going_back_from_what_the_person_approved_is_not_a_no(self):
+        self.yes(self.propose(self.on_air() | {CLEAN: b"x = 1\n"}, incident=self.breaks("i-1", "bug")))
+        self.changes.rollback("daily-orders", 1, PERSON)
+        self.assertIsNone(self.asks)
+        self.assertEqual(self.alone(b"x = 2\n", incident="i-1"), "applied")
+
+    def test_the_no_is_kept_even_when_going_back_stops_in_the_middle(self):
+        self.alone(incident=self.breaks("i-1", "bug"))
+        with unittest.mock.patch.object(swap, "publish", side_effect=PlaceError("The cloud did not answer.")), self.assertRaises(PlaceError):
+            self.changes.rollback("daily-orders", 1, PERSON)
+        self.assertEqual(self.asks, {"clean": ["bug"]})
+
 
 class FolderTests(RunningCase):
     @unittest.skipUnless(GIT, "needs git")
@@ -526,6 +569,24 @@ class HistoryTests(RunningCase):
         self.assertEqual((version.kind, version.by, version.node, version.why), ("fix", "cloud", "clean", "Fix for Clean: the total moved"))
         self.assertEqual(((self.folder / "steps/clean.py").read_text(), self.shelf.deployment.version), (fix, self.code["version"]))
 
+    def test_a_fix_that_went_live_in_the_cloud_can_be_read_and_undone(self):
+        base, new = self.on_air(), self.on_air() | {CLEAN: LINES.replace("a = 1", "a = 10").encode()}
+        verdict = {"ok": True, "report": "- 3 rows that stopped here passed\n\nmore", "new": package.digest(new)}
+        self.place.files.put("repair/verdict/i-1-x/1.json", json.dumps(verdict).encode())
+        self.place.state.put("fix", "i-1", {"incident": "i-1", "node": "clean", "state": "applied", "new": package.digest(new), "repair": "i-1-x", "round": 1})
+        swap.publish(self.place, new, by="Claude", why="The total moved.", now=self.clock())
+        for _ in range(2):
+            self.changes.absorb("daily-orders", self.code)
+        [change] = self.shelf.changes
+        self.assertEqual((change.state, change.kind, change.by, change.node, change.incident, change.title, change.why, change.base, change.sha256),
+                         ("applied", "fix", "cloud", "clean", "i-1", "Fix for Clean", "The total moved.", package.digest(base), package.digest(new)))
+        self.assertEqual((change.files[0]["file"], change.files[0]["note"]), ("steps/clean.py", "1 line changed"))
+        self.assertEqual(change.tested, ({"text": "3 rows that stopped here passed", "state": "ok"},))
+        self.assertEqual((self.shelf.versions[-1].change, self.shelf.versions[-1].by), (change.id, "cloud"))
+        self.engine.release.assert_not_called()              # a nuvem já soltou o que esperava
+        self.changes.rollback("daily-orders", 1, PERSON)
+        self.assertEqual(self.on_air()[CLEAN], LINES.encode())
+
     def test_what_a_plan_is_publishing_is_not_taken_for_a_fix_of_the_cloud(self):
         swap.publish(self.place, self.on_air() | {CLEAN: b"x = 1\n"}, by="app", why="published", now=self.clock())
         plan = Planned(self.shelf.new_id("p"), Plan("mac", "daily-orders", THIS_MAC, "", "abc", (), "Free"), 1.0, "person", "creating")
@@ -625,6 +686,16 @@ class CloudSettingsTests(RunningCase):
         design = json.loads(self.on_air()["pipeline/pipeline.json"])["nodes"]
         self.assertEqual((design[0]["start"], design[0]["config"]["base"], design[1].get("timeout")), ({"every": "1h"}, "EUR", None))
         self.assertEqual(self.deployer.plan.call_count, asked, "a field the cloud never sees costs no question")
+
+    def test_how_much_a_fix_may_cost_with_this_mac_closed(self):
+        self.deployer.plan.return_value.does = "create"      # quem conserta lá são duas identidades novas
+        self.parts.plans.make.return_value = unittest.mock.Mock(spec=Planned)
+        for typed, kept in (("2", 2), (" 3 ", 3), ("0", 0)):
+            self.changes.settings("daily-orders", "pipeline", {"limits.repair_usd_per_day": typed}, PERSON)
+            self.assertEqual(self.design()["limits"]["repair_usd_per_day"], kept)
+        for typed in ("lots", "-1", "1000", "2.5"):
+            self.assertRegex(self.refused(self.changes.settings, "daily-orders", "pipeline", {"limits.repair_usd_per_day": typed}, PERSON),
+                             "^Not saved. Fix with this Mac closed")
 
 
 class RollbackTests(RunningCase):

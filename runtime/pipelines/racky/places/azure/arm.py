@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import fnmatch
-from collections.abc import Iterable, Iterator, Mapping
+import re
+from collections.abc import Container, Iterable, Iterator, Mapping
 from typing import Any
 
 from racky.places.azure.ports import Service
@@ -14,6 +15,8 @@ _RESOURCES = "2021-04-01"
 _WEB = "2024-04-01"
 _ROLES = "2022-04-01"
 _BUDGET = "2023-11-01"
+_MODELS = "2024-10-01"
+_IDENTITY = "2023-01-31"
 
 
 class Arm:
@@ -23,10 +26,11 @@ class Arm:
         self._home = f"/subscriptions/{subscription}"
 
     # A assinatura --------------------------------------------------------------------------------------------------------------
-    def gives_permissions(self) -> bool:
-        """Dono ou administrador de acesso. Quem só colabora cria tudo, menos as permissões que o pipeline precisa."""
+    def gives_permissions(self, what: str = "roleAssignments") -> bool:
+        """Dono ou administrador de acesso. Quem só colabora cria tudo, menos as permissões que o pipeline precisa. Com `roleDefinitions`,
+        se também cria papéis: há um administrador que só dá os que já existem."""
         rules = self._all(f"{self._home}/providers/Microsoft.Authorization/permissions", _ROLES)
-        return any(_allows(rule, "Microsoft.Authorization/roleAssignments/write") for rule in rules)
+        return any(_allows(rule, f"Microsoft.Authorization/{what}/write") for rule in rules)
 
     def regions(self) -> set[str]:
         """Onde existe o plano Flex Consumption."""
@@ -47,6 +51,28 @@ class Arm:
 
     def queues(self, storage: str) -> list[str]:
         return [one["name"] for one in self._all(f"{storage}/queueServices/default/queues", "2023-05-01")]
+
+    def foundries(self) -> list[str]:
+        """Os recursos onde pode haver um modelo publicado."""
+        return [one["id"] for one in self._foundries()]
+
+    def claude(self, model: str, used: str) -> tuple[str, str] | None:
+        """(endereço, nome na internet) do recurso do Foundry onde a pessoa publicou este modelo, com o nome dele. O que o pipeline já usa
+        vem primeiro. Sem nome próprio na internet, ou fechado para ela, um recurso não atende o pensador."""
+        for one in sorted(self._foundries(), key=lambda one: (one["id"].lower() != used.lower(), one["id"])):
+            said = one["properties"]
+            host = said.get("customSubDomainName") or ""
+            if not re.fullmatch(r"[A-Za-z0-9-]{2,64}", host) or said.get("publicNetworkAccess") == "Disabled":
+                continue
+            for made in self._all(f"{one['id']}/deployments", _MODELS):
+                what = made["properties"]
+                if made["name"] == model == what["model"]["name"] and what.get("provisioningState") == "Succeeded":
+                    return one["id"], host.lower()
+        return None
+
+    def _foundries(self) -> Iterator[dict[str, Any]]:
+        if not self.off(["Microsoft.CognitiveServices"]):
+            yield from self._all(f"{self._home}/providers/Microsoft.CognitiveServices/accounts", _MODELS)
 
     # Um pipeline ----------------------------------------------------------------------------------------------------------------
     def group(self, name: str) -> dict[str, Any] | None:
@@ -70,9 +96,19 @@ class Arm:
         return {one["name"].rpartition("/")[2] for one in self._all(f"{site}/functions", _WEB)}
 
     def permissions(self, scope: str) -> list[str]:
-        """Os endereços das permissões dadas exatamente em `scope`, sem as que vêm de cima."""
-        found = self._all(f"{scope}/providers/Microsoft.Authorization/roleAssignments", _ROLES, **{"$filter": "atScope()"})
+        """Os endereços das permissões dadas exatamente em `scope`, sem as que vêm de cima. Nenhuma quando ele já não existe."""
+        found = self._all(f"{scope}/providers/Microsoft.Authorization/roleAssignments", _ROLES, **{"$filter": "atScope()"}, unless={404})
         return [one["id"] for one in found if one["properties"]["scope"].lower() == scope.lower()]
+
+    def role(self, id: str) -> bool:
+        return self._get(id, _ROLES) is not None
+
+    def principal(self, identity: str) -> str:
+        """Quem é esta identidade para as permissões."""
+        found = self._get(identity, _IDENTITY)
+        if found is None:
+            raise PlaceError(f"The identity {identity.rpartition('/')[2]} is not there.")
+        return found["properties"]["principalId"]
 
     # Por dentro ------------------------------------------------------------------------------------------------------------------
     def _get(self, path: str, version: str) -> Any:
@@ -80,8 +116,11 @@ class Arm:
         found = self._service.ask("GET", path, params={"api-version": version}, unless={404})
         return found.json() if found else None
 
-    def _all(self, path: str, version: str, **ask: str) -> Iterator[dict[str, Any]]:
-        page = self._service.ask("GET", path, params={"api-version": version, **ask}).json()
+    def _all(self, path: str, version: str, unless: Container[int] = (), **ask: str) -> Iterator[dict[str, Any]]:
+        found = self._service.ask("GET", path, params={"api-version": version, **ask}, unless=unless)
+        if found is None:
+            return
+        page = found.json()
         yield from page["value"]
         while page.get("nextLink"):
             if not page["nextLink"].startswith(f"{self._address}/"):  # o token da pessoa só vai para o Azure
@@ -97,6 +136,11 @@ def budget(group: str) -> str:
 
 def budget_id(group: str) -> str:
     return f"{group}/providers/Microsoft.Consumption/budgets/{group.rpartition('/')[2]}"
+
+
+def grant(id: str) -> str:
+    """O endereço completo de uma permissão, ou de um papel, para o `az rest`: ele repete sem erro, e o comando próprio do `az` não."""
+    return f"{MANAGEMENT.rstrip('/')}{id}?api-version={_ROLES}"
 
 
 def _allows(rule: Mapping[str, Any], action: str) -> bool:

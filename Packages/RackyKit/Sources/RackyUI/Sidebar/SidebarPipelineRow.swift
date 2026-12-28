@@ -24,6 +24,7 @@ struct SidebarPipelineRow: View {
         .buttonStyle(SidebarPipelineRowStyle(isSelected: controller.place == .one(pipeline.name)))
         .environment(\.pipelineLogos, controller.logos)
         .accessibilityLabel(Text(verbatim: "\(pipeline.name), \(pipeline.text)"))
+        .accessibilityValue(Text(verbatim: PipelineSpoken.value(pipeline)))
         .accessibilityAddTraits(controller.place == .one(pipeline.name) ? .isSelected : [])
         .dsContextMenu(name: "pipelineContext", entries: { PipelineMenu.entries(pipeline.menu, on: .pipeline(pipeline.name)) })
     }
@@ -59,13 +60,18 @@ struct SidebarPipelineNeedRow: View {
     let need: HomeDoc.Need
 
     var body: some View {
-        HStack(spacing: DS.Space.s2) {
+        // Dois botões não cabem ao lado da frase numa lateral estreita: descem.
+        let layout = need.other == nil ? AnyLayout(HStackLayout(spacing: DS.Space.s2)) : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s2))
+        layout {
             VStack(alignment: .leading, spacing: 0) {
                 PipelineLine(need.title, .bodyStrong)
                 PipelineLine(need.text, .small, need.tone == .info ? DS.Color.pipelineInfoText : PipelineTone(need.tone).text)
             }
-            Spacer(minLength: 0)
-            if let action = need.action { PipelineActionButton(action: action, target: need.pipeline.map { .pipeline($0) } ?? .none) }
+            HStack(spacing: DS.Space.s2) {
+                Spacer(minLength: 0)
+                if let other = need.other { button(other) }
+                if let action = need.action { button(action) }
+            }
         }
         .padding(.leading, DS.Space.s2_5)
         .padding([.vertical, .trailing], DS.Space.s2)
@@ -74,5 +80,9 @@ struct SidebarPipelineNeedRow: View {
         .environment(\.pipelinesBusy, controller.busy)
         .a11y(.sidebarNeed(need.id), kind: "row", label: "\(need.title), \(need.text)")
         .accessibilityElement(children: .contain)
+    }
+
+    private func button(_ action: DocAction) -> some View {
+        PipelineActionButton(action: action, target: need.pipeline.map { .pipeline($0) } ?? .none)
     }
 }

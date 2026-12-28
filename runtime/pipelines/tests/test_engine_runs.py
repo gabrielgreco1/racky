@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import random
+import re
 import unittest
 from typing import Any
+from unittest import mock
 
 from racky.connect import auth
 from racky.engine import swap
 from racky.engine.books import Tally
-from racky.engine.kit import day
-from racky.engine.runs import _key
+from racky.engine.kit import AGAIN, SOON, Kit, day
+from racky.engine.runs import PATIENCE, REFUSED, SLIPS, _key
 from racky.places import package
-from tests.memory_place import Crash
+from racky.ports import PlaceError, Unavailable
+from tests.memory_place import Crash, memory_place
+from tests.test_engine_chaos import Life
 from tests.test_engine_world import AT, World, box, check, source, step, without
 
 STEPS = '''
@@ -798,6 +803,121 @@ class SigningIn(Base):
         run = self.run_of(world, number)
         self.assertEqual((run["state"], world.incidents()), ("done", {}))
         self.assertEqual((run["code"], world.engine.swap.version), ("", last["version"]))  # entrar de novo não troca o código dela no meio
+
+class RoughPlace(Base):
+    """Um lugar que falha aqui e ali não pode prender uma corrida: ou ela termina, ou para e diz por quê. E nada some nem vem duas vezes."""
+
+    def rough(self, nodes: list[dict], many: int, plan: Any) -> tuple[World, Life]:
+        world = World(self, nodes, mode="runs")
+        world.rough = True
+        for n in range(many):
+            world.send("shop", {"id": n, "email": f"p{n}@x.com"}, id=f"e{n}")
+        world.settle()
+        return world, Life(world, plan)
+
+    def go(self, world: World, life: Life, turns: int = 600) -> dict[str, Any]:
+        """Até a corrida acabar, de um jeito ou de outro."""
+        for _ in range(turns):
+            life.turn()
+            runs = list(world.state.dump("run").values())
+            if runs and all(run["state"] in ("done", "failed") for run in runs) and not world.state.dump("inbox:shop") and not world.place.queue.waiting:
+                return runs[0]
+            due = world.place.queue.next_due()
+            if due is None or due > world.clock.at:
+                world.clock.at = min(at for at in (due, life.tick) if at is not None and at > world.clock.at)
+        raise AssertionError(f"it never ended: {world.state.dump('run')}")
+
+    def test_three_in_a_hundred_fail_and_every_row_is_there_once(self):
+        person = step("match", "shop", match={"by": ["email"], "into": "customer_id"})
+        for how, nodes in (("append", [source("shop"), box("people", "shop", how="append")]),
+                           ("merge", [source("shop"), person, box("people", "match", key=["customer_id"])])):
+            for seed in range(3):
+                with self.subTest(how=how, seed=seed):
+                    chance = random.Random(seed)
+
+                    def plan(call: int, name: str, write: bool, chance: random.Random = chance) -> str | None:
+                        if not name.startswith("state.") or chance.random() >= 0.03:
+                            return None
+                        return chance.choice(("fail", "lost")) if write else "fail"
+                    world, life = self.rough(nodes, 300, plan)
+                    started = world.clock.at
+                    self.assertEqual(self.go(world, life)["state"], "done")
+                    world.faults.plan = None
+                    self.assertEqual(sorted(row["email"] for row in world.box.rows("people")), sorted(f"p{n}@x.com" for n in range(300)))
+                    self.assertLess(world.clock.at - started, 6 * 3600)
+                    self.assertEqual((world.state.dump("inbox:shop"), world.incidents()), ({}, {}))
+                    world.close()
+
+    def test_a_place_that_keeps_failing_stops_the_run_with_the_reason_and_it_can_go_on(self):
+        """As fichas das linhas não gravam de jeito nenhum: a corrida para, diz por quê, e o que chegou continua guardado."""
+        for how, most, least in (("fail", SLIPS, PATIENCE), ("refuse", REFUSED, 0)):
+            with self.subTest(how=how):
+                world, life = self.rough([source("shop"), box("people", "shop", key=["email"])], 20, None)
+                real, down = world.state.put, [True]
+
+                def put(part: str, key: str, data: Any, **more: Any) -> str:
+                    if down and part == "row:people":
+                        raise Unavailable("no answer") if how == "fail" else PlaceError("not allowed")
+                    return real(part, key, data, **more)
+                world.state.put, began = put, world.clock.at
+                run = self.go(world, life)
+                error = run["nodes"]["people"]["error"]
+                self.assertEqual((run["state"], error["title"]), ("failed", "Box could not save its work"))
+                self.assertGreaterEqual(int(re.search(r"(\d+) times", error["text"])[1]), most)
+                self.assertGreaterEqual(world.clock.at - began, least)
+                self.assertEqual((world.box.rows("people"), [one["waiting"] for one in world.incidents().values()]), ([], [20]))
+                down.clear()
+                world.engine.resume(1)
+                self.assertEqual(self.go(world, life)["state"], "done")
+                world.minutes(2)
+                self.assertEqual((len(world.box.rows("people")), world.incidents()), (20, {}))
+                world.close()
+
+
+class Asking(unittest.TestCase):
+    """O que se repete aqui mesmo quando o lugar não responde."""
+
+    def kit(self, plan: Any) -> tuple[Any, Kit, list[float]]:
+        place, slept = memory_place(), []
+        kit = Kit(place, place.clock)
+        self.addCleanup(kit.close)
+        kit.state.put("meta", "one", {"n": 1})
+        kit.state.sleep = slept.append
+        place.faults.restart()
+        place.faults.plan, asked = plan, []
+        real = place.faults.plan
+        place.faults.plan = lambda call, name, write: asked.append(name) or real(call, name, write)
+        self.asked = asked
+        return place, kit, slept
+
+    def test_a_read_is_asked_again_and_a_write_never(self):
+        _, kit, slept = self.kit(lambda call, name, write: "fail" if len(self.asked) <= 3 else None)
+        self.assertEqual(kit.state.get("meta", "one").data, {"n": 1})
+        self.assertEqual((self.asked, slept), (["state.get"] * 4, list(AGAIN)))
+        self.asked.clear()
+        self.assertEqual([doc.key for doc in kit.state.list("meta")], ["one"])
+        self.assertEqual(self.asked, ["state.list"] * 4)
+        for name, write in (("put", lambda: kit.state.put("meta", "one", {"n": 2})), ("delete", lambda: kit.state.delete("meta", "one")),
+                            ("add", lambda: kit.state.add("count", "x", {"n": 1}))):
+            self.asked.clear()
+            with self.subTest(name), self.assertRaises(Unavailable):
+                write()
+            self.assertEqual(self.asked, [f"state.{name}"])
+
+    def test_a_place_that_is_down_is_not_asked_for_long(self):
+        _, kit, slept = self.kit(lambda call, name, write: "fail")
+        for _ in range(100):  # cem linhas de um lote: só a primeira insiste
+            with self.assertRaises(Unavailable):
+                kit.state.get("meta", "one")
+        self.assertEqual((len(self.asked), sum(slept)), (100 + len(AGAIN), sum(AGAIN)))
+
+    def test_it_does_not_wait_past_the_time_of_the_work_nor_after_a_slow_silence(self):
+        place, kit, slept = self.kit(lambda call, name, write: "fail")
+        with kit.within(place.clock.at + AGAIN[0] / 2), self.assertRaises(Unavailable):
+            kit.state.get("meta", "one")
+        with mock.patch("racky.engine.kit.time.monotonic", side_effect=[0, SOON + 1]), self.assertRaises(Unavailable):  # vinte segundos de silêncio
+            kit.state.get("meta", "one")
+        self.assertEqual((len(self.asked), slept), (2, []))
 
 
 if __name__ == "__main__":

@@ -54,6 +54,8 @@ final class PipelinePage {
     @ObservationIgnored private var canvases: [String: PipelineCanvas] = [:]
     /// O que estava escolhido em cada vista.
     @ObservationIgnored private var picks: [String: Selection] = [:]
+    /// A aba que a pessoa deixou em cada caixa de cada vista, e se a caixa já esperava por ela.
+    @ObservationIgnored private var left: [String: (tab: String, wasWaiting: Bool)] = [:]
     @ObservationIgnored private var strips: [String: PipelineDoc.Strip] = [:]
     @ObservationIgnored private var travel: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var trips = 0
@@ -91,19 +93,24 @@ final class PipelinePage {
 
     /// O painel que a escolha de agora pede; nil = nenhuma caixa escolhida.
     var panelPlace: PipelinePanel.Place? {
-        selection.map { .init(view: view, node: $0.node, tab: $0.tab ?? tab(for: $0.node, now: nil)) }
+        selection.map { .init(view: view, node: $0.node, tab: $0.tab ?? tab(for: $0.node)) }
     }
 
-    /// A aba que abre com uma caixa. Fica a de agora quando a caixa também a tem. As que existem quem diz é o documento do painel.
-    private func tab(for id: String, now: String?) -> String {
-        let node = canvas?.box(id)?.node
-        func stay(_ tabs: String...) -> String { now.flatMap { tabs.contains($0) ? $0 : nil } ?? tabs[0] }
-        if id == "pipeline" { return stay("settings", "versions") }
-        if view == "where" { return stay("plan", "code", "terminal") }
-        if node?.state == .building { return "build" }
-        if id == "start" { return "settings" }
-        if node?.shape == .tile { return stay("arrives", "live", "code", "settings") }
-        return node?.state == .needsYou ? "fix" : stay("data", "code", "logs")
+    /// A aba que abre com uma caixa: a que a pessoa deixou nela, ou a primeira dela. As que existem quem diz é o documento do painel.
+    private func tab(for id: String) -> String {
+        let node = canvas?.box(id)?.node, isWaiting = node?.state == .needsYou
+        if view != "where", node?.state == .building { return "build" }
+        if let left = left["\(view)/\(id)"], left.wasWaiting || !isWaiting { return left.tab }  // o que chegou depois vem primeiro
+        if id == "pipeline" || id == "start" && view != "where" { return "settings" }
+        if view == "where" { return "plan" }
+        if node?.shape == .tile { return "arrives" }
+        return isWaiting ? "fix" : "data"
+    }
+
+    /// Antes de sair de uma caixa.
+    private func remember() {
+        guard let selection, let tab = selection.tab, tab != "build" else { return }
+        left["\(view)/\(selection.node)"] = (tab, canvas?.box(selection.node)?.node.state == .needsYou)
     }
 
     func gone() { isGone = true }
@@ -120,6 +127,7 @@ final class PipelinePage {
     /// `true` = outra vista, e os documentos a acompanhar mudam.
     @discardableResult func open(view: String) -> Bool {
         guard self.view != view else { return false }
+        remember()
         let old = self.view
         canvas?.letGo()
         stopReplay()
@@ -136,12 +144,14 @@ final class PipelinePage {
     }
 
     func select(_ node: String, tab: String? = nil, run: Int? = nil) {
-        let next = Selection(node: node, tab: tab ?? self.tab(for: node, now: selection?.tab), run: run)
+        remember()
+        let next = Selection(node: node, tab: tab ?? self.tab(for: node), run: run)
         if selection != next { selection = next }
         canvas?.select(node)
     }
 
     func clearSelection() {
+        remember()
         selection = nil
         canvas?.select(nil)
     }

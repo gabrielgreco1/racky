@@ -9,8 +9,9 @@ O documento: id, why, by, note, state (running, waiting, done, failed, stopped),
   day         o dia do horário, ou da chegada, que a abriu, no fuso do pipeline; num `replay`, o da original. É o `ctx.day` de todos os nós
   origin, at  a corrida e a hora de quem são os dados: num `replay`, as da original. Daqui sai a versão que vai para o destino
   inputs      {fonte: entradas} quando os dados já estavam guardados; None quando se pergunta aos apps
-  nodes       {nó: {state, tries, turn, by, until, next, started, seconds, rows, files, note, error, checks, raw, keep, incident, tally}}. `tally` é a vez que
-              tem o que contar, e a conta fica em `told/`: as de 35 fontes não cabem num documento, e ele é gravado inteiro a cada mudança de cada nó
+  nodes       {nó: {state, tries, turn, by, until, next, started, seconds, rows, files, note, error, checks, raw, keep, incident, slips, tally}}. `slips`: {many,
+              since}, as vezes que o lugar falhou com ele na mão e desde quando. `tally` é a vez que tem o que contar, e a conta fica em `told/`: as de 35 fontes não cabem num
+              documento, e ele é gravado inteiro a cada mudança de cada nó
   held        {incident, rows, why, turn} da que parou com o que chegou por aviso: a próxima corrida não traz de novo, então isto fica em `held:` até ela
               terminar, e o incidente não fecha antes
 `active/<corrida>` lista as que não terminaram, `slot/<nome>` dá o número a quem começa a mesma corrida duas vezes, `inbox:<fonte>` tem o que chegou e
@@ -35,7 +36,7 @@ from racky.engine.intake import Row
 from racky.engine.kit import GRACE, KEEP, day
 from racky.engine.nodes import Later, Nodes, Shift, raw_files
 from racky.engine.swap import Gone
-from racky.ports import ABSENT, Conflict, Message, PlaceError
+from racky.ports import ABSENT, Conflict, Message, PlaceError, Unavailable
 
 if TYPE_CHECKING:
     from racky.engine.core import Engine
@@ -43,6 +44,9 @@ if TYPE_CHECKING:
 WAITS = (25, 65, 180, 600, 900, 900, 900)  # segundos entre uma tentativa e outra
 WRITES = 8          # tentativas de gravar: um destino costuma voltar em uma hora, e a corrida inteira já está pronta
 SIGN_IN = 900       # segundos até ver se a pessoa já entrou de novo
+SLIPS = 24          # vezes que o lugar pode falhar com um nó na mão até a corrida parar e dizer,
+PATIENCE = 6 * 3600  # e nunca antes destes segundos desde a primeira: uma falha do lugar costuma passar sozinha
+REFUSED = 8         # vezes que ele pode recusar: isso não passa sozinho
 STUCK = 600         # segundos sem nada andar até o relógio mandar de novo as mensagens de uma corrida
 INBOX = 100 * 1024  # bytes de entradas numa corrida: ficam duas vezes no documento, no que a abriu e na fonte, e ele tem limite
 KEPT = 3 * KEEP     # segundos em que uma corrida fica depois da última mudança: os arquivos dela somem no mesmo dia
@@ -223,12 +227,12 @@ class Runs:
             return kit.later(message, message.body["at"] - now)
         while turn := turns.begin(f"arrive:{source.id}", lambda _: self._inbox(part), now + 60 + GRACE):
             with turns.care(turn):
-                entries = [entry for entry in kit.each(lambda key: self._entry(part, key, turn.number), turn.items) if entry]
+                entries = [entry for entry in kit.each(lambda key: kit.state.steady(lambda: self._entry(part, key, turn.number)), turn.items) if entry]
                 if entries:
                     days, first = {entry.pop("day") for entry in entries}, {entry["file"] for entry in entries if "again" not in entry}
                     entries = [entry for entry in entries if "again" not in entry or entry["file"] not in first]  # ainda não tinha passado: vai uma vez, já com o código novo
                     self.start("arrival", by=source.title, inputs={source.id: entries}, once=f"arrive-{source.id}@{turn.number}", day=min(days))
-                kit.each(lambda key: kit.state.delete(part, key), turn.items)
+                kit.each(lambda key: kit.state.steady(lambda: kit.state.delete(part, key)), turn.items)
             turns.end(turn)
         busy = turns.busy(f"arrive:{source.id}")
         kit.later(message, busy) if busy else kit.queue.ack(message)
@@ -259,7 +263,7 @@ class Runs:
             return self._kit.queue.ack(message) if message.id else None
         run = doc.data
         try:
-            with self._engine.swap.under(run["code"], run.get("sha256", "")):
+            with self._engine.swap.under(run["code"], run.get("sha256", "")), self._kit.within(deadline):
                 self._work(number, self._engine.pipeline.node(id), message, deadline)
         except Gone as gone:
             stopped = Trouble("stop", f"This run started with code that is not kept any more. Resume it to go on with the code of now. {gone}", mark="gone")
@@ -295,7 +299,7 @@ class Runs:
             run["nodes"][node.id] = {**mine, "state": "running", "tries": mine["tries"] + (mine["state"] == "running"), "turn": mine["turn"] + 1, "by": token,
                                      "until": deadline + GRACE, "started": now}
             return {**run, "state": "running", "touched": now}
-        run = self._change(_key(number), edit)
+        run = self._kit.state.steady(lambda: self._change(_key(number), edit))  # a resposta que se perdeu deixaria o nó na mão de ninguém até o prazo
         mine = run["nodes"].get(node.id, {}) if run else {}
         return Shift(_key(number), run, node, now, deadline, Tally(self._kit.day()), self._day(run)) if mine.get("by") == token else None
 
@@ -314,9 +318,14 @@ class Runs:
             return self._end(shift, state="ready", next=now() + later.seconds, **shift.notes)
         except Trouble as trouble:
             return self._failed(shift, trouble)
-        except Exception as error:  # rede ou limite do lugar não são culpa do nó; qualquer outro erro conta
+        except Exception as error:  # rede ou limite do lugar não são culpa do nó, mas também não podem ser para sempre; qualquer outro erro conta
+            slips = shift.mine.get("slips")
+            if isinstance(error, PlaceError):
+                slips = {"many": slips["many"] + 1 if slips else 1, "since": slips["since"] if slips else now()}
+                if _hopeless(error, slips, now()):
+                    return self._failed(shift, _given_up(node, error, slips["many"]))
             with contextlib.suppress(PlaceError):  # o erro que importa é o que está subindo
-                self._end(shift, state="ready", next=now(), tries=tries + (not isinstance(error, PlaceError)))
+                self._end(shift, state="ready", next=now(), tries=tries + (not isinstance(error, PlaceError)), slips=slips)
             raise
         rows, seconds = shift.notes["rows"], round(now() - shift.begun, 3)
         shift.tally.node(node.id, now(), rows=rows, seconds=seconds, state="ok", text="", real=now(), incident=shift.notes.get("incident"),
@@ -377,7 +386,8 @@ class Runs:
         now, turn = self._kit.now(), shift.mine["turn"]
         old = self.read(shift.number).get("held") if held else None
         stands = old and self._kit.state.get(f"held:{old['incident']}", f"run-{shift.number}") and old  # a pessoa pode ter desistido dela
-        self._kit.state.put("told", _once(shift.number, shift.node.id, turn), shift.tally.data, ttl=KEEP)  # antes: quem morrer aqui não deixa um nó pronto sem a conta dele
+        steady, once = self._kit.state.steady, _once(shift.number, shift.node.id, turn)
+        steady(lambda: self._kit.state.put("told", once, shift.tally.data, ttl=KEEP))  # antes: quem morrer aqui não deixa um nó pronto sem a conta dele
 
         def edit(run: dict[str, Any]) -> dict[str, Any] | None:
             nodes, mine = run["nodes"], run["nodes"].get(shift.node.id, {})
@@ -390,7 +400,7 @@ class Runs:
             state = _standing(nodes)
             run = {**run, "state": state, "ended": now if state == "failed" else None, "touched": now}
             return {**run, "held": _holds(run, held, stands)} if held else run
-        return self._change(shift.key, edit)
+        return steady(lambda: self._change(shift.key, edit))  # o que valeu e não se soube não vale de novo: `by` já não é o nosso
 
     def _count(self, run: dict[str, Any], id: str) -> None:
         """Soma o que este nó tem a contar. O que a corrida trouxe só é contado como esperando pelo nó que a segura."""
@@ -532,6 +542,18 @@ def _job(number: int, id: str) -> str:
 
 def _fresh(state: str) -> dict[str, Any]:
     return {"state": state, "tries": 0, "turn": 0, "by": "", "until": 0, "next": 0, "error": None}
+
+
+def _hopeless(error: PlaceError, slips: Mapping[str, Any], now: float) -> bool:
+    if isinstance(error, Unavailable):
+        return slips["many"] >= SLIPS and now - slips["since"] >= PATIENCE
+    return slips["many"] >= REFUSED
+
+
+def _given_up(node: model.Node, error: PlaceError, slips: int) -> Trouble:
+    how = "did not answer" if isinstance(error, Unavailable) else "refused to work"
+    return Trouble("stop", f"The place this pipeline runs in {how} {slips} times during this step, so the run stopped. Nothing was lost. "
+                           f"Resume it when the place works again. {error}", mark="place", title=f"{node.title} could not save its work")
 
 
 def _due(node: Mapping[str, Any]) -> float | None:

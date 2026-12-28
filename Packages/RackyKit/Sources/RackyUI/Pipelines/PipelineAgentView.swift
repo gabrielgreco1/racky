@@ -66,6 +66,7 @@ struct PipelineAgentArea: View {
         .background(DS.Color.panel)
         .a11y(.pipelinesAgent, label: page.agent?.agent?.title)
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text("Agent", bundle: .module))
     }
 
     @ViewBuilder private var header: some View {
@@ -248,6 +249,56 @@ private struct PipelineBubble: Layout {
     }
 }
 
+/// O que o agente disse, com o Markdown dele desenhado como na web. Uma frase só é a mesma letra de sempre.
+private struct PipelineProse: View, Equatable {
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.s2_5) {
+            ForEach(Array(AgentProse.blocks(text).enumerated()), id: \.offset) { _, block in
+                switch block {
+                case .text(let said): line(said)
+                case .title(let said): line(said, PipelineFont(size: 14, line: 21, weight: 600))
+                case .item(let mark, let depth, let said):
+                    HStack(alignment: .top, spacing: DS.Space.s2) {
+                        PipelineWrap(mark, .pageText, DS.Color.textTertiary)
+                        line(said)
+                    }
+                    .padding(.leading, CGFloat(depth) * DS.Space.s4)
+                case .code(let code):
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        PipelineWrap(code, .bodyMono).fixedSize().padding(DS.Space.s2_5)
+                    }
+                    .background(DS.Color.sidebarSelected, in: RoundedRectangle(cornerRadius: A.card, style: .circular))
+                case .table(let rows):
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        Grid(alignment: .topLeading, horizontalSpacing: DS.Space.s4, verticalSpacing: DS.Space.s1_5) {
+                            ForEach(Array(rows.enumerated()), id: \.offset) { n, row in
+                                GridRow { ForEach(Array(row.enumerated()), id: \.offset) { _, cell in line(cell, n == 0 ? .bodyStrong : .body) } }
+                            }
+                        }
+                        .fixedSize()
+                    }
+                }
+            }
+        }
+        .textSelection(.enabled)
+    }
+
+    private func line(_ said: AttributedString, _ font: PipelineFont = .pageText) -> some View {
+        var said = said
+        for run in said.runs {
+            guard let marks = run.inlinePresentationIntent else { continue }
+            var own = font
+            if marks.contains(.stronglyEmphasized) { own.weight = 600 }
+            if marks.contains(.code) { own.mono = true; own.size = font.size - 1.5 }
+            said[run.range].font = Font(own.nsFont() as CTFont)
+        }
+        for run in said.runs where run.link != nil { said[run.range].underlineStyle = .single }
+        return Text(said).foregroundStyle(DS.Color.textPrimary).pipelineParagraph(font).tint(DS.Color.textPrimary)
+    }
+}
+
 private struct PipelineMessage: View {
     let message: DocMessage
 
@@ -259,7 +310,7 @@ private struct PipelineMessage: View {
             }
                 .background(DS.Color.accent, in: RoundedRectangle(cornerRadius: A.card, style: .circular))
                 .frame(maxWidth: .infinity, alignment: .trailing)
-        case .say: PipelineWrap(message.text ?? "", .pageText).textSelection(.enabled)
+        case .say: PipelineProse(text: message.text ?? "").equatable()
         case .step:
             HStack(alignment: .top, spacing: A.fact) {
                 if let mark = message.mark {

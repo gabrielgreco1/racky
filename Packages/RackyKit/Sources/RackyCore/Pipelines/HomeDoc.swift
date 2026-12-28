@@ -11,6 +11,8 @@ public struct HomeDoc: Decodable, Equatable, Sendable {
         public var text: String
         public var tone: DocTone
         public var action: DocAction?
+        /// O segundo botão, como "Go back" num conserto que entrou no ar com o Mac fechado.
+        public var other: DocAction?
 
         public init(from decoder: any Decoder) throws {
             let doc = try DocReader(decoder)
@@ -20,6 +22,7 @@ public struct HomeDoc: Decodable, Equatable, Sendable {
             text = doc.text("text")
             tone = doc.word("tone")
             action = doc.maybe("action")
+            other = doc.maybe("other")
         }
     }
 

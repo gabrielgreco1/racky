@@ -49,7 +49,10 @@ Mensagens da mesma fonte andam juntas quando dá; erro numa não estraga as outr
    O mesmo id com outras linhas (o id escolhido era o do pedido) é outro evento, `<id>~<resumo do que ele diz>`: nem some, nem apaga o cru do primeiro. O que só muda fora das linhas (`attempt_number`) é repetido.
 2. O cru fica em `raw/<fonte>/<dia>/<id>.json` (sem cabeçalho de credencial); as páginas de uma busca, em `.jsonl` de até 500 linhas.
 3. Linhas: `rows()` do conector ou o próprio corpo, só das `tables` do nó, depois `clean.item` com `gives` e `add`. Campo `needed` faltando = segura, com o motivo.
-4. Uma busca que traz igual o que já trouxe passa em silêncio (`known:`), também se aquela linha está esperando.
+   Tudo numa página, ou num aviso, tem a mesma hora. Quando o mesmo registro sai ou volta no meio dela (`_deleted`), vale a posição: a cada vez a linha fica 2 milionésimos de segundo mais nova
+   (`Intake._turns`), e cada arquivo de uma página, 1 milésimo mais novo que o de antes (`trace.APART`). Destino, `keep`, `known:` e `ctx.again` já comparam horas, então concordam sozinhos.
+   A foto do `keep` nunca é mais velha que uma linha dela (`Keep._point`): é a hora da foto que vale para a linha que um passo monta do zero.
+4. Uma busca que traz igual o que já trouxe passa em silêncio (`known:`), também se aquela linha está esperando. Com o registro duas vezes na página, quem diz se ela já passou é a última.
 5. Fonte com `keep`: guarda as linhas antes de seguir. Depois os nós na ordem: `when` filtra, `code` transforma, `match` junta, `check` separa a linha ruim (segurada, as boas seguem).
 6. Destino: junta com `row:<destino>/<chave>`, grava em `stage/<destino>/`, tenta descarregar.
 7. **Uma gravação só, `batch/<lote>`, faz valer o lote inteiro**: `seen`, `feed`, o que ficou segurado, as mensagens e as contas. Quem morre antes dela não deixou nada; quem vem depois a termina.
@@ -60,8 +63,8 @@ um webhook, ou {tabela: [itens]}. Devolve {"stages": [{"node", "before", "after"
 **A frase da faixa** (`Live.say`): a de `says` para o tipo do evento, ou para a tabela; sem ela, o tipo; quando o tipo é só o nome da tabela, "Order 5931". Várias linhas = "12 rows".
 
 ## A linha guardada (`rows.py`): o que faz "mesma pessoa, uma linha" funcionar
-`row:<destino>/<chave>` guarda a última palavra de cada REGISTRO de cada app sobre cada coluna, com a hora: `{"row", "v", "deleted", "trace", "from", "said", "under", "gone", "new"?, "out"?, "same_as"?}` (o topo do arquivo diz cada
-uma). A linha mostra a palavra mais nova que não está vazia. Então: evento atrasado ou repetido não muda nada; coluna que não veio não muda; None só apaga o que o MESMO registro disse; e a ordem de chegada não importa, em
+`row:<destino>/<chave>` guarda a última palavra de cada REGISTRO de cada app sobre cada coluna, com a hora: `{"row", "v", "deleted", "trace", "from", "said", "under", "gone", "heard"?, "new"?, "out"?, "same_as"?}` (o topo do arquivo diz cada
+uma). A linha mostra a palavra mais nova que não está vazia. Então: evento atrasado ou repetido não muda nada; repetir o que já tinha dito não é corrigir: a hora de uma palavra é a de quando o app a mudou, também quando outro registro do mesmo app diz o mesmo (`heard` lembra 4 repetições); coluna que não veio não muda; None só apaga o que o MESMO registro disse; e a ordem de chegada não importa, em
 qualquer destino. Lembra 3 registros de cada tabela por coluna e 50 apagados; se nem assim cabe no documento (uma pessoa em cem tabelas), esquece as palavras que demorariam mais a aparecer de novo, e a linha não muda. Grava com `expect` e repete em `Conflict`. `v` sobe a cada mudança e nunca é menor que a hora em milissegundos: criar de novo em cima da mesma tabela continua
 gravando por cima. Nada mudou = não descarrega. Num destino `append` só há `{"row", "at", "turn"}`, por 30 dias.
 `match:<nó>/<coluna>:<valor>` → id. Nenhum valor conhecido = id novo (`c_` + 16 letras). Um = usa. Dois ids na mesma linha = as duas pessoas são a mesma: fica o mais antigo, o outro vira apelido (`{"same_as": id}`), a linha dele é
@@ -72,6 +75,22 @@ A linha atual de cada `key`, a mais nova pela hora do evento. Uma ficha só para
 muda: ler o `State` por linha custaria dólares por dia. `v` põe as fotos em ordem: um caminho usa uma foto do começo ao fim, grava o que trouxe ANTES de olhar, e entre duas contas da
 mesma linha fica a da foto mais nova, também em `runs`. O que foi apagado no app sai das linhas que um passo montou do zero. Quando outra fonte guardada tem uma linha viva com a mesma chave (a entrega do
 pedido que a loja apagou), ela passa de novo pelo passo: se ele ainda faz a linha, ela fica; se não faz, sai. Fora isso um apagado não acorda o passo: um nome ou um total já calculado com ele fica até aquela linha ser calculada de novo. `ctx.rows("<fonte>")` devolve todas, em `live` e em `runs`. Teto: 200.000 linhas ou 100 MB; passou, vira incidente que diz para juntar no banco.
+
+## Uma linha que volta num dia marcado (`dates.py`, `ctx.again`)
+"Este pedido está atrasado" muda com o relógio, e nada chega naquele dia. `ctx.again(quando)` num passo pede a mesma linha de novo; `ctx.again(quando, linha)` diz qual, num passo de `rows` ou para uma de `ctx.rows()`
+(a fonte dela tem de estar no `after` do passo). `quando` = hora, ou dia, que só passa quando o seguinte começa no `zone` (a conta de `passed`). Só em `live`: em `runs` o passo recusa e diz o que fazer, que é olhar todas as linhas guardadas a cada corrida.
+- **Um encontro por (passo, linha)**: vale o que o passo marcou na última vez que a linha passou; se não marcou, ela não volta. Duas datas na mesma vez = a primeira. Vazio ou passado não faz nada; o mais perto é daqui a 60 s, então um passo
+  que sempre marca não vira laço. Um aviso atrasado não marca por cima do mais novo. A linha que parou no caminho não marca: ela ainda vai passar.
+- `again:<passo>/<linha>` = o último encontro (o topo do arquivo diz cada campo), `when:<passo>/<hora>-<linha>` = a ficha do tempo. Gravados depois de `stage/` e antes de o lote valer; refeitos, dão no mesmo.
+- **Quando vence**, o relógio manda páginas de até 100 linhas (`raw/<passo>/<dia>/wake-*.jsonl`, mensagem `rows` com `source` = o passo), até 2.000 linhas por minuto e só 500 se já há mais de 50 mensagens esperando: dez mil à meia-noite levam uns
+  cinco minutos, e os avisos do dia passam no meio. Daí em diante é uma página como as outras: repete, segura, espera a pausa e conta para o teto do dia (uma por página). Não conta como linha que chegou, nem aparece na faixa.
+- **Volta a linha de agora.** Da fonte com `keep`, e de uma tabela antes do passo, ela é lida de lá: a que o app apagou não volta. De uma fonte sem `keep`, ou com outro passo no meio, a ficha leva uma cópia da última versão que o passo recebeu (cada linha que passa por ele, por 30 dias,
+  até 290 KB): recusar obrigaria a ligar `keep` por causa de uma data, e a cópia dá o mesmo resultado, porque versão nova e apagado também passam pelo passo.
+- **Não é palavra nova do app**: a linha volta com o `_at` dela, então o que outro app corrigiu depois fica. As colunas que o passo calcula ganham das de antes pela foto (`Walk.seen`), que numa volta é a hora marcada. `ctx.day` é o dia de hoje.
+- **Quem só acrescenta** (um canal) recebe cada versão da linha uma vez: a volta só manda para o que ainda não a recebeu, como um `when` que começou a valer. Para isso, num passo de `rows`, a linha de um registro que entrou uma vez e saiu uma vez tem o
+  nome da que entrou, e não um tirado do conteúdo.
+- O passo que saiu do pipeline leva as datas dele. O que deixou de chamar `ctx.again` recebe as que já estavam marcadas, uma vez cada. Um passo que nunca chama não paga nada: o motor procura `.again` no arquivo dele e nos auxiliares.
+- `test` leva o relógio às 12 primeiras datas da história e diz o que cada uma mudou.
 
 ## Descarregar (`flush`)
 Trava `lock/flush:<destino>` com prazo. Lê `stage/<destino>/` na ordem, fica com o maior `_v` de cada chave, `prepare` se surgiu coluna, `write`, soma `count/dest:<destino>`, manda os nós seguintes (um aviso no Slack só sai do que
@@ -98,7 +117,7 @@ de uma corrida   {"run", "source", "file", "only", "rows", "at", "why", "title"}
                  uma vez só mesmo que dois galhos parem (`held` na ficha da corrida diz por qual)
 de um destino    {"to", "line", "rows", "at", "why", "id"}          parado, ou aviso que não cadastrou   {"message", "rows", "at", "why"?}
 ```
-- `release(incidente)` devolve todos à fila; `discard(incidente)` joga fora, com registro de quem mandou.
+- `release(incidente)` devolve todos à fila; `discard(incidente)` joga fora, com registro de quem mandou. O lote que solta linhas seguradas soma os números na hora, sem esperar os 2 s.
 - **Sai sozinha** (`newer.py`, só em `live`) quando o app manda uma versão mais nova do mesmo registro, que diz tudo que a outra dizia e chega às tabelas dela, ou para pelo mesmo motivo (aí é ela que espera). Mesma hora = dúvida, fica.
   O que espera código ou login (`bug`, `crash`, `sign_in`) nunca sai assim: é com ele que o conserto é provado. `waits:<fonte>/<registro>` = `{"held": [...]}` diz onde cada um espera; `waits:<destino>/<chave>`, a linha recusada.
 - **A fila do lugar nunca desiste antes do motor.** `deliveries` conta também quando `retry` grava a mensagem de novo (vai em `tries` dentro dela), e a fila morta só recebe depois de 20. O relógio lê `queue.dead` a
@@ -123,6 +142,7 @@ Linha, log e erro que saem do `worker` passam por um filtro que troca valor de s
 desde"; `first` = a primeira busca não acabou; `pages` = o resumo das últimas páginas, para uma repetida não andar. Em `runs` o cursor de uma corrida fica em `cursor/<nó>@<corrida>` e só vale quando ela termina.
 
 ## Corridas (`runs`)
+- Leitura do `State` que falha é repetida até 3 vezes ali mesmo, dentro do tempo do trabalho; gravação nunca. Um nó em que o lugar falhou 24 vezes ao longo de 6 horas, ou recusou 8, para a corrida com "could not save its work"; nada se perde e `resume` continua.
 `run/<mais novo primeiro>` = `{"id", "why": schedule|arrival|person|replay|again|test, "by", "state": running|done|failed|waiting|stopped, "day", "at", "started", "ended", "code", "sha256", "origin",
 "note", "inputs", "nodes": {id: {"state": wait|ready|running|done|failed|skipped, "tries", "turn", "started", "seconds", "rows", "files", "note", "error"}}}`. Número em `meta/runs` com `add`.
 Mensagem `node`: marca `running` com `expect`, faz, guarda a saída em `runs/<id>/<nó>/<vez>-0001.jsonl` (pedaços de até 5 MB), marca `done`, solta os próximos.
@@ -151,7 +171,7 @@ antiga. O relógio lê só o que venceu e confere a linha de novo. `alert/<aviso
 (`lock/alert:<aviso>`, `alert/<aviso>`), no máximo uma a cada `every`. Aviso novo num pipeline antigo lê a tabela guardada uma vez, e o que já valia sai junto. Aviso que sai por um destino leva chave própria, nunca a da linha:
 senão o `once` o tomaria por repetido.
 Cada um entra em `notice/<mais novo primeiro>` = {"alert", "node", "text", "count", "at", "since"}, que a tela mostra e o app transforma em notificação. `since` = quando passou a valer, ou null se não se sabe: o Mac estava
-fechado, e o aviso diz desde quando. Mais de 5 linhas = uma mensagem só: `count` é quantas, e o texto é "8 rows in Box: <texto>; <texto>; <texto>; and 5 more".
+fechado, e o aviso diz desde quando. Mais de 5 linhas = uma mensagem só: `count` é quantas, e o texto tem uma linha para cada: "8 alerts", os três primeiros e "and 5 more". Na lateral fica só a primeira linha.
 
 ## Trocar o código com o pipeline no ar (`swap.py`)
 - `meta/code = {"version", "sha256", "commit", "at", "by", "why"}` é a única verdade sobre o código que roda, nos quatro lugares. Quem grava, na criação e num conserto aprovado, é
@@ -174,6 +194,7 @@ Parte com `:` tem uma por nó, incidente ou aviso. "Vai" = `move.py` leva para o
 | Parte | O que é | Vive | Vai |
 |---|---|---|---|
 | `row:` `match:` `known:` `columns:` `shape:` `keep` `cursor` `inbox:` `source` `node` | o que se sabe: linhas, pessoas, última versão de cada registro, colunas, campos, fotos, onde parou, chegadas por juntar, estado e cartão de cada fonte e nó | sempre | vai |
+| `again:` · `when:` | o que cada passo marcou para olhar de novo · a mesma coisa na ordem do tempo | até a data, e 30 dias · até a data | vai |
 | `seen:` · `sent:` | já trabalhei · já mandei | 30 · 90 dias | vai |
 | `incident` · `held:` · `waits:` | o que quebrou · o que espera · onde cada registro espera | 180 dias, e nunca some segurando alguma coisa · até sair · 90 dias | vai |
 | `alert` `due:` · `notice` | avisos | enquanto valem · 30 dias | vai |
@@ -184,7 +205,8 @@ Parte com `:` tem uma por nó, incidente ou aviso. "Vai" = `move.py` leva para o
 | `batch` `counted` `slot` `job` | lote por somar, o que já foi somado, horário já disparado, trabalho longo | até somar · 30 dias | fica |
 | `lock` `sign-in` | `flush:` `later:` `poll:` `hook:` `write:` `arrive:` `alert:` `count` `sign-in/` · quem precisa entrar | com prazo · até entrar | vai, menos `poll:` `hook:` `sign-in/` |
 | `meta` | `code` `paused` `runs` `schedule` `health` `now` `moved` `app` `auto_fix` | sempre | `runs` `schedule` (e o serviço leva `auto_fix` e `paused`) |
+| `fix` | um conserto na nuvem, por incidente (`08`) | 30 dias | fica |
 | `check` · `later` `dead` | a prova da Azure e do Google depois de publicar · a fila do Google | 1 dia · até andar | fica |
 
-`fix` é do conserto na nuvem (`08`). Arquivos: `raw/` e `runs/` (90 dias), `logs/<dia>/` (30 dias), `stage/` e `keep/` (enquanto valem), `queue/` (mensagem grande), `code/<versão>.zip` (as 10 últimas).
+O que um conserto na nuvem (`08`) gastou soma em `count day:<data>`, `repair_usd`, em dólares, no dia em que começou. Escrito e testado com um modelo de mentira e nuvens de mentira; ainda não rodou numa nuvem de verdade. Arquivos: `raw/` e `runs/` (90 dias), `logs/<dia>/` (30 dias), `stage/` e `keep/` (enquanto valem), `queue/` (mensagem grande), `code/<versão>.zip` (as 10 últimas).
 Rastro: cada linha carrega `_trace` = chaves de `trace` com método, endereço sem query, status, segundos, hora e quem coletou. É a tela "Where this row came from".

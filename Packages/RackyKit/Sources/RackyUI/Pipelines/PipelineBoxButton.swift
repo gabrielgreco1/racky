@@ -20,16 +20,17 @@ struct PipelineBoxButton: View {
             PipelineBoxFace(node: node, kind: canvas.stage.kind, k: canvas.sharp, isSelected: box.isSelected, isHeld: box.isHeld, isHovered: isHovered)
                 .modifier(PipelineLit(count: box.lit, isTile: node.shape == .tile, k: canvas.sharp))
                 .overlay { PipelineCursor(canvas: canvas, box: box) }
+                .allowsHitTesting(node.shape.lightsUp)  // vale o retângulo de baixo: procurar o mouse em cada letra custava caro a cada movimento
                 .contentShape(Rectangle())
         }
         .buttonStyle(PipelineBoxStyle())
         .focusable(false)  // o canvas inteiro é uma parada só do Tab; dentro dele andam as setas
         .simultaneousGesture(TapGesture().onEnded { touched() })
         .modifier(PipelineDragging(isOn: node.drag, gesture: drag))
-        .onHover { isHovered = $0 }
+        .onHover { isHovered = $0 && node.shape.lightsUp }
         .pointerStyle(node.drag ? (box.isHeld ? .grabActive : .grabIdle) : nil)
         .accessibilityLabel(Text(verbatim: node.name))
-        .accessibilityValue(Text(verbatim: PipelineSpoken.value(node)))
+        .accessibilityValue(Text(verbatim: PipelineSpoken.value(node, in: canvas.stage.lanes)))
         .accessibilityAddTraits(box.isSelected ? .isSelected : [])
     }
 
@@ -69,6 +70,11 @@ struct PipelineBoxButton: View {
                 }
             }
     }
+}
+
+extension PipelineDoc.Node.Shape {
+    /// Clareia com o mouse em cima. As outras não mudam: redesenhar uma caixa cheia a cada passagem do mouse só gastaria.
+    var lightsUp: Bool { self == .tile || self == .more || self == .ghost }
 }
 
 private struct PipelineDragging<G: Gesture>: ViewModifier {

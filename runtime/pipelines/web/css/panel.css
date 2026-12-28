@@ -51,6 +51,8 @@
   line-height: 17px;
   overflow-wrap: anywhere; }
 .panel .warning .icon { margin-top: 1px; }
+.panel .warning:has(button) { align-items: center; }
+.panel .warning button { align-self: center; margin-left: auto; min-height: 28px; color: var(--ink); }
 .panel .file { display: flex; align-items: center; gap: 7px; min-height: 26px; padding: 0 9px; border-radius: 7px; color: var(--ink-2); font-size: 12px;
   font-weight: 500; white-space: nowrap; }
 .panel .file[aria-pressed="true"] { background: var(--active); color: #fff; }

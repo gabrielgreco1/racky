@@ -334,6 +334,13 @@ class Prices(Case):
         self.assertEqual(self.ask("brazilsouth").words, "Under US$ 5 a month")
         self.assertEqual(self.ask("westeurope"), self.ask("brazilsouth"))  # sem preço conferido, vale o mais caro
 
+    def test_the_fix_with_the_mac_closed_costs_the_looks_at_its_queues(self):
+        # Duas filas olhadas a cada 30 s são 172.800 leituras por mês, a US$ 0,004 as dez mil: 0,07.
+        plain, fixing = self.ask(), price.price(self.pipeline(), "eastus2", 512, True)
+        self.assertEqual(fixing.counts, f"{plain.counts} The fix with the Mac closed has nothing running until something breaks. "
+                                        "Azure looks at its two queues every 30 seconds, which costs about US$ 0.07 a month.")
+        self.assertEqual(fixing.words, "US$ 1 to 4 a month")  # 0,50 + 0,07 a 3,20 + 0,07
+
     def test_a_browser_every_hour(self):
         # 720 vezes de 300 s: 216.000 s. O que passa dos 180.000 de graça custa 36.000 x US$ 0,00003 = 1,08, como na nota. Tudo: 6,48.
         found = self.ask(**shop.PORTAL)

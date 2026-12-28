@@ -32,7 +32,7 @@ As de id `ui.*` são do próprio cliente:
 | `ui.select` | `{pipeline?, view?, node?, tab?, run?}` | vai até ali; o que faltar fica como está |
 | `ui.new` · `ui.add` | · `{kind: "source"\|"step", after: "<nó>"\|null}` | abre NewDoc · AddDoc |
 | `ui.open` | `{url}` ou `{topic}` | `https:` no navegador do sistema · uma tela daqui |
-| `ui.open_file` | `{path, line}` | arquivo do pipeline no editor (na web, pede ao app) |
+| `ui.open_file` | `{path, line}` | arquivo do pipeline no editor: o app e a web pedem ao serviço, e ele ao app |
 | `ui.open_web` | | app: abre esta tela no navegador |
 | `ui.replay_build` | | toca o BuildDoc por cima do desenho |
 | `ui.hold_view` | | para só a animação da faixa ao vivo; de novo, volta |
@@ -42,7 +42,7 @@ As de id `ui.*` são do próprio cliente:
 ## HomeDoc, tópico `home`
 ```
 {"rev", "status": {"text": "1 cloud computer running"} | null, "here": ["orders-sync", "ads-spend"],      here = pipelines ligados neste Mac: fecham junto com o app
- "needs": [{"id", "pipeline": "hotel-prices"|null, "title": "hotel-prices", "text": "Fix ready", "tone": "info", "action": Action}],
+ "needs": [{"id", "pipeline": "hotel-prices"|null, "title": "hotel-prices", "text": "Fix ready", "tone": "info", "action": Action, "other": Action|null}],      other = segundo botão: "Go back" num conserto que entrou no ar com o Mac fechado
  "new": Action(ui.new, "New pipeline"),
  "pipelines": [{"name", "text": "7 apps, live", "marks": [Mark x3], "bars": null, "dot": Tone|null, "menu": [Action]}, {"name", "text": "Every day, 06:00", "marks": null, "bars": [{"h": 11, "tone"}, x7]}],
  "agents": [{"id", "mark", "title": "price-watcher"}], "empty": {"title", "text", "action"} | null}
@@ -144,7 +144,7 @@ Com "reduzir movimento": só acende. Sem evento, nada se mexe: a tela nunca inve
 | `code` | `files`: [{path, label}] · `file` · `lines`: [{n, text, op}] · `editable`: false. Com um plano aberto, o que o plano leva: `op` contra o que roda, e `n` de uma linha que sai é o do arquivo de antes |
 | `logs` | `lines`: [{at, text, tone}] · `more` |
 | `fix` | `why`: o que mudou lá fora e o que foi feito, nas palavras de quem consertou \| null · `warnings`: ["It asks at another address: …"], o que a pessoa precisa ler antes do sim · `tested`: [{text, state}] · `files`: [{mark, file, note: "3 lines changed", lines: [{op: " "\|"-"\|"+", text}]}], TODOS os arquivos diferentes do que está rodando, o principal primeiro · `hosts`: [{host, text}] \| null · `held`: "3 orders are waiting" · `hash` |
-| `plan` | `question`: {title: "Where hotels.example runs", options: [{id, mark, title, text, selected}], text} \| null · `does`: create\|code\|remove · `columns: ["Will create","Name","Detail"]` · `rows`: [{mark, kind, name, detail, change: create\|update\|replace\|delete\|keep, state: todo\|doing\|done\|failed, public, keeps, error}] · `warnings`: [texto] · `accounts`: [{id, label, text, selected, off?}] · `files`: [{path, label}] · `keep_data`: {on, label: "Keep my tables and files"} \| null (só ao apagar) · `cost` · `hash` |
+| `plan` | `question`: {title: "Where hotels.example runs", options: [{id, mark, title, text, selected}], text} \| null · `does`: create\|code\|remove · `columns: ["Will create","Name","Detail"]` · `rows`: [{mark, kind, name, detail, change: create\|update\|replace\|delete\|keep, state: todo\|doing\|done\|failed, public, keeps, error}] · `warnings`: [texto] · `steps`: [{text, action: `ui.open` com `url` \| null}], o que só a pessoa pode fazer · `accounts`: [{id, label, text, selected, off?}] · `files`: [{path, label}] · `keep_data`: {on, label: "Keep my tables and files"} \| null (só ao apagar) · `cost` · `hash` |
 | `terminal` | `lines`: [{who, mark, text, tone}] comandos de verdade, sem segredo |
 | `settings` | `groups`: [{title, fields: [{id, label, help, type: text\|number\|choice\|list\|time\|switch\|sign_in, value, options, error}]}] · salvar = `settings.save {node, values}` |
 | `held` | `rows`: [{id, mark, title: "Order 5821", text: "total_price is missing", at}] · `more` · ações `release` ("Send them again") e `discard` (com `ask`) |
@@ -154,7 +154,7 @@ Com "reduzir movimento": só acende. Sem evento, nada se mexe: a tela nunca inve
 
 - **Tudo que entra em `hash` está na tela.** Um teste compara os campos do hash com o documento. `fix` e `plan` abertos nunca trocam sozinhos: chega `newer`, e o antigo fica até a pessoa clicar.
 - `plan`: create como na imagem; update em tom 2, "will change"; replace e delete com fundo bad e, com `keeps`, "has data, will be deleted"; public = "open to the internet"; keep em tom 3; failed = ponto
-  vermelho e a frase do erro. `warnings`: uma linha warn cada, acima da tabela. Conta e preço ficam em `caption`, à esquerda do botão ("acme-data, us-east-1. Under US$ 1 a month"); clicar na conta abre
+  vermelho e a frase do erro. `warnings`: uma linha warn cada, acima da tabela. `steps`: iguais, logo abaixo, com um botão pequeno que abre a página no navegador. Conta e preço ficam em `caption`, à esquerda do botão ("acme-data, us-east-1. Under US$ 1 a month"); clicar na conta abre
   `accounts` (`place.account`). Depois de criado a coluna vira "Created" e o botão vira contorno "Remove from AWS". Remover: coluna "Will delete", botão `danger`, e o que some para sempre. No Mac:
   coluna "Will turn on", botão "Turn on", custo "Free".
 - `held`: "Fix with Claude" (`fix.start`) entra entre Discard e "Send them again" quando código resolve e ninguém está consertando.
@@ -168,7 +168,7 @@ Com "reduzir movimento": só acende. Sem evento, nada se mexe: a tela nunca inve
 
 Abas por nó: fonte ao vivo = What arrives, Live, *(tabela)*, Code, Settings · `runs` = Fix, Data, Code, Logs em toda caixa, e Settings em fonte e destino. Sem conserto pendente, Fix mostra `empty`:
 "Nothing to fix. When a run breaks, the change shows up here for you to approve." · passo e conferência ao vivo = Data, Code, Logs · destino ao vivo = Data, Settings, Logs · com conserto pendente, Fix vem
-primeiro · vista where = Plan, Code, Terminal.
+primeiro · conserto que entrou no ar sozinho = Fix por último, com "Live since …" e "Go back", enquanto é ele que roda e por 7 dias · consertando na nuvem, Fix mostra "Being fixed in the cloud" · vista where = Plan, Code, Terminal.
 
 ## O que cada clique abre
 | Clique | Abre |
@@ -180,7 +180,7 @@ primeiro · vista where = Plan, Code, Terminal.
 | barra de uma corrida | Logs daquela corrida |
 | sugestão do agente | manda o texto como mensagem da pessoa |
 | "+12" | a folha Add an app, com os apps do pipeline no topo |
-| Settings do menu | painel `settings` do pipeline (nó `pipeline`): fuso, eventos por dia, quem conserta e, numa nuvem, o teto por dia do conserto com o Mac fechado (`08`: ainda não escrito) |
+| Settings do menu | painel `settings` do pipeline (nó `pipeline`): fuso, eventos por dia, quem conserta e, numa nuvem, "Fix with this Mac closed", o teto em dólares por dia (`08`), inteiro de 0 a 100; 0 espera o Mac |
 
 ## AgentDoc, tópico `agent/<name>`
 ```
@@ -208,9 +208,9 @@ construção, comprimido para 10 a 20 segundos. O cliente toca por cima do desen
  "pages": {"text": "1 page is open in your browser", "action": Action(pages.close)} | null}
 Card = {"id", "mark", "title", "text", "mono": bool, "state": {"text": "Signed in", "tone": "good"} | null, "action": Action | null, "note": "Never copied" | null, "selected": bool, "menu": [Action]}
 ```
-Títulos: "AI accounts" · "Your cloud" · "Databases with a host and password" (só quando há) · "Other accounts, one click". Clicar em "Connected" abre `menu`: a conta ("acme.myshopify.com"), onde
-ela é usada ("customer-360, hotel-prices"), "Add another account" (só num app do Racky: nunca num banco nem no que foi achado na nuvem) e "Sign out", com `ask` que lista os pipelines que
-param. O `off` de um item de menu aparece como segunda linha dele, em tom 3. Sem nenhum banco, `databases_add` vai para o fim de "Other accounts".
+Títulos: "AI accounts" · "Your cloud" · "Databases with a host and password" (só quando há) · "Other accounts, one click". Clicar em "Connected" abre `menu`: a conta ("Shopify, as Ana"), com
+"Used by customer-360 and hotel-prices" ou "No pipeline uses it yet" na segunda linha; "Add another account" (só num app do Racky: nunca num banco nem no que foi achado na nuvem); "Check again"
+numa nuvem ainda não instalada; e "Sign out", com `ask` que lista os pipelines que param. O `off` de um item de menu é a segunda linha dele, em tom 3. Sem nenhum banco, `databases_add` vai para o fim de "Other accounts".
 
 ## SignInDoc, tópico `sign-in/<id>`
 `{"rev", "id", "mark", "title": "Sign in to Slack", "state": "install"|"app"|"browser"|"code"|"key"|"window"|"checking"|"confirm"|"done"|"failed", "text", "steps": [{"text", "url"}], "url", "code",

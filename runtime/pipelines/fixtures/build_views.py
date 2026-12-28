@@ -288,7 +288,7 @@ def plan() -> dict[str, Any]:
         "kind": "plan", "question": {"title": "Where hotels.example runs", "text": "Good. The API answers without a browser, so nothing has to stay on.", "options": [
             {"id": "browser", "mark": logo("aws_fargate"), "title": "Fargate browser", "text": None, "selected": False}, {"id": "function", "mark": logo("aws_lambda"), "title": "Lambda", "text": "Claude's choice", "selected": True},
             {"id": "job", "mark": logo("aws_fargate"), "title": "Fargate", "text": None, "selected": False}]},
-        "does": "create", "columns": ["Will create", "Name", "Detail"], "rows": [thing(*one) for one in made], "warnings": [], "keep_data": None,
+        "does": "create", "columns": ["Will create", "Name", "Detail"], "rows": [thing(*one) for one in made], "warnings": [], "steps": [], "keep_data": None,
         "accounts": [{"id": "acme-data", "label": "acme-data", "text": "Ana, us-east-1", "selected": True}, {"id": "acme-dev", "label": "acme-dev", "text": "Ana, us-east-1", "selected": False}],
         "files": [{"path": "racky-hotel-prices-app.json", "label": "CloudFormation"}, {"path": "racky-hotel-prices-data.json", "label": "CloudFormation, files"}], "cost": "Under US$ 1 a month", "hash": "5f0c"},
         caption="acme-data, us-east-1. Under US$ 1 a month", actions=[act("plan.approve", "Create in AWS", "primary", args={"plan": "p-1", "hash": "5f0c"})])

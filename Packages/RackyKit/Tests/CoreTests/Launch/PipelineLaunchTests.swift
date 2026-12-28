@@ -48,6 +48,7 @@ import Testing
             setup.pipeline = { launch, provider, _ in
                 try PipelineAgentFiles.injection(for: launch, root: agents, home: root.appendingPathComponent("home"), codexConfigs: [config], helperPath: helper, provider: provider)
             }
+            setup.helperPath = helper
             return LaunchCoordinator(daemon: gateway, configuration: setup)
         }
 
@@ -103,8 +104,6 @@ import Testing
         #expect(types.allSatisfy { ((agents[$0] as? [String: Any])?["disallowedTools"] as? [String]) == ["Skill", "Agent"] })
         let rules = try #require(try seen.file("--settings")["permissions"] as? [String: [String]])
         #expect(Set(["Bash(racky pipeline *)", "Edit(/\(house.folder)/**)", "WebFetch", "WebSearch"]).isSubset(of: rules["allow"] ?? []))
-        let repairs = house.root.appendingPathComponent("home/pipelines").resolvingSymlinksInPath().path + "/hotel-prices/repairs"
-        #expect(Set(["Read(/\(repairs)/**)", "Edit(/\(repairs)/*/code/**)"]).isSubset(of: rules["allow"] ?? []), "`racky pipeline fix start` sends the agent there")
         #expect(Set(["Bash(aws *)", "Bash(gcloud *)", "Bash(az *)"]).isSubset(of: rules["deny"] ?? []))
     }
 
@@ -138,6 +137,23 @@ import Testing
             let path = try #require(env[name])
             #expect(path.hasPrefix(house.root.path) && !FileManager.default.fileExists(atPath: path), "\(name) points at nothing")
         }
+    }
+
+    /// Num terminal comum um agente também acha o `racky`, no fim do `PATH`: nada da pessoa fica atrás dele.
+    @Test(arguments: [TerminalProvider.claude, .codex, .opencode, .shell])
+    func ourCommandIsLastInAnOrdinaryTerminal(_ provider: TerminalProvider) async throws {
+        let house = try House()
+        defer { house.remove() }
+        let coordinator = house.coordinator(), app = house.root.appendingPathComponent("app").path
+        func path(_ theirs: String?) async throws -> String? {
+            var spec = LaunchSpec(provider: provider)
+            if let theirs { spec.envOverrides = ["PATH": theirs] }
+            _ = try await coordinator.launch(LaunchJob(terminalID: UUID(), spec: spec, cwd: "/tmp"), onEvent: { _ in })
+            return try #require(house.gateway.requests.last).env["PATH"]
+        }
+        #expect(try await path(nil) == "/opt/homebrew/bin:/usr/bin:/bin:" + app)
+        #expect(try await path("/mine") == "/mine:" + app, "a profile's PATH too")
+        #expect(try await path("/mine:\(app):/usr/bin") == "/mine:\(app):/usr/bin", "already there: nothing moves")
     }
 
     /// Só arquivos da própria pasta: nem o que o perfil da pessoa abriria.

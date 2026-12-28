@@ -3,7 +3,9 @@ escondido e em tamanho de ler."""
 
 from __future__ import annotations
 
+import datetime as dt
 import json
+import zoneinfo
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -11,6 +13,8 @@ from typing import Any
 from racky import values
 from racky.control import words
 from racky.control.parts import Report
+from racky.engine import worker
+from racky.model import Pipeline
 
 SHOWN, LOGS = 5, 30   # linhas de cada nó e linhas de log no texto
 
@@ -69,3 +73,26 @@ def failed(one: Mapping[str, Any], where: str = "") -> str:
     like = f" Rows stopped there, for example {one_line(example)}" if example else ""
     said = f"{words.visible(one['title'])}. {text}{'' if text.endswith('.') else '.'}{like}"
     return f"{one['node']}: {said}" if one["node"] else said
+
+
+def when(at: float, pipeline: Pipeline) -> str:
+    return f"{dt.datetime.fromtimestamp(at, zoneinfo.ZoneInfo(pipeline.zone)):%Y-%m-%d %H:%M}"
+
+
+def changed(pipeline: Pipeline, id: str, old: Mapping[str, Any] | None, new: Mapping[str, Any] | None) -> str:
+    """"table: order_id 1001, is_late false -> true"."""
+    node, row = pipeline.node(id), new or old or {}
+    if node.how == "append":
+        text = node.config.get("text")
+        said = worker.fill(text, row) if isinstance(text, str) else json.dumps(values.plain(dict(row)), ensure_ascii=False)
+        return f"{id} would get: {words.short(words.visible(said), 300)}"
+    who = ", ".join(f"{name} {_plain(row.get(name))}" for name in node.key)
+    if old is None or new is None:
+        return f"{id}: {who}, {'a new row' if new else 'the row leaves'}"
+    names = [name for name in {**old, **new} if old.get(name) != new.get(name)]
+    return f"{id}: {who}, " + ", ".join(f"{name} {_plain(old.get(name))} -> {_plain(new.get(name))}" for name in names)
+
+
+def _plain(value: Any) -> str:
+    value = values.plain(value)
+    return words.short(words.visible(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)), 100)

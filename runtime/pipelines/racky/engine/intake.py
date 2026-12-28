@@ -5,6 +5,7 @@ O que dá errado fica num `Unit`, a menor coisa que se segura: um evento inteiro
 
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     from racky.engine.core import Engine
     from racky.engine.newer import Look
 
+TURN = 0.000002  # segundos entre o criado e o apagado do mesmo registro numa página: em milionésimos, que é como `_at` se escreve, um nunca vira o outro
 RECORDS = 50  # registros num evento só: de um com mais que isso não se anota de quem ele fala
 
 
@@ -50,6 +52,15 @@ class Version(NamedTuple):
         return self.absent <= old.absent and self.odd <= old.absent | old.odd
 
 
+class Wake(NamedTuple):
+    """Uma linha que voltou porque um passo pediu (`dates.py`)."""
+
+    who: str
+    seen: int             # veja `Walk.seen`: mais nova que tudo que o passo já contou dela
+    said: frozenset[str]  # os canais que já receberam esta versão dela
+    quiet: bool           # só refaz as tabelas: canais e datas ficam para uma versão mais nova que já foi guardada e vem aí, ou para outra volta igual
+
+
 @dataclass(slots=True, eq=False)
 class Unit:
     task: Task
@@ -65,6 +76,7 @@ class Unit:
     read: Came | None = None          # da linha que não passou, o que deu para ler
     records: dict[str, Version] | None = field(default_factory=dict)  # os registros do app que ela traz, "orders:5931"; None quando falta saber de algum
     known: str = ""                   # da linha que não passou: a ficha de `known:` dela
+    wake: Wake | None = None
 
     def fail(self, node: model.Node, trouble: Trouble, data: dict[str, Any] | None = None) -> None:
         if self.trouble is None:
@@ -77,7 +89,8 @@ class Row:
     units: list[Unit]
     record: str = ""  # o registro no app: "shopify.customers:706405"
     name: str = ""    # sempre o mesmo para a mesma linha, mesmo que outras do mesmo evento falhem: é dele que sai o id do que só se acrescenta
-    late: bool = False  # a fonte guarda as linhas (`keep`), e a que está guardada é mais nova que esta
+    late: bool = False  # já se sabe de uma mais nova: a que a fonte guarda (`keep`), ou a que apagou ou trouxe de volta esta, na mesma página
+    at: float = 0       # a hora dela, na fonte: a do evento, e a posição entre as do mesmo registro
 
     def fail(self, node: model.Node, trouble: Trouble) -> None:
         for unit in self.units:
@@ -110,10 +123,16 @@ class Intake:
     def unseen(self, opened: list[Opened]) -> list[Opened]:
         """Sem o que uma busca trouxe de novo igualzinho: ela repete o que já trouxe, por causa da sobreposição. Vale também para a linha que ficou
         segurada, senão uma célula errada numa planilha viraria mais um evento segurado a cada leitura."""
-        rows = [row for _, some in opened for row in some]
-        rows += [Row(unit.data, [unit]) for units, _ in opened for unit in units if unit.trouble and unit.data]
+        rows, last = [row for _, some in opened for row in some], dict[tuple[int, str], Row]()
+        for row in rows:
+            if row.record:
+                last[id(row.units[0].task), row.record] = row
+        after = {id(row): newest for row in rows if row.record and (newest := last[id(row.units[0].task), row.record]) is not row}
+        rows = [row for row in rows if id(row) not in after]  # o mesmo registro duas vezes na página: quem diz se ela já passou é a última
+        rows += [Row(unit.data, [unit], at=unit.at) for units, _ in opened for unit in units if unit.trouble and unit.data]
         self._look = self._engine.newer.marks(self._source.id) if any(row.units[0].line is not None for row in rows) else None
         old = {id(row.units[0]) for row, new in zip(rows, self._kit.each(self._new, rows)) if not new}
+        old |= {id(row.units[0]) for some in opened for row in some[1] if (newest := after.get(id(row))) and id(newest.units[0]) in old}
         return [([unit for unit in units if id(unit) not in old], [row for row in some if id(row.units[0]) not in old]) for units, some in opened]
 
     def keep(self, rows: list[Row]) -> None:
@@ -124,7 +143,7 @@ class Intake:
             lost = [column for column in key if row.data.get(column) in (None, "")]
             row.fail(source, keyless(source, lost)) if lost else whole.append(row)
         try:
-            for place in self._engine.keep.take(source, [(row.data, row.units[0].at, passes(source, row.data)) for row in whole]):
+            for place in self._engine.keep.take(source, [(row.data, row.at, passes(source, row.data)) for row in whole]):
                 whole[place].late = True
         except TooMany:
             for row in whole:
@@ -157,10 +176,10 @@ class Intake:
     def _event(self, task: Task, event: dict[str, Any]) -> Opened:
         unit = Unit(task, None, event["at"], trace.key(task.message.body["file"]))
         given = [(table, raw) for table, batch in self._tables(event).items() if table in self._gives for raw in values.decode(batch, cells=True)]
-        rows, wrong = [], None
+        rows, wrong, turns = [], None, self._turns(given)
         for place, (table, raw) in enumerate(given):  # até o fim, mesmo com uma ruim: quem segura o evento precisa saber de quem ele fala
             try:
-                rows.append(self._row(table, raw, unit, f"{self._source.id}/{event['id']}/{place}"))
+                rows.append(self._row(table, raw, unit, f"{self._source.id}/{event['id']}/{place}", *turns[place]))
             except Trouble as trouble:
                 wrong = wrong or (trouble, unit.read)
         if len(unit.records or ()) > RECORDS:
@@ -196,20 +215,45 @@ class Intake:
         body = task.message.body
         head, *lines = values.from_lines(data)
         only = task.left if task.left is not None else body.get("only")
-        units, rows = [], []
+        units, rows, turns = [], [], self._turns([(table, raw) for table, raw, *_ in lines], head["types"])
         for number in range(len(lines)) if only is None else only:
             table, raw, *more = lines[number]
             told = more[0] if more else {}
-            unit = Unit(task, number, head["at"], told.get("trace") or trace.key(body["file"]), changed=set(told["changed"]) if "changed" in told else None)
+            turn, late = turns[number]
+            unit = Unit(task, number, head["at"] + turn, told.get("trace") or trace.key(body["file"]), changed=set(told["changed"]) if "changed" in told else None)
             units.append(unit)
             try:
                 [real] = values.decode({"types": head["types"].get(table), "rows": [raw]}, cells=True)
-                rows.append(self._row(table, real, unit, told.get("name") or f"{body['file']}:{number}"))
+                rows.append(self._row(table, real, unit, told.get("name") or f"{body['file']}:{number}", late=late))
             except Trouble as trouble:
                 unit.fail(self._source, trouble, {**raw, "_table": table})
         return units, rows
 
-    def _row(self, table: str, raw: Mapping[str, Any], unit: Unit, name: str) -> Row:
+    def _turns(self, given: list[tuple[str, Mapping[str, Any]]], types: Mapping[str, Any] | None = None) -> list[tuple[float, bool]]:
+        """(quanto somar à hora, se outra veio depois) de cada linha. Tudo numa página tem a mesma hora, e um feed de mudanças traz juntos o criado e o
+        apagado do mesmo registro: a cada vez que ele sai ou volta, a linha é um pouco mais nova. Assim todos que comparam horas concordam com a página."""
+        if not any(raw.get("_deleted") for _, raw in given):
+            return [(0.0, False)] * len(given)
+        now, turns = dict[str, tuple[bool, int]](), list[tuple[str, int]]()
+        for table, raw in given:
+            name, gone = self._name(table, raw, types), bool(raw.get("_deleted"))
+            before, turn = now.get(name, (gone, 0))
+            now[name] = gone, turn + (before != gone)
+            turns.append((name, now[name][1]))
+        return [(turn * TURN, turn < now[name][1]) if name else (0.0, False) for name, turn in turns]
+
+    def _name(self, table: str, raw: Mapping[str, Any], types: Mapping[str, Any] | None) -> str:
+        """O registro de que uma linha crua fala; "" quando não dá para saber."""
+        what = self._gives.get(table, {})
+        fields = {column: how for column, how in (what.get("fields") or {}).items() if column in (what.get("key") or ())}
+        with contextlib.suppress(Trouble):
+            real = values.decode({"types": types.get(table), "rows": [raw]}, cells=True)[0] if types is not None else raw
+            found = clean.item(real, fields)[0]
+            if fields and all(found.get(column) not in (None, "") for column in what["key"]):
+                return f"{table}:{row_key(found[column] for column in what['key'])}"
+        return ""
+
+    def _row(self, table: str, raw: Mapping[str, Any], unit: Unit, name: str, turn: float = 0.0, late: bool = False) -> Row:
         """Nome, tipo e limpeza. Sem um campo `needed` a linha não passa: nunca se grava pela metade. O valor que não dá para ler numa coluna
         que pode faltar fica de fora (um telefone torto não segura uma compra), e `shape` avisa quando isso vira regra."""
         what, app = self._gives.get(table, {}), self._connector.title
@@ -235,8 +279,8 @@ class Intake:
         row = {name: values.plain(value) if isinstance(value, (dict, list)) else value for name, value in row.items()}  # daqui em diante, texto exato
         unit.read = None
         unit.came.append(Came(table, row, raw))
-        marks = {"_source": self._source.id, "_table": table, "_at": stamp(unit.at), **({"_deleted": True} if gone else {})}
-        return Row({**row, **marks}, [unit], record, name)
+        marks = {"_source": self._source.id, "_table": table, "_at": stamp(unit.at + turn), **({"_deleted": True} if gone else {})}
+        return Row({**row, **marks}, [unit], record, name, late, unit.at + turn)
 
     def _about(self, unit: Unit, table: str, row: Mapping[str, Any], key: tuple[str, ...], version: Version) -> None:
         """Anota de que registro esta linha fala. Vale também para a que não vai passar: é assim que ela sai da espera quando o app mandar a certa."""
@@ -274,15 +318,15 @@ class Intake:
         content = digest(json.dumps(plain, sort_keys=True), size=24)
         record = row.record.partition(".")[2]
         part, key = f"known:{self._source.id}", safe_key(record or f"{row.data['_table']}:{content}")
-        now: dict[str, Any] = {"hash": content, "by": file, "at": unit.at, **({"line": unit.line} if polled else {})}
+        now: dict[str, Any] = {"hash": content, "by": file, "at": row.at, **({"line": unit.line} if polled else {})}
         now |= {name: sorted(some) for name, some in ((unit.records or {}).get(record) or Version.of({}))._asdict().items() if some}
         unit.known = "" if record else key
         while True:
             doc = self._kit.state.get(part, key)
             if doc:
-                if polled and doc.data["hash"] == content and doc.data["by"] != file and not self._undone(record, doc.data["at"], unit.at):
+                if polled and doc.data["hash"] == content and doc.data["by"] != file and not self._undone(record, doc.data["at"], row.at):
                     return False
-                if doc.data["at"] > unit.at or doc.data["hash"] == content and doc.data["by"] == file:
+                if doc.data["at"] > row.at or doc.data["hash"] == content and doc.data["by"] == file:
                     return True
             try:
                 self._kit.state.put(part, key, now, expect=doc.version if doc else ABSENT)

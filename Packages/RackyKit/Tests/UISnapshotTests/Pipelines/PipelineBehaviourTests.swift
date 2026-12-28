@@ -117,6 +117,57 @@ struct PipelineBehaviourTests {
         #expect(!screen.controller.escape(), "sem nada para fechar, a página é que fecha")
     }
 
+    /// Cada caixa abre na aba dela, e quem volta encontra a que deixou: a aba de uma caixa não vai junto para a outra.
+    @Test func everyBoxKeepsItsOwnTab() async throws {
+        let (screen, page, _) = try screen("hotel-prices.review")
+        func choose(_ node: String, _ tab: String? = nil) async throws -> String? {
+            _ = try await screen.registry.perform(.pipelinesSelect, .select(["hotel-prices", node, tab].compactMap(\.self).joined(separator: "|")))
+            return page.selection?.tab
+        }
+        #expect(try await choose("clean-prices", "code") == "code")
+        #expect(try await choose("exchange-rates") == "data", "its own first tab, not the one of the box before")
+        #expect(try await choose("exchange-rates", "logs") == "logs")
+        #expect(try await choose("clean-prices") == "code", "where the person left it")
+        #expect(try await choose("exchange-rates") == "logs")
+
+        // Cada vista tem as abas dela.
+        _ = try await screen.registry.perform(.pipelinesView, .select("hotel-prices|where"))
+        page.show(try PipelineExample.pipeline("hotel-prices.where"))
+        #expect(page.panelPlace?.tab == "plan")
+        #expect(try await choose("clean-prices", "terminal") == "terminal")
+        #expect(try await choose("hotels") == "plan")
+        #expect(try await choose("clean-prices") == "terminal")
+        _ = try await screen.registry.perform(.pipelinesView, .select("hotel-prices|steps"))
+        #expect(try await choose("clean-prices") == "code")
+        #expect(screen.controller.escape())
+        #expect(try await choose("exchange-rates") == "logs", "letting go of a box forgets nothing")
+    }
+
+    /// Um conserto que chegou é o que a pessoa precisa ver primeiro, mesmo onde ela tinha deixado outra aba.
+    @Test func aBoxThatNeedsThePersonOpensOnTheFix() async throws {
+        let (_, page, _) = try screen("hotel-prices.review")
+        #expect(page.canvas?.box("hotels")?.node.state == .needsYou)
+        page.select("hotels", tab: "logs")
+        page.select("clean-prices")
+        page.select("hotels")
+        #expect(page.selection?.tab == "logs", "the person saw the fix and chose another tab")
+        var doc = try PipelineExample.pipeline("hotel-prices.review")
+        let index = try #require(doc.canvas.nodes.firstIndex { $0.id == "clean-prices" })
+        page.select("clean-prices", tab: "code")
+        page.select("exchange-rates")
+        doc.canvas.nodes[index].state = .needsYou
+        page.show(doc)
+        page.select("clean-prices")
+        #expect(page.selection?.tab == "fix", "the tab was left before the fix came")
+    }
+
+    @Test func movingABoxOpensItsOwnPlan() async throws {
+        let (screen, page, _) = try screen("hotel-prices.where")
+        page.select("hotels", tab: "terminal")
+        _ = try await screen.registry.perform(.pipelinesPlace, .set("hotel-prices|clean-prices|job"))
+        #expect(page.selection == PipelinePage.Selection(node: "clean-prices", tab: "plan", run: nil))
+    }
+
     @Test func aDocumentTouchesOnlyTheBoxThatChanged() throws {
         let (_, page, _) = try screen("hotel-prices.review")
         let canvas = try #require(page.canvas), before = canvas.boxes

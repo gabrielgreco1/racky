@@ -15,7 +15,7 @@ from racky.model import Connector
 from racky.places.base import CommandFailed, Deployment, Item, NotApproved, Plan, Save, Say, SignInNeeded
 from racky.places.gcp import listing, look, record
 from racky.places.gcp.listing import DATA, PARTS
-from racky.places.gcp.look import Thing, World
+from racky.places.gcp.look import SHARED, Thing, World
 from racky.places.gcp.names import webhook
 from racky.places.gcp.recipe import APIS, IMAGES, binding, deletion
 from racky.places.gcp.session import CHANGED, COMMANDS, PATIENCE, Order, Session, ordering, reason
@@ -34,7 +34,7 @@ def leaving(world: World, order: Callable[..., Order], pipeline: str, names: Map
     world.look(goes)
     turns, open = list(PARTS), [("project", names["project"]), *(thing for thing in stays if thing[0] in _OPEN and thing not in goes)]
     for thing in sorted(goes, key=lambda thing: (turns.index(thing[0]), thing[1])):
-        if thing[0] != "database" and world.get(*thing) is not None and world.ours(*thing, pipeline):
+        if thing[0] not in SHARED and world.get(*thing) is not None and world.ours(*thing, pipeline):
             given = [(where, grant) for where in open for grant in world.grants(*where)] if thing[0] == "account" else []
             back = sorted((binding("remove", *where, names, grant) for where, grant in given if grant.member == f"serviceAccount:{thing[1]}"))
             yield thing, [order(*one, timeout=_LONG.get(thing[0], 300)) for one in (*back, *deletion(*thing, names))]
@@ -104,7 +104,7 @@ def _every(session: Session, pipeline: str, deployment: Deployment, data: bool, 
     found = {}
     for thing in things:
         gone = PARTS[thing[0]].gone if thing in known else f"{FOUND}. {PARTS[thing[0]].gone}"
-        stays = ("Stays: every pipeline of this project uses it" if thing[0] == "database" else
+        stays = ("Stays: every pipeline of this project uses it" if thing[0] in SHARED else
                  "Stays, with everything in it" if world.ours(*thing, pipeline) else "Stays: it does not have the label of this pipeline any more")
         found[thing] = listing.item(thing, gone if thing in goes else stays, change="delete" if thing in goes else "keep"), goes.get(thing, [])
     return found

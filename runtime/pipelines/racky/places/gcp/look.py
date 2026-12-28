@@ -14,6 +14,8 @@ from racky.places.gcp.session import together
 from racky.ports import PlaceError
 
 Thing = tuple[str, str]
+SHARED = ("database", "role")  # de todos os pipelines do projeto: fica quando um deles sai
+CALLS = ["aiplatform.endpoints.predict"]  # tudo o que o papel `rackyCallsClaude` permite
 MANAGED, PIPELINE = "racky-managed", "racky-pipeline"
 
 
@@ -39,6 +41,7 @@ KINDS = {
     "service": Kind("Cloud Run service", "run", "run", "projects/{project}/locations/{region}/services/{name}", "services"),
     "job": Kind("Cloud Run job", "run", "run", "projects/{project}/locations/{region}/jobs/{name}", "jobs"),
     "clock": Kind("Cloud Scheduler job", "cloudscheduler", "scheduler", "projects/{project}/locations/{region}/jobs/{name}", "jobs"),
+    "role": Kind("custom role", "iam", "iam", "projects/{project}/roles/{name}"),
     "project": Kind("project", "", "projects", "projects/{name}"),
 }
 
@@ -171,8 +174,9 @@ def marks(thing: Mapping[str, Any]) -> dict[str, str]:
 
 
 def ready(thing: Mapping[str, Any]) -> bool:
-    """Um contêiner do Cloud Run pode existir e nunca ter subido. O resto, se existe, está pronto."""
-    return (thing.get("terminalCondition") or {}).get("state", "CONDITION_SUCCEEDED") == "CONDITION_SUCCEEDED"
+    """Um contêiner do Cloud Run pode existir e nunca ter subido, e um papel apagado ainda aparece por semanas. O resto, se existe, está
+    pronto."""
+    return not thing.get("deleted") and (thing.get("terminalCondition") or {}).get("state", "CONDITION_SUCCEEDED") == "CONDITION_SUCCEEDED"
 
 
 def fits(database: Mapping[str, Any]) -> bool:
@@ -180,7 +184,8 @@ def fits(database: Mapping[str, Any]) -> bool:
 
 
 def refuse_others(world: World, things: Iterable[Thing], pipeline: str, region: str) -> None:
-    """Uma coisa de outra pessoa com o nosso nome: melhor parar que tomar conta dela. O banco é o contrário: é de todos do projeto."""
+    """Uma coisa de outra pessoa com o nosso nome: melhor parar que tomar conta dela. O banco e o papel são o contrário: são de todos do
+    projeto."""
     for kind, name in things:
         thing = world.get(kind, name)
         if thing is None or kind == "project":
@@ -188,6 +193,11 @@ def refuse_others(world: World, things: Iterable[Thing], pipeline: str, region: 
         if kind == "database":
             if not fits(thing):
                 raise PlaceError("The free database of this project was made for another kind of use, and Google allows only one. Choose another project.")
+            continue
+        if kind == "role":
+            if not thing.get("deleted") and thing.get("includedPermissions") != CALLS:  # quem o recebe poderia mais do que o plano diz
+                raise PlaceError(f"The role {name} of this project does more than call a model, or does not do it. In Google Cloud, "
+                                 f"leave only {CALLS[0]} in it.")
             continue
         if not world.ours(kind, name, pipeline):
             raise PlaceError(f"There is already a {KINDS[kind].title} called {name} in this project, and Racky did not create it. "

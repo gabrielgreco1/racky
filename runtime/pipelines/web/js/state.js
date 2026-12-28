@@ -7,6 +7,7 @@ export const state = {
   locked: false,                    // sem sessão: só o app abre a página
   slow: false,                      // o documento da tela demora mais de meio segundo
   picks: new Map(),                 // "<pipeline>/<vista>" → {node, tab, run} escolhido, ou null: a pessoa tirou a seleção
+  left: new Map(),                  // "<pipeline>/<vista>/<caixa>" → {tab, waited}: a aba em que a pessoa deixou cada caixa
   moved: new Map(),                 // "<pipeline>/<vista>/<nó>" → {x, y, was}: caixa solta que o serviço ainda não confirmou
   drag: null,                       // a caixa na mão da pessoa, ver canvas.js
   zoom: null,                       // null = cabe na tela
@@ -91,7 +92,9 @@ export const pick = () => state.picks.get(here()) ?? null;
 
 /** Escolhe por cima do que já estava: o que faltar em `change` fica como está. null tira a seleção. */
 export function choose(change, where = here()) {
-  state.picks.set(where, change && {...state.picks.get(where), ...change});
+  const now = state.picks.get(where);
+  if (now?.tab && now.tab !== "build" && change?.node !== now.node) state.left.set(`${where}/${now.node}`, {tab: now.tab, waited: waits(now.node, where)});
+  state.picks.set(where, change && {...now, ...change});
   redraw();
 }
 
@@ -101,15 +104,18 @@ export function panelTopic() {
   return at.page === "pipeline" && now?.node && now.tab ? `panel/${at.name}/${at.view}/${now.node}/${now.tab}` : "";
 }
 
-/** A aba que abre com uma caixa. Fica a de agora quando a caixa também tem. O documento do painel diz quais existem. */
-export function tabFor(id, screen, now) {
-  const node = screen?.canvas.nodes.find((one) => one.id === id), stay = (...tabs) => (tabs.includes(now) ? now : tabs[0]);
-  if (id === "pipeline") return stay("settings", "versions");
-  if (screen?.view === "where") return stay("plan", "code", "terminal");
-  if (node?.state === "building") return "build";
-  if (id === "start") return "settings";
-  if (node?.shape === "tile") return stay("arrives", "live", "code", "settings");
-  return node?.state === "needs_you" ? "fix" : stay("data", "code", "logs");
+const box = (id, where) => doc(`pipeline/${where}`)?.canvas.nodes.find((one) => one.id === id);
+const waits = (id, where) => box(id, where)?.state === "needs_you";
+
+/** A aba que abre com uma caixa, como no app: a que a pessoa deixou nela, ou a primeira dela. As que existem quem diz é o documento do painel. */
+export function tabFor(id, where = here()) {
+  const node = box(id, where), steps = !where.endsWith("/where"), waiting = waits(id, where), left = state.left.get(`${where}/${id}`);
+  if (steps && node?.state === "building") return "build";
+  if (left && (left.waited || !waiting)) return left.tab;      // o que chegou depois vem primeiro
+  if (id === "pipeline" || id === "start" && steps) return "settings";
+  if (!steps) return "plan";
+  if (node?.shape === "tile") return "arrives";
+  return waiting ? "fix" : "data";
 }
 
 export const doc = (topic) => state.docs.get(topic);

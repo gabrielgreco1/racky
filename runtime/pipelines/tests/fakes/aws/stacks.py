@@ -104,8 +104,12 @@ class Rights:
     def __call__(self, service: str, operation: str, fields: Mapping[str, Any]) -> None:
         for action, resource, context in self.needs(service, operation, fields):
             if not self.allows(action, resource, context):
-                raise Wrong(403 if service in ("s3", "lambda", "monitoring") else 400, "AccessDeniedException",
+                raise Wrong(403 if service in ("s3", "lambda", "monitoring", "bedrock") else 400,
+                            "AccessDenied" if service == "s3" else "AccessDeniedException",
                             f"{self.role} is not authorized to perform: {action} on resource: {resource}")
+
+    def lists(self, bucket: str) -> bool:
+        return self.allows("s3:ListBucket", f"arn:aws:s3:::{bucket}", {})
 
     def allows(self, action: str, resource: str, context: Mapping[str, Any]) -> bool:
         def fits(rule: Mapping[str, Any]) -> bool:
@@ -119,7 +123,8 @@ class Rights:
         if service == "s3":
             bucket = f"arn:aws:s3:::{fields['bucket']}"
             action = {"ListObjects": "ListBucket", "DeleteObjects": "DeleteObject", "HeadObject": "GetObject"}.get(operation, operation)
-            return [(f"s3:{action}", bucket if action == "ListBucket" else f"{bucket}/{key}", {}) for key in fields["keys"]]
+            context = {"s3:if-none-match": fields["if-none-match"]} if "if-none-match" in fields else {}
+            return [(f"s3:{action}", bucket if action == "ListBucket" else f"{bucket}/{key}", context) for key in fields["keys"]]
         if service == "dynamodb":
             values = fields.get("ExpressionAttributeValues", {})
             part = (fields.get("Key") or fields.get("Item") or {"part": values.get(":part")})["part"]["S"]
@@ -135,6 +140,14 @@ class Rights:
             return self._ecs(operation, fields)
         if service == "monitoring":
             return [(f"cloudwatch:{operation}", f"arn:aws:cloudwatch:{_HERE}:alarm:{fields['AlarmName']}", {})]
+        if service == "bedrock":
+            profile = f"arn:aws:bedrock:{_HERE}:inference-profile/{operation.split('/')[2]}"
+            model, through = f"foundation-model/{operation.split('/')[2].removeprefix('global.')}", {"bedrock:InferenceProfileArn": profile}
+            return [("bedrock:InvokeModel", profile, {"aws:RequestedRegion": REGION}),
+                    ("bedrock:InvokeModel", f"arn:aws:bedrock:{REGION}::{model}", {"aws:RequestedRegion": REGION, **through}),
+                    ("bedrock:InvokeModel", f"arn:aws:bedrock:::{model}", {"aws:RequestedRegion": "unspecified", **through})]
+        if called := re.fullmatch(r"POST /[\d-]+/functions/([\w-]+)/invocations", operation):
+            return [("lambda:InvokeFunction", f"arn:aws:lambda:{_HERE}:function:{called[1]}", {})]
         name = re.fullmatch(r"PUT /[\d-]+/event-source-mappings/([\w-]+)", operation)[1]
         return [("lambda:UpdateEventSourceMapping", f"arn:aws:lambda:{_HERE}:event-source-mapping:{name}", {})]
 
@@ -160,6 +173,10 @@ def _listed(value: Any) -> list[str]:
 def _holds(conditions: Mapping[str, Mapping[str, Any]], context: Mapping[str, Any]) -> bool:
     for test, wanted in conditions.items():
         for name, allowed in wanted.items():
+            if test == "Null":  # "true": o pedido não pode ter isto. "false": tem de ter
+                if (name not in context) != (allowed == "true"):
+                    return False
+                continue
             if test not in ("StringEquals", "ArnEquals", "ForAllValues:StringEquals"):
                 raise AssertionError(f"condition {test} is not known here")
             if name not in context or not all(one in _listed(allowed) for one in _listed(context[name])):

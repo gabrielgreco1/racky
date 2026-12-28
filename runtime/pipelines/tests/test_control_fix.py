@@ -19,13 +19,15 @@ from racky.control.fix import KEPT, LONG, OPENING, ROUNDS, Fix
 from racky.control.folder import theirs
 from racky.control.gate import Refused
 from racky.control.harness import Harness
-from racky.control.look import Seen
+from racky.control.look import Seen, private, repairing
 from racky.control.parts import Report
 from racky.control.server import Problem
 from racky.control.store import Change, Repair, Version
-from racky.engine import swap
+from racky.engine import asks, swap
 from racky.places import package
 from racky.places.base import Account, Deployment
+from racky.ports import PlaceError, safe_key
+from racky.repair import box
 from tests.helpers_control import AGENT, PERSON, house, pipeline
 from tests.helpers_fix import HOTELS, Broken, site
 from tests.memory_place import memory_place
@@ -105,7 +107,7 @@ class Case(unittest.TestCase):
 
     @property
     def folder(self) -> Path:
-        return self.shelf.folder / "repairs" / self.repair.id
+        return repairing(self.shelf, self.repair)
 
     def turn(self, does: Callable[[], Any] = lambda: None) -> Repair:
         """Uma vez do agente: trabalha, muda a pasta, acaba."""
@@ -125,6 +127,121 @@ class Case(unittest.TestCase):
         with self.assertRaises(Problem) as caught:
             does(*arguments)
         return caught.exception.text
+
+
+class CloudTests(Case):
+    """O que a nuvem consertou com o Mac fechado, contado pela ficha `fix/<incidente>` e pelos arquivos em `repair/`."""
+
+    WHY = "fixing without asking is off; it changes the settings of clean"
+
+    def cloud(self, state: str = "ready", *, files: Mapping[str, bytes] | None = None, **about: Any) -> dict[str, Any]:
+        """A nuvem deixou isto. `files` = o que o pensador gravou."""
+        files = {CLEAN: b"def clean(row, ctx):\n    return dict(row)\n"} if files is None else files
+        base = package.digest(self.running)
+        fix = {"incident": "i-1", "node": "clean", "state": state, "at": self.clock() - 60, "round": 2, "base": base, "new": package.digest({**self.running, **files}),
+               "says": "The total moved.", "usd": 0.1, "why": self.WHY, "jobs": {}, "repair": "i-1-20261224", "day": "2026-12-24", **about}
+        self.place.files.put(box.key("tried", "i-1-20261224", 2), package.pack({**files, box.SAYS: b"The total moved."}))
+        self.place.files.put(box.key("verdict", "i-1-20261224", 2), json.dumps({"ok": True, "says": "", "waits": "", "over": False, "base": base, "new": fix["new"],
+                             "report": "- The code is valid\n- What was waiting passes: 3 rows\n\nWhat came out (3 rows):\n- {\"total\": 1}"}).encode())
+        self.place.state.put("fix", safe_key("i-1"), fix)
+        self.more = {"fixes": {"i-1": fix}, "code": {"sha256": base}}
+        return fix
+
+    def test_a_fix_that_is_ready_waits_here_like_any_other(self):
+        fix = self.cloud()
+        self.assertEqual(self.notice(), [], "and none starts here")
+        [change] = self.shelf.changes
+        self.assertEqual((change.kind, change.state, change.by, change.title, change.why, change.node, change.incident, change.sha256, change.auto),
+                         ("fix", "ready", "cloud", "Fix for Clean", "The total moved.", "clean", "i-1", fix["new"], self.WHY))
+        self.assertEqual(change.tested, ({"text": "The code is valid", "state": "ok"}, {"text": "What was waiting passes: 3 rows", "state": "ok"}))
+        [told] = self.told("notify")
+        self.assertEqual((told["text"], told["open"]), ("Fix ready for Clean. Look at it before it is used.", f"panel/{NAME}/steps/clean/fix"))
+        self.parts.harness.judge.assert_not_called()
+        self.parts.changes.approve.assert_not_called()
+
+    def test_it_comes_once_and_one_the_person_threw_away_never_comes_back(self):
+        self.cloud()
+        self.parts.bridge.on = False                         # sem o app, a página também mostra
+        for state in ("ready", "discarded", "approved"):
+            self.notice()
+            [change] = self.shelf.changes
+            self.shelf.keep(replace(change, state=state))
+        self.fix.tick()
+        self.assertEqual(len(self.shelf.changes), 1)
+        self.shelf.keep(replace(change, state="stale"))      # o código mudou e voltou a ser o de antes: vale de novo
+        self.notice()
+        self.assertEqual([one.state for one in self.shelf.changes], ["ready", "stale"])
+
+    def test_the_same_fix_written_again_after_the_person_went_back_is_shown(self):
+        for state, again in (("applied", 2), ("approved", 2), ("discarded", 1)):
+            with self.subTest(state):
+                for old in self.shelf.changes:
+                    self.shelf.keep(replace(old, state="stale"))
+                before = len(self.shelf.changes)
+                self.cloud()
+                self.notice()
+                self.shelf.keep(replace(self.shelf.changes[0], state=state))
+                self.notice()
+                self.assertEqual(len(self.shelf.changes), before + 1, "the old one, already answered")
+                self.cloud(at=self.clock() + 86400)
+                self.notice()
+                self.assertEqual(len(self.shelf.changes), before + again)
+
+    def test_only_what_was_tested_and_only_what_a_fix_may_change(self):
+        design = json.loads(self.running["pipeline/pipeline.json"])
+        design["nodes"][3]["key"] = ["date"]
+        good = {CLEAN: b"x = 1\n"}
+        for name, about in (("a file outside", {"files": {"pipeline/../../x.py": b"x"}}), ("the engine", {"files": {"racky/values.py": b"x = 1\n"}}),
+                            ("too big", {"files": {CLEAN: b"#" * 300_000}}), ("another key", {"files": {"pipeline/pipeline.json": json.dumps(design).encode()}}),
+                            ("not what was tested", {"files": good, "new": "f" * 64}), ("files that left", {"round": 5}), ("a torn record", {"repair": None}),
+                            ("for another code", {"base": "b" * 64}), ("still going", {"state": "judging"})):
+            with self.subTest(name):
+                self.cloud(**about)
+                self.notice()
+                self.assertEqual(self.shelf.changes, [])
+                self.assertEqual(self.told("notify"), [])
+
+    def test_a_place_that_does_not_answer_is_asked_again(self):
+        self.cloud()
+        with unittest.mock.patch.object(self.place.files, "get", side_effect=PlaceError("no answer")):
+            self.notice()
+        self.assertEqual(self.shelf.changes, [])
+        self.notice()
+        self.assertEqual(len(self.shelf.changes), 1)
+
+    def test_the_cloud_and_this_mac_never_fix_the_same_thing_together(self):
+        self.cloud("thinking")
+        self.assertEqual(self.notice(), [])
+        self.assertIn("being fixed in the cloud", self.refused(self.fix.start, NAME, "i-1", "person"))
+        self.more = {}                                       # a foto daqui ainda não sabe: quem diz é o lugar
+        self.assertIn("being fixed in the cloud", self.refused(self.fix.start, NAME, "i-1", "claude"))
+        self.assertEqual(self.shelf.repairs, [])
+
+    def test_one_that_was_open_here_stops_when_the_cloud_took_it(self):
+        """O Mac dormiu no meio, e a nuvem começou."""
+        self.fix.start(NAME, "i-1", "claude")
+        self.cloud("judging", incident="i-7")
+        self.fix.tick()
+        self.assertEqual(self.repair.state, "working")
+        self.cloud("judging")
+        self.fix.tick()
+        self.assertEqual((self.repair.state, self.repair.text), ("stopped", "It is being fixed in the cloud now."))
+
+    def test_one_that_was_open_here_stops_when_the_cloud_ended_first(self):
+        self.fix.start(NAME, "i-1", "claude")
+        self.cloud()
+        self.fix.tick()
+        self.assertEqual((self.repair.state, len(self.shelf.changes)), ("stopped", 1))
+
+    def test_what_the_cloud_tried_is_not_tried_again_by_itself_until_the_code_changes(self):
+        self.cloud("gave_up")
+        self.assertEqual(self.notice(), [])
+        self.cloud("applied", base="b" * 64, day="2026-12-20")
+        self.assertEqual(len(self.notice()), 1, "it broke again, days after, with other code")
+
+    def test_a_cloud_that_died_in_the_middle_does_not_hold_this_mac(self):
+        self.cloud("thinking", at=self.clock() - 2 * 3600, day="2026-12-20", base="b" * 64)
+        self.assertEqual(len(self.notice()), 1)
 
 
 class NoticeTests(Case):
@@ -190,9 +307,9 @@ class NoticeTests(Case):
         self.parts.bridge.on = False
         none("there is no app to open a session")
         self.parts.bridge.on = True
-        self.more = {"fixes": {"i-1": {"state": "judging"}}}
+        self.more = {"fixes": {"i-1": {"incident": "i-1", "state": "judging", "at": self.clock()}}}
         none("the cloud is on it")
-        self.more = {"fixes": {"i-1": {"state": "gave_up"}}}
+        self.more = {"fixes": {"i-1": {"incident": "i-1", "state": "gave_up", "at": self.clock(), "day": "2026-12-24"}}}
         none("the cloud tried today")
         self.more = {"problem": "no_answer"}
         none("what is known may be old")
@@ -448,6 +565,20 @@ class SessionTests(Case):
         self.fix.auto(NAME, True, PERSON)
         self.assertEqual(self.place.state.get("meta", "auto_fix").data, {"on": True, "by": "app", "at": self.clock()})
 
+    def test_only_off_and_on_again_forgets_that_the_person_went_back(self):
+        kept = {"rates": ["bug"]}
+        self.place.state.put("meta", "auto_fix", {"on": True, "by": "app", "at": 1.0, "asks": kept})
+        self.fix.auto(NAME, True, PERSON)
+        self.assertEqual(self.place.state.get("meta", "auto_fix").data["asks"], kept)
+        self.fix.auto(NAME, False, PERSON)
+        self.fix.auto(NAME, True, PERSON)
+        self.assertNotIn("asks", self.place.state.get("meta", "auto_fix").data)
+
+    def test_the_person_reads_why_a_fix_waits_after_going_back(self):
+        self.place.state.put("meta", "auto_fix", {"on": True, "by": "app", "at": 1.0, "asks": {"clean": [asks.ANY]}})
+        self.auto().assert_not_called()
+        self.assertEqual(self.shelf.changes[0].auto, asks.WENT_BACK)
+
     # O serviço morreu
     def again(self) -> None:
         self.settle()
@@ -526,7 +657,30 @@ class TerminalTests(Case):
         self.clock.pass_(2 * 86400)
         self.incidents = {}                                  # também quando nada mais quebra
         self.fix.tick()
-        self.assertEqual((old.exists(), old.with_suffix(".zip").exists(), len(self.shelf.repairs)), (False, False, 2))
+        self.assertEqual((old.exists(), self.shelf.pack("repairs", old.name).exists(), len(self.shelf.repairs)), (False, False, 2))
+
+    def test_a_session_that_is_already_there_gets_its_copy_where_it_can_write(self):
+        """O Codex só escreve na pasta em que nasceu: a cópia nascia fora dela, e ele disse à pessoa que não podia consertar."""
+        made = self.fix.start(NAME, "i-1", "claude")
+        root = Path(self.shelf.link.folder)
+        before = package.digest(package.files(model.load(root), "mac"))
+        self.assertEqual(self.folder, root.resolve() / ".racky" / "repairs" / made.id)
+        self.assertTrue((self.folder / "code" / "pipeline.json").is_file())
+        self.assertEqual((root / ".racky" / ".gitignore").read_text(), "*\n", "the rows of the person go to no git")
+        self.assertEqual(package.digest(package.files(model.load(root), "mac")), before, "and into no package")
+        self.assertTrue((self.shelf.folder / "repairs" / f"{made.id}.json").is_file() and self.shelf.pack("repairs", made.id).is_file(),
+                        "what the judge starts from stays where the agent does not write")
+        self.assertFalse((self.shelf.folder / "repairs" / made.id).exists())
+
+    def test_a_link_in_the_way_is_not_followed(self):
+        root, away = Path(self.shelf.link.folder), self.shelf.folder / "elsewhere"
+        away.mkdir()
+        private(root)
+        (root / ".racky" / "repairs").symlink_to(away)
+        self.assertRegex(self.refused(self.fix.start, NAME, "i-1", "claude"), "link to another place")
+        self.assertEqual(list(away.iterdir()), [])
+        self.fix.tick()                                      # e a faxina não apaga o que está do outro lado
+        self.assertTrue(away.is_dir())
 
     def test_the_pipeline_was_removed(self):
         """Nada mais roda: quem consertava para, e as linhas da pessoa que estavam na pasta saem com o resto."""

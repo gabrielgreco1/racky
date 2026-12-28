@@ -106,7 +106,9 @@ class Gcloud:
     def _commands(self) -> dict[str, Callable[[list[str], dict[str, str], str], None]]:
         made: dict[str, Any] = {
             "services enable": self._enable, "workload-identity service-agents generate": self._agent,
-            "iam service-accounts create": self._account, "storage buckets create": self._bucket, "storage buckets update": self._rules,
+            "iam service-accounts create": self._account, "iam roles create": self._role,
+            "iam roles undelete": lambda words, _, __: self._ask("POST", f"iam/v1/{_ROOT}/roles/{words[0]}:undelete", {}),
+            "storage buckets create": self._bucket, "storage buckets update": self._rules,
             "storage rm": self._remove, "firestore databases create": self._database, "firestore fields ttls update": self._expiry,
             "firestore bulk-delete": lambda _, options, __: self._ask(
                 "POST", f"firestore/v1/{_ROOT}/databases/{options.pop('database')}:bulkDeleteDocuments",
@@ -138,6 +140,11 @@ class Gcloud:
     def _account(self, words: list[str], options: dict[str, str], stdin: str) -> None:
         body = {"accountId": words[0], "serviceAccount": {"description": options.pop("description")}}
         self._ask("POST", f"iam/v1/{_ROOT}/serviceAccounts", body)
+
+    def _role(self, words: list[str], options: dict[str, str], stdin: str) -> None:
+        role = {"title": options.pop("title"), "description": options.pop("description"), "stage": options.pop("stage"),
+                "includedPermissions": options.pop("permissions").split(",")}
+        self._ask("POST", f"iam/v1/{_ROOT}/roles", {"roleId": words[0], "role": role})
 
     def _bucket(self, words: list[str], options: dict[str, str], stdin: str) -> None:
         if options.pop("lifecycle-file") != "/dev/stdin" or options.pop("public-access-prevention") or \
@@ -240,6 +247,8 @@ class Gcloud:
         if kind == "jobs":  # neles ele assina
             for one in (body["metadata"], body["spec"]["template"]["metadata"]):
                 one["annotations"] = {"run.googleapis.com/client-name": "gcloud", "run.googleapis.com/client-version": "593.0.0"}
+            task = body["spec"]["template"]["spec"]["template"]["spec"]
+            task["timeoutSeconds"] = str(task["timeoutSeconds"])
         group = "serving.knative.dev" if kind == "services" else "run.googleapis.com"
         path = f"run_v1/apis/{group}/v1/namespaces/{PROJECT}/{kind}"
         name = body["metadata"]["name"]
@@ -281,7 +290,8 @@ class Gcloud:
         """Lê a política, muda e grava com a marca da leitura: é assim que o de verdade faz."""
         path, group = _where(place, name, options), place.partition("/")[0]
         role, member = options.pop("role"), options.pop("member")
-        when = re.fullmatch(r"expression=(.*),title=(\w+)", options.pop("condition", ""))
+        said = options.pop("condition", "")
+        when = re.fullmatch(r"expression=(.*),title=(\w+)", said)
         condition = {"expression": when[1], "title": when[2]} if when else None
         if group == "storage":
             policy = self._ask("GET", f"{path}/iam", optionsRequestedPolicyVersion="3")
@@ -290,7 +300,7 @@ class Gcloud:
             policy = self._ask("POST" if group in ("projects", "iam") else "GET", f"{path}:getIamPolicy", body,
                                **{"options.requestedPolicyVersion": "3"})
         bindings = policy.setdefault("bindings", [])
-        if not condition and any("condition" in one for one in bindings):
+        if not condition and said != "None" and any("condition" in one for one in bindings):
             raise Failed("ERROR: Adding a binding without specifying a condition to a policy containing conditions is prohibited in "
                          "non-interactive mode. Run the command again with `--condition=None`")
         same = [one for one in bindings if one["role"] == role and one.get("condition") == condition]

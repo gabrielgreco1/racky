@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from racky import model
 from racky.engine import hold
+from racky.engine.heal import Heal
 from racky.engine.kit import DAY
 from racky.ports import ABSENT, Conflict
 
@@ -29,7 +30,7 @@ OLD = {"raw/": 90 * DAY, "runs/": 90 * DAY, "logs/": 30 * DAY}  # igual às regr
 
 class Clock:
     def __init__(self, engine: Engine):
-        self._engine, self._kit = engine, engine.kit
+        self._engine, self._kit, self._heal = engine, engine.kit, Heal(engine)
 
     def tick(self) -> dict[str, Any]:
         """Uma parte que falha não para as outras. A primeira falha sobe no fim, para o lugar saber."""
@@ -62,12 +63,15 @@ class Clock:
         doc, now = self._kit.state.get("meta", "paused"), self._kit.now()
         if doc and not hold.over(doc.data, now):
             self._engine.books.settle()
-            return True, doc.data.get("until") or math.inf, []
+            fixing: list[float | None] = []                     # um conserto que já começou termina, e fica esperando a pessoa
+            error = self._engine.guard(lambda: fixing.append(self._heal.mind(health, paused=True)))
+            return True, min((at for at in fixing if at is not None), default=doc.data.get("until") or math.inf), [error] if error else []
         if doc:
             hold.unpause(self._kit)
         # Cada parte devolve quando precisa ser olhada de novo; None quando só uma mudança traz algo para ela
         parts = (self._leftovers, self.signed_in, self._ask, self.runs_due, lambda: self._engine.alerts.mind(health), self._settle, self._flush,
-                 lambda: self._engine.hooks.mind(health), lambda: self._dead(health), self._tidy)
+                 lambda: self._engine.dates.mind(health),
+                 lambda: self._engine.hooks.mind(health), lambda: self._dead(health), self._tidy, lambda: self._heal.mind(health))
         soon: list[float | None] = []
         wrong = [error for part in parts if (error := self._engine.guard(lambda: soon.append(part())))]
         return False, min((at for at in soon if at is not None), default=math.inf), wrong

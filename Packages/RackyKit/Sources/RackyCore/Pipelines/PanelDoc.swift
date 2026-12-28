@@ -502,6 +502,11 @@ extension PanelDoc {
             public var off: String?
         }
 
+        public struct Step: Decodable, Equatable, Sendable {
+            public var text: String
+            public var action: DocAction?
+        }
+
         public struct KeepData: Decodable, Equatable, Sendable {
             public var on: Bool
             public var label: String
@@ -512,6 +517,8 @@ extension PanelDoc {
         public var columns: [String]
         public var rows: [Row]
         public var warnings: [String]
+        /// O que só a pessoa pode fazer, com o botão que abre a página onde se faz.
+        public var steps: [Step]
         public var accounts: [Account]
         public var files: [DocFile]
         /// Só ao apagar.
@@ -526,6 +533,7 @@ extension PanelDoc {
             columns = try doc.need("columns")
             rows = try doc.need("rows")
             warnings = try doc.need("warnings")
+            steps = try doc.sure("steps") ?? []
             accounts = try doc.need("accounts")
             files = try doc.need("files")
             keepData = try doc.sure("keep_data")

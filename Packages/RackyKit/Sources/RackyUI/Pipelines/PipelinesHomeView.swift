@@ -70,6 +70,7 @@ private struct PipelineHomeRow: View {
         }
         .buttonStyle(RowStyle())
         .accessibilityLabel(Text(verbatim: "\(pipeline.name), \(pipeline.text)"))
+        .accessibilityValue(Text(verbatim: PipelineSpoken.value(pipeline)))
     }
 
     private struct RowStyle: ButtonStyle {

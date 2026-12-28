@@ -136,6 +136,10 @@ struct PipelineDocumentsTests {
         #expect(list.does == .create && list.columns == ["Will create", "Name", "Detail"] && list.rows.allSatisfy { $0.change == .create && $0.state == .todo })
         #expect(list.question?.options.first { $0.selected }?.text == "Claude's choice")
 
+        guard case .plan(let update) = try PipelineExamples.read("hotel-prices.panel.plan.update", as: PanelDoc.self).body else { Issue.record("not a plan"); return }
+        #expect(list.steps.isEmpty && update.steps.map(\.action?.label) == ["Open Amazon Bedrock"])
+        #expect(update.steps.first?.action?.args["url"]?.text?.hasPrefix("https://") == true)
+
         let settings: PanelDoc = try PipelineExamples.read("hotel-prices.panel.start")
         guard case .settings(let groups) = settings.body else { Issue.record("no settings"); return }
         let fields = groups.flatMap(\.fields)
@@ -153,7 +157,10 @@ struct PipelineDocumentsTests {
         #expect(home.status == "1 cloud computer running" && home.here == ["orders-sync", "ads-spend"] && home.new?.client == .new && home.empty == nil)
         // O que trava tudo vem antes: sem o Keychain nada mais anda.
         #expect(home.needs.first?.pipeline == nil && home.needs.first?.action?.id == "vault.unlock" && home.needs.first?.action?.client == nil)
-        #expect(home.needs.last?.pipeline == "orders-sync" && home.needs.last?.action?.args["node"]?.text?.isEmpty == false)
+        #expect(home.needs[1].pipeline == "orders-sync" && home.needs[1].action?.args["node"]?.text?.isEmpty == false && home.needs[1].other == nil)
+        // O que foi consertado com o Mac fechado: ver a diferença, ou voltar à versão de antes depois de uma pergunta.
+        let fixed = try #require(home.needs.last)
+        #expect(fixed.action?.args["tab"]?.text == "fix" && fixed.other?.id == "rollback" && fixed.other?.ask?.hasPrefix("Go back to version 1?") == true)
         #expect(home.pipelines.map(\.marks.count) == [3, 0, 0, 0, 0] && home.pipelines.map(\.bars.count) == [0, 7, 7, 7, 7])
         #expect(home.pipelines.map(\.dot) == [nil, nil, .warn, nil, nil])
         #expect(home.pipelines.first?.menu.first?.ask?.hasPrefix("Pause customer-360?") == true)

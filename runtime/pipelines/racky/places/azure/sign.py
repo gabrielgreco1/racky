@@ -21,6 +21,7 @@ STORAGE = "https://storage.azure.com/"
 VAULT = "https://vault.azure.net"
 MANAGEMENT = "https://management.azure.com/"
 LOGS = "https://api.loganalytics.azure.com"
+CLAUDE = "https://ai.azure.com"
 _EARLY = 300.0  # troca o token cinco minutos antes de ele vencer
 
 # O `az` sem perguntar nada, sem instalar extensão sozinho e sem mandar estatística de uso.

@@ -9,20 +9,24 @@ from __future__ import annotations
 import collections
 import html
 import json
+import math
 import re
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from racky import clean, model
+from racky import clean, model, values
 from racky.connect import auth, standard
 from racky.control import story as stage, words
 from racky.control.folder import READY, spread
-from racky.control.paper import Paper, failed, troubled
+from racky.control.paper import Paper, changed, failed, troubled, when
 from racky.control.parts import Files, Parts, Report
 from racky.control.reading import ENOUGH, Read, Reading, functions
+from racky.control.readonly import REFUSED, Readonly, looks_only, same_code
+from racky.engine.hands import dated
 from racky.engine.newer import CODE
 from racky.model import Connector, Node, Pipeline
 from racky.ports import Unavailable
@@ -41,11 +45,13 @@ class Judge:
         """`sampled`: prova um conector só com as amostras dele. `tests`: os casos da pessoa, que moram na pasta dela e não vão no pacote."""
         self._parts, self._name, self._node, self._new, self._incident, self._sampled, self._tests = parts, name, node, new, incident, sampled, tests
         self._paper, self._waits, self._about = Paper(), list[str](), dict[str, Any]()
+        self._now = parts.now()     # a mesma hora para os dois lados: uma conta com `ctx.now` ou uma data marcada só muda por causa do código
+        self._seen = set[str]()     # os passos a que alguma linha voltou numa data de `ctx.again`: destes deu para comparar
 
     def report(self) -> Report:
         old, about = self._parts.changes.running(self._name), self._parts.watch.place(self._name).state.get("incident", self._incident)
         self._about = about.data if about else {}
-        self._take(locks.code(old, self._new, self._node))
+        self._take(locks.code(old, self._new, self._node, strict=False))
         if not self._paper.bad:
             with tempfile.TemporaryDirectory(prefix="racky-judge-") as temp:
                 root = Path(temp).resolve()
@@ -72,13 +78,20 @@ class Judge:
         except KeyError:
             paper.bad.append(f"There is no part called {self._node} in this pipeline any more.")
             return
-        changed = locks.changes(old, self._new)
+        files = locks.changes(old, self._new)
+        asks = dated(before) if before.mode == "live" else set[str]()
+        if lost := sorted(asks - dated(after)):
+            paper.bad.append(f"{', '.join(lost)} asks for its rows again on a date, with ctx.again, and the new code does not. Without it a column that depends "
+                             "on the date never changes by itself. Keep that line as it was.")
+            return
         past = evidence.past(self._parts.watch.place(self._name), before, self._incident, self._parts.now())
         self._stories(before, after)
-        moved = [node for node in after.nodes if node.connector and any(file.startswith(locks.belongs(old, node.id)) for file in changed)]
+        moved = [node for node in after.nodes if node.connector and any(file.startswith(locks.belongs(old, node.id)) for file in files)]
         if broken.kind == "source" and broken.id not in {node.id for node in moved}:
             moved.append(after.node(broken.id))
         sides = {node.id: (self._reading(before, before.node(node.id)), self._reading(after, node)) for node in after.of("source")}
+        for source, (old_, new_) in sides.items():
+            old_.guard = new_.guard = self._guard(old_, past.good.get(source, []))
         good = {source: self._good(sides[source][0], past) for source in sides}
         self._take(locks.memory(old, self._new, [row for rows, _ in good.values() for row in rows],
                                 sorted({column for old_, _ in sides.values() for table in old_.node.tables for column in old_.key(table)})))
@@ -90,10 +103,47 @@ class Judge:
                 self._waits.append(f"what it writes to {node.title} cannot be tried without writing")
         if not paper.bad:
             self._through(before, after, sides, {source: rows for source, (rows, _) in good.items()}, now, past)
+        if (blind := sorted(asks - self._seen)) and any(file.endswith(".py") and not file.startswith("pipeline/connectors/") for file in files):
+            self._waits.append(f"{', '.join(blind)} asks for its rows again on a date, and no row here had a date still to come to compare that")
 
     def _reading(self, pipeline: Pipeline, node: Node) -> Reading:
         packages = (pipeline.folder or Path()) / "packages"
         return Reading(self._parts, node, pipeline.connectors[node.connector or ""], pipeline.zone, packages if packages.is_dir() else None, self._name)
+
+    def _guard(self, old: Reading, rows: Rows) -> Readonly:
+        """Só leitura sai daqui: o que o código aprovado pediu da última vez que deu certo, e o que está nas amostras dele, diz o que é uma leitura."""
+        kept = (old.connector.folder or Path()) / "samples/calls.json"
+        try:
+            samples = json.loads(kept.read_text("utf-8"))
+        except (OSError, ValueError):
+            samples = []
+        return Readonly(old.connector.hosts, [*evidence.answers(self._parts.watch.place(self._name), old.node.id),
+                                              *(one for one in (samples if isinstance(samples, list) else ()) if isinstance(one, dict))], rows)
+
+    def _live(self, old: Reading, new: Reading, access: Mapping[str, Any], near: str, **more: Any) -> tuple[Read | None, str]:
+        """A busca nova no app de verdade, ou por que ela não pode ser feita antes do sim. Um pedido que ninguém tinha visto não é logo um erro: antes de dizer
+        não, o código que a pessoa aprovou busca uma vez, e o que ele pedir também é leitura."""
+        guard, title = new.guard, new.connector.title
+        assert guard
+        until = time.time() + min(SECONDS, max(30, new.node.timeout))
+        if same_code(old.connector, new.connector):
+            return replace(new, guard=None).run("fetch", until, access, near, **more), ""
+        if new.node.runs == "browser":
+            if not looks_only(old.connector, new.connector):
+                return None, f"it does more in the page of {title} than read it"
+            return replace(new, guard=None).run("fetch", until, access, near, **more), ""
+        for last in (False, True):
+            guard.refused.clear()
+            read = new.run("fetch", until, access, near, **more)
+            if not guard.refused:
+                return read, ""
+            if not last:
+                guard.learning = True
+                try:
+                    old.run("fetch", time.time() + min(SECONDS, max(30, old.node.timeout)), access, near, most=evidence.ROWS, run=1)
+                finally:
+                    guard.learning = False
+        return None, guard.refused[0].rstrip(".")
 
     # Os casos inventados ------------------------------------------------------------------------------------------------------------------
     def _stories(self, before: Pipeline, after: Pipeline) -> None:
@@ -114,22 +164,38 @@ class Judge:
 
     def _same(self, before: Pipeline, after: Pipeline, story: stage.Story, what: str) -> bool:
         """As mesmas linhas nos dois lados. Só reprova o que o código velho fazia certo."""
-        was, here = self._play(before, story), self._play(after, story)
-        known = {(one["node"], one["title"]) for one in was.troubles}
-        worse = [one for one in here.troubles if (one["node"], one["title"]) not in known]
-        wrong = [failed(one, _connector(after, one["node"])) for one in worse[:3]]
+        was, here = self._play(before, story, later=True), self._play(after, story, later=True)
+        known = {(one["node"], one["title"]) for one in [*was.troubles, *(one for later in was.later for one in later.troubles)]}
+        worse = [("", one) for one in here.troubles] + [(f"on {when(later.at, after)}, ", one) for later in here.later for one in later.troubles]
+        wrong = [f"{on}{failed(one, _connector(after, one['node']))}" for on, one in worse if (one["node"], one["title"]) not in known][:3]
         self._paper.bad += [f"With {what}, {one}" for one in wrong]
         found = locks.Found()
         for id in [node.id for node in before.of("destination") if node.id in was.tables] if not wrong else ():
             found += locks.step(was.tables[id], here.tables.get(id, []), f"{id}, with {what}")
         self._take(found)
-        return not wrong and not found.bad
+        return not wrong and not found.bad and self._dates(before, was, here, what)
 
-    def _play(self, pipeline: Pipeline, story: stage.Story) -> stage.Told:
+    def _dates(self, pipeline: Pipeline, was: stage.Told, here: stage.Told, what: str) -> bool:
+        """O que acontece sozinho nas datas de `ctx.again`: as mesmas datas, e a mesma mudança em cada uma. Uma passada para em `DATES` datas: compara-se
+        até onde as duas foram."""
+        self._seen |= {step for later in was.later for step in later.steps}
+        until = min((told.later[-1].at for told in (was, here) if len(told.later) == stage.DATES), default=math.inf)
+        names = {id: {name for row in rows for name in row} for id, rows in was.tables.items()}
+        for id, *sides in (change for later in was.later for change in later.changes):
+            names.setdefault(id, set()).update(name for row in sides for name in row or ())
+        one, two = (_moves(pipeline, told, until, names) for told in (was, here))
+        if one == two:
+            return True
+        first = [next(iter((some - other).elements()), ("nothing else",))[0] for some, other in ((one, two), (two, one))]
+        self._paper.bad.append(f"With {what}, what happens on the dates of ctx.again is not the same. The code that runs: {first[0]}. The new code: {first[1]}. "
+                               "Keep the date and what the step counts on it as they were.")
+        return False
+
+    def _play(self, pipeline: Pipeline, story: stage.Story, later: bool = False) -> stage.Told:
         folder = (pipeline.folder or Path()) / "packages"
-        theater = stage.Stage(pipeline, story, self._parts.now(), folder if folder.is_dir() else None)
+        theater = stage.Stage(pipeline, story, self._now, folder if folder.is_dir() else None)
         try:
-            return theater.play()
+            return theater.play(later=later)
         finally:
             theater.close()
 
@@ -174,18 +240,16 @@ class Judge:
             return []
         fresh = sorted(set(connector.hosts) - set(old.connector.hosts))
         if fresh:   # nem um login nem uma linha, que o código pode trazer escrita, vai para um endereço que a pessoa ainda não aprovou
-            said = self._sampled(new)
-            self._paper.bad += [one["text"] for one in said.checks if one["state"] == "bad"]
-            self._waits.append(f"it was tried only with the answers in samples/, because {', '.join(fresh)} may not get anything before the person says yes")
-            self._pages(new, waiting, [], whole=False)
-            return []
+            return self._samples(new, waiting, f"{', '.join(fresh)} may not get anything before the person says yes")
         try:
             access, near = new.signed({"id": node.connection} if node.connection else {})
         except (auth.SignInAgain, Unavailable) as error:
             self._paper.bad.append(f"{connector.title} could not be asked, so nothing was proved. This is not about the code: {error}")
             return []
-        until, where = time.time() + min(SECONDS, max(30, node.timeout)), _connector_folder(connector)
-        read = new.run("fetch", until, access, near, most=evidence.ROWS, run=1)
+        where = _connector_folder(connector)
+        read, why = self._live(old, new, access, near, most=evidence.ROWS, run=1)
+        if read is None:
+            return self._samples(new, waiting, why)
         if read.error and not read.rows:
             self._paper.bad.append(f"fetch did not work with the real {connector.title}. {troubled(read.error, where)}")
             return []
@@ -212,11 +276,24 @@ class Judge:
                                          whole=read.whole), f"{table}: ")
         if read.answers:
             self._take(locks.told(new.cleaned([row for row in read.last if row["_table"] in node.tables]), answers))
-        self._continued(new, access, near)
+        self._continued(old, new, access, near)
         if not self._paper.bad:
             self._paper.good.append(f"The real {connector.title} gave {words.many(len(rows), 'row')} now, and {words.many(len(good), 'row')} in the last good run")
         self._paper.rows(f"What {node.id} gives now", [{name: value for name, value in row.items() if name != "_table"} for row in now])
         return now
+
+    def _samples(self, new: Reading, waiting: Sequence[evidence.Raw], why: str) -> Rows:
+        """Sem poder perguntar ao app: só as amostras, e a pessoa lê isso antes de dizer sim. Quem abre a própria conexão não tem amostra que responda."""
+        dials = new.connector.kind in ("database", "mail") and new.connector.folder and not (new.connector.folder / "samples/calls.json").is_file()
+        if dials:
+            self._waits.append(f"it was not tried, because {why}")
+        else:
+            said = self._sampled(new)
+            bad = [one["text"] for one in said.checks if one["state"] == "bad"]
+            self._paper.bad += [one for one in bad if REFUSED not in one]
+            self._waits.append(f"it was tried only with the answers in samples/, because {why}")
+        self._pages(new, waiting, [], whole=False)
+        return []
 
     def _lost(self, lost: Sequence[tuple[str, Mapping[str, Any]]], rows: Rows, title: str) -> None:
         """As linhas que o código novo não aproveita, uma frase para cada jeito de vir: juntas, os nomes de umas passariam pelos das outras."""
@@ -229,13 +306,15 @@ class Judge:
         if spare:
             self._waits.append(f"{len(spare)} of {many} from {title} still cannot be used, like {words.short(_line(spare[0]), 120)}")
 
-    def _continued(self, new: Reading, access: Mapping[str, Any], near: str) -> None:
+    def _continued(self, old: Reading, new: Reading, access: Mapping[str, Any], near: str) -> None:
         """O `cursor` que ficou guardado foi escrito pelo código velho."""
         doc = self._parts.watch.place(self._name).state.get("cursor", new.node.id)
         if doc is None or doc.data.get("cursor") is None:
             return
-        read = new.run("fetch", time.time() + min(SECONDS, max(30, new.node.timeout)), access, near, most=ENOUGH, run=1, cursor=doc.data["cursor"])
-        if read.error and read.error.get("kind") != "retry":
+        read, why = self._live(old, new, access, near, most=ENOUGH, run=1, cursor=doc.data["cursor"])
+        if read is None:
+            self._waits.append(f"it was not tried from where the old code stopped, because {why}")
+        elif read.error and read.error.get("kind") != "retry":
             self._paper.bad.append(f"With the ctx.cursor that the old code saved, fetch stops. Accept it, or start again when it looks different. "
                                    f"{troubled(read.error, _connector_folder(new.connector))}")
 
@@ -244,9 +323,12 @@ class Judge:
         id, column = new.node.id, self._about.get("column") if self._about.get("kind") == "shape" else None
         events = [raw for raw in past.raw.get(id, []) if raw.event is not None]
         was, here = [rows for rows, _ in self._opened(old, events)], [rows for rows, _ in self._opened(new, events)]
-        self._take(locks.step([row for rows in was for row in rows], [row for rows in here for row in rows], f"{id}, with the events of before"))
         waiting = [raw for raw in past.held.get(id, []) if raw.event is not None]
         opened = self._opened(new, waiting)
+        if new.guard and new.guard.refused:     # o que não saiu não diz nada do código
+            self._waits.append(f"its events could not all be tried, because {new.guard.refused[0].rstrip('.')}")
+            return
+        self._take(locks.step([row for rows in was for row in rows], [row for rows in here for row in rows], f"{id}, with the events of before"))
         stuck = [text for _, text in opened if text]
         if stuck:
             self._paper.bad.append(f"{len(stuck)} of {words.many(len(waiting), 'event')} waiting at {id} still cannot be used: {stuck[0]}")
@@ -352,6 +434,22 @@ def _none(rows: Rows, column: str) -> bool:
 def _problem(one: model.Problem) -> tuple[str, str]:
     """O mesmo problema numa linha que mudou de lugar continua o mesmo."""
     return re.sub(r":\d+", "", one.path), one.message
+
+
+def _moves(pipeline: Pipeline, told: stage.Told, until: float, names: Mapping[str, set[str]]) -> collections.Counter[tuple[str, str]]:
+    """O que cada data trouxe: (a frase, a linha inteira). Uma data em que nada mudou também conta. Uma coluna a mais no código novo não é mudança."""
+    moves = collections.Counter[tuple[str, str]]()
+    for later in told.later:
+        if later.at > until:
+            continue
+        day = when(later.at, pipeline)
+        for step in later.steps:
+            moves[f"the rows come back to {step} on {day}", str(later.at)] += 1
+        for id, *sides in later.changes:
+            old, new = ({name: row[name] for name in sorted(row) if name[0] != "_" and name in names.get(id, ())} if row is not None else None for row in sides)
+            if old != new:
+                moves[f"on {day}, {changed(pipeline, id, old, new)}", values.dumps([old, new])] += 1
+    return moves
 
 
 def _story(rows: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, dict[str, Rows]]:

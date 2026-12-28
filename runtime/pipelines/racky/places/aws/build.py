@@ -14,8 +14,8 @@ from racky.engine import swap
 from racky.engine.opening import opening
 from racky.http import Client
 from racky.model import Pipeline
-from racky.places import package
-from racky.places.aws import packages, planner, ports, record
+from racky.places import package, repair
+from racky.places.aws import packages, planner, ports, record, retention
 from racky.places.aws.cloudformation import EVERY, Change, Live, Stacks
 from racky.places.aws.session import Session, sentence
 from racky.places.aws.template import many
@@ -77,11 +77,20 @@ class Build:
                 self._publish()
             app = self._apply(self._app, changes) or self._seen.app
             self._record.know(held, app)
+            self._keep_messages()
         except PlaceError:
             self._forget(changes)
             raise
         self._drop_secrets()
         self._drop_code()
+        if "think" not in (app.names if app else {}):  # desligado o conserto, sai também a regra que apagava estes arquivos
+            self._drop_repairs()
+
+    def _keep_messages(self) -> None:
+        """Por último, porque vale para a conta inteira: se algo parar antes, ela fica como estava. Fora do registro: apagar não desfaz."""
+        if retention.missing(self._seen.retention):
+            retention.turn_on(self._cli)
+            self._say(f"{retention.SERVICE} {retention.NAME} is ready")
 
     def _propose(self) -> dict[str, Change]:
         """As duas mudanças, antes de rodar qualquer uma: se a AWS faria mais do que a pessoa leu, nada mudou ainda."""
@@ -134,6 +143,11 @@ class Build:
         """Ficam o de agora e o anterior: um contêiner pode estar ligando com ele."""
         kept = {self._plan.version, self._seen.app.version if self._seen.app else ""}
         self._files().delete([one.key for one in self._files().list("racky/") if one.key.endswith(".zip") and one.key[6:-4] not in kept])
+
+    def _drop_repairs(self) -> None:
+        for folder in repair.KEEP_DAYS:
+            while some := self._files().list(folder):
+                self._files().delete([one.key for one in some])
 
     def _publish(self) -> None:
         names = {"queue": "", "dead": "", **self._record.deployment.names}  # antes da primeira criação não há fila, e aqui ela não é usada

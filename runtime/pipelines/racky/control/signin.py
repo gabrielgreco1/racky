@@ -228,8 +228,8 @@ class SignIns:
 
     def _ready(self, connector: Connector) -> bool:
         """O conector passa no `check`. Um site entra antes disso: sem login não dá nem para olhar a página e escrever o código."""
-        if connector.ours or connector.folder is None or "session" in connector.auth:
-            return True
+        if connector.ours or connector.folder is None or "session" in connector.auth or self.parts.store.root in connector.folder.parents:
+            return True     # o que roda já foi aprovado, e a pasta do rascunho pode ter saído do Mac
         print_ = look.fingerprint(connector.folder)
         known = self._checked.get(connector.folder)
         if known is None or known[0] != print_:
@@ -815,14 +815,14 @@ class SignIns:
             why = words.short(str(error), 160)
             return [f"{title}: the first page did not come. {why}"], f"The first real page of {node.id} did not come. {words.OUTSIDE} {why}"
         private, came = _private(self._read(need.connection) or {}, need), _came(report, node)
-        self.parts.store.of(need.pipeline).log("came", node=node.id, ok=report.ok, tables=came)
+        inside = _inside(report)
+        self.parts.store.of(need.pipeline).log("came", node=node.id, ok=report.ok, tables=came, inside=_masked(inside, private))
         shown = [*([_line(one) for one in came] or [f"{title}: no rows yet"]), *_bad(report, private)]
         if not report.ok:
             return shown, f"The first real page of {node.id} did not pass. {words.OUTSIDE} {_masked(report.text, private)[:1500]}"
-        self.parts.agents.proved(need.pipeline, node.id, "real test", "; ".join(_line(one) for one in came))
-        if not came:
+        if not came:      # nenhuma linha não prova nada: um conector que ainda é só o molde também não traz nenhuma
             return shown, f"The sign-in works, and {node.id} brought no rows. That is right only while its connector is not written yet, or when the app is empty."
-        inside = _inside(report, node, came)
+        self.parts.agents.proved(need.pipeline, node.id, "real test", "; ".join(_line(one) for one in came))
         return shown, " ".join([f"A real page of {node.id} came.", *(f"{_line(one, whole=True)}." for one in came),
                                 *([f"{words.OUTSIDE} {_masked(inside, private)}"] if inside else [])])
 
@@ -1250,17 +1250,10 @@ def _came(report: Report, node: Node) -> list[dict[str, Any]]:
     return [{"table": table, "rows": len(rows), "full": _full(rows)} for table, rows in tables.items()]
 
 
-def _inside(report: Report, node: Node, came: Sequence[Mapping[str, Any]]) -> str:
-    """Uma coluna veio toda vazia: quase sempre o agente adivinhou o nome dela. Os nomes de verdade estão dentro da linha."""
-    empty = {str(one["table"]) for one in came if 0 in one["full"].values()}
-    found: dict[str, dict[str, None]] = {}
-    for row in report.rows.get(node.id, ()):
-        if str(row.get("_table") or node.title) in empty:
-            for column, value in row.items():
-                if isinstance(value, Mapping) and not column.startswith("_"):
-                    found.setdefault(column, {}).update(dict.fromkeys(str(name) for name in value))
-    return "; ".join(f'"{words.short(column, 40)}" has {", ".join(json.dumps(words.short(name, 60), ensure_ascii=False) for name in [*names][:40])}'
-                     for column, names in found.items() if names)
+def _inside(report: Report) -> str:
+    """Quem desenhou antes de alguém entrar adivinhou, ou nem escreveu, estas colunas: a pessoa não tem de ditar o que o Racky já leu."""
+    return "; ".join(f'"{words.short(column, 40)}" has {", ".join(json.dumps(words.short(name, 60), ensure_ascii=False) for name in names[:40])}'
+                     for column, names in report.inside.items())
 
 
 def _full(rows: Sequence[Mapping[str, Any]]) -> dict[str, float]:

@@ -33,6 +33,7 @@ STAGES = {"docs": "Reading the docs", "sign-in": "Waiting for the sign-in", "cod
 TESTED = ("sample test", "real test")
 HELD = ("needed", "check", "shape")   # o motor segue com as outras linhas; o resto para o nó
 SIGN = "Needs you to sign in"
+IN_CLOUD, NEWS = "Being fixed in the cloud", 7 * 86400     # e por quantos segundos um conserto que entrou no ar sozinho fica na aba Fix
 LOW, HIGH = 6, 22                     # altura de uma barra
 
 
@@ -157,6 +158,28 @@ def fix(look: Look, id: str) -> Any:
     return next((change for change in look.ready if change.node == id), None)
 
 
+def running_code(look: Look) -> str:
+    """O resumo do código que está valendo."""
+    newest = max(look.versions, key=lambda one: one.number, default=None)
+    return str((look.seen.code.get("sha256") if look.seen else "") or (newest.sha256 if newest else ""))
+
+
+def alone(look: Look, id: str) -> Any:
+    """O conserto deste nó que entrou no ar sem ninguém ver, enquanto é ele que roda e ainda é novidade."""
+    now = running_code(look)
+    return next((change for change in look.changes if (change.state, change.node, change.sha256) == ("applied", id, now) and change.at > look.now - NEWS), None)
+
+
+def undo(look: Look, change: Any) -> Doc | None:
+    """O botão que desfaz um conserto: volta à versão de antes dele. None quando já não é ele que roda, ou quando ela não está no histórico."""
+    before = max((one for one in look.versions if one.sha256 == change.base), key=lambda one: one.number, default=None)
+    return back(before.number) if before and look.deployment and change.sha256 == running_code(look) else None
+
+
+def back(version: int) -> Doc:
+    return act("rollback", "Go back", "outline", args={"version": version}, ask=f"Go back to version {version}? It goes live right away.")
+
+
 # ---- uma caixa
 
 
@@ -171,8 +194,8 @@ def state(look: Look, node: Node) -> State:
     """O que espera a pessoa vem primeiro, depois o que um agente faz agora, depois o que a caixa fez."""
     if ready := fix(look, node.id):
         return State("needs_you", {"fix": "Fix ready for you", "settings": "Settings to approve"}.get(ready.kind, "Change ready for you"), "info")
-    if look.repair and look.repair.node == node.id:
-        return State("fixing", words.short(look.repair.text, 60) or f"{agent(look)} is fixing it", "ai")
+    if look.mending[0] == node.id:
+        return State("fixing", (words.short(look.repair.text, 60) or f"{agent(look)} is fixing it") if look.repair else IN_CLOUD, "ai")
     if any(one.show and node.id in one.nodes for one in look.missing):
         return State("needs_you", SIGN, "info")
     stage = look.stages.get(node.id)
@@ -297,7 +320,7 @@ def ran(look: Look, run: Mapping[str, Any]) -> Ran:
         return Ran("stopped", "neutral")
     broken = [id for id, node in run["nodes"].items() if node["state"] == "failed"]
     mine = run is look.seen.runs[0] if look.seen and look.seen.runs else False
-    waits = run["state"] == "waiting" or mine and (any(fix(look, id) for id in broken) or look.repair is not None and look.repair.node in broken)
+    waits = run["state"] == "waiting" or mine and (any(fix(look, id) for id in broken) or look.mending[0] in broken)
     return Ran("waiting", "info") if waits else Ran("failed", "bad")
 
 

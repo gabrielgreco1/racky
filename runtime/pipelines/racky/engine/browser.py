@@ -50,6 +50,7 @@ NO_HOSTS = 'A browser only opens the "hosts" of a connector, and this node has n
 SHARED = Path("/ms-playwright")  # onde a imagem do Racky e a da Microsoft guardam o Chromium
 MOST = 500                       # pedidos guardados de cada visita
 LOOKS = 5000                     # milissegundos para olhar a página no fim: uma presa num laço não segura o erro
+PAGE = 12_000                    # letras do texto da página que o agente lê em `site`: cabe a documentação de uma API pequena
 PIECE = 1500                     # letras de cada JSON que o agente lê em `site`
 _FROM_OUTSIDE = ("script", "stylesheet", "document")
 _DATA = ("document", "xhr", "fetch")
@@ -96,7 +97,10 @@ def site(ctx: Context) -> dict[str, Any]:
                 "Open a page that is only for people who are signed in."))
         found = sorted(filter(None, map(visit.told, list(visit.answers))), key=lambda one: (-one["rows"], -one["size"]))
         visit.keep()
-        return {"title": visit.covered(page.title())[:200], "address": visit.address(page.url), "requests": found[:20], "refused": sorted(visit.refused)[:20]}
+        text = ""
+        with contextlib.suppress(visit.kit.Error):  # uma página sem corpo, como um arquivo aberto direto
+            text = re.sub(r"\n{3,}", "\n\n", visit.covered(page.inner_text("body")).strip())
+        return {"title": visit.covered(page.title())[:200], "text": text[:PAGE], "whole": len(text) <= PAGE, "address": visit.address(page.url), "requests": found[:20], "refused": sorted(visit.refused)[:20]}
 
 
 def _same(one: str, other: str) -> bool:

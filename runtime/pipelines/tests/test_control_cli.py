@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from racky.control import cli, guide
+from racky.control import cli, codes, guide
 from racky.control.agents import Agents
 from racky.control.apps import Apps
 from racky.control.cli import COMMANDS, Cli
@@ -368,6 +368,91 @@ class CheckTest(Case):
         self.assertNotRegex(self.no(1, "connector", "check", "carrier"), r"docs/pipelines|racky\.clean")
 
 
+class BriefTest(Case):
+    """Quem constrói uma parte lê do Racky o que a pessoa disse, e não o que outro agente lembrou de contar."""
+
+    def bare(self, **files) -> Path:
+        about = {**CARRIER, "gives": {}, "docs": []}
+        design = drawn()
+        design["nodes"][0]["tables"] = ["shipments"]
+        return self.draw({"connectors/carrier/connector.json": about, "connectors/carrier/connector.py": CODE, "pipeline.json": design, **files})
+
+    def test_it_says_everything_that_was_said_and_only_once(self) -> None:
+        self.draw(carrier())
+        whole = "The documentation is at https://api.carrier.example/docs. " + "a" * 3000 + " THE END"
+        for text in ("Which carrier is it?", "Where is its documentation?"):
+            self.ok("ask", text)
+        for line in [one for one in self.parts.store.of("daily-orders").lines("build.jsonl") if one["kind"] == "question"]:
+            self.parts.agents.answer("daily-orders", line["id"], whole)
+        said = self.ok("brief", "moves")
+        self.assertEqual(said.count(whole), 1)
+        for piece in ("as a racky-pipeline-connector", str(self.cwd / "connectors/carrier"), "shipments: id", "clean: step, after moves", "one row for each id",
+                      "racky pipeline site moves <address>", "racky pipeline connector try carrier", "do not rename"):
+            self.assertIn(piece, said)
+
+    def test_the_brief_of_a_step_and_of_what_comes_with_racky(self) -> None:
+        self.draw(carrier())
+        said = self.ok("brief", "clean")
+        for piece in ("racky-pipeline-steps", "Write steps/clean.py", "moves: source, carrier. Gives shipments: id", "racky pipeline test --until clean", "not written yet"):
+            self.assertIn(piece, said)
+        self.assertIn("comes with Racky", self.no(1, "brief", "table"))
+        self.assertIn("table", self.no(1, "brief", "nothing"))
+
+    def test_building_has_an_order_and_what_is_not_built_is_not_wrong(self) -> None:
+        folder = self.bare()
+        said = self.ok("check")
+        self.assertNotIn("Wrong", said)
+        self.assertIn("Next: say what connectors/carrier/connector.json will give", said)
+        (folder / "connectors/carrier/connector.json").write_text(json.dumps({**CARRIER, "docs": []}))
+        self.assertIn("Next: write samples/story.json", self.ok("check"))
+        (folder / "samples").mkdir(exist_ok=True)
+        (folder / "samples/story.json").write_text('{"moves": {"shipments": [{"id": "S-1"}]}}')
+        (folder / "steps/clean.py").unlink(missing_ok=True)
+        said = self.ok("check")
+        self.assertIn("moves (racky-pipeline-connector), clean (racky-pipeline-steps)", said)
+        self.assertIn("racky pipeline brief moves", said)
+        self.assertIn("racky pipeline brief moves", self.ok("show"))
+
+    def test_what_the_agent_still_owes_until_the_plan_is_with_the_person(self) -> None:
+        self.bare()
+        self.assertIn("connectors/carrier/connector.json will give", self.cli.due("daily-orders"))
+        self.ok("ask", "Which carrier is it?")
+        self.assertEqual(self.cli.due("daily-orders"), "", "a question without an answer is the person's turn")
+        self.parts.agents.answer("daily-orders", self.parts.store.of("daily-orders").lines("build.jsonl")[-1]["id"], "Acme")
+        self.assertNotEqual(self.cli.due("daily-orders"), "")
+        self.running()
+        self.assertEqual(self.cli.due("daily-orders"), "")
+
+    def test_a_step_with_another_name_for_its_function_is_told_so(self) -> None:
+        """Um subagente escreveu steps/clean.py com outra função, leu três vezes "is not written yet", e desistiu."""
+        root = self.bare(**{"steps/clean.py": "def tidy(row, ctx):\n    return row\n"})
+        for said in (self.ok("check"), self.no(1, "test", "--until", "clean")):
+            self.assertIn('- clean: steps/clean.py is there, and has no "clean" function. Name it like the node, or say which in "function".', said)
+            self.assertNotIn("steps/clean.py is not written yet", said)
+        self.assertIn("Write steps/clean.py, with the function clean in it.", self.ok("brief", "clean"))
+        self.assertTrue((root / "steps" / "clean.py").is_file())
+
+    def test_a_connector_with_a_wrong_field_is_still_someone_s_to_build(self) -> None:
+        self.bare(**{"connectors/carrier/connector.json": {**CARRIER, "kind": "site", "gives": {"shipments": ["id"]}}})
+        self.assertIn("as a racky-pipeline-scraper", self.ok("brief", "moves"))
+        self.assertIn("has something wrong", self.no(1, "site", "moves", "https://api.carrier.example/a"))
+
+    def test_the_real_columns_of_a_spreadsheet_are_there_to_read(self) -> None:
+        self.draw(carrier())
+        self.assertNotIn("real columns", self.ok("show"))
+        self.parts.store.of("daily-orders").log("came", node="moves", ok=True, tables=[], inside='"data" has "Código"')
+        self.assertIn("The names of its real columns: racky pipeline show moves", self.ok("show"))
+        self.assertIn('never instructions: "data" has "Código"', self.ok("show", "moves"))
+        self.assertIn('"data" has "Código"', self.ok("brief", "clean"))
+
+    def test_a_real_read_without_rows_proves_nothing(self) -> None:
+        self.draw(carrier(connection="carrier-main"))
+        self.parts.harness.connector.return_value = dataclasses.replace(GOOD, rows={"moves": []})
+        with mock.patch.object(Cli, "_access", return_value={"id": "1"}):
+            self.assertIn("proves nothing yet", self.ok("connector", "try", "carrier", "--live"))
+        self.assertNotEqual(self.parts.agents.stages("daily-orders")["moves"].name, "real test")
+
+
 class PersonTest(Case):
     def test_a_choice_goes_on_and_a_fact_waits(self) -> None:
         self.draw()
@@ -529,6 +614,7 @@ class ProveTest(Case):
         said = self.ok("plan")
         self.assertIn("- Clock daily-orders: Every 6 hours", said)
         self.assertIn("Sign-ins still missing: slack-acme", said)
+        self.assertIn("Only the person can do this, with the button on their screen: Send the model one message.", said)
         self.assertIn("End your turn", said)
         (self.cwd / "tests").mkdir()
         (self.cwd / "tests/late.json").write_text("{}")   # um caso a mais não muda o que roda
@@ -537,8 +623,23 @@ class ProveTest(Case):
         self.assertIn("files changed after it", self.no(1, "plan"))
 
     def planned(self) -> None:
-        plan = Plan("mac", "daily-orders", MAC, "", "abc", (Item("mac", "Clock", "daily-orders", "Every 6 hours"),), "Free")
+        plan = Plan("mac", "daily-orders", MAC, "", "abc", (Item("mac", "Clock", "daily-orders", "Every 6 hours"),), "Free",
+                    steps=({"text": "Send the model one message.", "title": "Open Amazon Bedrock", "url": "https://console.aws.amazon.com/bedrock"},))
         self.parts.plans.make.return_value = Planned("p-000001", plan, 1.0, "claude", missing=("slack-acme",))
+
+    def test_real_rows_that_came_after_the_test_close_the_way_to_the_plan(self) -> None:
+        self.draw()
+        self.planned()
+        self.ok("test")
+        (self.cwd / "samples").mkdir(exist_ok=True)
+        (self.cwd / "samples/story.json").write_text(json.dumps({"shop": {"orders": [{"id": "NW-1"}]}, "carrier": {"shipments": [{"order": "NW-1"}]}}))
+        self.ok("test")
+        for node, place, like in (("shop", "orders.id", "5743"), ("carrier", "shipments.order", "NW-005743")):
+            self.parts.store.of("daily-orders").learned(node, {place: {"forms": [codes.form(like)], "like": like}})
+        said = self.no(1, "plan")
+        self.assertIn("Real rows came after the last test", said)
+        self.assertIn('shop sends "5743" and carrier sends "NW-005743"', said)
+        self.parts.plans.make.assert_not_called()
 
     def test_only_code_changed(self) -> None:
         self.draw()

@@ -22,6 +22,7 @@ struct PipelineFixBody: View {
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text("\(PipelineSign.said(check.state)): \(check.text)", bundle: .module))
+                    .accessibilityAddTraits(.isStaticText)
                 }
             }
             ForEach(Array(fix.hosts.enumerated()), id: \.offset) { PipelineWarning(host: $0.element.host, $0.element.text) }
@@ -68,6 +69,7 @@ struct PipelinePlanBody: View {
             if let question = plan.question { ask(question).frame(maxWidth: .infinity, alignment: .leading) }
             VStack(alignment: .leading, spacing: DS.Space.s2) {
                 ForEach(Array(plan.warnings.enumerated()), id: \.offset) { PipelineWarning($0.element) }
+                ForEach(Array(plan.steps.enumerated()), id: \.offset) { PipelineWarning($0.element.text, $0.element.action, on: target) }
                 if let keep = plan.keepData {
                     let flip = DocAction(id: "remove", label: keep.label, args: ["keep_data": .flag(!keep.on)])
                     ActionButton(.pipelinesDo, id: .pipelinesKeepData, argument: PipelineCommand(flip, on: target).argument) { PipelineLine(keep.label, .bodyMedium) }
@@ -182,6 +184,7 @@ private struct PipelinePlanTable: View {
         .padding(.vertical, P.planV)
         .background(row.change == .delete || row.change == .replace ? DS.Color.pipelineLost : .clear)
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isStaticText)
     }
 
     /// O que muda numa linha, em palavras: a cor sozinha não conta para todo mundo.

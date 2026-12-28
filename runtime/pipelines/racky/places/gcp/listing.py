@@ -9,6 +9,7 @@ from typing import Any
 
 from racky import model
 from racky.model import Connector, Node, Pipeline
+from racky.places import repair
 from racky.places.base import Item
 from racky.places.gcp.look import Thing
 from racky.places.gcp.names import account, webhook
@@ -31,6 +32,7 @@ PARTS = {  # os tipos de `look.KINDS` que são coisas do pipeline, na ordem de a
     "secret": Part("gcp_secrets", "Secret Manager", "Erased for good. The sign-in on this Mac stays"),
     "repository": Part("gcp_artifact_registry", "Artifact Registry", "The copy of the browser image"),
     "account": Part("gcp_iam", "Service account", "Loses every permission it had"),
+    "role": Part("gcp_iam", "Custom role", ""),
     "documents": Part("gcp_firestore", "Firestore", "What already ran and where each app stopped are erased for good"),
     "database": Part("gcp_firestore", "Firestore database", ""),
     "bucket": Part("gcp_storage", "Cloud Storage", "Every file is erased for good"),
@@ -92,6 +94,11 @@ def _containers(recipe: Recipe) -> Iterator[tuple[Thing, str]]:
     for node in recipe.long:
         how, minutes = "in a browser" if node.runs == "browser" else "on its own", max(1, round(node.timeout / 60))
         yield ("job", names[f"job:{node.id}"]), f"Runs {node.title} {how} for up to {minutes} minute{'s' * (minutes != 1)}, then turns off"
+    does = {repair.THINK: "Asks Claude for the fix when something breaks, then turns off",
+            repair.JUDGE: "Tries the fix on data you already have, with no sign-in, then turns off. "
+                          "Google does not close the internet for it"}
+    for role in recipe.repairs:
+        yield ("job", names[f"job:{role}"]), does[role]
     yield ("clock", names["clock"]), f"{pipeline.schedule.words()}, checked every minute" if pipeline.schedule else "Wakes the pipeline every minute"
 
 
@@ -119,10 +126,15 @@ def _rest(recipe: Recipe) -> Iterator[tuple[Thing, str]]:
         yield ("repository", names["repository"]), "Keeps a copy of Microsoft's browser image"
     about = {"work_account": "Runs the pipeline. Reaches its own files and sign-ins, and the shared database",
              "receive_account": "Takes events in. Opens only the sign-ins that prove who sent them",
-             "call_account": "Lets the clock and the queue wake the pipeline, and nothing else"}
+             "call_account": "Lets the clock and the queue wake the pipeline, and nothing else",
+             "think_account": f"Calls the models of this project. {repair.ADDS}",
+             "judge_account": "Reads the code, and reads and writes only the files of a fix"}
     for key, text in about.items():
         if key in names:
             yield ("account", account(names, key)), text
+    if "caller" in names:
+        yield ("role", names["caller"]), ("Lets who has it call a model, and nothing else. All pipelines of this project share it, and "
+                                          "it stays if you remove this one")
 
 
 def _receiving(pipeline: Pipeline) -> list[Node]:

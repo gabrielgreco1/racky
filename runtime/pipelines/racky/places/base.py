@@ -91,6 +91,7 @@ class Plan:
     files: Mapping[str, str] = field(default_factory=dict)  # molde e parâmetros, sem segredo: a pessoa pode ler, e `create` usa estes
     facts: Mapping[str, Any] = field(default_factory=dict)  # do lugar. Nada de hora nem de sorteio: plano igual tem que dar `hash` igual
     code: str = ""                # SHA-256 inteiro do pacote congelado (`package.digest`)
+    steps: tuple[Mapping[str, str], ...] = ()  # o que só a pessoa pode fazer: {"text", "title" (o que o botão diz), "url"}
 
     @property
     def hash(self) -> str:
@@ -166,7 +167,8 @@ class Deployer(Protocol):
         """Apaga o que está no plano e devolve o que AINDA está lá, conferido na conta. Lista vazia: não sobrou nada."""
 
     def crashes(self, deployment: Deployment, since: float) -> list[dict[str, Any]]:
-        """Erros que o motor não conseguiu registrar (não subiu, faltou memória), lidos do log da nuvem."""
+        """Erros que o motor não conseguiu registrar (não subiu, faltou memória), lidos do log da nuvem. `where` pode ser `@think`
+        ou `@judge`."""
 
 
 class Unfinished(PlaceError):

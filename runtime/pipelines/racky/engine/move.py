@@ -29,7 +29,8 @@ from racky.ports import Doc, Place, PlaceError, Unavailable
 PAGE = 500
 # O que tem uma parte por nó. `row` e `match` são o que impede um cliente de ganhar um id novo e aparecer duas vezes
 _NODE = {"columns": "", "row": "Copying the rows of {}", "match": "Copying who is who in {}", "seen": "Copying what already came from {}",
-         "known": "Copying what each row of {} looked like", "sent": "Copying what {} already said", "shape": "", "inbox": "", "waits": ""}
+         "known": "Copying what each row of {} looked like", "sent": "Copying what {} already said", "shape": "", "inbox": "", "waits": "",
+         "again": "Copying the dates that {} waits for", "when": ""}
 _OURS = ("hook:", "poll:", "sign-in/", "answers:")  # travas e cadastros que são de cada lugar
 _MOVING = ("count", "node", "incident", "lock", f"held:{PAUSED}")  # o que um lugar parado ainda muda: os apps continuam mandando avisos para ele
 
@@ -197,6 +198,8 @@ def _ttl(part: str, key: str, data: Mapping[str, Any]) -> int | None:
     kind = part.partition(":")[0]
     if kind == "row":
         return None if "v" in data else KEEP  # a linha de uma tabela fica; a anotação de um aviso que saiu, não
+    if kind == "again":
+        return None if "due" in data else KEEP
     if kind == "match":
         return KEEP if "gone" in data else None  # de quem é um valor vale para sempre; que alguém foi apagado, enquanto um aviso atrasado pode chegar
     if kind == "incident":

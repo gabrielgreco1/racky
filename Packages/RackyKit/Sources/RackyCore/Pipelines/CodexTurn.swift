@@ -7,6 +7,8 @@ public struct CodexTurn: Equatable, Sendable {
     public var working = false
     /// A última fala do agente.
     public var said = ""
+    /// Por que o último turno acabou antes do fim: o limite do plano, por exemplo, com a hora em que volta.
+    public var trouble = ""
 
     public init() {}
 
@@ -17,9 +19,10 @@ public struct CodexTurn: Equatable, Sendable {
               let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any], object["type"] as? String == "event_msg",
               let payload = object["payload"] as? [String: Any] else { return }
         switch payload["type"] as? String {
-        case "task_started", "user_message": working = true
+        case "task_started", "user_message": (working, trouble) = (true, "")
         case "task_complete":
             working = false
+            trouble = (payload["error"] as? [String: Any])?["message"] as? String ?? ""
             if let last = payload["last_agent_message"] as? String, !last.isEmpty { said = last }
         case "turn_aborted": working = false
         case "agent_message": if let text = payload["message"] as? String, !text.isEmpty { said = text }

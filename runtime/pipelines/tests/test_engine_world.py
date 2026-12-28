@@ -255,6 +255,7 @@ class World:
     def another(self) -> Engine:
         """Mais um processo ao mesmo tempo que os outros."""
         self._engines.append(Engine(self.place, self.pipeline(), self.code, self.clock))
+        self._engines[-1].kit.state.sleep = lambda seconds: None  # sem dormir de verdade
         return self._engines[-1]
 
     def close(self) -> None:

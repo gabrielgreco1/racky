@@ -10,11 +10,13 @@ import math
 from dataclasses import dataclass
 
 from racky.model import Pipeline, Timing
+from racky.places.azure.fix import JOBS, POLL
 
 _GB_SECOND = {"eastus2": 0.000026, "brazilsouth": 0.000037}  # memória de função; região sem preço conferido usa o mais caro
 _RUN = 0.40 / 1_000_000
 _JOB_SECOND = 0.000024 + 2 * 0.000003                        # contêiner de 1 vCPU e 2 GiB
 _FREE_GB_SECONDS, _FREE_RUNS, _FREE_JOB_SECONDS = 100_000, 250_000, 180_000
+_LOOK = 0.004 / 10_000                                       # uma olhada do Azure numa fila do conserto
 _REST = {"live": (0.5, 1.0), "runs": (0.1, 0.3)}             # armazenamento, fila, cofre e logs
 
 _MONTH = 30 * 86_400
@@ -32,8 +34,9 @@ class Price:
     alarm: int    # quanto num mês já é estranho
 
 
-def price(pipeline: Pipeline, region: str, memory: int) -> Price:
-    """`memory` é a de cada função, em MB. O relógio toca a cada minuto nos dois modos."""
+def price(pipeline: Pipeline, region: str, memory: int, fixing: bool = False) -> Price:
+    """`memory` é a de cada função, em MB. O relógio toca a cada minuto nos dois modos. `fixing`: com o conserto de Mac fechado. Parado, ele
+    não tem nenhum contêiner aberto, mas o Azure olha as filas dele o mês inteiro, e cobra cada olhada."""
     ticks = _MONTH / 60
     if pipeline.mode == "live":
         polls = sum(_times(node.timing) for node in pipeline.nodes if node.timing and node.runs == "function")
@@ -56,6 +59,11 @@ def price(pipeline: Pipeline, region: str, memory: int) -> Price:
     low, high = _REST[pipeline.mode]
     low += max(0.0, space - _FREE_GB_SECONDS) * each + max(0.0, runs - _FREE_RUNS) * _RUN + max(0.0, jobs - _FREE_JOB_SECONDS) * _JOB_SECOND
     high += space * each + runs * _RUN + jobs * _JOB_SECOND
+    if fixing:
+        looks = len(JOBS) * _MONTH / POLL * _LOOK
+        low, high = low + looks, high + looks
+        counts += (f" The fix with the Mac closed has nothing running until something breaks. Azure looks at its two queues every {POLL} "
+                   f"seconds, which costs about US$ {looks:.2f} a month.")
     return Price(_words(low, high), counts, max(10, 2 * math.ceil(high)))
 
 

@@ -4,7 +4,7 @@ import {act, post, receiver, select} from "./act.js";
 import {mark} from "./bits.js";
 import {icon} from "./icons.js";
 import {Node} from "./nodes.js";
-import {choose, pick, redraw, set, state} from "./state.js";
+import {choose, pick, redraw, set, state, tabFor} from "./state.js";
 import {h} from "./view.js";
 import {Wires} from "./wires.js";
 
@@ -170,7 +170,7 @@ function grab(event) {
 function intoLane(name, node, lane) {
   const middle = node.y + node.h / 2;
   if (!lane || (middle >= lane.y && middle < lane.y + lane.h)) return;
-  choose({node: node.id, tab: pick()?.tab ?? "plan"});
+  choose({node: node.id, tab: tabFor(node.id)});
   settle(name, "where", node, {x: node.x, y: lane.y + (lane.h - node.h) / 2}, "place.step", {node: node.id, runs: lane.drop, why: ""});
 }
 

@@ -45,7 +45,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, NoReturn
 
-from racky import http, values
+from racky import checks, http, values
 from racky.connect import cookies
 
 PAGE = 500          # linhas por página de um fetch que entrega uma por uma
@@ -111,6 +111,8 @@ class Context:
         self._inputs = job.get("inputs") or {}
         self._keep = job.get("keep") or {}
         self.looked = False   # o código já leu uma fonte guardada
+        self.asked: list[list[Any]] | None = [] if job.get("do") in ("step", "check") else None  # o que ele marcou com `again`
+        self._row: Mapping[str, Any] | None = None  # num passo de uma linha por vez, a que está na mão dele
         self._log: list[dict[str, Any]] = []
         self._dropped = 0
         self._job = job
@@ -142,6 +144,29 @@ class Context:
         except (ValueError, OverflowError):
             raise Stop('"start_from" must be days, like 60d, or a date, like 2026-01-31.') from None
         return dt.datetime.combine(first, dt.time(), self.zone).astimezone(dt.timezone.utc)
+
+    def again(self, when: Any, row: Mapping[str, Any] | None = None) -> None:
+        """Traz esta linha de volta a este passo em `when`, sem nada ter chegado: `ctx.again(order["promised_date"])`, e `is_late` muda sozinho naquele dia.
+
+        `when`: uma hora, ou um dia, que só passa quando o seguinte começa no fuso do pipeline (como `passed` nos avisos). Vazio ou já passado não faz nada.
+        Vale o que o passo marcou na última vez que esta linha passou: se não marcou, ela não volta. De duas datas na mesma vez, a primeira.
+        `row`: qual linha. Precisa num passo que recebe `rows`, e serve também para uma de `ctx.rows()`."""
+        if self.run is not None:
+            raise Stop('ctx.again is only for "mode": "live". Here every run can look at every row: def name(rows, ctx) with ctx.rows("<source>").')
+        if self.asked is None:
+            raise Stop("ctx.again is only for a step.")
+        given = row if row is not None else self._row
+        if given is None:
+            raise Stop("Say which row: ctx.again(when, row).")
+        if not given.get("_trace") and not given.get("_source"):
+            raise Stop("ctx.again needs a row that came from a source: one this step received, or one of ctx.rows().")
+        due = _moment(when, self.zone)
+        today = dt.datetime.combine(self.day, dt.time(), self.zone).timestamp()
+        if due is None or due <= (self.now if self.now < today + 86400 else today):  # quem compara com `ctx.day`, de um aviso atrasado, ainda não viu o dia passar
+            return
+        trace = given.get("_trace") or (self._row or {}).get("_trace") or [None]
+        self.asked.append([None if trace[0] is None else int(trace[0]),
+                           None if given.get("_trace") else {name: values.plain(value) for name, value in given.items() if not isinstance(value, (dict, list))}, due])
 
     def retry(self, text: str, after: float | None = None) -> NoReturn:
         raise Retry(text, after)
@@ -448,6 +473,7 @@ def _step(job: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
         done, same = [], set[str]()
         for row in rows:
             marks = {name: row[name] for name in values.MARKS if name in row}
+            ctx._row = dict(marks)
             try:
                 given = _call(function, row, ctx)
             except (Stop, Retry, SignIn, http.HTTPError, http.Unreachable):
@@ -466,13 +492,31 @@ def _step(job: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
                     done.append({"_trace": marks.get("_trace", []), "_source": job["node"]["id"], **one})
                 else:
                     done.append({**marks, **one})
-        return values.encode(done)
+        return _with_dates(done, ctx)
     given = _call(function, rows, ctx)
     done = [dict(row) for row in given or ()]
     everyone = list(dict.fromkeys(itertools.chain.from_iterable(row.get("_trace") or () for row in rows)))[:5]
     for row in done:
         row.setdefault("_trace", everyone)
-    return values.encode(done)
+    return _with_dates(done, ctx)
+
+
+def _with_dates(rows: list[dict[str, Any]], ctx: Context) -> dict[str, Any]:
+    return {**values.encode(rows), **({"again": ctx.asked} if ctx.asked else {})}
+
+
+def _moment(when: Any, zone: dt.tzinfo) -> float | None:
+    """A hora de `ctx.again`, com a mesma conta dos avisos; None quando não há hora."""
+    if when in (None, ""):
+        return None
+    try:
+        if isinstance(when, (int, float)) and not isinstance(when, bool):  # `ctx.now + 3600`
+            return dt.datetime.fromtimestamp(when, dt.timezone.utc).timestamp()
+        return checks.due([{"rule": "passed", "field": "when"}], {"when": when}, str(zone))
+    except OverflowError:
+        return None
+    except (ValueError, TypeError):
+        raise Stop(f"ctx.again needs a date or a time, and got {str(when)[:60]!r}.") from None
 
 
 def execute(job: Mapping[str, Any]) -> Iterator[dict[str, Any]]:

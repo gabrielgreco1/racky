@@ -46,9 +46,9 @@ function Side(home, at) {
 
 const Lists = (home, at) => [
   !!home.needs.length && h("section.needs", {key: "needs", "aria-label": "Needs You"}, h("h2", null, "Needs You"),
-    home.needs.map((need) => h("div.need", {key: need.id},
+    home.needs.map((need) => h("div.need", {key: need.id, class: need.other && "two"},
     h("div.words", null, h("div.strong", null, need.title), h("div.small.ink", {class: tone(need.tone)}, need.text)),
-      button(need.action, receiver(need.pipeline))))),
+      need.other && button(need.other, receiver(need.pipeline)), button(need.action, receiver(need.pipeline))))),
   h("section.pipes", {key: "pipelines", "aria-label": "Pipelines"},
     h("h2", null, "Pipelines", button({...home.new, icon: "plus"}, undefined, {bare: true, size: 15, class: "add"})),
     home.pipelines.map((one) => Pipe(one, one.name === at.name))),

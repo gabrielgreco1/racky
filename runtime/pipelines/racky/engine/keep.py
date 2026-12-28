@@ -18,6 +18,7 @@ import collections
 import contextlib
 import gzip
 import json
+import math
 import secrets
 import shutil
 import tempfile
@@ -79,12 +80,35 @@ class Keep:
                 return late
             name = f"keep/{node.id}/{secrets.token_hex(12)}.json.gz"
             self._kit.files.put(name, _packed(new), type="application/gzip")
-            if self._point(node.id, before, name, len(new.rows)):
+            if self._point(node.id, before, name, len(new.rows), max(at for _, _, at, _ in news)):
                 self._known[node.id] = name, new
                 self._kit.files.delete([before] if before else [])
                 return late
             self._kit.files.delete([name])  # chegou outra coisa desta fonte no meio: junta de novo por cima dela
         return set()
+
+    def bump(self) -> int:
+        """Um número maior que o de todas as fotos já tiradas, sem nada ter chegado: o que mudou desde elas foi a hora. 0 quando nada é guardado."""
+        while True:
+            doc, sources = self._held()
+            if doc is None:
+                return 0
+            v = max(doc.data["v"] + 1, int(self._kit.now() * 1000))
+            with contextlib.suppress(Conflict):
+                self._kit.state.put("keep", _ALL, {"v": v, "sources": sources}, expect=doc.version)
+                return v
+
+    def current(self, node: model.Node, key: str) -> tuple[float, dict[str, Any]] | None:
+        """(hora, linha) desta chave ("orders:1001") como está guardada agora; None quando ela saiu."""
+        while True:
+            _, sources = self._held()
+            kept = self._open(node.id, sources[node.id]["file"]) if node.id in sources else _Kept()
+            if kept is None:
+                continue  # trocaram o arquivo entre a ficha e a leitura
+            if key not in kept.rows:
+                return None
+            at, row = kept.rows[key]
+            return at, values.decode({"types": kept.types, "rows": [row]})[0]
 
     def photo(self) -> int:
         """O número da foto que se tiraria agora."""
@@ -95,8 +119,9 @@ class Keep:
         doc = self._kit.state.get("keep", _ALL)
         return doc, doc.data["sources"] if doc else {}
 
-    def _point(self, source: str, before: str, name: str, rows: int) -> bool:
-        """Troca o arquivo que vale para esta fonte. Falso quando já não é `before` que está lá. A mudança de outra fonte não refaz nada."""
+    def _point(self, source: str, before: str, name: str, rows: int, newest: float) -> bool:
+        """Troca o arquivo que vale para esta fonte. Falso quando já não é `before` que está lá. A mudança de outra fonte não refaz nada. A foto nunca é mais
+        velha que uma linha dela (`newest`, a mais nova que entrou): é da hora da foto o que um passo monta do zero, e uma versão atrasada ganharia dele."""
         while True:
             doc, sources = self._held()
             there = sources[source]["file"] if source in sources else ""
@@ -106,7 +131,7 @@ class Keep:
                 return False
             now = self._kit.now()
             with contextlib.suppress(Conflict):
-                self._kit.state.put("keep", _ALL, {"v": max(doc.data["v"] + 1 if doc else 0, int(now * 1000)),
+                self._kit.state.put("keep", _ALL, {"v": max(doc.data["v"] + 1 if doc else 0, math.ceil(max(now, newest) * 1000)),
                                                    "sources": {**sources, source: {"file": name, "rows": rows, "at": now}}}, expect=doc.version if doc else ABSENT)
                 return True
 

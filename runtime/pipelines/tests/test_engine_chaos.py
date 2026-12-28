@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import datetime as dt
 import itertools
 import json
 import os
@@ -27,6 +28,7 @@ from racky.ports import PlaceError
 from tests.memory_place import Crash
 from tests.test_engine_shape import FEED, SHEET, SHOP
 from tests.test_engine_keep import BOTH, STEPS
+from tests.test_engine_rows import newest
 from tests.test_engine_world import World, box, check, source, step, without
 
 STEP = '''
@@ -82,6 +84,7 @@ class Truth:
     broken: list[Said] = field(default_factory=list)   # no passo: nem as pessoas se juntam antes do conserto
     counts: collections.Counter[str] = field(default_factory=collections.Counter)
     incidents: collections.Counter[str] = field(default_factory=collections.Counter)
+    left: set[str] = field(default_factory=set)  # os recusados que saíram da espera sem passar, por uma versão melhor: a tabela nunca os ouviu
 
     def hold(self, title: str) -> None:
         self.incidents[title] += 1
@@ -115,13 +118,13 @@ class Truth:
                 gone[one.record] = max(one.at, gone.get(one.record, 0))
         rows = []
         for group in groups:
-            told: dict[str, dict[str, tuple[bool, float, Any]]] = collections.defaultdict(dict)
+            told: dict[str, dict[str, list[tuple[float, Any]]]] = collections.defaultdict(lambda: collections.defaultdict(list))
             for one in sorted(matched if repaired else self.good, key=lambda one: one.at):
-                if one.record in group and not one.deleted and one.at > gone.get(one.record, 0):
+                if one.record in group and not one.deleted and one.at > gone.get(one.record, 0) and one.event not in self.left:
                     for name, value in one.values.items():
-                        told[name][one.record] = value is not None, one.at, value
+                        told[name][one.record].append((one.at, value))
             if told:
-                rows.append({name: value for name, words in told.items() if (value := max(words.values(), key=lambda word: word[:2])[2]) is not None})
+                rows.append({name: value for name, words in told.items() if (value := newest(words)) is not None})
         return without(rows)
 
     def alerts(self) -> list[str]:
@@ -201,7 +204,7 @@ class Patient(unittest.TestCase):
     def setUp(self):
         # Um evento que está na mão de três processos que morrem é separado dos outros, e quem é entregue oito vezes fica segurado: cada um tem um teste
         # só dele. Aqui se morre muito mais que isso.
-        for place, limit in (("intake.DEATHS", 10 ** 6), ("poll.DEATHS", 10 ** 6), ("live.WAITS", (30, 60, 120, 240, 480, *[900] * 1000))):
+        for place, limit in (("intake.DEATHS", 10 ** 6), ("poll.DEATHS", 10 ** 6), ("dates.DEATHS", 10 ** 6), ("live.WAITS", (30, 60, 120, 240, 480, *[900] * 1000))):
             patch = mock.patch(f"racky.engine.{place}", limit)
             patch.start()
             self.addCleanup(patch.stop)
@@ -223,6 +226,7 @@ class Chaos(Patient):
         self.assertEqual(sorted(row["email"] for row in world.box.rows("alerts")), truth.alerts(), said)
         left, (sure, maybe) = {one.event for one in truth.refused} - world.waiting(), truth.replaced()
         self.assertTrue(sure <= left <= maybe, f"{said}: {sure} <= {left} <= {maybe}")
+        truth.left = left
         counts, incidents = truth.counts + collections.Counter(ignored=len(left)), truth.incidents - collections.Counter({TEST: len(left)})
         counts["held"] -= len(left)
         self.assertEqual(world.count(), {name: amount for name, amount in counts.items() if amount}, said)
@@ -511,6 +515,90 @@ class Nights(Patient):
         arrived = collections.Counter(entry["file"] for run in runs if run["why"] == "arrival" for entry in run["inputs"]["shop"])
         self.assertEqual((len(arrived), set(arrived.values()) - {1}), (len(shop), set()), said)
         self.assertEqual((world.incidents(), world.left(), state.dump("active"), state.dump("inbox:shop"), world.place.queue.waiting), ({}, [], {}, {}, []), said)
+
+
+PROMISED = {"steps.py": '''
+def same(row):
+    return row
+
+def one(row, ctx):
+    ctx.again(row.get("note"))
+    return {**row, "is_late": bool(row.get("note")) and float(row["amount"]) <= ctx.now}
+
+def many(rows, ctx):
+    for row in rows:
+        ctx.again(row.get("note"), row)
+    return [{**row, "is_late": bool(row.get("note")) and float(row["amount"]) <= ctx.now} for row in rows]
+
+def whole(rows, ctx):
+    made = []
+    for row in ctx.rows("shop"):
+        ctx.again(row.get("note"), row)
+        made.append({"order_id": row["order_id"], "status": row["status"], "is_late": bool(row.get("note")) and float(row["amount"]) <= ctx.now})
+    return made
+'''}
+
+
+class Promises(Patient):
+    """Pedidos com hora marcada (`ctx.again`): cada um fica atrasado na hora dele, sem aviso nenhum, com tudo dando errado em volta."""
+
+    def test_random_crashes(self):
+        for seed in SEEDS:
+            with fate(seed) as chance:
+                self.live(seed, chance)
+
+    def live(self, seed: int, chance: random.Random) -> None:
+        keep, function = chance.choice(((True, "one"), (True, "many"), (True, "whole"), (False, "one"), (False, "many")))
+        late = [{"rule": "one_of", "field": "is_late", "values": [True]}]
+        between = function != "whole" and chance.random() < 0.3     # outro passo no meio: a linha que volta é a cópia
+        nodes = [source("shop", tables=["orders"], keep=keep), *([step("same", "shop", function="same")] if between else []),
+                 step("late", "same" if between else "shop", function=function), box("orders", "late", key=["order_id"])]
+        told = function != "whole"     # quem refaz todos os pedidos a cada aviso diria tudo de novo a um canal
+        world = World(self, [*nodes, *([box("all", "late", how="append"), box("bad", "late", how="append", when=late)] if told else [])], files=PROMISED)
+        world.rough, world.place.queue.limit = True, 0
+        world.place.queue.mix, world.place.queue.repeat = chance, lambda: chance.random() < 0.1
+        rate = chance.choice((0.0, 0.005, 0.02, 0.05))
+        life, truth = Life(world, lambda n, name, write: chance.choice(KINDS) if chance.random() < rate else None), Truth()
+        pages = 0
+        last: dict[str, tuple[float, str, float | None]] = {}   # pedido → (hora, versão, prometido) da mais nova; versão "" = apagado
+        for number in range(30):
+            world.clock.pass_time(chance.choice((0.1, 5, 60, 400)))
+            order, at = str(chance.randrange(5)), round(world.clock.at - chance.uniform(0.01, 600), 5)
+            promised = round(world.clock.at + chance.uniform(-300, 3000), 3) if chance.random() < 0.85 else None
+            if life.events and chance.random() < 0.15:
+                id = chance.choice(sorted(life.events))
+                life.post(truth, id=id, **life.events[id])
+            elif order in last and chance.random() < 0.15:
+                at = world.clock.at - 0.001
+                life.post(truth, "shop", f"e{number}", body={"id": int(order)}, at=at, type="orders/delete")
+                last[order] = max(last[order], (at, "", None))
+            elif chance.random() < 0.15:     # tudo num aviso só, com a mesma hora: vale a posição
+                note = dt.datetime.fromtimestamp(promised, dt.timezone.utc).isoformat() if promised else None
+                body = [{"id": int(order), "status": f"v{number}", "note": note, "amount": str(promised or 0)}, {"id": int(order), "_deleted": True}]
+                back = chance.random() < 0.5
+                life.post(truth, "shop", f"e{number}", body=body[::-1] if back else body, at=at, type="orders/updated")
+                last[order] = max(last.get(order, (0.0, "", None)), (at, f"v{number}", promised) if back else (at, "", None))
+                pages += 1
+            else:
+                note = dt.datetime.fromtimestamp(promised, dt.timezone.utc).isoformat() if promised else None
+                life.post(truth, "shop", f"e{number}", body={"id": int(order), "status": f"v{number}", "note": note, "amount": str(promised or 0)}, at=at, type="orders/updated")
+                last[order] = max(last.get(order, (0.0, "", None)), (at, f"v{number}", promised))
+            for _ in range(chance.randint(0, 3)):
+                life.turn(chance.randint(1, 10))
+        life.calm(lambda: True)
+        said = f"seed {seed}, keep {keep}, {function}, between {between}, {life.deaths} deaths"
+        world.place.queue.repeat = lambda: False
+        world.restart()
+        world.minutes(70)
+        orders = {row["order_id"]: (row["status"], row["is_late"]) for row in world.box.rows("orders")}
+        self.assertEqual(orders, {id: (version, promised is not None) for id, (_, version, promised) in last.items() if version}, said)
+        self.assertEqual((world.state.dump("when:late"), world.held(), world.left(), world.incidents(), world.place.queue.waiting), ({}, 0, [], {}, []), said)
+        self.assertEqual((world.count()["events"], world.count()["rows"]), (truth.counts["events"], truth.counts["events"] + pages), said)   # uma volta não é nada que chegou
+        if told:
+            every, bad = ([row["status"] for row in world.box.rows(table)] for table in ("all", "bad"))
+            self.assertEqual((len(every), len(bad)), (len({*every}), len({*bad})), said)   # cada versão, uma vez
+            self.assertLessEqual({version for _, version, promised in last.values() if version and promised}, {*bad}, said)
+        world.close()
 
 
 OTHER = SHEET.replace('"app": "sheet"', '"app": "feed"').replace('"Sheet"', '"Feed"')

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import collections
+import itertools
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -104,12 +105,14 @@ class Landing:
                 who = record_of(self._engine.pipeline, one).partition(":")[2]
                 groups[key].append((replace(word, source=one["_source"], table=one["_table"], record=who if who != key else "", at=moment(one, word.at)), row))
         if v is not None:
-            return [line(key, {**tell({}, [word for word, _ in told], node.key), "v": v}) for key, told in groups.items()]
+            return [line(key, {**tell({}, [word for word, _ in told], node.key, table.types), "v": v}) for key, told in groups.items()]
 
         def one(key: str) -> dict[str, Any] | None:
             told = groups[key]
+            tries = itertools.count()  # da segunda em diante a linha pode já estar guardada, e só faltar descarregá-la
+            again = any(unit.task.again for _, row in told for unit in row.units)
             try:
-                return self._rows.merge(table, key, [word for word, _ in told], again=any(unit.task.again for _, row in told for unit in row.units))
+                return self._kit.state.steady(lambda: self._rows.merge(table, key, [word for word, _ in told], again=next(tries) > 0 or again))
             except TooBig:
                 for _, row in told:
                     row.fail(node, Trouble("stop", "This row is over 290 KB.", mark="size", title=f"{node.title}: a row is too big"))

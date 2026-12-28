@@ -4,6 +4,8 @@ receive  serviço público: guarda na fila e responde, sempre, também pausado. 
 work     serviço fechado. O Pub/Sub entrega uma mensagem por pedido em `/work`, e em `/dead` as que ele desistiu de entregar; o Cloud
          Scheduler bate em `/tick` a cada minuto. O próprio Cloud Run confere a identidade dos dois antes de o pedido chegar.
 job      um nó longo ou com navegador, uma vez só.
+think    o conserto com o Mac fechado: pede o código novo ao Claude. Não abre o motor nem roda nada do pipeline.
+judge    o mesmo conserto: experimenta o código novo.
 """
 
 from __future__ import annotations
@@ -18,7 +20,8 @@ from pathlib import Path
 
 from racky.engine import start
 from racky.engine.core import Engine
-from racky.places.gcp import ports
+from racky.places import repair
+from racky.places.gcp import claude, ports
 from racky.places.gcp.api import Google
 from racky.places.gcp.serve import Answer, Request, Server
 from racky.places.gcp.token import METADATA, of_service
@@ -77,6 +80,9 @@ class Doors:
 
 def main(role: str, env: Mapping[str, str] = os.environ) -> None:
     logging.basicConfig(level=logging.INFO, handlers=[_lines()])
+    if f"@{role}" in repair.READS:
+        fix(f"@{role}", env)
+        return
     here = place(role, env)
     engine = start.load(here, ROOT / "pipeline")  # antes de a porta abrir: código quebrado nunca toma o lugar do que está funcionando
     if role == "job":
@@ -95,6 +101,28 @@ def place(role: str, env: Mapping[str, str], now: Callable[[], float] = time.tim
     google = Google(of_service(addresses.get("metadata", METADATA), now), addresses, **patience)
     # Ver as medidas é uma permissão no projeto inteiro. Aqui dentro o motor só usa o que o State conta: as mensagens que morreram.
     return ports.place(google, env["RACKY_PIPELINE"], names, env["RACKY_VERSION"], now=now, keep=keep, measures=False)
+
+
+def fix(role: str, env: Mapping[str, str], now: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep) -> None:
+    """O tempo é o do papel inteiro: a definição do job dá uns minutos a mais, que são de abrir o contêiner e de o pedido chegar."""
+    addresses, names = json.loads(env.get("RACKY_ADDRESSES", "{}")), json.loads(env["RACKY_NAMES"])
+    token = of_service(addresses.get("metadata", METADATA), now)
+    google = Google(token, addresses)
+    try:
+        files = ports.FixFiles(google, names["bucket"])
+        endpoint = claude.endpoint(token, names["project"]) if role == repair.THINK else None
+        repair.run(role, files, _order(files, f"{repair.ORDERS}{env['CLOUD_RUN_EXECUTION']}.json", sleep), repair.SECONDS[role], endpoint)
+    finally:
+        google.close()
+
+
+def _order(files: ports.FixFiles, key: str, sleep: Callable[[float], None]) -> dict[str, Any]:
+    """Quem começou este contêiner grava o pedido logo depois de saber o nome dele."""
+    for _ in range(60):
+        if order := files.get(key):
+            return json.loads(order)
+        sleep(2)
+    raise RuntimeError("No order came for this fix.")
 
 
 def job(engine: Engine, place: Place, file: str) -> None:

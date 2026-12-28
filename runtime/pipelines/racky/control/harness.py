@@ -9,20 +9,21 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import itertools
 import json
 import re
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from racky import clean, model, values
 from racky.connect import auth, standard
-from racky.control import story as stage, words
+from racky.control import codes, story as stage, words
 from racky.control.judge import Judge
-from racky.control.paper import SHOWN, Paper, failed, troubled
+from racky.control.paper import SHOWN, Paper, changed, failed, troubled, when
 from racky.control.parts import Files, Parts, Report
-from racky.control.reading import ENOUGH, Read, Reading, functions
+from racky.control.reading import ENOUGH, Read, Reading, Rows, functions
 from racky.control.server import Problem
 from racky.engine.worker import PACKAGES
 from racky.model import Connector, Node, Pipeline
@@ -31,6 +32,8 @@ from racky.ports import Unavailable
 from racky.repair import replay
 
 SECONDS = 60          # de uma leitura, com amostras ou de verdade
+LATER = 10            # mudanças das datas de `ctx.again` que se mostram
+MODELS, LOOK = 3000, 15   # linhas e segundos para conhecer os outros modelos de uma planilha que muda de coluna
 STORY = "samples/story.json"
 _DATA = re.compile(r"""["']data["']""")
 
@@ -59,7 +62,7 @@ class Harness:
         if wrong := _wrong_story(pipeline, told, main):
             paper.bad += [f"{file}: {one}" for one in wrong]
             return paper.report(end, "steps")
-        paper.bad += _unwatched(pipeline) if main else []
+        paper.bad += [*_unwatched(pipeline), *codes.apart(told, self._parts.store.of(whole.name).codes)] if main else []
         theater = stage.Stage(pipeline, told, self._parts.now(), self._packages(pipeline))
         try:
             return self._told(theater, pipeline, until, whole, main, paper, end)
@@ -74,7 +77,7 @@ class Harness:
                 told.tables[until] = _latest(whole, told).get(until, [])
             return told
 
-        first = play()
+        first = play(later=True)
         came = {source: sum(map(len, tables.values())) for source, tables in theater.story.items()}
         paper.good.append(f"{words.many(sum(came.values()), 'row')} came in: {', '.join(f'{source} {many}' for source, many in came.items())}")
         wrong, held = _troubles(first.troubles, main, pipeline)
@@ -85,6 +88,7 @@ class Harness:
             again, back = play(), play(backwards=True)
             self._same(pipeline, first, again, back, paper)
             self._arrived(play, theater, pipeline, first, shown, until, main, came, paper)
+            self._later(pipeline, first, main, paper)
         said, fired = stage.says(pipeline, first.tables, theater.now)
         for alert in pipeline.alerts:
             if many := fired.get(alert.id):
@@ -124,6 +128,23 @@ class Harness:
         paper.must(not bad, "The sources in the opposite order gave the same result", text)
         if quiet := [id for id in late if id not in bad]:
             paper.notes.append(f"{', '.join(quiet)} only adds rows, so what it gets depends on which source comes first.")
+
+    @staticmethod
+    def _later(pipeline: Pipeline, first: stage.Told, main: bool, paper: Paper) -> None:
+        """O que muda sozinho nas datas que os passos marcaram com `ctx.again`."""
+        if not first.asks or not pipeline.of("destination"):   # parou num passo: é na tabela que se vê uma linha mudar
+            return
+        who, wrong = ", ".join(first.asks), [_troubles(one.troubles, main, pipeline) for one in first.later]
+        paper.bad += [f"On {when(one.at, pipeline)}, {text}" for one, (bad, _) in zip(first.later, wrong) for text in bad]
+        paper.notes += [f"On {when(one.at, pipeline)}, {text}" for one, (_, held) in zip(first.later, wrong) for text in held]
+        lines = [f"- {when(one.at, pipeline)}, {changed(pipeline, *change)}" for one in first.later for change in one.changes]
+        if lines:
+            paper.good.append(f"{words.many(len(lines), 'thing')} changed on the dates of ctx.again, with nothing new from the apps")
+            paper.more += ["", "Later, on the dates of ctx.again:", *lines[:LATER], *([f"- and {len(lines) - LATER} more"] if len(lines) > LATER else [])]
+        elif not first.later:
+            paper.notes.append(f"{who} uses ctx.again, and no row of this story has a date still to come. Put one in, to see the column change by itself.")
+        elif not any(one.troubles for one in first.later):
+            paper.notes.append(f"{who} got the rows again on their dates and nothing changed. Compare the date with ctx.now or ctx.day.")
 
     def _arrived(self, play: Callable[..., stage.Told], theater: stage.Stage, pipeline: Pipeline, first: stage.Told, shown: Mapping[str, Rows], until: str,
                  main: bool, came: Mapping[str, int], paper: Paper) -> None:
@@ -301,12 +322,18 @@ class Harness:
             paper.log(read.logs)
             return paper.report(end, "connector")
         rows = reading.cleaned(read.rows)
+        inside = names([rows])
+        if inside and len(read.rows) >= ENOUGH:              # cem linhas são duas planilhas, e o fornecedor tem três modelos
+            more = reading.run("fetch", min(until, time.time() + LOOK), access, near, most=MODELS)
+            inside = names([rows, reading.cleaned(more.rows)])
         paper.good.append(f"{connector.title} answered: {words.many(len(rows), 'row')} in the first {words.many(read.pages, 'page')}" if rows
                           else f"{connector.title} answered, with no rows yet")
+        if rows and reading.pipeline:
+            self._parts.store.of(reading.pipeline).learned(node.id, codes.of(rows))
         _compared(reading, read.rows, paper, "what came")
         paper.rows("What came, with the names of gives", rows)
         paper.log(read.logs)
-        return paper.report(end, "connector", {node.id: rows})
+        return dataclasses.replace(paper.report(end, "connector", {node.id: rows}), inside=inside)
 
     # Um conserto --------------------------------------------------------------------------------------------------------------------------
     def judge(self, name: str, node: str, new: Files, incident: str) -> Report:
@@ -316,6 +343,16 @@ class Harness:
 # Contas pequenas -----------------------------------------------------------------------------------------------------------------------------
 def _blank(value: Any) -> bool:
     return value in (None, "", [], {})
+
+
+def names(pages: Iterable[Rows]) -> dict[str, list[str]]:
+    """Os nomes que a planilha, ou a parte crua da linha, tem de verdade: coluna → nomes."""
+    found: dict[str, dict[str, None]] = {}
+    for row in itertools.chain.from_iterable(pages):
+        for column, value in row.items():
+            if isinstance(value, Mapping) and not column.startswith("_"):
+                found.setdefault(column, {}).update(dict.fromkeys(str(name) for name in value))
+    return {column: [*names] for column, names in found.items() if names}
 
 
 def _place(connector: Connector) -> str:
@@ -371,7 +408,7 @@ def _unwatched(pipeline: Pipeline) -> list[str]:
     found = []
     for node in pipeline.of("source"):
         for table in node.tables:
-            fields = pipeline.connectors[node.connector or ""].gives[table].get("fields") or {}
+            fields = pipeline.connectors[node.connector or ""].gives.get(table, {}).get("fields") or {}     # o conector ainda está sendo escrito
             if (fields.get("data") or {}).get("type") != "json":
                 continue
             inside = {column: how for column, how in node.add.get(table, {}).items() if str(how.get("from", "")).startswith("data.")}
@@ -397,6 +434,10 @@ def _wrong_story(pipeline: Pipeline, told: Any, main: bool) -> list[str]:
     for source, node in known.items():
         fields = {table: {**((pipeline.connectors[node.connector or ""].gives.get(table) or {}).get("fields") or {}), **node.add.get(table, {})}
                   for table in node.tables}
+        if untold := [table for table in node.tables if table not in pipeline.connectors[node.connector or ""].gives]:
+            wrong.append(f"{source} asks for {untold[0]}, and connectors/{node.connector}/connector.json does not say in \"gives\" that it brings that. "
+                         f"Whoever builds {node.connector} writes it first.")
+            continue
         given = told.get(source) or {}
         wrong += [f'"{source}" has no table "{table}" in this pipeline. It uses: {", ".join(node.tables)}.' for table in given if table not in node.tables]
         for table, rows in given.items():

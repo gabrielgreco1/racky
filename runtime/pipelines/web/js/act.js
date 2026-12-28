@@ -99,12 +99,12 @@ function refused(no) {
 
 /** Vai até ali; o que faltar fica como está. A aba que falta é a que faz sentido para a caixa. */
 export function select({pipeline = state.at.name, view = pipeline === state.at.name ? state.at.view : "steps", node, tab, run}) {
-  const at = {page: "pipeline", name: pipeline, view}, where = `${pipeline}/${view}`, now = state.picks.get(where);
+  const at = {page: "pipeline", name: pipeline, view}, where = `${pipeline}/${view}`;
   if (address(at) !== location.pathname) go(at);
   if (tab) {                            // pediu uma aba: quer ver o que há nela, e o de agora
     state.raised = true;
     renew();
   }
-  if (node || tab) choose({...(node ? {node, run: undefined} : {}), ...(run ? {run} : {}), tab: tab ?? tabFor(node, doc(`pipeline/${where}`), now?.tab)},
+  if (node || tab) choose({...(node ? {node, run: undefined} : {}), ...(run ? {run} : {}), tab: tab ?? (node ? tabFor(node, where) : undefined)},
     where);
 }

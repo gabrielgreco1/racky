@@ -15,19 +15,23 @@ import math
 import secrets
 import string
 import threading
+import time
 import zoneinfo
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, TypeVar
 
 from racky import values
-from racky.ports import ABSENT, ANY, Conflict, Depth, Doc, Message, Place, PlaceError
+from racky.ports import ABSENT, ANY, Conflict, Depth, Doc, Message, Place, PlaceError, Unavailable
 
 DAY = 86400
 KEEP = 30 * DAY          # por quanto tempo ficam `seen`, `feed`, `trace` e o que já foi avisado
 GRACE = 30               # segundos depois do prazo de um trabalho até outro poder assumir
 PIECE = 5 * 1024 * 1024  # tamanho de um arquivo
 USED = "used:"           # `count/used:<dia>`: o que já andou hoje, para o teto
+AGAIN = (0.1, 0.3, 0.9)  # segundos antes de repetir uma leitura que o lugar não respondeu
+SOON = 5.0               # um lugar que levou mais que isto para dizer que não responde não está só tropeçando
+DOWN = 10.0              # segundos sem insistir com um lugar que acabou de falhar todas as vezes
 
 One = TypeVar("One")
 Other = TypeVar("Other")
@@ -38,7 +42,7 @@ class Kit:
         """`version` e `zone`: a do código que vale agora e o fuso do pipeline."""
         self.place, self.now, self._zone = place, now, zone
         self.files, self.secrets, self.jobs = place.files, place.secrets, place.jobs
-        self.state, self.queue = _State(place), _Queue(place, version)
+        self.state, self.queue = _State(place, now), _Queue(place, version)
         self.person: Callable[[], str] = _person  # o id de quem chega pela primeira vez
         self._inside = threading.local()
         width = int(place.info.get("parallel") or 1)
@@ -84,6 +88,15 @@ class Kit:
         self.queue.ack(message)
 
     @contextlib.contextmanager
+    def within(self, deadline: float) -> Iterator[None]:
+        """O que é lido aqui dentro só espera para tentar de novo se ainda couber antes desta hora."""
+        before = _until.set(deadline)
+        try:
+            yield
+        finally:
+            _until.reset(before)
+
+    @contextlib.contextmanager
     def telling(self) -> Iterator[Told]:
         """Soma 1 em `meta/now` no fim, se aqui dentro mudou alguma coisa que a tela mostra. É a única ficha que ela olha de tempos em tempos."""
         if _told.get() is not None:  # por dentro de outro: quem conta é ele
@@ -112,19 +125,43 @@ class Told:
 
 
 _told: contextvars.ContextVar[Told | None] = contextvars.ContextVar("racky-told", default=None)
+_until: contextvars.ContextVar[float] = contextvars.ContextVar("racky-until", default=math.inf)
 
 
 class _State:
-    """O State do lugar, anotando o que muda. Trava, batida do relógio e contagem do teto não aparecem em tela nenhuma."""
+    """O State do lugar, anotando o que muda. Trava, batida do relógio e contagem do teto não aparecem em tela nenhuma.
 
-    def __init__(self, place: Place):
-        self._place = place
+    Uma leitura que o lugar não respondeu é repetida aqui mesmo: refazer o trabalho inteiro por causa dela pede centenas de leituras seguidas sem nenhuma
+    falha, e isso não acaba nunca. Uma gravação, nunca: a que ficou sem resposta pode ter valido, e quem sabe conferir é quem gravou."""
+
+    def __init__(self, place: Place, now: Callable[[], float]):
+        self._place, self._now = place, now
+        self.sleep: Callable[[float], None] = time.sleep
+        self._down = -math.inf  # quando ele falhou todas as vezes: se está mesmo fora do ar, cada leitura desiste logo
 
     def get(self, part: str, key: str) -> Doc | None:
-        return self._place.state.get(part, key)
+        return self.steady(lambda: self._place.state.get(part, key))
 
     def list(self, part: str, *, after: str = "", until: str | None = None, limit: int = 100) -> list[Doc]:
-        return self._place.state.list(part, after=after, until=until, limit=limit)
+        return self.steady(lambda: self._place.state.list(part, after=after, until=until, limit=limit))
+
+    def steady(self, do: Callable[[], Other]) -> Other:
+        """Insiste um pouco com o que, refeito, dá no mesmo: uma leitura, ou uma gravação de quem confere se a dele já valeu. Só quando o lugar não
+        respondeu, e nunca além da hora de `Kit.within`."""
+        began = time.monotonic()
+        for wait in AGAIN:
+            try:
+                return do()
+            except Unavailable as error:
+                now = self._now()
+                if 0 <= now - self._down < DOWN or time.monotonic() - began > SOON or (error.retry_after or 0) > wait or now + wait >= _until.get():
+                    raise
+            self.sleep(wait)
+        try:
+            return do()
+        except Unavailable:
+            self._down = self._now()
+            raise
 
     def put(self, part: str, key: str, data: Mapping[str, Any], *, expect: Any = ANY, ttl: int | None = None) -> str:
         version = self._place.state.put(part, key, data, expect=expect, ttl=ttl)

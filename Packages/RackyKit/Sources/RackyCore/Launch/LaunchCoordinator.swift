@@ -200,6 +200,8 @@ public actor LaunchCoordinator {
         public var sessionLibrary: (@Sendable @concurrent (UUID) async -> SessionLibraryInjection?)?
         /// O que a sessão de um pipeline leva (`PipelineAgentFiles.injection`). Erro = a sessão não parte.
         public var pipeline: (@Sendable @concurrent (PipelineLaunch, TerminalProvider, _ login: [String: String]) async throws -> PipelineInjection)?
+        /// O `racky` deste app: a pasta dele entra no fim do `PATH` de todo terminal.
+        public var helperPath: String?
 
         public init(
             launchRoot: URL, appSocketPath: String, appVersion: String = "0.1.0",
@@ -346,6 +348,7 @@ public actor LaunchCoordinator {
                     appVersion: configuration.appVersion, appSocketPath: configuration.appSocketPath,
                     injection: injection)
                 input.resumeMessage = job.resumeMessage
+                input.helperPath = configuration.helperPath
                 plan = try LaunchPlanner.plan(input)
                 try LaunchFileWriter.materialize(plan)
             } catch let failure as PipelineInjection.Failure {

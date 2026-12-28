@@ -293,7 +293,7 @@ class FakeGoogle(Wire):
             raise Wrong(404, "NOT_FOUND", f"Resource '{path}' was not found.")
         if found[3] == "run":
             only(asked.json(), "overrides")
-            only(asked.json()["overrides"], "containerOverrides", "taskCount", "timeout")
+            only(asked.json().get("overrides", {}), "containerOverrides", "taskCount", "timeout")
             self.count += 1
             name = f"{found[1]}-{self.count:05x}"
             runs[name] = {"name": f"{root}/{found[1]}/executions/{name}", "asked": asked.json()}

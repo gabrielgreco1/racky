@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from racky import model
 from racky.control.server import Problem
-from racky.control.store import Change, Link, Planned, Repair, Version, save
+from racky.control.store import Change, Link, Planned, Repair, Shelf, Version, save
 from racky.model import Node, Pipeline
 from racky.places.base import Deployment
 
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from racky.control.parts import Missing, Parts, Stage
 
 SIGN_IN, NO_ANSWER = "sign_in", "no_answer"
+HEALING, HEALS = ("thinking", "judging"), 3600.0    # um conserto na nuvem andando, e em quantos segundos ele já teria desistido sozinho
 _IGNORED = {".git", ".racky", "__pycache__", "packages", ".venv", "node_modules"}
 
 
@@ -57,6 +58,15 @@ class Seen:
         """Os incidentes abertos, o que segura mais primeiro."""
         found = {id: one for id, one in self.incidents.items() if one.get("state") == "open"}
         return dict(sorted(found.items(), key=lambda pair: (-pair[1].get("waiting", 0), -pair[1].get("last", 0))))
+
+    @property
+    def healing(self) -> Mapping[str, Any]:
+        """O conserto que anda na nuvem agora; vazio quando não há. Um que passou do tempo dele parou junto com o motor de lá."""
+        return next((one for one in self.fixes.values() if one.get("state") in HEALING and one.get("at", 0) > self.at - HEALS), {})
+
+    def healed(self, incident: str) -> Mapping[str, Any]:
+        """O que a nuvem fez com este incidente por último; vazio quando nada."""
+        return next((one for one in self.fixes.values() if one.get("incident") == incident), {})
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +125,14 @@ class Look:
         """O conserto que está andando agora."""
         return next((repair for repair in self.repairs if repair.state in ("working", "testing")), None)
 
+    @property
+    def mending(self) -> tuple[str, str]:
+        """(o nó, o incidente) que alguém conserta agora, aqui ou na nuvem; vazios quando ninguém."""
+        if self.repair:
+            return self.repair.node, self.repair.incident
+        healing = self.seen.healing if self.seen else {}
+        return str(healing.get("node") or ""), str(healing.get("incident") or "")
+
 
 def take(parts: Parts, name: str) -> Look:
     """`Problem` 404 quando o pipeline não existe."""
@@ -161,6 +179,15 @@ def within(folder: Path, relative: str) -> Path | None:
     root = folder.resolve()
     target = Path(os.path.normpath(root / relative))
     return target if target.is_relative_to(root) and target.resolve() == target else None
+
+
+def repairing(shelf: Shelf, repair: Repair) -> Path:
+    """Onde o agente mexe num conserto. O Codex só escreve na pasta em que nasceu: a sessão que já trabalha no pipeline recebe a cópia dentro dela."""
+    if not repair.here:
+        return shelf.folder / "repairs" / repair.id
+    if place := within(Path(shelf.link.folder), f".racky/repairs/{repair.id}"):
+        return place
+    raise Problem(".racky in the folder of the pipeline is a link to another place. Take it out.", 409)
 
 
 def private(folder: Path) -> Path:

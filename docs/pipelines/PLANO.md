@@ -3,17 +3,20 @@
 **Pronto é isto:** a pessoa escreve uma frase, um orquestrador divide o trabalho entre subagentes, eles criam conectores, limpeza, filas, funções e gatilhos (um e-mail que chega, por
 exemplo), e o dado aparece certo no destino. No app, na página web e no terminal. Na AWS, no Google Cloud, na Azure ou só no Mac.
 
-## Onde está (25/12/2026)
-**Pronto e provado neste Mac:** contratos, motor, 23 conectores, os quatro lugares contra emuladores e cópias, serviço local, telas em Swift, página web, habilidade e tipos dos agentes, conserto com o Mac aberto. A empresa de
-mentira inteira (loja, caixa de e-mail, site sem API, Postgres) foi do login à tabela, com aprovação e conserto: 1.209 linhas, nenhuma diferença. O serviço era o
-de verdade; no lugar do app havia um de mentira.
+## Onde está (28/12/2026)
+**Pronto e provado neste Mac:** contratos, motor, 23 conectores, os quatro lugares contra emuladores e cópias, serviço local, telas em Swift, página web, habilidade e tipos dos agentes, conserto
+com o Mac aberto e com o Mac fechado (este só contra os falsos), telas com VoiceOver. A empresa de mentira inteira (loja, caixa de e-mail, site sem API, Postgres) foi do login à tabela.
+
+**Claude Code de verdade, de uma frase:** desenhou, dividiu entre subagentes, testou, pediu o sim e pôs no ar. Tabela certa em 4,6 minutos; planilha nova no dia seguinte; site que mudou de cara consertado
+em 7,4 minutos, com o sim da pessoa.
+
+**App empacotado:** abre com o serviço de verdade e mostra esse pipeline; quem está na 0.3.1 troca de versão e volta sem perder nada (`scripts/upgrade-check.sh`).
 
 **Falta, e é nosso:**
-- Um Claude Code e um Codex novos, só com a habilidade, da frase ao pipeline no ar, e consertando presos à pasta.
-- O app empacotado com o serviço de verdade: baixar o Python, Touch ID, notificação, janela de login num site. E a página web com ele, não com os exemplos.
-- Um site lido dentro de um computador do Racky e dentro da imagem do Playwright numa nuvem.
-- Conserto na nuvem com o Mac fechado: só o contrato existe (`spec/08-conserto-na-nuvem.md`).
-- As telas com VoiceOver.
+- Um site lido dentro de um computador do Racky e dentro da imagem do Playwright numa nuvem: o primeiro pede um download, o segundo uma conta.
+- Baixar o Python, Touch ID, notificação e janela de login no app assinado, com a pessoa na frente do Mac.
+- Compilar `repair.bicep` com o `bicep` de verdade, e medir a memória da cópia presa num Linux.
+- Uma segunda revisão de segurança do conserto na nuvem, feita por quem não o escreveu.
 
 **Falta, e depende do dono:** nenhuma conta de nuvem, loja, caixa de e-mail ou app de verdade foi usada até hoje. A lista está em "O que só o dono pode dar"; o roteiro de cada nuvem, em `runtime/pipelines/tests/live/first_run_*.md`.
 
@@ -87,7 +90,14 @@ Pedido uma vez só, perto do fim, com a lista pronta. Até lá tudo é testado s
 - Apps de login: criar o cadastro do Racky na Microsoft e, se quiser um clique para todo mundo, nos outros provedores. Até lá cada pessoa cria o dela uma vez, com o passo a passo na tela.
 - Uma loja de teste da Shopify e uma caixa de e-mail só para teste.
 - Marcas: qual logo do Codex usar (a nuvem com `>_` ou a flor da OpenAI) e o sim para as 23 marcas que pedem permissão para aparecer num produto.
-- LinkedIn Ads: pedir acesso à API de anúncios. Conserto na nuvem com o Mac fechado: liberar o modelo na conta (Bedrock, Vertex AI ou Foundry), só se quiser usar.
+- LinkedIn Ads: pedir acesso à API de anúncios.
+- Conserto com o Mac fechado, só se quiser usar, uma vez por conta de nuvem. Nas três o provedor guarda as mensagens por 30 dias.
+  - AWS: uma mensagem ao Claude Opus 5.6 no catálogo do Bedrock. O modo de guarda das mensagens é uma linha do plano, criada com o sim.
+  - Google: "Enable" no Model Garden e, na região `global`, o sim para compartilhar os dados com a Anthropic.
+  - Azure: publicar `claude-opus-5-6` em ai.azure.com, a opção "Hosted on Anthropic".
+- Quem usa Google Workspace: aceitar o AI Tools Addendum antes de 1/2/2027.
+- O sim para baixar neste Mac o Python que o Racky usa quando a pessoa não tem um: cpython 3.13.18, 22.986.874 bytes, do python-build-standalone no GitHub.
+- O sim para baixar a imagem dos computadores do Racky (592 MB, das nossas releases no GitHub), para um site ser lido dentro de um deles no app empacotado.
 
 ## Riscos que estamos olhando
 | Risco | O que fazemos |

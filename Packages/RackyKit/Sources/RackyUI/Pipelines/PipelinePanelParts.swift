@@ -190,6 +190,7 @@ struct PipelinePath: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: path))
+        .accessibilityAddTraits(.isStaticText)
     }
 
     static func mark(_ path: String) -> DocMark { path.hasSuffix(".py") ? .logo("python") : .icon(.file) }
@@ -197,8 +198,15 @@ struct PipelinePath: View {
 
 struct PipelineWarning: View {
     let text: Text
+    private var action: DocAction?
+    private var target = PipelineCommand.Target.none
 
     init(_ text: String) { self.text = Text(verbatim: text) }
+    init(_ text: String, _ action: DocAction?, on target: PipelineCommand.Target) {
+        self.init(text)
+        self.action = action
+        self.target = target
+    }
     /// Um endereço novo aparece com letra de código no meio da frase.
     init(host: String, _ words: String) {
         let name = Text(verbatim: host).font(Font(PipelineFont.noteMono.nsFont() as CTFont))
@@ -206,10 +214,13 @@ struct PipelineWarning: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: DS.Space.s2) {
-            PipelineIcon(.alert, size: P.sign).padding(.top, DSMetrics.hairline)
-            text.pipelineParagraph(.note)
+        HStack(spacing: DS.Space.s2) {
+            HStack(alignment: .top, spacing: DS.Space.s2) {
+                PipelineIcon(.alert, size: P.sign).padding(.top, DSMetrics.hairline)
+                text.pipelineParagraph(.note).textSelection(.enabled)
+            }
             Spacer(minLength: 0)
+            if let action { PipelineActionButton(action: action, target: target, size: .strip) }
         }
         .foregroundStyle(DS.Color.pipelineWarnText)
         .padding(.horizontal, P.warningH).padding(.vertical, P.warningV)

@@ -4,12 +4,14 @@ Só contas sobre arquivos (`{caminho no pacote: bytes}`) e linhas: nada aqui rod
 `harness`; na nuvem, o juiz chama estas mesmas. Cada resposta é um `Found`:
   bad    não passa
   waits  passa, mas só com a pessoa lendo: nunca entra sozinho com `auto_fix`
+O que o código pode usar é uma lista curta do que não faz mal (`uses.py`). Na nuvem, o que está fora dela não passa e nem roda.
 """
 
 from __future__ import annotations
 
 import ast
 import collections
+import contextlib
 import datetime as dt
 import json
 import re
@@ -19,12 +21,12 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from racky import values
+from racky.repair import uses
+from racky.repair.uses import LIBRARY, OURS, READY, shown as name
 
 Files = Mapping[str, bytes]
 Rows = Sequence[Mapping[str, Any]]
 
-OURS, LIBRARY = "pipeline/", "racky/library/"
-READY = "pipeline/packages/"
 DESIGN = "pipeline/pipeline.json"
 CUT = 0.10            # parte das linhas que pode faltar
 MOST = 0.5            # uma coluna que mudou em mais linhas do que isto mudou de sentido
@@ -41,9 +43,22 @@ _ASKS = {"post": "sends something with ctx.http.post", "put": "sends something w
          "delete": "sends something with ctx.http.delete", "request": "asks with ctx.http.request", "dial": "opens a connection with ctx.dial",
          "values": "reads the sign-in with ctx.values", "now": "uses the clock", "today": "uses the clock", "utcnow": "uses the clock"}
 _PLACE = re.compile(r"://|www\.|^/[\w{]|^[\w.{}-]+/[\w./{}?=&-]+$")
+_KIND = re.compile(r"(application|text)/(json|xml|html|csv|plain|x-www-form-urlencoded)")   # `Accept` de um pedido, não um endereço
 _HIDES = {"getattr", "setattr", "vars", "globals", "locals", "delattr", "dir"}
 _INSIDE = re.compile(r"\{[^{}]*[.\[]_")          # "{0._headers}".format(ctx)
 _REQUEST = {"params", "headers", "json", "data"}  # o que vai num pedido não é linha
+# O que nenhum conserto precisa e um truque sim: sair do sandbox, falar com a rede sem a lista de endereços, ou montar código que ninguém leu
+_OUT = {*("os sys subprocess socket ssl ctypes multiprocessing threading asyncio concurrent signal pty gc inspect importlib builtins pkgutil runpy marshal pickle "
+          "shelve shutil tempfile glob fcntl mmap resource ftplib smtplib imaplib poplib telnetlib nntplib socketserver xmlrpc webbrowser code codeop pdb "
+          "cffi requests httpx aiohttp urllib3").split(), "urllib.request", "http.client", "http.server"}
+_MINE = {"racky.clean", "racky.values", "racky.http.HTTPError", "racky.http.RETRY", "racky.http.retry_after", "racky.connect.sheets", "racky.connect.pg",
+         "racky.connect.mcp", "racky.library"}     # do Racky, o que um conector usa. O resto abre a rede ou a chave por fora de `ctx`
+_SHARED = {"racky", "clean", "values", "sheets", "pg", "mcp", "learn"}
+_RUNS = {"eval", "exec", "compile", "__import__", "breakpoint", "input", "__builtins__", "__loader__", "__spec__"}
+_DEEP = {"__globals__", "__builtins__", "__subclasses__", "__code__", "__closure__", "__mro__", "__bases__", "__base__", "__getattribute__", "__loader__", "__spec__",
+         "__import__", "__reduce__", "__self__", "__func__", "f_globals", "f_locals", "f_back", "gi_frame", "tb_frame", "modules"}
+_SPELLS = {"b64decode", "b32decode", "b85decode", "a85decode", "fromhex", "unhexlify", "chr", "rot13"}   # escreve um texto que não se lê no código
+_USUAL = {"utf8", "utf8sig", "ascii", "latin1", "iso88591", "iso885915", "cp1252", "windows1252", "utf16"}
 _SAID = {"title", "text", "why", "short", "logo", "about", "docs"}
 
 
@@ -59,15 +74,16 @@ class Found:
 
 
 # O que foi escrito ---------------------------------------------------------------------------------------------------------------------------
-def code(old: Files, new: Files, node: str) -> Found:
-    """O pacote do conserto contra o que roda. `node`: o que quebrou."""
+def code(old: Files, new: Files, node: str, *, strict: bool = True) -> Found:
+    """O pacote do conserto contra o que roda. `node`: o que quebrou. `strict`: o que está fora de `uses.py` não passa. É a nuvem, onde a prova não tem um
+    sandbox do sistema em volta. Com `strict=False`, no Mac, ele é provado e espera a pessoa."""
     found, changed = Found(), changes(old, new)
     if not changed:
         return Found(["Nothing changed in code/ yet."])
     for file in changed:
         found += _file(file, old.get(file), new.get(file))
     if not found.bad:
-        found += _written(old, new)
+        found += _written(old, new, strict)
         mine = belongs(old, node)
         others = [name(file) for file in changed if not mine or not file.startswith(mine)]
         if others:
@@ -97,11 +113,6 @@ def belongs(files: Files, node: str) -> str:
     return own if any(file.startswith(own) for file in files) else f"{LIBRARY}{one['connector']}/"
 
 
-def name(file: str) -> str:
-    """Como quem conserta vê o arquivo na pasta `code/`."""
-    return f"connectors/{file.removeprefix(LIBRARY)}" if file.startswith(LIBRARY) else file.removeprefix(OURS)
-
-
 def _file(file: str, old: bytes | None, new: bytes | None) -> Found:
     shown, path = name(file), PurePosixPath(name(file))
     sample = path.parts[0] == "connectors" and "samples" in path.parts
@@ -111,6 +122,8 @@ def _file(file: str, old: bytes | None, new: bytes | None) -> Found:
         return Found([f"{shown} changed. It is what tests the code, so a repair leaves it as it is."])
     if path.name == "requirements.txt":
         return Found([f"{shown} changed. New packages need a plan that the person approves, so a repair works with the ones already there."])
+    if sample and uses.importable(file):
+        return Found([f"{shown} is a program. Samples are only data."])
     if new is None:
         return Found() if sample else Found([f"{shown} is gone. A repair changes code, it does not take files out. Put it back."])
     if path.name == "connector.json" and old is not None:
@@ -122,7 +135,7 @@ def _file(file: str, old: bytes | None, new: bytes | None) -> Found:
     if values.disguised(new):
         return Found([f"{shown} is not written in UTF-8, so the person would not read what runs. Write it in UTF-8."])
     try:
-        ast.parse(new)
+        compile(new, "<repair>", "exec", dont_inherit=True)       # só lê: há erro que `ast.parse` não vê, como um `return` solto
     except (SyntaxError, ValueError, RecursionError) as error:
         return Found([f"{shown}, line {getattr(error, 'lineno', None) or 1}: this is not valid Python ({getattr(error, 'msg', error)})."])
     return Found()
@@ -212,12 +225,18 @@ def _columns(shown: str, table: str, old: Mapping[str, Any], new: Mapping[str, A
     return found
 
 
-def _written(old: Files, new: Files) -> Found:
+def _written(old: Files, new: Files, strict: bool) -> Found:
     """O Python do conserto inteiro contra o de antes, somado: mudar uma linha de arquivo não a esconde."""
-    before, after = _Code(old), _Code(new)
+    before = _Code(old)
+    after = _Code(new, before.names)
     found = Found()
     for text, where in after.more(before, "swallows"):
         found.bad.append(f"{where}: this catches the error and goes on without the data ({text}). Read what changed instead, or let it stop.")
+    for text, where in after.more(before, "leaves"):
+        found.bad.append(f"{where}: {text} is not allowed in a repair: it starts other programs, goes around Racky or hides what runs. "
+                         "Use only ctx, racky.clean and what the code already uses.")
+    for text, where in after.more(before, "never"):
+        found.bad.append(f"{where}: this never stops anything ({text}). A check that is never true is a check taken out. Put it back.")
     for text, where in after.more(before, "reads"):
         found.bad.append(f"{where}: {text} reads a file. A repair gets its data from the app, never from a copy.")
     if gone := before.more(after, "raises"):
@@ -225,6 +244,11 @@ def _written(old: Files, new: Files) -> Found:
             found.bad.append(f"{gone[0][1]}: this line stopped on wrong data, and the repair took it out ({gone[0][0]}). Put it back.")
         else:
             found.waits.append("it changes a line that stops on wrong data")
+    if after.more(before, "guards"):
+        for text, where in before.more(after, "guards"):
+            found.waits.append(f"it changes when it stops on wrong data: before, {text}")
+    for text, where in after.more(before, "idle"):
+        found.waits.append(f"it leaves a line that never runs any more: {text}")
     for text, where in after.more(before, "fills"):
         found.waits.append(f"it fills in {text} when the app sends nothing")
     for text, where in after.more(before, "skips"):
@@ -233,29 +257,37 @@ def _written(old: Files, new: Files) -> Found:
         found.waits.append(f"it {text}")
     for text, where in after.more(before, "places"):
         found.waits.append(f"it asks at another address: {text[:100]}")
-    for text, where in after.more(before, "imports"):
-        found.waits.append(f"it uses something new: {text}")
+    known = {where for group in ("leaves", "reads") for _, where in after.more(before, group)}
+    for text, where in uses.outside(old, new, all=strict):
+        if strict:
+            found.bad.append(f"{where}: {text} is not something a repair can use here, even if the code already had it. Use ctx, racky.clean, plain values and what "
+                             "the code already does.")
+        elif where not in known:
+            found.waits.append(f"it uses something that Racky does not know: {text}")
     return found
 
 
 class _Code:
     """O que há em todo o Python de um pacote: em cada grupo, um texto e onde ele está. Os textos não levam a linha: mudar de lugar não é novidade."""
 
-    def __init__(self, files: Files):
+    def __init__(self, files: Files, known: set[str] | None = None):
+        """`known`: as funções que já existiam. Uma nova que ninguém chama não vale como o lugar para onde um erro foi levado."""
         self._found: dict[str, list[tuple[str, str]]] = collections.defaultdict(list)
-        for file in sorted(files):
-            if file.endswith(".py") and file.startswith((OURS, LIBRARY)) and not file.startswith(READY):
-                try:
-                    tree = ast.parse(files[file])
-                except (SyntaxError, ValueError, RecursionError):
+        trees = dict(_trees(files))
+        self.names = {node.name for tree in trees.values() for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
+        said = {word for tree in trees.values() for node in ast.walk(tree) for word in _mentions(node)}
+        for file, tree in trees.items():
+            idle = {id(one) for node in ast.walk(tree) if known is not None and isinstance(node, ast.FunctionDef) and node.name not in known | said
+                    for one in ast.walk(node)}
+            called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call) and not node.args}   # `row.values()` não é `ctx.values`
+            asked = _requests(tree)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Attribute) and node.attr == "values" and id(node) in called or id(node) in asked:
                     continue
-                called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call) and not node.args}   # `row.values()` não é `ctx.values`
-                asked = _requests(tree)
-                for node in ast.walk(tree):
-                    if isinstance(node, ast.Attribute) and node.attr == "values" and id(node) in called or id(node) in asked:
+                for group, text in _notable(node):
+                    if id(node) in idle and group in ("raises", "guards"):
                         continue
-                    for group, text in _notable(node):
-                        self._found[group].append((text, f"{name(file)}, line {getattr(node, 'lineno', 1)}"))
+                    self._found[group].append((text, f"{name(file)}, line {getattr(node, 'lineno', 1)}"))
 
     def more(self, other: _Code, group: str) -> list[tuple[str, str]]:
         """O que este tem a mais."""
@@ -266,6 +298,23 @@ class _Code:
             else:
                 extra.append((text, where))
         return extra
+
+
+def _trees(files: Files) -> Iterator[tuple[str, ast.AST]]:
+    """O Python que é do pipeline ou de um conector do Racky, sem os pacotes de fora."""
+    for file in sorted(files):
+        if file.endswith(".py") and file.startswith((OURS, LIBRARY)) and not file.startswith(READY):
+            with contextlib.suppress(SyntaxError, ValueError, RecursionError):
+                yield file, ast.parse(files[file])
+
+
+def _mentions(node: ast.AST) -> Iterator[str]:
+    if isinstance(node, ast.Name):
+        yield node.id
+    elif isinstance(node, ast.Attribute):
+        yield node.attr
+    elif isinstance(node, (ast.Import, ast.ImportFrom)):
+        yield from (one.name for one in node.names)
 
 
 def _requests(tree: ast.AST) -> set[int]:
@@ -283,7 +332,8 @@ def _requests(tree: ast.AST) -> set[int]:
 def _notable(node: ast.AST) -> Iterator[tuple[str, str]]:
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         root = "." * node.level + (node.module or "") if isinstance(node, ast.ImportFrom) else ""
-        yield from (("imports", f"{root}.{one.name}".strip(".") if root else one.name) for one in node.names)
+        names = [f"{root}.{one.name}".strip(".") if root else one.name for one in node.names]
+        yield from (("leaves", one) for one in names if _leaves(one))
     elif isinstance(node, ast.ExceptHandler) and _swallows(node):
         yield "swallows", ast.unparse(node).partition("\n")[0]
     elif isinstance(node, ast.Raise):
@@ -291,8 +341,12 @@ def _notable(node: ast.AST) -> Iterator[tuple[str, str]]:
     elif isinstance(node, ast.Assert):
         yield "raises", ast.unparse(node)[:160]
     elif isinstance(node, ast.Attribute):
-        if node.attr in _READS:
+        if node.attr in _DEEP or _through(node):
+            yield "leaves", ast.unparse(node)[-80:]
+        elif node.attr in _READS:
             yield "reads", ast.unparse(node)[:80]
+        elif node.attr in _SPELLS:
+            yield "asks", f"writes a text that cannot be read in the code, with {node.attr}"
         elif node.attr == "suppress":
             yield "swallows", ast.unparse(node)[:80]
         elif node.attr.startswith("__"):
@@ -302,20 +356,26 @@ def _notable(node: ast.AST) -> Iterator[tuple[str, str]]:
         elif node.attr in _ASKS or isinstance(node.value, ast.Name) and node.value.id == "time":
             yield "asks", _ASKS.get(node.attr, "uses the clock")
     elif isinstance(node, ast.Name):
-        if node.id in _READS:
+        if node.id in _RUNS:
+            yield "leaves", node.id
+        elif node.id in _SPELLS:
+            yield "asks", f"writes a text that cannot be read in the code, with {node.id}"
+        elif node.id in _READS:
             yield "reads", node.id
         elif node.id == "suppress":
             yield "swallows", node.id
         elif node.id in _HIDES or node.id.startswith("__") and node.id != "__name__":
             yield "asks", f"reaches inside Python with {node.id}"
     elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-        if _PLACE.search(node.value):
+        if _PLACE.search(node.value) and not _KIND.fullmatch(node.value):
             yield "places", node.value
         if _INSIDE.search(node.value):
             yield "asks", f"reaches inside Racky with {node.value[:80]}"
     elif isinstance(node, ast.If):
         if any(isinstance(one, ast.Continue) or isinstance(one, ast.Return) and _nothing(one.value) for one in (*node.body, *node.orelse)):
             yield "skips", ast.unparse(node.test)[:80]
+        if any(isinstance(one, ast.Raise) for one in node.body):
+            yield ("never", ast.unparse(node.test)[:80]) if _false(node.test) else ("guards", _shape(node.test))
         yield from (("fills", ast.unparse(one.value)[:60]) for one in (*node.body, *node.orelse)
                     if isinstance(one, ast.Assign) and isinstance(one.targets[0], ast.Name) and _filler(one.value))
     elif isinstance(node, ast.comprehension):
@@ -325,10 +385,24 @@ def _notable(node: ast.AST) -> Iterator[tuple[str, str]]:
     elif isinstance(node, ast.Dict) and not all(isinstance(one, ast.Constant) for one in node.values):    # só com constantes é uma lista de palavras
         yield from (("fills", ast.unparse(value)[:60]) for key, value in zip(node.keys, node.values) if _filler(value)
                     and not (isinstance(key, ast.Constant) and str(key.value).startswith("_")))
+    elif isinstance(node, (ast.Return, ast.For)):      # `return rows[:5]`, `for row in rows[1:]`
+        given_ = node.value if isinstance(node, ast.Return) else node.iter
+        if isinstance(given_, ast.Subscript) and isinstance(given_.slice, ast.Slice):
+            yield "skips", f"it is not in {ast.unparse(given_)[:80]}"
+        if isinstance(node, ast.For) and not isinstance(node.iter, ast.Call):   # sair de `range` é como se para na última página
+            yield from (("skips", f"it stops early: {ast.unparse(one.test)[:80]}") for one in node.body
+                        if isinstance(one, ast.If) and any(isinstance(last, ast.Break) for last in one.body))
+    for block in (getattr(node, name_, None) for name_ in ("body", "orelse", "finalbody")):
+        ends = next((at for at, one in enumerate(block) if isinstance(one, (ast.Return, ast.Raise, ast.Continue, ast.Break))), None) if isinstance(block, list) else None
+        if ends is not None and ends + 1 < len(block):
+            yield "idle", ast.unparse(block[ends + 1]).partition("\n")[0][:80]
     if isinstance(node, ast.Call):
         name_ = node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id if isinstance(node.func, ast.Name) else ""
         given = [*(node.args[1:2] if name_ in ("get", "pop", "setdefault", "next") else ()), *(one.value for one in node.keywords if one.arg == "default")]
         yield from (("fills", ast.unparse(one)[:60]) for one in given if _filler(one))
+        if name_ in ("decode", "encode") and (codec := next(iter([*node.args[:1], *(one.value for one in node.keywords if one.arg == "encoding")]), None)):
+            if isinstance(codec, ast.Constant) and isinstance(codec.value, str) and re.sub(r"[-_ ]", "", codec.value.lower()) not in _USUAL:
+                yield "asks", f"writes a text that cannot be read in the code, with {name_}({ast.unparse(codec)[:40]})"
     if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or) and _filler(node.values[-1]):
         yield "fills", ast.unparse(node.values[-1])[:60]
     if isinstance(node, ast.IfExp):
@@ -344,6 +418,35 @@ def _filler(node: ast.AST) -> bool:
     if isinstance(node, ast.Call):                         # Decimal("10")
         return isinstance(node.func, ast.Name) and len(node.args) == 1 and _filler(node.args[0])
     return isinstance(node, ast.Constant) and node.value is not False and node.value not in (None, "")
+
+
+def _leaves(name_: str) -> bool:
+    if name_.partition(".")[0] == "racky":
+        return not any(name_ == one or name_.startswith(f"{one}.") for one in _MINE)
+    return any(name_ == one or name_.startswith(f"{one}.") for one in _OUT)
+
+
+def _through(node: ast.Attribute) -> bool:
+    """`clean.os`, `racky.http`: um módulo que o Racky abriu para ele mesmo, alcançado por dentro de um que o código pode usar."""
+    return isinstance(node.value, ast.Name) and node.value.id in _SHARED and (node.attr in _OUT or node.attr in ("http", "urllib", "select", "engine", "places", "control"))
+
+
+def _shape(test: ast.expr) -> str:
+    """A condição sem as palavras que ela procura: o site trocou uma, e o conserto honesto troca junto. Uma conta ou um `and` a mais continua novidade."""
+    copy = ast.parse(ast.unparse(test), mode="eval")
+    for one in ast.walk(copy):
+        if isinstance(one, ast.Constant) and isinstance(one.value, str) and one.value:
+            one.value = "…"
+    return ast.unparse(copy)[:80]
+
+
+def _false(test: ast.AST) -> bool:
+    """Uma condição que nunca é verdade, por estar escrita assim."""
+    if isinstance(test, ast.BoolOp):
+        return (any if isinstance(test.op, ast.And) else all)(_false(one) for one in test.values)
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        return isinstance(test.operand, ast.Constant) and bool(test.operand.value)
+    return isinstance(test, ast.Constant) and not test.value
 
 
 def _nothing(node: ast.AST | None) -> bool:
@@ -384,13 +487,13 @@ def memory(old: Files, new: Files, rows: Rows, key: Sequence[str]) -> Found:
 
 
 def _constants(files: Files) -> Iterator[str]:
-    for file, data in files.items():
-        if file.endswith(".py") and file.startswith((OURS, LIBRARY)) and not file.startswith(READY):
-            try:
-                yield from (str(node.value) for node in ast.walk(ast.parse(data)) if isinstance(node, ast.Constant)
-                            and isinstance(node.value, (str, int, float)))
-            except (SyntaxError, ValueError, RecursionError):
-                continue
+    for _, tree in _trees(files):
+        yield from (str(node.value) for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, (str, int, float)))
+
+
+def _new_words(new: Files, old: Files) -> set[str]:
+    """O que o conserto escreveu no código e não estava lá."""
+    return {*(collections.Counter(_constants(new)) - collections.Counter(_constants(old)))}
 
 
 def reading(good: Rows, now: Rows, key: Sequence[str], *, earlier: Rows = (), heard: str | None = None, whole: bool = True) -> Found:
@@ -463,6 +566,50 @@ def _moves(column: str, pairs: list[tuple[Any, Any]], usually: list[tuple[Any, A
     return all(isinstance(a, dt.datetime) and isinstance(b, dt.datetime) and a <= b for a, b in times)
 
 
+def columns(good: Rows, now: Rows, key: Sequence[str], *, earlier: Rows = ()) -> Found:
+    """O mesmo de `reading` quando só se tem um pedaço do que o app diz agora: que linhas faltam não se sabe, mas as que vieram têm de ser como as de antes."""
+    if not good or not now:
+        return Found([], ["there is no last good run to compare with" if now else "no row of it came in what the app answered now"] if good or now else [])
+    was, here, before = _by(good, key), _by(now, key), _by(earlier, key)
+    pairs, usually = [(was[one], here[one]) for one in was if one in here], [(before[one], was[one]) for one in was if one in before]
+    found = Found()
+    for column in _names(good):
+        full, came = sum(_has(row, column) for row in good), sum(_has(row, column) for row in now)
+        if pairs:
+            found += _column(column, key, good, now, pairs, usually)
+        elif full == len(good) and came < len(now) * (1 - CUT):
+            found.bad.append(f"{column} is empty in {len(now) - came} of {len(now)} rows. It was in every one in the last good run.")
+        elif full and not came:            # o pedido mais novo ainda não tem data de envio
+            found.waits.append(f"{column} is empty in every row that came now")
+        elif new := _other_words(column, good, now):
+            found.waits.append(f"{column} has words it did not have before, like {_some(new)}")
+    if not pairs:
+        found.waits.append("none of the rows of the last good run came again, so they were not compared")
+    return found
+
+
+def _other_words(column: str, good: Rows, now: Rows) -> list[str]:
+    """As palavras novas de uma coluna que só tinha algumas, como um estado."""
+    was, here = ([row[column] for row in rows if _has(row, column)] for rows in (good, now))
+    few = len(was) >= 5 and len({_plain(one) for one in was}) <= len(was) / 3 and all(isinstance(one, str) and one.replace(" ", "").isalpha() for one in was)
+    return sorted({_plain(one) for one in here} - {_plain(one) for one in was}) if few else []
+
+
+def invented(old: Files, new: Files, rows: Rows, good: Rows, answers: str) -> Found:
+    """Um valor escrito no código do conserto, que o app não disse e que não estava em linha boa nenhuma."""
+    written, text, found = _new_words(new, old), answers.casefold(), Found()
+    for column in _names(rows) if written else ():
+        values_ = [row[column] for row in rows if _has(row, column) and not isinstance(row[column], bool)]
+        known = {_plain(row[column]) for row in good if _has(row, column)}
+        made = [one for one in values_ if (word := _plain(one)) in written and word not in known and word.casefold() not in text]
+        if not made:
+            continue
+        said = f"{column} is {_short(_plain(made[0]))} in {len(made)} of {len(rows)} rows, which is written in the code and not in what the app sent"
+        many = len(made) > (MOST if isinstance(made[0], str) else CUT) * len(values_)     # traduzir uma palavra que quase não vem ainda é honesto
+        found += Found([f"{said}. Read it from the answer."]) if many else Found([], [said])
+    return found
+
+
 def told(rows: Rows, answers: str) -> Found:
     """Linhas em que nada do que está escrito apareceu nas respostas do app. `answers`: as que trouxeram estas linhas."""
     text = answers.casefold()
@@ -502,7 +649,7 @@ def held(waited: Rows, came: Rows, good: Rows, share: float, new: Files, old: Fi
     found = Found()
     if (missing := int(len(waited) * min(1.0, share)) - len(came)) > 0:
         found.waits.append(f"{missing} of the {len(waited)} rows that were waiting did not come out of {what}")
-    written = set((collections.Counter(_constants(new)) - collections.Counter(_constants(old))).keys())
+    written = _new_words(new, old)
     for column in _names([*good, *came]):
         known = {_plain(row[column]) for row in good if _has(row, column)}
         values_ = {_plain(row[column]) for row in came if _has(row, column)}

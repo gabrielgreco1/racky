@@ -10,6 +10,7 @@ import json
 from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
 
+from racky.places import repair
 from racky.places.aws import template
 from racky.places.aws.api import Access, Refused
 from racky.places.base import Deployment
@@ -22,9 +23,9 @@ _PLATFORM = {"timeout": ("Timeout", "It ran out of time, so AWS stopped it."),
 
 
 def crashes(access: Access, deployment: Deployment, since: float) -> list[dict[str, Any]]:
-    """`{"at", "where", "kind", "text"}`, o mais novo primeiro. `where`: receive, work, brake ou job."""
-    found = [crash for where in ("receive", "work", "brake", "job")
-             for crash in _of(where, _lines(access, template.log(deployment.pipeline, where), since))]
+    """`{"at", "where", "kind", "text"}`, o mais novo primeiro. `where`: receive, work, brake, job, ou quem conserta: @think e @judge."""
+    places = ["receive", "work", "brake", "job", *([repair.THINK, repair.JUDGE] if "think" in deployment.names else [])]
+    found = [crash for where in places for crash in _of(where, _lines(access, template.log(deployment.pipeline, where.lstrip("@")), since))]
     return sorted(found, key=lambda crash: crash["at"], reverse=True)
 
 

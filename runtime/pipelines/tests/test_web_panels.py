@@ -108,6 +108,25 @@ class Bodies(Panels):
                 self.until(page, f"document.querySelector('.panel > .body.of-{kind}')")
                 self.assertGreater(len(self.body(page)), 5)
 
+    def test_each_box_opens_where_it_was_left(self):
+        """Como no app: a aba de uma caixa não passa para a outra, e o que chegou depois vem primeiro."""
+        page = self.open("/hotel-prices", show={"pipeline/hotel-prices/steps": "hotel-prices.healthy"})
+        self.until(page, "document.querySelector('.tabs [aria-pressed]')")
+
+        def opens(**asked):
+            return page.evaluate("async (asked) => { const [act, state] = await Promise.all(['act', 'state'].map((one) => import(`/assets/js/${one}.js`)));"
+                                 " act.select(asked); return state.panelTopic().split('/').slice(3).join(' '); }", asked)
+        first, second = [node["id"] for node in example("hotel-prices.healthy")["canvas"]["nodes"] if node["shape"] == "card" and node["id"] != "start"][:2]
+        self.assertEqual([opens(node=first), opens(node=first, tab="logs"), opens(node=second), opens(node=first), opens(node="pipeline"), opens(node=second)],
+                         [f"{first} data", f"{first} logs", f"{second} data", f"{first} logs", "pipeline settings", f"{second} data"])
+        doc = example("hotel-prices.healthy")
+        for node in doc["canvas"]["nodes"]:
+            node["state"] = "needs_you" if node["id"] == first else node["state"]
+        self.given["pipeline/hotel-prices/steps"] = doc          # a página pode estar trocando de ligação bem agora
+        self.send("pipeline/hotel-prices/steps", doc)
+        self.until(page, "document.querySelector('.node.is-needs_you')")
+        self.assertEqual((opens(node=first), opens(node=second), opens(node=first)), (f"{first} fix", f"{second} data", f"{first} fix"))
+
     def test_a_body_from_a_newer_service(self):
         page = self.look(f"{HOTELS}/data")
         self.give(f"{HOTELS}/data", example("hotel-prices.panel.data") | {"body": {"kind": "toString", "rows": 3}})
@@ -421,6 +440,15 @@ class Approving(Panels):
                 self.assertIn(text, said)
         for text in (*doc["body"]["warnings"], doc["caption"], "open to the internet", "has data, will be deleted"):
             self.assertIn(text, said)
+
+    def test_what_only_the_person_can_do_opens_in_another_tab(self):
+        page = self.look(f"{WHERE}/plan")
+        self.give(f"{WHERE}/plan", "hotel-prices.panel.plan.update")
+        [step] = example("hotel-prices.panel.plan.update")["body"]["steps"]
+        self.says(page, step["text"])
+        page.evaluate("window.open = (...given) => { window.opened = given; }")          # nada sai deste Mac
+        page.get_by_role("button", name=step["action"]["label"]).click()
+        self.assertEqual(page.evaluate("window.opened"), [step["action"]["args"]["url"], "_blank", "noopener,noreferrer"])
 
     def test_another_account(self):
         page = self.look(f"{WHERE}/plan")

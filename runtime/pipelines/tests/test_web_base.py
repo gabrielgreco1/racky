@@ -479,6 +479,24 @@ class Sizes(WebCase):
         self.assertEqual((tops, page.evaluate("[document.querySelector('.hold').offsetHeight, document.documentElement.scrollWidth]")),
             (sorted(tops), [360, 700]))
 
+    def test_what_was_fixed_with_the_mac_closed_opens_and_goes_back(self):
+        page = self.open("/", show={"home": "home.late"})
+        row = page.locator(".need", has_text="Fixed while your Mac was closed")
+        words, see, back = (one.bounding_box() for one in (row.locator(".small"), row.get_by_role("button", name="See"), row.get_by_role("button", name="Go back")))
+        self.assertGreaterEqual(min(see["y"], back["y"]), words["y"] + words["height"], "the sentence keeps the whole line")
+        self.assertEqual(page.evaluate("[...document.querySelectorAll('.need .small')].filter((one) => one.scrollWidth > one.clientWidth).length"), 0)
+        row.get_by_role("button", name="Go back").click()
+        page.get_by_text("Go back to version 1? It goes live right away.").wait_for()
+        self.assertEqual(self.asked("rollback"), [])
+        page.get_by_role("alertdialog").get_by_role("button", name="Go back").click()
+        for _ in range(40):
+            if self.asked("rollback"):
+                break
+            page.wait_for_timeout(50)
+        [asked] = self.asked("rollback")
+        self.assertIn("supplier-catalog", asked["path"])
+        self.assertEqual(asked["args"], {"version": 1})
+
     def test_every_place_to_run_is_within_reach_on_a_phone(self):
         page = self.open("/hotel-prices/where", size=(390, 844))
         self.assertEqual(page.evaluate("[document.querySelectorAll('.head .choices button').length, [...document.querySelectorAll('.head button')].filter((el) => el.getBoundingClientRect().right > innerWidth).length]"), [6, 0])

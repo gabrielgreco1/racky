@@ -15,14 +15,14 @@ import json
 import os
 import re
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from racky import model, values
 from racky.connect import standard
-from racky.control import guide, look, store, words
+from racky.control import codes, guide, look, store, words
 from racky.control.gate import Refused, Who
 from racky.control.jobs import PATIENCE
 from racky.control.look import Look
@@ -37,6 +37,7 @@ from racky.ports import PlaceError
 
 MOST_OUT = 200_000        # bytes de uma resposta; o resto vai para um arquivo
 PAGE = 50                 # linhas de uma tabela ou de um log
+WHOLE = 20_000            # letras: o que a pessoa respondeu chega inteiro. É o máximo que a tela aceita
 CLOUDS = ("aws", "gcp", "azure")
 OUTSIDE = words.OUTSIDE
 END = "End your turn now: Racky writes to you."
@@ -278,14 +279,14 @@ class Cli:
         waits += [f"- the plan of {words.ago(plan.at, seen.now)}: approve or discard"] if (plan := seen.plan) and plan.state == "open" else []
         waits += [f"- a change: {words.short(one.title, 80)}" for one in seen.ready]
         lines += ["", "Waits for the person:", *waits] if waits else []
-        if answered := [f'- "{line["text"]}": {words.short(answer, 1000)}' for line, answer in asks if answer is not None]:
+        if answered := _answers(asks):
             lines += ["", "The person answered:", *answered]
-        lines += ["", "Parts:", *(f"- {self._line(state, node)}" for node in seen.nodes)] if seen.nodes else ["", "Nothing is drawn yet."]
+        lines += ["", "Parts:", *(f"- {self._line(state, node)}{f'. The names of its real columns: racky pipeline show {node.id}' if _came(seen, node.id) else ''}" for node in seen.nodes)] if seen.nodes else ["", "Nothing is drawn yet."]
         lines += ["", f"Last whole test: {self._tested(seen)}"] if seen.nodes else []
         if seen.seen and seen.seen.open:
             lines += ["", "Broken:", *(f"- {_broken(id, one)}" for id, one in seen.seen.open.items())]
         if seen.repair:
-            lines += ["", f"A fix is open: {seen.repair.id}, for {seen.repair.incident}. Its folder: {self._repairs(name) / seen.repair.id}"]
+            lines += ["", f"A fix is open: {seen.repair.id}, for {seen.repair.incident}. Its folder: {look.repairing(self.parts.store.of(name), seen.repair)}"]
         if did := self.parts.agents.news(name, all=True)[-5:]:
             lines += ["", "What the person did last:", *(f"- {words.short(one, 1000)}" for one in did)]
         following = self._next(state, bool(missing))
@@ -348,6 +349,8 @@ class Cli:
                   + (f", because {words.short(why, 300)}" if (why := node.why) else "")] if node.kind != "source" or node.runs != "function" else []
         if stage and stage.text and stage.text not in lines[0]:
             lines.append(f"  {STAGE.get(stage.name, stage.name)}: {stage.text}")
+        if came := _came(seen, id):
+            lines.append(f"  the real page: {OUTSIDE} {came}")
         lines += [f"  wrong: {line}" for line in state.wrong if line.startswith(f"{id}: ")]
         if now:
             lines.append(f"  last run: {words.many(now.get('rows') or 0, 'row')}, {words.ago(now['at'], seen.now)}" if now.get("at") else "  not run yet")
@@ -383,6 +386,8 @@ class Cli:
                           data={"wrong": [], "build": {}})
         if state.build:
             lines += ["To build (normal while you work):", *(f"- {node or 'pipeline'}: {text}" for node, text in state.build.items())]
+        if state.build and not state.wrong:
+            lines.append(f"Next: {self._next(state, bool(state.look.missing))}")
         if state.wrong:
             lines += ["Wrong (fix now):", *(f"- {line}" for line in state.wrong)]
         if not state.build and not state.wrong:
@@ -403,10 +408,13 @@ class Cli:
             if app:
                 inside.setdefault(app, []).append(one)
             elif one.kind == "build":
-                build.setdefault(one.node, f"{node.code} is not written yet" if (node := _of(draft, one.node)) and node.code
+                build.setdefault(one.node, (f"{node.code} is there, and {one.message} {one.hint}" if model.inside(root, node.code) else f"{node.code} is not written yet")
+                                 if (node := _of(draft, one.node)) and node.code
                                  else f"there is no connector {node.connector} yet: "
                                       f"use one of racky pipeline apps, or racky pipeline connector new {node.connector}"
                                  if node else f"{one.message} {one.hint}".strip())
+            elif one.path.endswith("tables") and (node := _of(draft, one.node)) and _bare(draft, node):
+                continue         # o conector dele ainda não disse o que dá: está por construir, e não errado
             else:
                 path = re.sub(r"^nodes\[\d+\]\.?", "", one.path) if one.node else one.path
                 wrong.append(": ".join(filter(None, [one.node or "pipeline.json", path if path != "file" else "", f"{one.message} {one.hint}".strip()])))
@@ -439,7 +447,7 @@ class Cli:
         if seen.seen and seen.seen.open:
             return f"see what broke: racky pipeline incident {seen.name} {next(iter(seen.seen.open))}"
         if state.build:
-            return "build what does not depend on an answer. What is left: racky pipeline check" if waiting else "build what is left: racky pipeline check"
+            return self._build(state, bool(waiting))
         if seen.plan and seen.plan.state in ("open", "creating"):
             return f"nothing for you: {'the plan waits for the person' if seen.plan.state == 'open' else 'Racky is creating it'}. {END}"
         if not self._green(seen):
@@ -448,9 +456,79 @@ class Cli:
             return "racky pipeline connect asks the person for the sign-ins, and racky pipeline plan asks for the approval"
         return "racky pipeline plan" if seen.deployment is None else "nothing, unless you changed a file: then racky pipeline plan"
 
+    def due(self, name: str) -> str:
+        """O que o agente ainda tem a fazer, sem a pessoa, até o plano estar na tela dela. "" = nada."""
+        state = self._state(name)
+        seen = state.look
+        asked = any(answer is None and not line["options"] for line, answer in look.questions(seen.lines))
+        if not seen.draft.nodes or seen.deployment is not None or asked or seen.plan and seen.plan.state in ("open", "creating"):
+            return ""
+        return self._next(state, False)
+
+    def _build(self, state: State, waiting: bool) -> str:
+        """Construir tem uma ordem: o que cada app dá, a história que os testes contam, e só então um subagente por pasta, todos de uma vez."""
+        draft, root = state.look.draft, self._root(state.look.name)
+        bare = list(dict.fromkeys(node.connector for node in draft.nodes if node.kind == "source" and _bare(draft, node)))
+        hold = " What depends on an answer can wait, the rest cannot." if waiting else ""
+        if bare:
+            return (f"say what {words.listed([f'connectors/{app}/connector.json' for app in bare])} will give: fill only `gives` (tables, key, columns, types), "
+                    f"with what the steps need. Then: racky pipeline check.{hold}")
+        if any(node.code for node in draft.nodes) and not (root / "samples" / "story.json").is_file():
+            return f"write samples/story.json, invented rows of every source that match each other: racky pipeline guide steps. Then: racky pipeline check.{hold}"
+        if parts := _parts(state, root):
+            return (f"start one subagent for each part that nobody is building, all of them now, in one message: {', '.join(f'{id} ({kind})' for id, kind in parts)}. "
+                    f"The message to each: \"Run racky pipeline brief {parts[0][0]} and do what it says\", with its own part.{hold}")
+        return f"build what is left: racky pipeline check.{hold}"
+
+    def brief(self, call: Call) -> Answer:
+        """O recado inteiro para quem constrói uma parte: o que a pessoa disse chega como ela disse, e não como outro agente lembrou."""
+        name = self._name(call)
+        root, node, state = self._root(name), self._node(name, call.words[0]), self._state(name)
+        draft, seen = state.look.draft, state.look
+        kind, folder = _builder(root, node), node.code.rpartition("/")[0] if node.code else f"connectors/{node.connector}"
+        if not kind:
+            raise Problem(f"{node.id} comes with Racky: there is nothing to write. Its settings: racky pipeline show {node.id}")
+        lines = [f"You build {node.id}{f' ({node.title})' if node.title else ''} in the pipeline {name}, as a {kind}. Do it now, to the end.",
+                 f"You own {root}/{folder}/ and change nothing outside it."]
+        if seen.link.asked:
+            lines += ["", f"The person asked: {json.dumps(words.short(seen.link.asked, WHOLE), ensure_ascii=False)}"]
+        if answered := _answers(look.questions(seen.lines)):
+            lines += ["", "The person answered:", *answered]
+        lines += ["", "What is drawn around it:"]
+        for one in draft.nodes:
+            if one.id == node.id or one.id in draft.upstream(node.id) or node.id in draft.upstream(one.id):
+                gives = "; ".join(f"{table}: {', '.join(columns)}" for table, columns in _gives(draft, one).items())
+                lines.append(f"- {one.id}{' (yours)' if one.id == node.id else ''}: {one.kind}{f', {one.connector}' if one.connector else ''}{f', after {words.listed(list(one.after))}' if one.after else ''}"
+                             f"{f'. {one.text}' if one.text else ''}{f'. Gives {gives}' if gives else ''}{f'. Its table has one row for each {words.listed(list(one.key))}' if one.kind == 'destination' and one.key else ''}")
+                if came := _came(seen, one.id):
+                    lines.append(f"  Its real page: {OUTSIDE} {came}")
+        story = (root / "samples" / "story.json").is_file()
+        if node.code:
+            lines += ["", f"Write {node.code}, with the function {node.function or node.id.replace('-', '_')} in it. First read: racky pipeline guide steps, racky pipeline guide modes" + (", racky pipeline guide alerts" if draft.alerts else ""),
+                      f"{'samples/story.json has' if story else 'samples/story.json is not written yet and is not yours: say it in your report. It will have'} the invented rows of every source.",
+                      f"Done when racky pipeline test --until {node.id} passes and every column of its rows is right."]
+        else:
+            site = kind == "racky-pipeline-scraper"
+            lines += ["", f"First read: racky pipeline guide connector{' and racky pipeline guide site' if site else ''}",
+                      "`gives` in connector.json is agreed with the other parts: do not rename its columns. One that cannot exist goes in your report." if _gives(draft, node) else
+                      f"`gives` in connector.json is still empty: fill it, with the tables {words.listed(list(node.tables))}." if node.tables else "`gives` in connector.json is still empty: fill it.",
+                      *(["The orders, codes and dates of your samples are the ones in samples/story.json, so that they match."] if story else []),
+                      f"See the pages: racky pipeline site {node.id} <address>" if site else
+                      f"Read the official documentation at the address the person gave, or find it. A page that your web tool does not open: racky pipeline site {node.id} <address>",
+                      f"Done when both pass: racky pipeline connector check {node.connector} and racky pipeline connector try {node.connector}"]
+        lines += ["", "Your report: the last lines of what you ran, what is missing, doubts for the person."]
+        return Answer("\n".join(lines), data={"node": node.id, "type": kind, "folder": str(root / folder)})
+
     def _green(self, seen: Look) -> bool:
         last = next((line for line in reversed(seen.lines) if line["kind"] == "test"), None)
-        return last is not None and last["ok"] and last["print"] == self.parts.agents.digest(seen.name)
+        return last is not None and last["ok"] and last["print"] == self.parts.agents.digest(seen.name) and not self._apart(seen.name)
+
+    def _apart(self, name: str) -> list[str]:
+        """Uma página de verdade pode chegar depois do teste, e mostrar que os códigos não são iguais."""
+        try:
+            return codes.apart(json.loads((self._root(name) / "samples/story.json").read_text("utf-8")), self.parts.store.of(name).codes)
+        except (OSError, ValueError):
+            return []
 
     # Com a pessoa -----------------------------------------------------------------------------------------------------------------------
     def ask(self, call: Call) -> Answer:
@@ -459,7 +537,7 @@ class Cli:
         line, answer = next(((line, answer) for line, answer in look.questions(self.parts.store.of(name).lines("build.jsonl"))
                              if line["id"] == id), ({"options": options}, None))
         if answer is not None:
-            text = f"The person already answered this: {words.short(answer, 2000)}"
+            text = f"The person already answered this: {words.short(answer, WHOLE)}"
         elif line["options"]:
             text = f"On the person's screen. Go on now with your first option, \"{line['options'][0]}\". If the person chooses another one, Racky tells you."
         else:
@@ -586,13 +664,14 @@ class Cli:
         def work() -> tuple[Report, bool]:
             report = self.parts.harness.connector(self._root(name), app, live=access)
             same = _print(folder) == before[0]
-            if report.ok and same:   # a prova vale só para os arquivos que rodaram
+            if report.ok and same and (not live or any(report.rows.values())):   # a prova vale só para os arquivos que rodaram, e nenhuma linha não prova nada
                 self.parts.agents.proved(name, node.id if live and node else app, "real test" if live else "sample test", _summary(report))
             return report, same
         report, same = self._wait(key, work, f"Still trying {app}.")
         if not same:
             raise Still(f"connectors/{app}/ changed while it was being tried, so this proves nothing.")
-        end = "" if not report.ok else f"\n{app} reads real data." if live else (f"\n{app} works with its samples. Racky reads real data after the person "
+        end = "" if not report.ok else (f"\n{app} reads real data." if any(report.rows.values()) else f"\n{app} answered and gave no row, which proves nothing yet. "
+                                        "Right only if the app is empty.") if live else (f"\n{app} works with its samples. Racky reads real data after the person "
                                                                                  f"signs in.") if node is None or node.connection else \
             f"\n{app} works with its samples. It needs no sign-in, so you can see real data now: racky pipeline connector try {app} --live"
         return Answer(report.text.rstrip() + end, 0 if report.ok else 1, _reported(report))
@@ -617,6 +696,8 @@ class Cli:
         name, address = self._name(call), call.words[1]
         node = self._node(name, call.words[0])
         connector = self._draft(name).connectors.get(node.connector or "")
+        if (connector is None or connector.folder is None) and _builder(self._root(name), node):
+            raise Problem(f"connectors/{node.connector}/connector.json has something wrong, and until it is right no page opens. See what: racky pipeline connector check {node.connector}")
         if connector is None or connector.folder is None:
             raise Problem(f"{node.id} has no connector yet. Create it: "
                           f"racky pipeline connector new {node.connector or node.id} --site {words.short(address, 200)}")
@@ -626,7 +707,7 @@ class Cli:
                                                                                for text in said):
             raise Problem(f"{words.middle(host, 80)} is not in \"hosts\" of connectors/{connector.app}/connector.json "
                           f"({', '.join(connector.hosts) or 'none yet'}). Add it there if it belongs to this site.")
-        if node.connection:
+        if node.connection and "session" in connector.auth:
             self._access(name, node)
         report = self._wait(f"site:{name}:{node.id}:{address}", lambda: self.parts.computers.site(name, node.id, address), "Still opening the page.")
         return Answer(f"{OUTSIDE}\n{report.text}", 0 if report.ok else 1, _reported(report))
@@ -688,7 +769,8 @@ class Cli:
         story = self._story(root, call["--story"]) if call["--story"] else None
         self._told(state, until, story or root / "samples" / "story.json")
         before = self.parts.agents.digest(name)
-        key = f"test:{name}:{until}:{digest({'files': before.encode(), 'story': story.read_bytes() if story else b''})}"
+        key = f"test:{name}:{until}:{digest({'files': before.encode(), 'story': story.read_bytes() if story else b'',
+                                                 'codes': json.dumps(self.parts.store.of(name).codes, sort_keys=True).encode()})}"
 
         def work() -> tuple[Report, bool]:
             report = self.parts.harness.story(root, until=until, story=story)
@@ -734,6 +816,8 @@ class Cli:
             raise Problem("Not ready for a plan yet:\n" + "\n".join(f"- {line}" for line in left[:20]))
         if not state.look.draft.nodes:
             raise Problem("Nothing is drawn yet: racky pipeline guide pipeline")
+        if wrong := self._apart(name):
+            raise Problem("Real rows came after the last test, and they do not match:\n" + "\n".join(f"- {line}" for line in wrong))
         if not self._green(state.look):
             raise Problem(f"The person only approves what passed as it is now. Last whole test: {self._tested(state.look)}. Run: racky pipeline test")
         self.parts.agents.commit(name, "Ready for a plan")
@@ -755,7 +839,8 @@ class Cli:
         lines = [f"{title} {PLACED[plan.place]}" + (f", account {plan.account.name}, {plan.region}" if plan.place != "mac" else "") + ".",
                  *(f"- {one.service} {one.name}: {one.detail}" + (f" ({DOES.get(one.change, one.change)})" if one.change != "create" else "")
                    + (" (open to the internet)" if one.public else "") for one in plan.items),
-                 *([f"Cost: {plan.cost}"] if plan.cost else []), *(f"Careful: {one}" for one in [*plan.warnings, *made.undoes])]
+                 *([f"Cost: {plan.cost}"] if plan.cost else []), *(f"Careful: {one}" for one in [*plan.warnings, *made.undoes]),
+                 *(f"Only the person can do this, with the button on their screen: {one['text']}" for one in plan.steps)]
         if made.missing:
             lines.append(f"Sign-ins still missing: {', '.join(made.missing)}. The person signs in and approves in one go.")
         lines.append("Nothing changes until the person approves, now or tomorrow. " + END)
@@ -843,9 +928,6 @@ class Cli:
         return Answer("\n".join(lines), data={"id": id, **{what: one[what] for what in ("node", "kind", "title", "text", "state", "waiting") if what in one}})
 
     # Conserto ---------------------------------------------------------------------------------------------------------------------------
-    def _repairs(self, name: str) -> Path:
-        return self.parts.store.of(name).folder / "repairs"
-
     def _repair(self, call: Call) -> tuple[str, Repair]:
         """O id que `fix start` deu, ou o do que quebrou."""
         id = call.words[0]
@@ -868,7 +950,7 @@ class Cli:
                           + ("Broken now: " + ", ".join(seen.open) if seen and seen.open else "racky pipeline show <name> gives the id of what broke."))
         made = self._wait(f"fix start:{name}:{id}", lambda: self.parts.fix.start(name, id, self.parts.store.of(name).link.agent),
                           "Still collecting the evidence.")
-        folder = self._repairs(name) / made.id
+        folder = look.repairing(self.parts.store.of(name), made)
         files = sorted(file.relative_to(folder).as_posix() for file in (folder / "evidence").rglob("*") if file.is_file())
         lines = [f"Fix {made.id} of {made.node}, in {name}.", f"Change only the copy of the code that is running: {folder / 'code'}",
                  f"What happened, to read first: {folder / 'evidence'}", *(f"- {file}" for file in files[:40]),
@@ -877,7 +959,7 @@ class Cli:
 
     def fix_try(self, call: Call) -> Answer:
         name, one = self._repair(call)
-        report = self._wait(f"fix try:{name}:{one.id}:{_print(self._repairs(name) / one.id / 'code')}", lambda: self.parts.fix.attempt(name, one.id),
+        report = self._wait(f"fix try:{name}:{one.id}:{_print(look.repairing(self.parts.store.of(name), one) / 'code')}", lambda: self.parts.fix.attempt(name, one.id),
                             "Still trying the fix.")
         after = (f'\nNext: racky pipeline fix propose {one.id} --says "<one sentence for the person: '
                  f'what changed and what you did>"') if report.ok else f"\nNot fixed yet. Change the code and run again: racky pipeline fix try {one.id}"
@@ -889,7 +971,7 @@ class Cli:
         if not says:
             raise Wrong(f'Say it to the person in one sentence: racky pipeline fix propose {one.id} --says "The site moved its prices to another page. '
                         f'Racky reads them there now."')
-        made = self._wait(f"fix propose:{name}:{one.id}:{_print(self._repairs(name) / one.id / 'code')}", lambda: self.parts.fix.propose(name, one.id, says),
+        made = self._wait(f"fix propose:{name}:{one.id}:{_print(look.repairing(self.parts.store.of(name), one) / 'code')}", lambda: self.parts.fix.propose(name, one.id, says),
                           "Still preparing the fix.")
         done = "The fix is running: the person lets Racky use fixes that pass every check." if made.state == "applied" else \
             "The fix is on the person's screen. It runs after the person approves."
@@ -1049,6 +1131,7 @@ COMMANDS: dict[str, Command] = {
     "ask": Command(Cli.ask, 'ask "<question>" [--options "A|B"] [--node <node>]', "Asks the person, on the screen. The first option is yours.",
                    'ask "When is an order late?" --options "Not delivered by the promised date|Not shipped after 2 days"',
                    {"--options": "the options, with | between them", "--node": "a node"}, 1, MANY),
+    "brief": Command(Cli.brief, "brief <node>", "Everything that who builds one part needs to know. The subagent runs it first.", "brief shop", least=1),
     "connector new": Command(Cli.connector_new, "connector new <app> [--site <address>]",
                              "Creates connectors/<app>/. For an app Racky has, a copy of its connector.",
                              "connector new carrier --site https://portal.example.com/shipments", {"--site": "an address"}, 1),
@@ -1167,6 +1250,54 @@ def _problems(folder: Path) -> list[model.Problem]:
 
 def _of(draft: model.Pipeline, id: str) -> Node | None:
     return next((node for node in draft.nodes if node.id == id), None)
+
+
+def _answers(asked: Iterable[tuple[Mapping[str, Any], str | None]]) -> list[str]:
+    """O que a pessoa respondeu, inteiro. A mesma resposta a várias perguntas aparece uma vez."""
+    found: dict[str, list[str]] = {}
+    for line, answer in asked:
+        if answer is not None:
+            found.setdefault(answer, []).append(json.dumps(words.short(line["text"], 300), ensure_ascii=False))
+    return [f"- {', '.join(texts)}: {words.short(answer, WHOLE)}" for answer, texts in found.items()]
+
+
+def _came(seen: Look, id: str) -> str:
+    """Os nomes das colunas que a primeira página de verdade trouxe dentro da linha."""
+    return next((line["inside"] for line in reversed(seen.lines) if line["kind"] == "came" and line["node"] == id and line.get("inside")), "")
+
+
+def _builder(root: Path, node: Node) -> str:
+    """Quem escreve este nó, ou "" quando ele vem com o Racky. Quem diz é a pasta: um connector.json com um campo errado não entra no rascunho."""
+    if node.code:
+        return "racky-pipeline-steps"
+    if not node.connector or not (folder := look.within(root, f"connectors/{node.connector}")) or not folder.is_dir():
+        return ""
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        if json.loads((folder / "connector.json").read_text("utf-8")).get("kind") == "site":
+            return "racky-pipeline-scraper"
+    return "racky-pipeline-connector"
+
+
+def _bare(draft: model.Pipeline, node: Node) -> bool:
+    """O conector dele foi criado e ainda não disse que tabelas dá."""
+    connector = draft.connectors.get(node.connector or "")
+    return connector is not None and connector.folder is not None and not connector.ours and not connector.gives and connector.writes is None
+
+
+def _gives(draft: model.Pipeline, node: Node) -> dict[str, list[str]]:
+    connector = draft.connectors.get(node.connector or "") if node.kind == "source" else None
+    if connector is None:
+        return {}
+    return {table: list(dict.fromkeys([*connector.gives[table].get("fields", {}), *node.add.get(table, {})])) for table in node.tables or connector.gives if table in connector.gives}
+
+
+def _parts(state: State, root: Path) -> list[tuple[str, str]]:
+    """O que falta e se constrói, um por pasta: dois passos do mesmo lugar são de um subagente só."""
+    draft, found = state.look.draft, {}
+    for node in draft.nodes:
+        if node.id in state.build and (kind := _builder(root, node)):
+            found.setdefault(node.code.rpartition("/")[0] if node.code else node.connector, (node.id, kind))
+    return list(found.values())
 
 
 def _broken(id: str, one: Mapping[str, Any]) -> str:

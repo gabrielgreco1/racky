@@ -9,11 +9,11 @@ from collections.abc import Iterator, Mapping
 from typing import Any
 
 from racky.engine.opening import GOODBYE
-from racky.places.aws import ports, record
+from racky.places.aws import ports, record, retention
 from racky.places.aws.api import Refused
 from racky.places.aws.cloudformation import EVERY, Done, Live, Stacks
 from racky.places.aws.session import Session, sentence, together
-from racky.places.aws.template import listed, many
+from racky.places.aws.template import CLOSED, SLOW, listed, many
 from racky.places.base import Deployment, Item, NotApproved, Plan, Save, Say, SignInNeeded
 from racky.ports import Jobs, Place, PlaceError
 
@@ -108,6 +108,10 @@ class Removal:
     def _warnings(self, held: Live | None, app: Live | None, data: bool) -> Iterator[str]:
         if app and any(row["public"] for row in app.rows):
             yield "The public address closes for good. Apps that still send events to it will get errors."
+        if app and any(row["detail"] == CLOSED for row in app.rows):
+            yield SLOW
+        if app and "Think" in app.resources:
+            yield retention.STAYS
         for hook in self._hooks:
             if hook["hand"]:
                 where = hook["app"] if hook["link"] else "the app that sends it"

@@ -26,14 +26,14 @@ from pathlib import Path
 from typing import Any
 
 from racky import http, model
-from racky.control import words
+from racky.control import away, words
 from racky.control.folder import ASKED, DESIGN, LIBRARY, OURS, READY, inside, node_at, put, rewritten, shown, spread, theirs, unzipped, wanted, write
 from racky.control.gate import Who
 from racky.control.jobs import PATIENCE, Job
 from racky.control.parts import Doc, Files, Parts
 from racky.control.server import Problem
 from racky.control.store import Change, Shelf, Version, save
-from racky.engine import swap
+from racky.engine import asks, swap
 from racky.model import Node, Pipeline
 from racky.places import package
 from racky.places.base import Approval
@@ -51,6 +51,7 @@ _PEOPLE = ("app", "web")
 # O que `settings` pode mudar num nó. O resto (código, ligações, conta) muda por outra porta
 _FIELDS = ("title", "text", "start", "config", "tables", "rules", "when", "key", "how", "tries", "timeout")
 _WHOLE = ("zone", "client", "about", "limits.events_per_day", "limits.repair_usd_per_day")
+_CALLED = {"repair_usd_per_day": "Fix with this Mac closed", "events_per_day": "Events a day"}     # como a tela chama o campo
 _NUMBERS = ("limits.events_per_day", "limits.repair_usd_per_day", "tries", "timeout")
 
 
@@ -217,6 +218,11 @@ class Changes:
             self._publish(name, shelf, base, content, by=by, kind=change.kind, why=_line(change.title, change.why), node=change.node, change=change)
         if approval is None:
             shelf.who("auto", "fix.approve", fix=id, hash=change.sha256)
+        elif change.kind == "fix":
+            try:
+                self._ask(name, lambda auto: asks.drop(auto, change.node))
+            except PlaceError as error:          # o código já vale: o próximo só espera a pessoa mais uma vez
+                self._parts.log.info("The next fix of %s still waits for the person: %s", change.node, error)
         waited = ""
         try:
             self._use(name, change)
@@ -246,7 +252,7 @@ class Changes:
         live = self.live(name)
         today = [version for version in self._parts.store.of(name).versions if version.by in ("auto", "cloud")
                  and words.day(version.at, self._parts.now(), live.zone if live else "UTC") == "today"]
-        waits = (change.auto or change.kind != "fix" and "it is not a fix" or not (on and on.data.get("on")) and "fixing without asking is off"
+        waits = (change.auto or asks.went_back(self._parts.watch.place(name).state, change.node, change.incident) and asks.WENT_BACK or change.kind != "fix" and "it is not a fix" or not (on and on.data.get("on")) and "fixing without asking is off"
                  or change.hosts and "it sends data to a new address" or len(change.files) != 1 and "it changes more than one file"
                  or not (change.tested and all(one["state"] == "ok" for one in change.tested)) and "not every check passed"
                  or len(today) >= ALONE and f"{ALONE} fixes already went live today")
@@ -270,7 +276,7 @@ class Changes:
         with shelf.turn:
             kept = draft()
             if change:
-                state = "applied" if _who(code) == "auto" else "approved"
+                state = "applied" if _who(code) in ("auto", "cloud") else "approved"
                 shelf.keep(replace(change, state=state))
                 shelf.log("fact", title=f"{'Fix' if change.kind == 'fix' else 'Change'} {state} and live", text=words.short(change.why, 200), tone="ai", node=node)
             if kept:
@@ -341,16 +347,37 @@ class Changes:
         job.say(f"Testing version {found.number}")
         why = f"Back to version {found.number}: {found.why}"
         self._tested(name, found.number, base, content)
+        lost = undone(shelf.versions, _sums(content))
+        self._said_no(name, shelf, lost)
         if not self._fits(shelf, base, content):
             with shelf.turn:
                 self._join(shelf, base, content)
             self._parts.plans.make(name, "person")
             return
-        nodes = {one.node for one in undone(shelf.versions, _sums(content))}         # voltar mexe no que foi desfeito, não no que a versão antiga mexeu
+        nodes = {one.node for one in lost}         # voltar mexe no que foi desfeito, não no que a versão antiga mexeu
         with self._alone(name):
             self._publish(name, shelf, base, content, by=who.level, kind="rollback", why=why, node=nodes.pop() if len(nodes) == 1 else "")
         self._parts.agents.tell(name, f"The person went back to version {found.number}. It is live now, and the folder has it.")
         self._use(name)
+
+    # O que a pessoa desfez não entra de novo sozinho (`engine/asks.py`)
+    def _said_no(self, name: str, shelf: Shelf, lost: Sequence[Version]) -> None:
+        """Antes de voltar: se parar no meio, fica um "não" a mais, e nunca um conserto que entra de novo sem ninguém ver."""
+        state, incidents = self._parts.watch.place(name).state, {change.id: change.incident for change in shelf.changes}
+        found = {(one.node, asks.kind(state, incidents.get(one.change, ""))) for one in lost if one.kind == "fix" and one.by in ("auto", "cloud") and one.node}
+
+        def note(auto: Mapping[str, Any]) -> Mapping[str, Any]:
+            for node, kind in sorted(found):
+                auto = asks.add(auto, node, kind)
+            return auto
+        self._ask(name, note)
+
+    def _ask(self, name: str, change: Callable[[Mapping[str, Any]], Mapping[str, Any]]) -> None:
+        """Desligado não há o que guardar: ligar já é um sim novo."""
+        state = self._parts.watch.place(name).state
+        doc = state.get("meta", "auto_fix")
+        if doc and doc.data.get("on") and (new := change(doc.data)) != doc.data:
+            state.put("meta", "auto_fix", dict(new), expect=doc.version)
 
     def _tested(self, name: str, number: int, base: Files, content: Files) -> None:
         """Só o que depende de fora: passo e conferência dão hoje o mesmo que davam quando a versão era nova; um app pode ter mudado."""
@@ -419,7 +446,7 @@ class Changes:
         look, field = self.live(name), problem.path.rpartition(".")[2]
         app = look.connectors.get(look.node(node).connector) if look and problem.node == node else None
         title = next((one["title"] for one in app.settings if one["name"] == field and one.get("title")), "") if app else ""
-        title = words.short(title or field.replace("_", " ").capitalize(), 60)
+        title = words.short(title or _CALLED.get(field) or field.replace("_", " ").capitalize(), 60)
         return f"Not saved. {title}{' ' if problem.message[:1].islower() else ': '}{problem.message} {problem.hint}".rstrip()
 
     def _edit_draft(self, shelf: Shelf, node: str, values: Mapping[str, Any]) -> str | None:
@@ -470,6 +497,7 @@ class Changes:
             content = self._content(shelf, code)
             written = {version.change for version in shelf.versions}
             change = next((one for one in shelf.changes if one.state in ("ready", "approved", "applied") and one.sha256 == code["sha256"] and one.id not in written), None)
+            ours = change is not None
             kind = change.kind if change else "change" if _who(code) in _PEOPLE else "fix"
             before = shelf.versions[-1] if shelf.versions else None
             base: Files = {}
@@ -478,12 +506,24 @@ class Changes:
                     base = self._content(shelf, {"version": before.version, "sha256": before.sha256})
                 except (Problem, PlaceError) as error:  # sem a base, o que está na pasta fica como está
                     self._parts.log.info("The version before of %s is gone: %s", name, error)
+            if change is None and base and _who(code) == "cloud":
+                change = self._healed(name, shelf, code, base, content)
             self._landed(name, shelf, content, code, kind=kind, node=change.node if change else _only_node(base, content, self._checked(content)), change=change,
                          draft=lambda: self._join(shelf, base, content))
-            if not change and _who(code) not in _PEOPLE:
+            if not ours and _who(code) not in _PEOPLE:
                 shelf.who(_who(code), "fix.approve", version=code["version"])
-        if change:
+        if ours:
             self._use(name, change)
+
+    def _healed(self, name: str, shelf: Shelf, code: Mapping[str, Any], base: Files, content: Files) -> Change:
+        """O conserto que a nuvem pôs no ar sozinha, com a diferença: é o que a pessoa lê quando abre o Racky, e o que ela pode desfazer."""
+        place, old, new = self._parts.watch.place(name), self._checked(base), self._checked(content)
+        fix = away.fixed(place.state, code["sha256"])
+        node = str(fix.get("node") or "") or _only_node(base, content, new)
+        title = next((one.title for one in new.nodes if one.id == node), name)
+        return Change(shelf.new_id("c"), "fix", f"Fix for {words.short(title, 100)}", words.short(str(code.get("why") or ""), 300), "cloud", float(code.get("at") or self._parts.now()),
+                      package.digest(base), code["sha256"], node, "applied", away.tested(place.files, fix) if fix else (),
+                      _differences(base, content, new, node), _new_hosts(old, new), str(fix.get("incident") or ""))
 
     def record(self, name: str, content: Files, *, by: str, why: str, kind: str, change: str = "", node: str = "") -> None:
         shelf, sha256 = self._parts.store.of(name), package.digest(content)

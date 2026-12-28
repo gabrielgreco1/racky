@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from racky import model, values
 from racky.engine import desk, hold, trace
 from racky.engine.books import Tally
+from racky.engine.dates import Woken
 from racky.engine.desk import Batch, Task
 from racky.engine.hands import Trouble
 from racky.engine.intake import Came, Intake, Unit, joined, named, passes
@@ -57,27 +58,29 @@ class Live:
         engine, started = self._engine, time.monotonic()
         tally = Tally(engine.kit.day())
         there = [task for task in mine if not task.repeat]
-        intake = Intake(engine, source, tally, deadline)
+        woken = Woken(engine, source) if source.code else None      # não é uma fonte: é um passo que pediu linhas de volta
+        intake = woken or Intake(engine, source, tally, deadline)
         opened = intake.open(there)
         if intake.short and engine.swap.old():
             return self._anew(mine, batch)
         came = opened
-        if source.kind == "source":
+        if isinstance(intake, Intake) and source.kind == "source":
             opened = intake.unseen(opened)
         units = {id(task): some for task, (some, _) in zip(there, opened)}
         rows = [row for _, some in opened for row in some]
         new = {id(row) for row in rows}
         fill = [row for task, (_, some) in zip(there, came) for row in some if source.keep and task.message.body.get("fill") and id(row) not in new]
         waits = source.kind == "source" and engine.pipeline.mode == "runs"
-        if source.keep and not waits:
+        if isinstance(intake, Intake) and source.keep and not waits:
             intake.keep([*fill, *rows])  # `fill`: o que já passou antes de a fonte ter `keep` só entra na tabela guardada
-        rows, out = [row for row in rows if not row.units[0].trouble and passes(source, row.data)], {}
+        rows, out = [row for row in rows if not row.units[0].trouble and (woken or passes(source, row.data))], {}
         if waits:
             engine.runs.expect(source, rows)
         else:
-            walk = Walk(engine, source, rows, tally, deadline)
+            walk = woken.walk(rows, tally, deadline) if woken else Walk(engine, source, rows, tally, deadline)
             walk.run()
             tally.data["staged"], out = sorted(engine.landing.deliver(batch, walk)), walk.out
+            engine.dates.note(walk)
         if any(unit.trouble for some in units.values() for unit in some) and engine.swap.old():
             return self._anew(mine, batch)
         for task in mine:
@@ -93,7 +96,8 @@ class Live:
         if any(task.message.body["t"] == "event" for task in there):
             more |= {"door": "", "heard": engine.now()}  # aviso aceito e trabalhado: o app conhece o endereço, e a prova de onde ele veio funciona
         rows = sum(len(unit.came) for unit in fine if not unit.task.message.body.get("probe"))
-        tally.node(source.id, engine.now(), rows=rows, seconds=time.monotonic() - started, calls=len(there), **more)
+        if not woken:   # o passo já se contou no caminho
+            tally.node(source.id, engine.now(), rows=rows, seconds=time.monotonic() - started, calls=len(there), **more)
         return set(tally.data["staged"]) if engine.desk.close(batch, mine, tally.data) else set()
 
     def _anew(self, mine: list[Task], batch: Batch) -> set[str]:
@@ -239,7 +243,7 @@ class Live:
     def _name(self, source: model.Node, unit: Unit) -> str:
         """Quem ficou esperando: "Order 5931"."""
         one = unit.read or next(iter(unit.came), None)
-        return named(self._engine.pipeline.connectors[source.connector or ""], one) if one else ""
+        return named(self._engine.pipeline.connectors[source.connector or ""], one) if one and source.connector else ""
 
 
 def _place(source: model.Node, task: Task, now: float) -> str:

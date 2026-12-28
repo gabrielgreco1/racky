@@ -14,8 +14,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from racky.model import Connector, Pipeline
-from racky.places import package
-from racky.places.aws import cost, packages, ports, template
+from racky.places import package, repair
+from racky.places.aws import cost, packages, ports, retention, template
 from racky.places.aws.cloudformation import Live, Stacks
 from racky.places.aws.session import HOME, Cli, Refusal, Session, together
 from racky.places.aws.template import many
@@ -37,6 +37,7 @@ class Seen:
     networks: int
     runs: str | None         # o SHA-256 do código que vale agora, da ficha `meta/code`
     closes: str              # o dia em que a AWS fecha uma conta do plano grátis; vazio nas outras
+    retention: str           # `retention.look`; vazio sem o conserto
 
 
 def plan(session: Session, pipeline: Pipeline, account: Account, current: Deployment | None, content: dict[str, bytes]) -> tuple[Plan, Seen]:
@@ -57,29 +58,32 @@ def plan(session: Session, pipeline: Pipeline, account: Account, current: Deploy
     price, sha256 = cost.price(pipeline, here.memory / 1024, here.events), package.digest(content)
     code = _code(pipeline, content, seen, sha256)
     items = [*_rows(stacks[0], seen.data), *_rows(stacks[1], seen.app), *_secrets(pipeline, seen),
-             *(_stack(stack, live) for stack, live in zip(stacks, (seen.data, seen.app), strict=True))]
+             *(_stack(stack, live) for stack, live in zip(stacks, (seen.data, seen.app), strict=True)),
+             *retention.row(seen.retention)]
     only_code = code.change == "update" and all(item.change == "keep" for item in items)
     warnings = tuple(_warnings(here, seen, current, price, items))
     files = {} if only_code else {f"{stack.name}.json": stack.body() for stack in stacks}
     return Plan("aws", pipeline.name, account, region, sha256[:12], (code,) if only_code else (*items, code), price.words, warnings,
-                does="code" if only_code else "create", files=files, facts={"runs": seen.runs}, code=sha256), seen
+                does="code" if only_code else "create", files=files, facts={"runs": seen.runs}, code=sha256,
+                steps=tuple(_steps(here, seen))), seen
 
 
 def look(session: Session, cli: Cli, account: Account, pipeline: Pipeline) -> Seen:
     stacks = Stacks(cli, session.now, session.sleep)
-    long = any(node.runs != "function" for node in pipeline.nodes)
-    data, app, stored, limits, networks, closes = together([
+    repairs = repair.cap(pipeline) > 0
+    network = repairs or any(node.runs != "function" for node in pipeline.nodes)
+    data, app, stored, limits, networks, closes, kept = together([
         lambda: stacks.look(f"racky-{pipeline.name}-data"), lambda: stacks.look(f"racky-{pipeline.name}-app"),
         lambda: cli.sign_ins(pipeline.name), lambda: cli.ask("lambda", "get-account-settings")["AccountLimit"],
-        lambda: len(cli.ask("ec2", "describe-vpcs")["Vpcs"]) if long else 0,
-        lambda: _closes(session.cli(account, HOME))])
+        lambda: len(cli.ask("ec2", "describe-vpcs")["Vpcs"]) if network else 0,
+        lambda: _closes(session.cli(account, HOME)), lambda: retention.look(cli) if repairs else ""])
     for live in (data, app):
         if live:
             live.check(ports.labels(pipeline.name))
             if live.broken:
                 raise PlaceError("AWS stopped in the middle of this pipeline before. Remove the pipeline, then create it again.")
     code = ports.DynamoState(session.access(account, cli.region), data.names["table"], session.now).get("meta", "code") if data else None
-    return Seen(data, app, stored, limits["UnreservedConcurrentExecutions"], networks, code.data["sha256"] if code else None, closes)
+    return Seen(data, app, stored, limits["UnreservedConcurrentExecutions"], networks, code.data["sha256"] if code else None, closes, kept)
 
 
 def _allowed(account: Account, region: str, current: Deployment | None) -> None:
@@ -171,6 +175,12 @@ def _warnings(here: template.Here, seen: Seen, current: Deployment | None, price
             yield f"The public address of {item.name} closes for good. Apps that still send events to it will get errors."
         elif item.change == "delete" and (item.keeps or item.service == "Parameter Store"):
             yield f"{item.service} {item.name} is erased for good."
+        elif item.change == "delete" and item.service == "VPC" and item.name.endswith("-judge"):
+            yield template.SLOW
+    if here.repairs:
+        yield repair.promise(here.pipeline)
+        yield repair.ALONE
+        yield from retention.warnings(seen.retention, here.region)
     for one in here.folders:
         does, which = "read and write" if one.writes else "read", f"files that begin with {one.start}" if one.start else "every file"
         yield f"{one.who} has no key of its own, so this pipeline gets to {does} {which} in your bucket {one.bucket}."
@@ -183,6 +193,15 @@ def _warnings(here: template.Here, seen: Seen, current: Deployment | None, price
         yield "The files and the table this pipeline had before are still in the account. It starts again from them."
     if not here.room:
         yield "This account runs few functions at a time, so many events at once wait in the queue. Service Quotas in AWS can raise it."
-    if here.long and seen.networks >= _NETWORKS and not (seen.app and "Network" in seen.app.resources):
+    new = {*(["Network"] if here.long else []), *(["JudgeNetwork"] if here.repairs else [])} - set(seen.app.resources if seen.app else ())
+    if new and seen.networks + len(new) > _NETWORKS:
         yield (f"This account has {seen.networks} networks in {here.region}, and AWS usually stops at {_NETWORKS}. "
                "Service Quotas in AWS can raise it.")
+
+
+def _steps(here: template.Here, seen: Seen) -> Iterator[dict[str, str]]:
+    """Os termos do modelo só a pessoa pode aceitar, e a AWS os dá por aceitos na primeira mensagem dela."""
+    yield from retention.steps(seen.retention)
+    if here.repairs and not (seen.app and "Think" in seen.app.resources):
+        yield {"title": "Open Amazon Bedrock", "url": f"https://console.aws.amazon.com/bedrock/home?region={here.region}",
+               "text": f"Before the first fix, open {repair.TITLE} in the model catalog and send it one message. That accepts its terms."}

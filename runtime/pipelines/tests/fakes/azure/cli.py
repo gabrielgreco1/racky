@@ -183,6 +183,9 @@ class Cli:
 
     def _resource_delete(self, options: dict[str, Any]) -> None:
         for id in options["--ids"]:
+            others = self.cloud.account.resources.values()
+            if any(one.get("properties", {}).get("environmentId", "").lower() == id.lower() for one in others):
+                raise Refused(409, "ManagedEnvironmentNotEmpty", "The environment still has jobs in it.")
             self.cloud.account.delete(id)
 
     def _role_assignment_delete(self, options: dict[str, Any]) -> None:
@@ -190,6 +193,10 @@ class Cli:
             self.cloud.account.delete(id)
 
     def _rest(self, options: dict[str, Any]) -> Any:
+        role = re.fullmatch(rf"https://management\.azure\.com((/subscriptions/.+)?/providers/Microsoft\.Authorization/"
+                            r"(roleAssignments|roleDefinitions)/[0-9a-f-]{36})\?api-version=2022-04-01", options["--url"])
+        if role:
+            return self._permission(role[1], role[3], options)
         found = re.fullmatch(rf"https://management\.azure\.com({account.HOME}/resourceGroups/[^/]+)"
                              r"/providers/Microsoft\.Consumption/budgets/([^/?]+)\?api-version=2023-11-01", options["--url"])
         assert found and options["--method"] in ("put", "delete"), options
@@ -201,8 +208,14 @@ class Cli:
         self.cloud.account.budgets[found[2]] = json.loads(body)["properties"]
         return {"name": found[2]}
 
-    @staticmethod
-    def _parameters(options: dict[str, Any]) -> dict[str, Any]:
+    def _permission(self, id: str, kind: str, options: dict[str, Any]) -> None:
+        if kind == "roleDefinitions":
+            assert options["--method"] == "delete", options
+            return self.cloud.account.drop_role(id)
+        assert options["--method"] == "put", options
+        return self.cloud.account.allow(id, json.loads(Path(options["--body"].removeprefix("@")).read_text(encoding="utf-8"))["properties"])
+
+    def _parameters(self, options: dict[str, Any]) -> dict[str, Any]:
         """O `az` recusa um molde que não sabe ler. Pasta e arquivo são só da pessoa enquanto existem."""
         template = json.loads(Path(options["--template-file"]).read_text(encoding="utf-8"))
         path = Path(options["--parameters"].removeprefix("@"))
@@ -211,6 +224,7 @@ class Cli:
         needed = {name for name, one in template["parameters"].items() if "defaultValue" not in one and not one.get("nullable")}
         if not needed <= set(given) <= set(template["parameters"]):
             raise Refused(400, "InvalidTemplate", f"parameters {sorted(given)} do not match {sorted(template['parameters'])}")
+        self.cloud.account.template = template
         return given
 
 

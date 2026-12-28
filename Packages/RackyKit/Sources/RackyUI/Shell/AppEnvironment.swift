@@ -428,7 +428,8 @@ public final class AppEnvironment {
         rightPanel.toasts = toasts
         // Clique que falhou: toast de erro com o motivo (antes o botão não fazia nada e ninguém sabia por quê).
         registry.onUIFailure = { [toasts] id, name, message in
-            toasts.show(kind: .error, title: String(localized: "\(name ?? id.spec.label) didn't work", bundle: .module), detail: message)
+            let seconds = id.rawValue.hasPrefix("pipelines.") ? Self.pipelineRefusal : ToastCenter.defaultDuration(kind: .error, hasUndo: false)
+            toasts.show(kind: .error, title: String(localized: "\(name ?? id.spec.label) didn't work", bundle: .module), detail: message, duration: seconds)
         }
         files.toasts = toasts
         files.externalOpen = { [openIn] url, target in

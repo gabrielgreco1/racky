@@ -195,6 +195,10 @@ import Testing
         let said = #"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","content":[{"type":"Text","text":"Reading the site."}]}}}"#
         #expect(read([started, said]) == turn(true, "Reading the site."))
         #expect(read([started, said, #"{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Done."}}"#]) == turn(false, "Done."))
+        let limit = #"{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":null,"error":{"message":"You’ve hit your usage limit.","codex_error_info":"usage_limit_exceeded"}}}"#
+        let stopped = read([started, said, limit])
+        #expect(!stopped.working && stopped.trouble == "You’ve hit your usage limit.")
+        #expect(read([started, limit, started]).trouble.isEmpty)
         #expect(read([started, said, #"{"type":"event_msg","payload":{"type":"turn_aborted"}}"#]) == turn(false, "Reading the site."))
         #expect(read([#"{"type":"event_msg","payload":{"type":"user_message","message":"go"}}"#, #"{"type":"event_msg","payload":{"type":"agent_message","message":"Old."}}"#]) == turn(true, "Old."))
         #expect(read([#"{"type":"response_item","payload":{"type":"event_msg"}}"#, #"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"Reasoning"}}}"#, "{", "null"]) == CodexTurn())

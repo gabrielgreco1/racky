@@ -92,7 +92,7 @@ class Late(Alerting):
         world.minutes(40)
         told = sorted(self.notices(world), key=len)
         self.assertEqual((len(told), told[0]), (2, "Order 99 is late."))
-        self.assertRegex(told[1], r"^8 rows in .+: Order \d is late; Order \d is late; Order \d is late; and 5 more$")
+        self.assertRegex(told[1], r"^8 alerts\n(Order \d is late\.\n){3}and 5 more$")
         self.assertEqual({one["count"] for one in world.state.dump("notice").values()}, {1, 8})
 
     def test_a_new_alert_reads_what_was_there_once_and_says_it_in_one_message(self):
@@ -103,7 +103,7 @@ class Late(Alerting):
         world._more["alerts"] = alert()
         world.restart()
         world.minutes(12)  # aqui o código não troca de versão: quem vê o aviso novo é a olhada inteira de cada 10 minutos
-        self.assertEqual(self.notices(world), ["3 rows in Box: Order 0 is late; Order 1 is late; Order 2 is late"])
+        self.assertEqual(self.notices(world), ["3 alerts\nOrder 0 is late\nOrder 1 is late\nOrder 2 is late"])
         reads = world.faults.names["state.list"]
         world.minutes(5)
         self.assertLess(world.faults.names["state.list"] - reads, 60)
@@ -163,8 +163,8 @@ class Rough(Alerting):
         world.engine.tick()
         world.settle()
         world.engine.tick()
-        calls, told = world.faults.calls, ["2 rows in Box: Order 7 is late; Order 8 is late"]
-        self.assertEqual((self.notices(world), said.all()), (told, told))
+        calls, told = world.faults.calls, ["2 alerts", "Order 7 is late", "Order 8 is late"]
+        self.assertEqual((self.notices(world), said.all()), (["\n".join(told)], told))
         for how in ("fail", "lost", "crash", "crash_after"):
             for call in range(1, calls + 1):
                 with self.subTest(how=how, call=call):
@@ -182,7 +182,7 @@ class Rough(Alerting):
                             world.clock.pass_time(60)
                     with contextlib.suppress(Unavailable):
                         world.minutes(12)
-                    self.assertEqual(self.notices(world), told)
+                    self.assertEqual(self.notices(world), ["\n".join(told)])
                     doubt = [one for one in world.feed() if one["text"].startswith("May not have been sent")]
                     # saiu e a ficha não pôde ser gravada: na dúvida a faixa diz, e ninguém ouve duas vezes. Não sair, só se o processo morreu
                     self.assertIn((said.all(), len(doubt)), [(told, 0), (told, 1), *([([], 1)] if how.startswith("crash") else [])])

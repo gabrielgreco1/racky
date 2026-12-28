@@ -140,7 +140,7 @@ class Host:
                 (at / name).write_bytes(data)
             given = {one["name"]: one["value"] for one in self.site["properties"]["siteConfig"]["appSettings"]}
             env = {**{name: value for name, value in self.cloud.identity.items() if name != "AZURE_CLIENT_ID"}, **given,
-                   "RACKY_VERSION": content["version.txt"].decode()}
+                   **entry.fixes(at), "RACKY_VERSION": content["version.txt"].decode()}
             self._open[process] = self.start(at, env)
         return self._open[process]
 

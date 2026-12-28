@@ -42,6 +42,7 @@ class FakeCli:
         self.profiles: dict[str, dict[str, str]] = {"acme": {"region": REGION}}
         self.free, self.networks, self.count = 1000, 1, 0
         self.closes = ""                               # o dia em que a AWS fecha a conta, no plano grátis
+        self.retention = "inherit"                     # o que a conta deixa a Bedrock guardar, nesta região
         self.wheels: dict[str, str] = {}               # os arquivos que o `uv` instala
         self.wanted = ("shop-acme", "sheet-acme")      # os logins que o pipeline usa
 
@@ -143,6 +144,15 @@ class FakeCli:
         plan = {"accountPlanType": "FREE", "accountPlanRemainingCredits": {"amount": 104.0, "unit": "USD"},
                 "accountPlanExpirationDate": self.closes} if self.closes else {"accountPlanType": "PAID"}
         return {"accountId": ACCOUNT, "accountPlanStatus": "ACTIVE", **plan}
+
+    def bedrock_get_account_data_retention(self, options: dict[str, list[str]]) -> dict[str, Any]:
+        assert options["region"] == [REGION]
+        return {"mode": self.retention, "updatedAt": "2026-12-01T00:00:00+00:00"}
+
+    def bedrock_put_account_data_retention(self, options: dict[str, list[str]]) -> dict[str, Any]:
+        self.retention, = options["mode"]
+        assert self.retention in ("default", "none", "aws_review", "provider_data_share", "inherit")
+        return self.bedrock_get_account_data_retention(options)
 
     def ec2_describe_vpcs(self, options: dict[str, list[str]]) -> dict[str, Any]:
         return {"Vpcs": [{"VpcId": f"vpc-{number}"} for number in range(self.networks)]}

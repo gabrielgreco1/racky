@@ -18,7 +18,7 @@ import shutil
 import tempfile
 import threading
 import zipfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
@@ -46,19 +46,33 @@ def publish(place: Place, content: dict[str, bytes], *, by: str, why: str, now: 
     `instead_of` é o `sha256` que rodava quando a pessoa disse sim: outro no lugar lança `Conflict`, porque o sim foi para uma diferença que já
     não é a que ela leu. O pacote vai antes da ficha: morrer no meio deixa o de antes valendo.
     """
-    sha256, doc = package.digest(content), place.state.get("meta", "code")
+    def keep(version: str) -> None:
+        place.files.put(f"code/{version}.zip", package.pack(content), type="application/zip")
+    new, changed = _switch(place, package.digest(content), keep, {"commit": commit, "at": now, "by": by, "why": why}, instead_of)
+    if changed:
+        with contextlib.suppress(PlaceError):  # a versão nova já vale: o que sobrou sai na próxima
+            _tidy(place.files, new["version"])
+    return new
+
+
+def switch(place: Place, sha256: str, *, by: str, why: str, now: float, instead_of: str) -> dict[str, Any]:
+    """Só a troca da ficha, para um pacote que outro já guardou: na nuvem, quem roda o código do pipeline não pode escrever em `code/`."""
+    return _switch(place, sha256, lambda version: None, {"commit": "", "at": now, "by": by, "why": why}, instead_of)[0]
+
+
+def _switch(place: Place, sha256: str, keep: Callable[[str], None], about: Mapping[str, Any], instead_of: str | None) -> tuple[dict[str, Any], bool]:
+    """(a ficha que vale, se ela mudou agora)."""
+    doc = place.state.get("meta", "code")
     if instead_of is not None and (doc.data.get("sha256") if doc else None) != instead_of:
         raise Conflict("The code changed after this was approved.")
     if doc and doc.data.get("sha256") == sha256:
         if place.state.get("meta", "health"):  # quem publicou espera ver o relógio bater; o que já olhou uma vez ficaria até 10 minutos quieto
             place.state.add("meta", "now", {"n": 1})
-        return doc.data
-    new = {"version": sha256[:12], "sha256": sha256, "commit": commit, "at": now, "by": by, "why": why}
-    place.files.put(f"code/{new['version']}.zip", package.pack(content), type="application/zip")
+        return doc.data, False
+    new = {"version": sha256[:12], "sha256": sha256, **about}
+    keep(new["version"])
     place.state.put("meta", "code", new, expect=doc.version if doc else ABSENT)
-    with contextlib.suppress(PlaceError):  # a versão nova já vale: o que sobrou sai na próxima
-        _tidy(place.files, new["version"])
-    return new
+    return new, True
 
 
 def _tidy(files: Files, version: str) -> None:

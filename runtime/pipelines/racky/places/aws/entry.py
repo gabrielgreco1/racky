@@ -4,6 +4,8 @@ receive  o endereço público: guarda na fila e responde. Nenhum passo do pipeli
 work     a fila, o relógio (`{"racky": "tick"}`) e a conferência depois de criar (`{"racky": "check"}`).
 brake    o alarme de gasto e o recomeço dele (`{"racky": "arm"}`).
 job      o que não cabe na função: passo longo ou navegador.
+think    o conserto com o Mac fechado: pede o código novo ao Claude. Não abre o motor nem roda nada do pipeline.
+judge    o mesmo conserto: experimenta o código novo, sem internet.
 """
 
 from __future__ import annotations
@@ -24,7 +26,8 @@ from typing import Any
 
 from racky.engine import start
 from racky.engine.core import Engine, WebRequest
-from racky.places.aws import ports
+from racky.places import repair
+from racky.places.aws import claude, ports
 from racky.places.aws import brake as switches
 from racky.places.aws.api import Access
 from racky.places.aws.sign import inside
@@ -74,6 +77,20 @@ def brake(event: dict[str, Any], context: Any) -> None:
         switches.slow(_access(), _names())
     else:
         switches.arm(_access(), _names())
+
+
+def think(event: dict[str, Any], context: Any) -> None:
+    access = _access()
+    _fix(repair.THINK, event, context, claude.endpoint(access.login, access.region))
+
+
+def judge(event: dict[str, Any], context: Any) -> None:
+    _fix(repair.JUDGE, event, context)
+
+
+def _fix(role: str, job: dict[str, Any], context: Any, endpoint: Any = None) -> None:
+    left = context.get_remaining_time_in_millis() / 1000
+    repair.run(role, ports.FixFiles(_access(), _names()["bucket"]), job, int(left - SPARE), endpoint)
 
 
 def main(do: str) -> int:

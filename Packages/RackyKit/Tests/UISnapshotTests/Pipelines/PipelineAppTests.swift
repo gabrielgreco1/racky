@@ -1,4 +1,5 @@
 import RackyCore
+import RackyDesignSystem
 import RackyProtocol
 import AppKit
 import Foundation
@@ -125,7 +126,7 @@ struct PipelineAppTests {
     /// Um login é digitado de ponta a ponta com o Tab: nem a senha nem o que vem depois dela pode cair no vazio.
     @Test func tabWalksThroughTheFieldsOfASignIn() async throws {
         let (env, controller, home) = try await open()
-        let window = try #require(controller.window)
+        let window = try #require(controller.window), sheet = env.pipelines.sheet
         defer { window.close(); try? FileManager.default.removeItem(at: home) }
         env.pipelines.open("hotel-prices")
         env.pipelines.hear(.document(.pipeline("hotel-prices", view: "steps"), .pipeline(try PipelineExample.pipeline("hotel-prices.review"))), isHome: false)
@@ -140,20 +141,95 @@ struct PipelineAppTests {
         env.pipelines.hear(.document(.signIn("s1"), .signIn(doc)), isHome: false)
         try await wait("the form") { env.elements.snapshot().find(.overlayPipelineSignInField(fields[0]))?.frame != nil }
         OffscreenAppKit.makeKeyBehind(window)
-        func typing() -> AnyObject? { (window.firstResponder as? NSText)?.delegate }
-        try await wait("a field has the keyboard") { typing() != nil }
-        for (index, field) in fields.enumerated() {
-            window.sendEvent(try key(String(index), 0, in: window))
-            try await wait("typed in \(field)") { env.pipelines.sheet.typed[field] == String(index) }
-            let before = typing()
-            window.sendEvent(try key("\t", 48, in: window))
-            try await wait("Tab leaves \(field)") { typing() != nil && typing() !== before }
+
+        /// O campo que está com o teclado, pelo lugar dele na janela: é a resposta da janela, e não a da tela.
+        func holder() -> String? {
+            guard let text = window.firstResponder as? NSText, let owner = text.delegate as? NSView ?? text as NSView?, let height = window.contentView?.bounds.height else { return nil }
+            let at = owner.convert(owner.bounds, to: nil), middle = CGPoint(x: at.midX, y: height - at.midY)
+            return fields.first { env.elements.frame(of: .overlayPipelineSignInField($0))?.contains(middle) == true }
         }
-        let first = typing()
-        window.sendEvent(try key("\u{19}", 48, in: window))
-        try await wait("Shift-Tab goes back, around the first field") { typing() != nil && typing() !== first }
-        window.sendEvent(try key("z", 6, in: window))
-        try await wait("typed in the last field") { env.pipelines.sheet.typed[fields[fields.count - 1]]?.contains("z") == true }
+        /// O que cada campo tem, na ordem deles.
+        func typed() -> [String] { fields.map { sheet.typed[$0] ?? "" } }
+        func press(_ text: String, _ code: UInt16 = 0) throws { window.sendEvent(try key(text, code, in: window)) }
+
+        try await wait("the first field has the keyboard") { holder() == "user" }
+        try press("a")
+        try await wait("typed in the first") { typed() == ["a", "", ""] }
+        try press("b")
+        try await wait("without Tab the next letter stays there") { typed() == ["ab", "", ""] }
+        #expect(holder() == "user")
+        // Quem chega a um campo cheio o encontra todo escolhido, como em qualquer app: a letra troca o que havia.
+        for (letter, place, after) in [("c", "password", ["ab", "c", ""]), ("d", "host", ["ab", "c", "d"]), ("e", "user", ["e", "c", "d"])] {
+            try press("\t", 48)
+            try await wait("Tab goes to \(place)") { holder() == place }
+            #expect(!typed().contains { $0.contains("\t") }, "Tab writes nothing")
+            try press(letter)
+            try await wait("typed in \(place)") { typed() == after }
+        }
+        for (letter, place, after) in [("f", "host", ["e", "c", "f"]), ("g", "password", ["e", "g", "f"]), ("h", "user", ["h", "g", "f"])] {
+            try press("\u{19}", 48)
+            try await wait("Shift-Tab goes back to \(place)") { holder() == place }
+            try press(letter)
+            try await wait("typed in \(place)") { typed() == after }
+        }
+    }
+
+    /// Uma recusa se lê e sai sozinha, como os outros avisos do app. Só o que ainda pede algo à pessoa espera por ela.
+    @Test func whatPipelinesSaysLeavesByItself() async throws {
+        let (env, controller, home) = try await open()
+        defer { controller.window?.close(); try? FileManager.default.removeItem(at: home) }
+        let scheduler = ManualScheduler()
+        env.toasts.sleep = scheduler.sleep
+        env.pipelines.act = { _, _, _ in throw PipelineProblem(.refused(status: 409), text: "A run is going. Wait for it, or stop it.") }
+        let run = PipelineCommand(DocAction(id: "run", label: "Run now", args: [:]), on: .pipeline("hotel-prices"))
+        await env.registry.performFromUI(.pipelinesDo, run.argument, named: "Run now")
+        env.pipelines.warn("The sign-in ended.")
+        #expect(env.toasts.items.map(\.kind) == [.error, .error])
+        #expect(env.toasts.items.first?.detail == "A run is going. Wait for it, or stop it.")
+        await scheduler.waitForSleepers(2)
+        await scheduler.advance(by: 4)
+        #expect(env.toasts.items.count == 2, "time to read a sentence")
+        await scheduler.advance(by: 6)
+        #expect(env.toasts.items.isEmpty)
+
+        // O resto do app fica como era.
+        env.registry.onUIFailure?(.pageLibrary, nil, "No")
+        let waiting = env.toasts.show(kind: .error, title: "It stopped", action: ToastAction(.pipelinesOpenLog, title: "Open the log"), duration: .some(nil))
+        await scheduler.waitForSleepers()
+        await scheduler.advance(by: 30)
+        #expect(env.toasts.items.count == 2)
+        await scheduler.advance(by: 40)
+        #expect(env.toasts.items.map(\.id) == [waiting])
+    }
+
+    /// A pergunta do macOS vem quando a pessoa liga ou aprova um pipeline, e em mais nenhuma hora.
+    @Test func theFirstApprovalAsksToNotify() async throws {
+        let (env, controller, home) = try await open()
+        defer { controller.window?.close(); try? FileManager.default.removeItem(at: home) }
+        let notifier = try #require(env.fakeNotifier), pipelines = env.pipelines
+        final class Service { var refuses = true }
+        let service = Service()
+        pipelines.act = { _, _, _ in
+            if service.refuses { throw PipelineProblem(.refused(status: 409), text: "The plan changed.") }
+            return try JSONDecoder().decode(ActionReply.self, from: Data("{}".utf8))
+        }
+        func press(_ id: String, _ style: DocAction.Style = .primary) async {
+            await env.registry.performFromUI(.pipelinesDo, PipelineCommand(DocAction(id: id, label: "Go", style: style, args: [:]), on: .pipeline("hotel-prices")).argument)
+            await VisualBatchTests.settle(100)
+        }
+        pipelines.hear(.document(.home, .home(try PipelineExample.read("home"))), isHome: true)
+        pipelines.open("hotel-prices")
+        await press("plan.approve")
+        #expect(notifier.requestCount == 0, "nothing was approved")
+        service.refuses = false
+        for id in ["run", "plan.make", "pause", "plan.discard"] { await press(id) }
+        await press("plan.approve", .danger)
+        #expect(notifier.requestCount == 0, "seeing, running and deleting ask nothing")
+        await press("plan.approve")
+        #expect(notifier.requestCount == 1)
+        #expect(env.settings.notificationAuthorization == .authorized, "Settings knows the answer")
+        await press("fix.approve")
+        #expect(notifier.requestCount == 1, "once")
     }
 
     /// O canvas é uma parada só do Tab: dentro dele andam as setas, Enter escolhe, 0, + e - aproximam.
@@ -237,6 +313,32 @@ struct PipelineAppTests {
         try await mouse(.leftMouseUp, down: 98 * canvas.scale)
         try await wait("the drop is sent") { !asked.isEmpty }
         #expect(asked == ["place.step \(DocValue.text("clean-prices")) \(DocValue.text("job"))"])
+    }
+
+    /// A caixa inteira responde ao clique, de canto a canto, e não só onde há letra.
+    @Test func everyCornerOfABoxAnswersAClick() async throws {
+        let (env, controller, home) = try await open()
+        let window = try #require(controller.window)
+        defer { window.close(); try? FileManager.default.removeItem(at: home) }
+        let doc = try PipelineExample.pipeline("hotel-prices.review")
+        env.pipelines.open("hotel-prices")
+        env.pipelines.hear(.document(.pipeline("hotel-prices", view: doc.view), .pipeline(doc)), isHome: false)
+        let page = env.pipelines.page("hotel-prices"), height = window.contentView?.bounds.height ?? 0
+        await VisualBatchTests.settle(300)
+        OffscreenAppKit.makeKeyBehind(window)
+        for node in doc.canvas.nodes where node.action == nil && node.shape != .service {
+            let frame = try #require(env.elements.frame(of: .pipelinesNode(node.id))).insetBy(dx: 2, dy: 2)
+            for at in [CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: frame.midX, y: frame.midY), CGPoint(x: frame.maxX, y: frame.maxY)] {
+                page.clearSelection()
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    window.sendEvent(try #require(NSEvent.mouseEvent(
+                        with: type, location: CGPoint(x: at.x, y: height - at.y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)))
+                    await VisualBatchTests.settle(20)
+                }
+                try await wait("\(node.id) at \(at)") { page.selection?.node == node.id }
+            }
+        }
     }
 
     /// Rolar, `⌘` com a roda e o gesto de aproximar valem em cima do desenho, no ponto do mouse, e em mais nenhum lugar da página.

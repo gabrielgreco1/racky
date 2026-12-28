@@ -17,28 +17,31 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from racky.control import dossier, words
+from racky.control import away, dossier, words
 from racky.control.folder import theirs, unzipped
 from racky.control.gate import Who
 from racky.control.jobs import Job
-from racky.control.look import Seen
+from racky.control.look import Seen, private, repairing
 from racky.control.parts import Doc, Files, Parts, Report
 from racky.control.server import Problem
 from racky.control.store import Change, Repair, Shelf, save
+from racky.engine import asks
+from racky.engine.kit import day
 from racky.model import Pipeline
 from racky.places import package
-from racky.ports import PlaceError
+from racky.ports import PlaceError, safe_key
+from racky.repair import box
 
 ROUNDS, LONG = 6, 20 * 60      # voltas e segundos de um conserto com sessão própria
 KEPT = 2 * 3600                # segundos de um conserto no terminal da pessoa, sem ninguém mexer
 STAYS = 30 * 86400             # segundos que a pasta de um conserto acabado fica: ela tem linhas de verdade da pessoa
+IN_CLOUD = "It is being fixed in the cloud now."
 A_DAY, IN_A_ROW = 3, 5         # consertos por dia que começam sozinhos, e eventos seguidos com a mesma falta
 LOOK = 30.0                    # segundos entre uma olhada e outra em quem passou do tempo
 GOING = ("working", "testing")
 OPENING = "opening"            # `session` enquanto o app não respondeu
 NOT_CODE = ("sign_in", "retry", "engine", "crash")   # nenhum código resolve
-CLOUD = ("thinking", "judging")
-GAVE_UP = "cannot fix:"
+GAVE_UP, UNSAID = "cannot fix:", "The agent did not say what it changed."
 FIRST = ("Read REPAIR.md in this folder and do what it says. Everything you need is here. Work only with files in this folder, and end your turn when the "
          "change is ready.")
 
@@ -54,6 +57,8 @@ class Fix:
         self._judging: set[str] = set()
         self._passed: dict[str, tuple[str, Report]] = {}     # conserto → (resumo do código, o relatório): `propose` logo depois de `attempt`
         self._starting: set[str] = set()                     # pipelines com um conserto nascendo
+        self._bringing = threading.Lock()                    # a vigia e o relógio olham ao mesmo tempo: um conserto da nuvem vem uma vez só
+        self._refused: set[tuple[str, str]] = set()          # (pipeline, conserto) da nuvem que não serve: o motivo está em service.log
         self._numbers = itertools.count(1)
         self._over = threading.Event()
 
@@ -101,7 +106,8 @@ class Fix:
                 self._stale(name, repair)
             elif repair.state not in GOING and (self._parts.now() - repair.at > STAYS or not (shelf.deployment or shelf.others)):
                 shelf.pack("repairs", repair.id).unlink(missing_ok=True)
-                shutil.rmtree(self._folder(shelf, repair.id), ignore_errors=True)
+                with contextlib.suppress(Problem):
+                    shutil.rmtree(self._folder(shelf, repair.id), ignore_errors=True)
 
     def _stale(self, name: str, repair: Repair) -> bool:
         age = self._parts.now() - repair.at
@@ -113,6 +119,9 @@ class Fix:
             self._end(name, repair.id, "stopped", "The pipeline was removed, so this fix is not needed.")
             return True
         seen = self._parts.watch.seen(name)
+        if seen and not seen.problem and seen.healing.get("incident") == repair.incident:     # este Mac dormiu no meio, e ela começou o dela
+            self._end(name, repair.id, "stopped", IN_CLOUD)
+            return True
         if seen and not seen.problem and repair.incident in seen.incidents and repair.incident not in seen.open:
             self._end(name, repair.id, "stopped", "It works again, so this fix was not needed.")
             return True
@@ -122,18 +131,59 @@ class Fix:
     def notice(self, name: str, seen: Seen) -> None:
         shelf = self._parts.store.of(name)
         live = self._parts.changes.live(name)
-        if seen.problem or live is None or not self._parts.bridge.on or any(repair.state in GOING for repair in shelf.repairs):
+        if seen.problem or live is None:
+            return
+        self._bring(name, seen)
+        if not self._parts.bridge.on or any(repair.state in GOING for repair in shelf.repairs):
             return
         zone, now = live.zone, self._parts.now()
         today = [one for one in shelf.repairs if words.day(one.at, now, zone) == "today"]
-        if len(today) >= A_DAY or any(one.get("state") in CLOUD for one in seen.fixes.values()):
+        if len(today) >= A_DAY or seen.healing:
             return
         ready = {change.node for change in shelf.changes if change.state == "ready"}
         newest = max((version.at for version in shelf.versions), default=0.0)
         for id, one in seen.open.items():
-            known = id in seen.fixes or any(repair.incident == id for repair in today) or one.get("node") in ready
+            known = _tried(seen, id, live) or any(repair.incident == id for repair in today) or one.get("node") in ready
             if not known and one.get("last", 0) > newest and solvable(live, seen, id, one):   # o erro de antes da versão que roda já teve a resposta dele
                 return self._begin(name, id)
+
+    # O que a nuvem consertou --------------------------------------------------------------------------------------------------------------
+    def _bring(self, name: str, seen: Seen) -> None:
+        """Um conserto que ficou pronto lá espera a pessoa aqui, como um feito neste Mac. O que ela já decidiu não volta."""
+        if not self._bringing.acquire(blocking=False):       # quem já olha traz; uma nuvem que demora não segura a vigia das outras
+            return
+        try:
+            for fix in seen.fixes.values():
+                if fix.get("state") != "ready" or fix.get("base") != seen.code.get("sha256") or (name, str(fix.get("repair"))) in self._refused:
+                    continue
+                if any(_answered(change, fix) for change in self._parts.store.of(name).changes):
+                    continue
+                try:
+                    self._brought(name, fix)
+                except box.Bad as error:
+                    self._refused.add((name, str(fix.get("repair"))))
+                    self._parts.log.warning("A fix made in the cloud for %s was not used: %s", name, error)
+                except (Problem, PlaceError) as error:       # a próxima olhada tenta de novo
+                    self._parts.log.info("A fix made in the cloud for %s did not come: %s", name, error)
+        finally:
+            self._bringing.release()
+
+    def _brought(self, name: str, fix: Mapping[str, Any]) -> None:
+        shelf, files, base = self._parts.store.of(name), self._parts.watch.place(name).files, dict(self._parts.changes.running(name))
+        if package.digest(base) != fix["base"]:              # mudou agora mesmo
+            return
+        content, node, incident = away.content(files, fix, base), str(fix["node"]), str(fix["incident"])
+        title = self._title(name, node)
+        self._parts.changes.propose(name, content, kind="fix", title=f"Fix for {title}", why=words.short(str(fix.get("says") or ""), 300) or UNSAID, by="cloud", node=node,
+                                    incident=incident, tested=away.tested(files, fix), auto=words.short(str(fix.get("why") or "it was made in the cloud"), 3000))
+        for repair in shelf.repairs:
+            if repair.state in GOING and repair.incident == incident:
+                self._end(name, repair.id, "stopped", "The cloud fixed it first. Its fix is ready for you.")
+        self._tell_ready(name, title, node)
+
+    def _tell_ready(self, name: str, title: str, node: str) -> None:
+        with contextlib.suppress(Problem):
+            self._parts.bridge.ask("notify", {"title": name, "text": f"Fix ready for {title}. Look at it before it is used.", "open": f"panel/{name}/steps/{node}/fix"})
 
     def _begin(self, name: str, id: str) -> None:
         with self._lock:
@@ -162,7 +212,7 @@ class Fix:
                 raise Problem(f"{_who(going) if going else 'Claude'} is already fixing {going.node if going else name}. Wait for it to end.", 409)
             self._starting.add(name)
         try:
-            repair = self._new(name, incident)
+            repair = self._new(name, incident, here=by != "person")
             if by != "person":
                 self._collect(name, repair)
                 return shelf.repair(repair.id)
@@ -172,7 +222,7 @@ class Fix:
         self._parts.jobs.do(f"repair:{name}:{next(self._numbers)}", lambda job: self._open(name, repair))
         return repair
 
-    def _new(self, name: str, incident: str) -> Repair:
+    def _new(self, name: str, incident: str, *, here: bool = False) -> Repair:
         shelf, seen = self._parts.store.of(name), self._parts.watch.seen(name)
         one = seen.incidents.get(incident) if seen else None
         if seen is None or one is None:
@@ -180,9 +230,10 @@ class Fix:
         if one.get("kind") in ("sign_in", "engine"):
             raise Problem("No change of code solves this one. Sign in again." if one["kind"] == "sign_in" else "This is not about the code of the pipeline.",
                           409)
-        if (seen.fixes.get(incident) or {}).get("state") in CLOUD:
-            raise Problem("It is being fixed in the cloud now. Wait for it to end.", 409)
-        repair = Repair(shelf.new_id("r"), incident, str(one["node"]), shelf.link.agent, self._parts.now(), text="Collecting what happened")
+        there = self._parts.watch.place(name).state.get("fix", safe_key(incident))      # perguntado agora: a foto pode ser de antes de ela começar
+        if dataclasses.replace(seen, fixes={incident: there.data} if there else {}).healing:
+            raise Problem(f"{IN_CLOUD} Wait for it to end.", 409)
+        repair = Repair(shelf.new_id("r"), incident, str(one["node"]), shelf.link.agent, self._parts.now(), text="Collecting what happened", here=here)
         shelf.keep(repair)
         self._parts.watch.changed(name)
         return repair
@@ -194,6 +245,8 @@ class Fix:
             running = self._parts.changes.running(name)
             save(shelf.pack("repairs", repair.id), package.pack({file: data for file, data in running.items() if theirs(file)}))
             seen = self._parts.watch.seen(name)
+            if repair.here:
+                private(Path(shelf.link.folder))
             dossier.prepare(self._parts, name, self._folder(shelf, repair.id), running, repair.incident,
                             seen.incidents[repair.incident] if seen else {"node": repair.node})
         except (Problem, PlaceError, OSError, KeyError) as error:
@@ -208,7 +261,7 @@ class Fix:
             self._set(shelf, repair.id, session=OPENING)
             try:
                 born = self._parts.bridge.ask("session.start", {"pipeline": name, "mode": "repair", "folder": str(self._folder(shelf, repair.id)),
-                                                                "title": f"{name}: fix {self._title(name, repair)}", "provider": repair.agent, "prompt": FIRST})
+                                                                "title": f"{name}: fix {self._title(name, repair.node)}", "provider": repair.agent, "prompt": FIRST})
             except Problem as problem:
                 born = {"state": "failed", "text": problem.text}
             if born["state"] == "failed":
@@ -218,7 +271,7 @@ class Fix:
             with self._lock:
                 self._sessions[born["session"]] = name, repair.id
             self._set(shelf, repair.id, session=born["session"], text=f"{_who(repair)} is waiting for you" if born["state"] == "asks" else "")
-            shelf.log("fact", title=f"{_who(repair)} started to fix {self._title(name, repair)}", text="", tone="ai", node=repair.node)
+            shelf.log("fact", title=f"{_who(repair)} started to fix {self._title(name, repair.node)}", text="", tone="ai", node=repair.node)
             if early := self._parts.bridge.pushed(f"session/{born['session']}"):
                 if early["state"] == "idle" and early.get("said"):
                     self._worked.add(born["session"])        # a primeira vez dela já acabou
@@ -348,10 +401,10 @@ class Fix:
             raise Problem(f"This fix is not ready. {words.short(wrong, 300)}", 409)
         return self._propose(name, repair, content, report, says)
 
-    def _title(self, name: str, repair: Repair) -> str:
+    def _title(self, name: str, node: str) -> str:
         """O nome da caixa na tela, e não o `id` dela."""
         live = self._parts.changes.live(name)
-        return next((node.title for node in live.nodes if node.id == repair.node), repair.node) if live else repair.node
+        return next((one.title for one in live.nodes if one.id == node), node) if live else node
 
     def _open_one(self, shelf: Shelf, id: str) -> Repair:
         repair = shelf.repair(id)
@@ -363,11 +416,12 @@ class Fix:
 
     def _propose(self, name: str, repair: Repair, content: Files, report: Report, says: str) -> Change:
         shelf = self._parts.store.of(name)
-        title = self._title(name, repair)
+        title = self._title(name, repair.node)
         tested = [{"text": words.short(one["text"], 200), "state": one["state"]} for one in report.checks]
+        auto = words.short(report.waits, 3000) or (asks.WENT_BACK if asks.went_back(self._parts.watch.place(name).state, repair.node, repair.incident) else "")
         change = self._parts.changes.propose(name, content, kind="fix", title=f"Fix for {title}",
-                                             why=words.short(says, 300) or "The agent did not say what it changed.",
-                                             by=repair.agent, node=repair.node, incident=repair.incident, tested=tested, auto=words.short(report.waits, 3000))
+                                             why=words.short(says, 300) or UNSAID,
+                                             by=repair.agent, node=repair.node, incident=repair.incident, tested=tested, auto=auto)
         self._end(name, repair.id, "ready", "The fix is ready", change=change.id)
         place = self._parts.watch.place(name).state.get("meta", "auto_fix")
         if place and place.data.get("on") and not change.auto and not change.hosts and len(change.files) == 1:
@@ -377,19 +431,20 @@ class Fix:
                 self._parts.log.info("The fix %s of %s waits for the person: %s", change.id, name, error)
             change = shelf.change(change.id)
         if change.state == "ready":
-            with contextlib.suppress(Problem):
-                self._parts.bridge.ask("notify", {"title": name, "text": f"Fix ready for {title}. Look at it before it is used.",
-                                                  "open": f"panel/{name}/steps/{change.node or repair.node}/fix"})
+            self._tell_ready(name, title, change.node or repair.node)
         return change
 
     def auto(self, name: str, on: bool, who: Who) -> None:
         who.must_be_person()
-        self._parts.watch.place(name).state.put("meta", "auto_fix", {"on": on, "by": who.level, "at": self._parts.now()})
+        state = self._parts.watch.place(name).state
+        if on and (old := state.get("meta", "auto_fix")) and old.data.get("on"):     # já estava: só desligar e ligar esquece o que a pessoa desfez
+            return
+        state.put("meta", "auto_fix", {"on": on, "by": who.level, "at": self._parts.now()})
         self._parts.watch.changed(name, now=True)
 
     # A ficha -------------------------------------------------------------------------------------------------------------------------------
     def _folder(self, shelf: Shelf, id: str) -> Path:
-        return shelf.folder / "repairs" / id
+        return repairing(shelf, shelf.repair(id))
 
     def _set(self, shelf: Shelf, id: str, **new: Any) -> Repair:
         with shelf.turn:
@@ -410,12 +465,24 @@ class Fix:
             repair = self._set(shelf, id, state=state, text=text, change=change)
         self._passed.pop(id, None)
         if state != "ready":
-            title = self._title(name, repair)
+            title = self._title(name, repair.node)
             shelf.log("fact", title=f"{_who(repair)} could not fix {title}" if state == "gave_up" else f"The fix of {title} stopped", text=text, tone="warn",
                       node=repair.node)
         if repair.session and repair.session != OPENING:
             with contextlib.suppress(Problem):
                 self._parts.bridge.ask("session.end", {"session": repair.session})
+
+
+def _answered(change: Change, fix: Mapping[str, Any]) -> bool:
+    """Já está aqui, ou a pessoa já decidiu. O que entrou no ar e ela desfez é outra pergunta quando a nuvem o escreve de novo depois."""
+    same, at = (change.incident, change.sha256) == (fix.get("incident"), fix.get("new")), fix.get("at")
+    return same and change.state != "stale" and (change.state in ("ready", "discarded") or not isinstance(at, int | float) or change.at >= at)
+
+
+def _tried(seen: Seen, id: str, live: Pipeline) -> bool:
+    """A nuvem já tentou hoje, ou tentou neste mesmo código: tentar de novo sozinho daria no mesmo."""
+    fix = seen.healed(id)
+    return bool(fix) and (fix.get("day") == day(seen.at, live.zone) or fix.get("base") == seen.code.get("sha256"))
 
 
 def solvable(pipeline: Pipeline, seen: Seen, id: str, one: Mapping[str, Any]) -> bool:

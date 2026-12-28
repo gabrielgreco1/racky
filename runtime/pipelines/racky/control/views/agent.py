@@ -37,7 +37,7 @@ def _state(look: Look, building: list[Doc], waiting: bool) -> Doc:
     session = look.session["state"] if look.session else ""
     if session == "asks":
         return {"text": "Waiting for you", "tone": "info"}
-    if home.gone(look):
+    if home.gone(look) or session == "failed":
         return {"text": "Stopped", "tone": "warn"}
     if waiting:
         return {"text": "Waiting for your answers", "tone": "info"}
@@ -45,7 +45,7 @@ def _state(look: Look, building: list[Doc], waiting: bool) -> Doc:
         return {"text": f"Opening {facts.CODES.get(look.link.agent, 'Claude Code')}", "tone": "ai"}
     if session == "working" and not look.nodes:
         return {"text": "Reading your request", "tone": "ai"}
-    if look.repair and (node := next((one for one in look.nodes if one.id == look.repair.node), None)):
+    if node := next((one for one in look.nodes if one.id == look.mending[0]), None):
         return {"text": f"Fixing {words.short(facts.name(node), 30)}", "tone": "ai"}
     if building:
         apps = sum(1 for one in building if any(node.id == one["node"] and node.kind == "source" for node in look.nodes))
@@ -91,12 +91,12 @@ def step(look: Look, line: Mapping[str, Any]) -> Doc:
     """Um passo que outro agente deu, ou que foi olhar uma nuvem, traz o logo dele."""
     by = line.get("by") or look.link.agent
     other = by != look.link.agent and by in (*facts.CODES, *words.PLACES)
-    return _message(line["id"], "step", title=words.short(line["title"], 120), text=words.said(line.get("text") or "", 1000) or None, tone=line.get("tone")
+    return _message(line["id"], "step", title=words.short(words.plain(line["title"]), 120), text=words.said(words.plain(line.get("text") or ""), 1000) or None, tone=line.get("tone")
                     or "ai", mark=logo(by) if other else None)
 
 
 def _question(look: Look, line: Mapping[str, Any], answer: str | None) -> Doc:
-    return {"id": line["id"], "mark": _of(look, line), "text": words.said(line["text"], 500),
+    return {"id": line["id"], "mark": _of(look, line), "text": words.said(words.plain(line["text"]), 500),
             "options": [words.short(one, 120) for one in line.get("options") or ()],
             "answer": None if answer is None else words.said(answer, 500)}
 
@@ -122,7 +122,7 @@ def _needs(look: Look) -> list[Doc]:
                       "text": words.short(home.held(look), 200) or f"{home.asking(look)} is asking something",
                       "action": act("ui.open", "Open" if home.held(look) else "Answer", "primary", args={"topic": f"chat/{look.session['session']}"})})
     if home.gone(look):
-        found.append({"id": "stopped", "mark": logo(look.link.agent), "text": f"{who} stopped before the end", "action": home.CONTINUE | {"style": "primary"}})
+        found.append({"id": "stopped", "mark": logo(look.link.agent), "text": words.short(home.over(look, who), 300), "action": home.CONTINUE | {"style": "primary"}})
     if look.seen and look.seen.problem == SIGN_IN:
         found.append({"id": f"sign-in:{look.place}", "mark": logo(look.place), "text": f"{words.PLACES[look.place]} needs you",
                       "action": act("sign_in", "Sign in", "primary", args={"provider": look.place})})

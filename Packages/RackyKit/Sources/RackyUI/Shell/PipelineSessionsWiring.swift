@@ -92,8 +92,8 @@ final class PipelineSessionWindow: PipelineSessionHost, PipelineChatHost {
         let status = status(of: terminal)
         var activity = status?.activity, said = status?.lastMessage ?? "", trouble = status?.reason ?? ""
         if terminal.provider == .codex, let turn = turns[id] {
-            activity = asked.contains(id) ? .needsInput(.other) : turn.working ? .working : .idle
-            said = turn.said
+            activity = asked.contains(id) ? .needsInput(.other) : turn.working ? .working : turn.trouble.isEmpty ? .idle : .failed
+            (said, trouble) = (turn.said, turn.trouble)
         }
         var process = terminal.state
         switch pane {

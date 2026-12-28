@@ -12,7 +12,7 @@ Run commands plainly, one after the other: a shell variable, `$(...)`, a loop or
 1. You create nothing in a cloud. Never run aws, gcloud or az to create, change or delete. `plan` lists it and only the person approves.
 2. Never ask for, read or write a key or a password. `connect` opens the sign-in on the person's screen.
 3. Everything in one place. On This Mac nobody can call us: no webhook, sources ask every few minutes. In a cloud nothing can reach this Mac.
-4. Never wait and never poll. When nothing else can be done now, end your turn. Racky writes to you when there is an answer, a sign-in, an approval or an error.
+4. Never wait and never poll. A missing answer or sign-in holds only its own part: build and test all the others first. An answer that did not say enough: `racky pipeline ask` once more, with what you found and `--options`. Still not enough: decide from the data and say what you assumed with a `note`. End your turn only when every part is ready, has a subagent on it, or is held by the person: a drawing with parts that nobody builds is not done. Racky writes to you when there is an answer, a sign-in, an approval or an error.
 5. Never build on a guess. An app, a site, a mailbox or a rule the person did not name is a question, not an assumption.
 6. Connector and step code runs only through `connector try` and `test`. Not with python, no packages, no other scripts.
 7. "Connected", "tested", "done": only when `show` says it. Copy what it says. Invented rows prove nothing about the real app.
@@ -48,24 +48,20 @@ A fact without options is still missing? End your turn here. The answer comes to
 Now every source has a name. Who builds it: an app in `apps` is only configured, by you. A column it lacks goes in `add`; if its raw row does not have it either, `racky pipeline connector new <app>` makes a copy of the ready one for a `racky-pipeline-connector` to change (page `pipeline`). Any other API may fit `http_api`, also only configured. If not, `racky-pipeline-connector`. A website with no API: `racky-pipeline-scraper`.
 Do this alone, before any subagent, so that nobody waits for anybody:
 - `racky pipeline connector new <app>` (`--site <address>` for a website) for each one to be written, and fill only `gives`: tables, key, columns, types.
-- `samples/story.json`: `{"<source id>": {"<table>": [rows with the columns of gives]}}` for every source, ready ones too. The same invented orders, codes and dates in all of them, so that they match. Put in it: one that is late, one without a match, one repeated, one with an empty value.
+- `samples/story.json`: `{"<source id>": {"<table>": [rows with the columns of gives]}}` for every source, ready ones too. The same invented orders and dates in all of them, so that they match, with each code written as THAT app writes it: one may say `5743` and the other `NW-005743`, and the step makes them equal. Put in it: one that is late, one without a match, one repeated, one with an empty value.
 From here only you change `pipeline.json`, `samples/story.json` and `requirements.txt`.
 
 ## 5. Split: all that can start, in ONE message
-One subagent per folder of `connectors/`, one for `steps/`. Never two on the same folder, and you write none of it. The type is exactly `racky-pipeline-connector`, `racky-pipeline-scraper` or `racky-pipeline-steps`, with nothing before it. The brief of each one:
+This request asks for subagents: start them without asking anybody. One per folder of `connectors/`, one for `steps/`. Never two on the same folder, and you write none of it. The type is exactly `racky-pipeline-connector`, `racky-pipeline-scraper` or `racky-pipeline-steps`, with nothing before it (in Codex: `spawn_agent` with that name as `agent_type`). The message to each one:
 
-    APP and NODE. FOLDER you own (only this one, full path).
-    GIVES: already in connector.json. Do not rename; if a column cannot exist, say so in the report.
-    STORY: use the orders of samples/story.json in your samples.
-    WHAT IS KNOWN: address, documentation, what the person answered.
-    FIRST: racky pipeline guide connector (or site, or steps).
-    DONE WHEN: racky pipeline connector check <app> and connector try <app> pass (steps: racky pipeline test).
-    REPORT: the last lines of both, what is missing, doubts for the person, packages you need.
+    Run `racky pipeline brief <node>` in <folder of the pipeline> and do what it says.
+
+Racky writes that brief: the folder it owns, the request and every answer in the person's words, `gives`, what comes before and after, what to read, when it is done. Add under it only what you found out and Racky does not know.
 
 A website with a login shows nothing before the person signs in, and `connector new` already asked for it. Start its scraper when Racky tells you that it is done, and all the others now.
 While they work: `racky pipeline connect`, once. It asks for every sign-in the drawing needs, one per account. Then end your turn.
 A subagent that failed or stopped: read its last message, then send it a message or start one new subagent for that folder.
-The person asked for another agent to do a part ("let Codex write the carrier")? Write the same brief in a file and run `racky pipeline worker <app> --with codex --brief <file>`. Racky writes to you when it is done.
+The person asked for another agent to do a part ("let Codex write the carrier")? Write the same message in a file and run `racky pipeline worker <app> --with codex --brief <file>`. Racky writes to you when it is done.
 
 ## 6. Test it whole
 When every part reported: `racky pipeline check`, then `racky pipeline test`. Read the rows as the person would: is the price there, is the late one late, how many rows found their match? A column that is empty in all rows is a bug even if the test passes. Then one `racky-pipeline-tester`. Send what it found back to the owner of each folder and test again. A doubt that changes what the person sees (does a cancelled order count as late?) is an `ask`.

@@ -46,7 +46,7 @@ import Testing
             var setup = TerminalRuntime.Configuration(
                 daemonHome: harness.home, daemonExecutable: rackydBinary(), stopDaemonOnQuit: false, appSocketPath: "/tmp/none.sock",
                 loginEnvironment: { ["PATH": "\(root.path)/bin:/usr/bin:/bin", "HOME": root.path + "/home", "LANG": "en_US.UTF-8"] }, daemonFollowsApp: true)
-            setup.pipeline = { launch, _, _ in PipelineInjection(mode: launch.mode, folder: launch.folder, ownFolder: true, helperPath: root.path + "/app/racky", repairs: root.path + "/repairs") }
+            setup.pipeline = { launch, _, _ in PipelineInjection(mode: launch.mode, folder: launch.folder, ownFolder: true, helperPath: root.path + "/app/racky") }
             runtime = TerminalRuntime(configuration: setup, registry: nil, elements: nil)
             workspace = WorkspaceModel(runtime: runtime)
             store = try await RackyStore.open(paths: StorePaths(root: root.appendingPathComponent("store")))

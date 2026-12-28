@@ -168,6 +168,27 @@ def price(row):
         self.assertEqual((len(world.box.rows("orders")), world.held(), world.incidents(), world.count()), (6, 0, {}, {"events": 6, "rows": 6}))
         self.assertEqual({one["state"] for one in world.feed()}, {"ok"})
 
+    def test_what_was_released_leaves_the_count_at_once_and_the_rest_waits_its_turn(self):
+        """A pessoa apertou "Send them again" e olha o número: ele cai quando as linhas acabam, e não quando o relógio passar."""
+        world = self.world()
+        for id in range(3):
+            world.send("shop", {"id": id + 1, "status": "broken", "amount": 5}, type="orders/create")
+        world.minutes()
+        incident = world.incidents()["Price stopped on an error"]["id"]
+        (world.folder / "price.py").write_text("def price(row):\n    return row\n")
+        world.send("shop", {"id": 8, "status": "paid", "amount": 5}, type="orders/create")
+        world.settle()                                        # uma soma acabou de ser feita: a próxima só depois de PAUSE
+        meta = world.state.dump("meta")["now"]["n"]
+        world.engine.release(incident)
+        world.settle()                                        # sem relógio, e sem um segundo a mais
+        said = world.state.dump("incident")[incident]
+        self.assertEqual((said["waiting"], said["state"], world.held(), world.count().get("held", 0)), (0, "closed", 0, 0))
+        self.assertGreater(world.state.dump("meta")["now"]["n"], meta)  # é por aqui que a tela sabe que há o que ler
+        turn = world.state.dump("lock")["count"]["turn"]
+        world.send("shop", {"id": 9, "status": "paid", "amount": 5}, type="orders/create")
+        world.settle()
+        self.assertEqual((world.state.dump("lock")["count"]["turn"], len(world.state.dump("batch")) > 0), (turn, True))  # quem não soltou nada não soma antes da hora
+
     def test_an_error_in_one_branch_does_not_stop_the_other(self):
         world = World(self, [source("shop"), box("orders", "shop", key=["order_id"]), step("price", "shop", code="price.py"),
                              box("notes", "price", how="append")], files={"price.py": self.STEPS})

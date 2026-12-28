@@ -88,6 +88,21 @@ struct PipelinePerfTests {
         #expect(Set(count.bodies.keys) == [doc.canvas.nodes[3].id])
     }
 
+    /// Passar o mouse por cima de uma caixa cheia não a redesenha: só as que clareiam mudam, e as outras saem iguais com o mouse em cima.
+    @Test(arguments: ["hotel-prices.review", "hotel-prices.where", "customer-360"])
+    func onlyABoxThatLightsUpAnswersTheMouse(_ example: String) throws {
+        let doc = try PipelineExample.pipeline(example), screen = try PipelineScreen()
+        for node in doc.canvas.nodes {
+            func drawn(_ isHovered: Bool) throws -> Data? {
+                let face = PipelineBoxFace(node: node, kind: doc.canvas.kind, k: 1, isHovered: isHovered).frame(width: node.frame.width, height: node.frame.height)
+                let (window, host) = PipelineScreen.host(screen.dressed(face), size: node.frame.size)
+                defer { window.close() }
+                return try #require(PipelineScreen.picture(host, scale: 1)).tiffRepresentation
+            }
+            #expect(try (drawn(false) != drawn(true)) == node.shape.lightsUp, "\(node.id)")
+        }
+    }
+
     /// Milhares de linhas: rolar 5.000 custa o mesmo que rolar 500, porque só o que aparece é desenhado. A conta é entre os dois, e não com o relógio: vale num Mac ocupado.
     @Test func longLogsAndTablesScrollWithoutHitches() async throws {
         let screen = try PipelineScreen(), page = try screen.open("hotel-prices.review")

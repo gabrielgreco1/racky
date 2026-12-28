@@ -74,6 +74,15 @@
        }
       ],
       "error": null
+     },
+     {
+      "id": "limits.repair_usd_per_day",
+      "label": "Fix with this Mac closed",
+      "help": "Up to this many dollars a day, in your AWS account. 0 waits for your Mac.",
+      "type": "number",
+      "value": 0,
+      "options": null,
+      "error": null
      }
     ]
    }

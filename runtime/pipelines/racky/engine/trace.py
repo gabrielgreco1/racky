@@ -14,6 +14,7 @@ from racky import model, values
 from racky.engine.kit import KEEP, Kit, digest, pieces
 
 LINES = 500  # linhas por arquivo, e por tarefa
+APART = 0.001  # segundos entre um arquivo e o seguinte: o que vem depois na mesma resposta é mais novo, chegue na ordem que chegar
 
 
 def key(file: str) -> str:
@@ -31,13 +32,13 @@ def event(kit: Kit, body: Mapping[str, Any]) -> dict[str, Any]:
 
 def page(kit: Kit, source: model.Node, names: Iterator[str], at: float, given: Mapping[str, Any]) -> list[str]:
     """Guarda uma página de um `fetch` e devolve os arquivos. `at` é de ANTES de pedir a página: um aviso que chegou enquanto ela vinha é mais
-    novo que ela."""
-    head = {"at": at, "types": {table: rows["types"] for table, rows in given["tables"].items()}}
+    novo que ela. Cada arquivo é `APART` mais novo que o de antes."""
+    head = {"types": {table: rows["types"] for table, rows in given["tables"].items()}}
     request = (given.get("requests") or [{"method": "", "url": source.title, "status": 200, "seconds": 0}])[-1]
     lines, files, now = rows_of(given), [], kit.now()
     for start in range(0, len(lines), LINES):
         files.append(next(names))
-        kit.files.put(files[-1], b"".join(pieces([head, *lines[start:start + LINES]])), type="application/x-ndjson")
+        kit.files.put(files[-1], b"".join(pieces([{**head, "at": at + APART * (len(files) - 1)}, *lines[start:start + LINES]])), type="application/x-ndjson")
         _save(kit, source.id, files[-1], now, kit.place.info.get("worker") or source.title, request)
     return files
 

@@ -121,6 +121,19 @@
    "Undoes the fix of Dec 23 to hotels.example",
    "The table racky-hotel-prices-state has data and will be created again, empty."
   ],
+  "steps": [
+   {
+    "text": "Before the first fix, open Claude Opus 5.6 in the model catalog and send it one message. That accepts its terms.",
+    "action": {
+     "id": "ui.open",
+     "label": "Open Amazon Bedrock",
+     "style": "outline",
+     "args": {
+      "url": "https://console.aws.amazon.com/bedrock/home?region=us-east-1"
+     }
+    }
+   }
+  ],
   "keep_data": null,
   "accounts": [
    {

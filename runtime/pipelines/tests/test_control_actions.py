@@ -25,7 +25,7 @@ from tests.memory_place import memory_place
 NAME = "daily-orders"
 SHA = "c" * 64
 PERSON_ONLY = ("allow.today", "discard", "place.choose", "place.account", "place.use", "plan.approve", "plan.discard", "fix.approve", "fix.discard", "fix.keep", "auto_fix",
-               "rollback", "move", "add", "connector.build", "ask", "answer", "fix.start", "notice.seen")
+               "rollback", "move", "add", "connector.build", "ask", "answer", "fix.start", "notice.seen", "ui.open_file")
 
 
 class Doing(unittest.TestCase):
@@ -60,6 +60,19 @@ class WhoMay(Doing):
         with self.assertRaises(Problem) as no:
             self.parts.actions.do("other", "run", {}, PERSON)
         self.assertEqual(no.exception.status, 404)
+
+    def test_the_editor_opens_a_file_of_the_folder_and_no_other(self):
+        """O botão existia nas duas telas, e o serviço não o conhecia."""
+        asked = []
+        self.parts.bridge.ask.side_effect = app(open=lambda args: asked.append(args) or {})
+        self.do("ui.open_file", path="pipeline.json", line=7)
+        self.do("ui.open_file", path="pipeline.json", line=None)
+        here = str((self.folder / "pipeline.json").resolve())
+        self.assertEqual(asked, [{"path": here, "line": 7}, {"path": here}])
+        for path in ("../link.json", "/etc/hosts", "steps/nothing.py", "steps"):
+            self.assertEqual(self.refused("ui.open_file", path=path).status, 404, path)
+        self.assertEqual(len(asked), 2)
+        self.assertEqual(self.who(), [], "opening a file changes nothing")
 
     def test_what_is_missing_or_of_another_kind_is_a_sentence_and_not_a_crash(self):
         for id, args in (("replay", {}), ("replay", {"run": "7"}), ("replay", {"run": True}), ("ask", {"text": ["x"]}), ("ask", {"text": " "}), ("ask", {"text": "x" * 30_000}),
@@ -202,7 +215,8 @@ class ThePlan(Doing):
 
     def plan(self, **about):
         plan = Plan("aws", NAME, Account("aws", "1", "acme-data"), "us-east-1", "v1", (Item("aws_lambda", "Lambda", "racky-work", "Runs the steps"), Item(
-            "aws_api_gateway", "Address", "racky-in", "Receives", public=True), Item("s3", "Bucket", "old", "Files", "delete", keeps=True)), "Under US$ 1 a month", ("Old rows go away.",))
+            "aws_api_gateway", "Address", "racky-in", "Receives", public=True), Item("s3", "Bucket", "old", "Files", "delete", keeps=True)), "Under US$ 1 a month", ("Old rows go away.",),
+                    steps=({"text": "Accept the terms.", "title": "Open Amazon Bedrock", "url": "https://console.aws.amazon.com"},))
         planned = Planned(self.shelf.new_id("p"), plan, self.parts.now(), "person", **about)
         self.shelf.keep(planned)
         self.parts.now.pass_(1)
@@ -268,7 +282,7 @@ class ThePlan(Doing):
         self.parts.bridge.ask.side_effect = app(**{"person.confirm": lambda args: asked.append(args) or {"ok": True}})
         self.approve(PAGE)
         self.assertEqual(asked[0]["title"], f"Create {NAME} in AWS")
-        self.assertEqual(asked[0]["lines"], ["Account: acme-data, us-east-1", "Under US$ 1 a month", "Old rows go away.", "Delete Bucket: old", "Create Lambda: racky-work",
+        self.assertEqual(asked[0]["lines"], ["Account: acme-data, us-east-1", "Under US$ 1 a month", "Old rows go away.", "Accept the terms.", "Delete Bucket: old", "Create Lambda: racky-work",
                                              "Create Address: racky-in, open to the internet"])
         self.assertEqual(self.who()[0]["session"], PAGE.session)
 

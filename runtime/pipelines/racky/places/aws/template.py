@@ -4,7 +4,8 @@ racky-<nome>-data  o bucket e a tabela: o que fica quando a pessoa apaga o pipel
 racky-<nome>-app   o resto: filas, funções, relógio, papéis, alarmes e, só quando algum nó pede, o Fargate.
 
 Cada `Part` é uma linha do plano com os recursos que ela cria. A lista que a pessoa aprova e o molde que a AWS executa saem do mesmo lugar,
-então não existe recurso sem linha. O molde é JSON porque o Python não traz leitor de YAML; o CloudFormation aceita os dois.
+então não existe recurso sem linha. Só com um teto de conserto por dia entram o pensador e o juiz (`_repair`). O molde é JSON porque o
+Python não traz leitor de YAML; o CloudFormation aceita os dois.
 """
 
 from __future__ import annotations
@@ -20,7 +21,9 @@ from pathlib import Path
 from typing import Any
 
 from racky.model import EVENTS_PER_DAY, Node, Pipeline
+from racky.places import repair
 from racky.places.aws import cost
+from racky.places.aws.claude import MODEL
 from racky.ports import PlaceError
 
 PYTHON = "python3.12"  # a da imagem do Playwright: os pacotes de requirements.txt são os mesmos na função e nos contêineres
@@ -33,6 +36,8 @@ RESERVED = 20      # execuções guardadas para receber: um acúmulo de trabalho
 WORKERS = 10       # lotes ao mesmo tempo, para o pipeline não tomar a conta inteira
 FEW_WORKERS = 4    # em conta nova, que só tem 10 execuções no total
 KEEP_DAYS = {"queue/": 15, "stage/": 30, "flush/": 30, "logs/": 30, "raw/": 90, "runs/": 90}
+CLOSED = "The closed network where a fix is tried. Only the files of the fix are in reach"
+SLOW = "The closed network of the fixes can take up to 20 minutes to go."  # a Lambda demora para soltar as placas de rede
 _BODY, _RIGHTS, _VARIABLES = 51_200, 10_240, 4_096  # o máximo da AWS: do molde, das permissões de um papel e do ambiente de uma função
 _CODE = "racky/${Version}.zip"  # fora de `code/`, onde o motor só guarda os últimos: a AWS volta a este quando uma troca falha
 _TICK, _ARM = '{"racky":"tick"}', '{"racky":"arm"}'
@@ -161,6 +166,10 @@ class Here:
         packages = self.pipeline.folder and self.pipeline.folder / "requirements.txt"
         return 1024 if packages and packages.is_file() and packages.read_bytes().strip() else 512
 
+    @functools.cached_property
+    def repairs(self) -> bool:
+        return repair.cap(self.pipeline) > 0
+
     @property
     def events(self) -> int:
         """O teto por dia. Quem conta e pausa é o motor."""
@@ -178,15 +187,17 @@ def data(here: Here) -> Stack:
 
 def app(here: Here) -> Stack:
     receive, jobs = _receive(here) if here.hooks else [], _jobs(here) if here.long else []
-    parts = [*_queues(here), *receive, *_work(here), *_clock(here), *jobs, *_brake(here), _logs(here)]
+    fixes = _repair(here) if here.repairs else []
+    parts = [*_queues(here), *receive, *_work(here), *_clock(here), *jobs, *fixes, *_brake(here), _logs(here)]
     about = f"Racky pipeline {here.pipeline.name}: everything that runs."
     return Stack(here.name("app"), about, parts, {"Version": "The code that runs."}, _outputs(here))
 
 
 # O que guarda dado -------------------------------------------------------------------------------------------------------------------
 def _files(here: Here) -> Part:
+    keep = KEEP_DAYS | (repair.KEEP_DAYS if here.repairs else {})
     rules: list[Any] = [{"Id": prefix.strip("/"), "Status": "Enabled", "Prefix": prefix, "ExpirationInDays": days}
-                        for prefix, days in KEEP_DAYS.items()]
+                        for prefix, days in keep.items()]
     rules.append({"Id": "uploads", "Status": "Enabled", "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 1}})
     closed = ("BlockPublicAcls", "BlockPublicPolicy", "IgnorePublicAcls", "RestrictPublicBuckets")
     bucket = _made("S3::Bucket", {
@@ -251,7 +262,8 @@ def _work(here: Here) -> list[Part]:
         "EventSourceArn": _get("Queue", "Arn"), "FunctionName": _get("Work", "Arn"), "BatchSize": 10, "Enabled": True,
         "FunctionResponseTypes": ["ReportBatchItemFailures"],
         "ScalingConfig": {"MaximumConcurrency": here.workers}})
-    work = _function(here, "work", timeout=here.timeout, memory=here.memory, env={**_places(), **_jobs_places(here)})
+    env = {**_places(), **_jobs_places(here), **_repair_places(here)}
+    work = _function(here, "work", timeout=here.timeout, memory=here.memory, env=env)
     does = f"Runs {many(len(here.short), 'short step')}" if here.short else "Starts the jobs"
     detail = f"{does}, up to {here.events:,} events a day"
     return [Part("aws_lambda", "Lambda", here.name("work"), detail, {"Work": work, "WorkQueue": mapping}),
@@ -337,6 +349,88 @@ def _task(here: Here, kind: str) -> dict[str, Any]:
         "ExecutionRoleArn": _get("StartRole", "Arn"), "TaskRoleArn": _get("JobRole", "Arn"), "ContainerDefinitions": [container]})
 
 
+# O conserto com o Mac fechado ----------------------------------------------------------------------------------------------------------
+def _repair(here: Here) -> list[Part]:
+    """O pensador, com a internet para chamar o Claude, e o juiz, numa rede sem saída. Nenhum dos dois vê login, tabela ou fila, e quem
+    começa os dois é só a função que trabalha."""
+    ours = "Reads and writes only the files of a fix"
+    network = {"VpcConfig": {"SubnetIds": [_ref("JudgeSubnetA"), _ref("JudgeSubnetB")], "SecurityGroupIds": [_ref("JudgeGroup")]}}
+    return [
+        _once(here, "think", 512, "Asks Claude for the fix when something breaks, then turns off"),
+        _role(here, "think", "lambda", [*_folder_of(here, repair.THINK), *_model_rights()], f"Calls Claude. {repair.ADDS}"),
+        _once(here, "judge", 1024, "Tries the fix on data you already have, with no internet and no sign-in, then turns off", **network),
+        _role(here, "judge", "lambda", [*_folder_of(here, repair.JUDGE), *_plug_rights(here)], ours),
+        _closed(here)]
+
+
+def _once(here: Here, what: str, memory: int, detail: str, **more: Any) -> Part:
+    """Uma função que ninguém repete: o motor sabe se um conserto pode tentar de novo."""
+    title = what.title()
+    never = {"FunctionName": _ref(title), "Qualifier": "$LATEST", "MaximumRetryAttempts": 0, "MaximumEventAgeInSeconds": repair.WAITS}
+    made = _function(here, what, timeout=repair.SECONDS[f"@{what}"], memory=memory, env={}, **more)
+    return Part("aws_lambda", "Lambda", here.name(what), detail, {title: made, f"{title}Once": _made("Lambda::EventInvokeConfig", never)})
+
+
+def _closed(here: Here) -> Part:
+    """Sem saída para a internet: dali só se chega ao S3, por uma porta de graça que só abre os consertos deste pipeline. A rede nasce
+    depois do papel do juiz para sair antes dele: é com ele que a Lambda desfaz as placas de rede dela, e sem ele elas ficariam presas."""
+    named = {"Tags": [{"Key": "Name", "Value": here.name("judge")}]}
+    vpc = {"VpcId": _ref("JudgeNetwork"), **named}
+    whole = {"CidrBlock": "10.78.0.0/24", "EnableDnsSupport": True, "EnableDnsHostnames": True, **named}
+    door = {"Effect": "Allow", "Principal": "*", "Action": ["s3:GetObject", "s3:PutObject"], "Resource": _files_arn(here, "repair/*")}
+    # Os endereços do S3 são públicos, por isso o grupo deixa sair para todos: quem não deixa é a falta de rota.
+    out = {"GroupDescription": "Racky fixes. Nothing comes in.",
+           "SecurityGroupEgress": [{"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "CidrIp": "0.0.0.0/0"}]}
+    makes = {
+        "JudgeNetwork": _made("EC2::VPC", whole, DependsOn=["JudgeRole"]),
+        "JudgeRoutes": _made("EC2::RouteTable", vpc),
+        "JudgeGroup": _made("EC2::SecurityGroup", {**out, **vpc}),
+        "JudgeDoor": _made("EC2::VPCEndpoint", {
+            "VpcEndpointType": "Gateway", "ServiceName": {"Fn::Sub": "com.amazonaws.${AWS::Region}.s3"}, "VpcId": _ref("JudgeNetwork"),
+            "RouteTableIds": [_ref("JudgeRoutes")], "PolicyDocument": _policy([door])}),
+    }
+    for number, letter in enumerate("AB"):
+        zone = {"CidrBlock": f"10.78.0.{number * 64}/26", "AvailabilityZone": {"Fn::Select": [number, {"Fn::GetAZs": ""}]}}
+        makes[f"JudgeSubnet{letter}"] = _made("EC2::Subnet", {**zone, **vpc})
+        makes[f"JudgeSubnet{letter}Routes"] = _made("EC2::SubnetRouteTableAssociation", {
+            "SubnetId": _ref(f"JudgeSubnet{letter}"), "RouteTableId": _ref("JudgeRoutes")})
+    return Part("aws_vpc", "VPC", here.name("judge"), CLOSED, makes)
+
+
+def _folder_of(here: Here, role: str) -> list[dict[str, Any]]:
+    """As pastas de um papel, sem listar: para um arquivo que não existe a AWS responde então "proibido", e `ports.FixFiles` sabe disso.
+    Gravar é só com `if-none-match`, que o S3 recusa quando o arquivo já está lá: sem ele, a permissão de criar também deixa trocar."""
+    def of(folders: Iterable[str]) -> list[dict[str, Any]]:
+        return [_files_arn(here, f"{folder}*") for folder in folders]
+    return [_allow("s3:GetObject", of(repair.READS[role])),
+            _allow("s3:PutObject", of(repair.WRITES[role]), {"Null": {"s3:if-none-match": "false"}})]
+
+
+def _model_rights() -> list[dict[str, Any]]:
+    """As três partes que a AWS pede para o endereço `global.` de um modelo: o perfil, o modelo na região e o modelo sem região."""
+    profile, model = _arn("bedrock", f"inference-profile/{MODEL}"), f"foundation-model/{MODEL.removeprefix('global.')}"
+    inside, everywhere = {"aws:RequestedRegion": _ref("AWS::Region")}, {"aws:RequestedRegion": "unspecified"}
+    through = {"bedrock:InferenceProfileArn": profile}
+
+    def call(resource: Any, when: Mapping[str, Any]) -> dict[str, Any]:
+        return _allow("bedrock:InvokeModel", resource, {"StringEquals": when})
+    return [call(profile, inside), call({"Fn::Sub": f"arn:${{AWS::Partition}}:bedrock:${{AWS::Region}}::{model}"}, inside | through),
+            call({"Fn::Sub": f"arn:${{AWS::Partition}}:bedrock:::{model}"}, everywhere | through)]
+
+
+def _plug_rights(here: Here) -> list[dict[str, Any]]:
+    """A Lambda põe a função na rede com o papel dela, e a AWS só aceita estas em todos os recursos. O código que roda não as tem: o segundo
+    tira de quem chama de dentro da função."""
+    does = [f"ec2:{one}" for one in ("CreateNetworkInterface", "DeleteNetworkInterface", "DescribeNetworkInterfaces", "DescribeSubnets",
+                                     "AssignPrivateIpAddresses", "UnassignPrivateIpAddresses")]
+    inside = {"ArnEquals": {"lambda:SourceFunctionArn": _arn("lambda", f"function:{here.name('judge')}")}}
+    return [_allow(does, "*"), {**_allow(does, "*", inside), "Effect": "Deny"}]
+
+
+def _repair_places(here: Here) -> dict[str, Any]:
+    return {"think": here.name("think"), "judge": here.name("judge")} if here.repairs else {}
+
+
 # O freio e os registros ----------------------------------------------------------------------------------------------------------------
 def _brake(here: Here) -> list[Part]:
     """O alarme fica fora do nosso código, para valer mesmo quando o defeito é nele."""
@@ -376,7 +470,7 @@ def _dimensions(of: Mapping[str, str]) -> list[dict[str, str]]:
 
 def _logs(here: Here) -> Part:
     """Os papéis não podem criar grupo de registro: depois de apagar o pipeline, nada volta sozinho."""
-    names = ["work", "brake", *(["receive"] if here.hooks else []), *(["job"] if here.long else [])]
+    names = ["work", "brake", *(["receive"] if here.hooks else []), *(["job"] if here.long else []), *_repair_places(here)]
     makes = {f"{one.title()}Logs": _made("Logs::LogGroup", {"LogGroupName": log(here.pipeline.name, one), "RetentionInDays": LOG_DAYS})
              for one in names}
     return Part("aws_cloudwatch", "CloudWatch", f"/racky/{here.pipeline.name}", f"Errors of the functions, kept for {LOG_DAYS} days", makes)
@@ -401,12 +495,14 @@ def _send_rights(here: Here) -> list[dict[str, Any]]:
 
 def _engine_rights(here: Here) -> list[dict[str, Any]]:
     """O que o motor usa onde trabalha, só nos recursos deste pipeline. O código que roda não pode trocar a si mesmo nem mexer no registro da
-    criação: isso só o login da pessoa faz. De credencial, ele só apaga as partes de uma que trocou."""
+    criação: isso só o login da pessoa faz. Com o conserto ligado, também não escreve o que é do pensador ou do juiz. De credencial, ele só
+    apaga as partes de uma que trocou."""
+    closed = ["code/*", "racky/*", *(f"{one}*" for one in repair.NOT_ENGINE if here.repairs and one != repair.CODE)]
     return [
         _allow("sqs:SendMessage", _get("Queue", "Arn")),
         _allow(["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query"], _table_arn(here)),
         _allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], _files_arn(here, "*")), _allow("s3:ListBucket", _files_arn(here)),
-        {**_allow(["s3:PutObject", "s3:DeleteObject"], [_files_arn(here, "code/*"), _files_arn(here, "racky/*")]), "Effect": "Deny"},
+        {**_allow(["s3:PutObject", "s3:DeleteObject"], [_files_arn(here, one) for one in closed]), "Effect": "Deny"},
         _allow(["ssm:GetParameters", "ssm:PutParameter", "ssm:AddTagsToResource"], _secret_arn(here, "*")),
         _allow("ssm:DeleteParameters", _secret_arn(here, "*.*.*")),
         *(right for one in here.folders for right in _folder_rights(one))]
@@ -422,6 +518,8 @@ def _folder_rights(folder: Folder) -> list[dict[str, Any]]:
 def _work_rights(here: Here) -> list[dict[str, Any]]:
     look = ["sqs:ReceiveMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes"]
     rights = [*_engine_rights(here), _allow([*look, "sqs:DeleteMessage"], _get("Queue", "Arn")), _allow(look, _get("Dead", "Arn"))]
+    if here.repairs:
+        rights.append(_allow("lambda:InvokeFunction", [_get("Think", "Arn"), _get("Judge", "Arn")]))
     if not here.long:
         return rights
     ours = {"ArnEquals": {"ecs:cluster": _get("Cluster", "Arn")}}
@@ -464,7 +562,7 @@ def _stores(here: Here) -> dict[str, str]:
 
 def _outputs(here: Here) -> dict[str, Any]:
     door = {"receive": here.name("receive"), "address": _get("ReceiveUrl", "FunctionUrl")} if here.hooks else {}
-    return {**_places(), **_jobs_places(here), **door, "work": here.name("work")}
+    return {**_places(), **_jobs_places(here), **_repair_places(here), **door, "work": here.name("work")}
 
 
 def log(pipeline: str, what: str) -> str:

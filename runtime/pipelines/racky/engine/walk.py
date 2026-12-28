@@ -23,6 +23,7 @@ from racky.engine.rows import row_key
 
 if TYPE_CHECKING:
     from racky.engine.core import Engine
+    from racky.engine.dates import Ask
 
 _One = TypeVar("_One")
 SEEN = "racky-seen-"  # o destino com que um teste olha o que saiu de um nó (`racky/control/story.py`)
@@ -30,22 +31,32 @@ CHUNK = 100  # linhas por chamada de um passo
 
 
 class Walk:
-    def __init__(self, engine: Engine, source: model.Node, rows: list[Row], tally: Tally, deadline: float):
+    def __init__(self, engine: Engine, source: model.Node, rows: list[Row], tally: Tally, deadline: float, enter: tuple[model.Node, str] | None = None):
+        """`enter`: as linhas não vêm da fonte, voltam a este passo pelo lado deste nó, porque ele pediu (`dates.py`)."""
         self._engine, self._kit, self.source, self._tally = engine, engine.kit, source, tally
         self.pipeline = engine.pipeline
         self._deadline = deadline
         self._late = deadline - max(5.0, (deadline - engine.now()) * 0.2)  # sobra para gravar e fechar o lote
-        self.flow: dict[str, list[Row]] = {source.id: rows}
+        self._enter, side = enter or (None, source.id)
+        self.flow: dict[str, list[Row]] = {side: rows}
+        self.arrived: dict[str, list[Row]] = {}  # passo que marca datas → o que chegou a ele
+        self.asks: dict[str, list[Ask]] = {}     # e o que ele marcou
         self.out: dict[str, list[Row]] = {}
         self.matches: list[Match] = []
         self._using = contextlib.ExitStack()
         self._shot: tuple[int, dict[str, str]] | None = None
+        self._later = 0          # o número de um caminho refeito, num pipeline em que uma conta depende da hora
         self._same = set[str]()  # o que um passo já fez neste caminho, com a mesma foto
 
     def run(self) -> None:
         order = self.pipeline.order()
+        if any(unit.task.again for rows in self.flow.values() for row in rows for unit in row.units) and any(map(self._engine.dates.uses, order)):
+            self._later = self._engine.keep.bump() or int(self._engine.now() * 1000)  # a tentativa de antes parou no meio, e contou com outra hora
         with self._using:
-            for node in order[order.index(self.source) + 1:]:
+            if self._enter:
+                self._visit(self._enter)
+                self.flow = {self._enter.id: self.flow[self._enter.id]}  # quem mais ouve aquele lado já teve estas linhas
+            for node in order[order.index(self._enter or self.source) + 1:]:
                 if any(self.flow.get(before) for before in node.after):
                     self._visit(node)
 
@@ -57,7 +68,10 @@ class Walk:
     def seen(self, row: Row) -> int:
         """O desempate entre duas contas da mesma linha: a foto que cada uma viu. Os avisos de uma fonte que não é guardada não entram na foto, então
         entre dois deles a ordem é a hora de cada um."""
-        number = self._shot[0] if self._shot else 0
+        number = max(self._shot[0] if self._shot else 0, self._later)
+        if self._enter:  # nada chegou, então a foto pode ser a mesma da conta de antes: o que desempata é a hora marcada. A calada perde de todas
+            wakes = [unit.wake for unit in row.units if unit.wake]
+            return 0 if any(wake.quiet for wake in wakes) else max(number, *(wake.seen for wake in wakes))
         return number if not number or self.source.keep else max(number, int(max(unit.at for unit in row.units) * 1000))
 
     def makers(self, node: model.Node) -> dict[str, float | None]:
@@ -70,8 +84,11 @@ class Walk:
 
     def _visit(self, node: model.Node) -> None:
         started = time.monotonic()
-        rows = [row for before in node.after for row in self._from(node, before) if self._passes(node, row)]
+        came = [row for before in node.after for row in self._from(node, before)]
+        rows = [row for row in came if self._passes(node, row)]
         if node.kind == "destination":
+            if node.how == "append":
+                rows = [row for row in rows if not any(unit.wake and (unit.wake.quiet or node.id in unit.wake.said) for unit in row.units)]
             if self.source.keep and any(row.data.get("_deleted") for row in rows):
                 self._kept()  # para `makers`
             self.out[node.id] = rows
@@ -80,7 +97,10 @@ class Walk:
             made = self._match(node, rows)
         else:  # o que foi apagado só tem a chave: não há o que limpar nem conferir
             gone = [row for row in rows if row.data.get("_deleted")]
-            made = gone + self._work(node, [*(row for row in rows if not row.data.get("_deleted")), *(self._left(node, gone) if self.source.keep else ())])
+            left = self._left(node, gone) if self.source.keep else []
+            if node is self._enter or self._engine.dates.uses(node):
+                self.arrived[node.id] = [row for row in (*came, *left) if not row.late]
+            made = gone + self._work(node, [*(row for row in rows if not row.data.get("_deleted")), *left])
         self.flow[node.id] = made
         self._tally.node(node.id, self._engine.now(), rows=len(made), seconds=time.monotonic() - started)
 
@@ -117,13 +137,25 @@ class Walk:
     def _code(self, node: model.Node, rows: list[Row]) -> list[Row]:
         whole = self._engine.hands.takes(node) != "row"
         done: list[Row] = []
-        for some in _by(rows, lambda row: id(row.units[0].task)) if whole else _chunks(_by(rows, lambda row: (row.data.get("_table"), self._day(row)))):
+        alone = self._enter and not tables_only(self.pipeline, node)  # um canal precisa saber de quem é cada linha que sai
+        groups = _by(rows, lambda row: (id(row.units[0] if alone else row.units[0].task), row.units[0].wake and row.units[0].wake.quiet)) if whole else \
+            _chunks(_by(rows, lambda row: (row.data.get("_table"), self._day(row))))
+        for some in groups:
             if self._engine.now() > self._late:
                 for row in some:
                     for unit in row.units:
                         unit.later = node
+            elif whole and self._enter:  # voltam cem pedidos que nunca vieram juntos: o que quebra não segura os outros
+                good, bad = isolate(some, lambda part: self._together(node, part), lambda trouble: trouble.kind in ("stop", "bug"))
+                done += good
+                for row, trouble in bad:
+                    row.fail(node, trouble)
             elif whole:
-                done += self._together(node, some)
+                try:
+                    done += self._together(node, some)
+                except Trouble as trouble:
+                    for row in some:
+                        row.fail(node, trouble)
             else:
                 good, bad = isolate(some, lambda part: self._each(node, part), _one_row)
                 done += good
@@ -132,11 +164,17 @@ class Walk:
         return done
 
     def _day(self, row: Row) -> str:
-        return self._kit.day(row.units[0].at)
+        return self._kit.day(None if self._enter else row.units[0].at)
+
+    def _asked(self, node: model.Node, rows: list[Row], asked: list[Any]) -> None:
+        if asked:
+            self.asks.setdefault(node.id, []).extend(list(self._engine.dates.asked(node, rows, asked)))
 
     def _each(self, node: model.Node, rows: list[Row]) -> list[Row]:
-        made, many, once = [], collections.Counter[int](), tables_only(self.pipeline, node)
-        for data, at in self._engine.hands.step(node, [row.data for row in rows], self._deadline, day=self._day(rows[0]), keep=self._kept()[1], once=once):
+        made, many, once, asked = [], collections.Counter[int](), tables_only(self.pipeline, node), list[Any]()
+        found = self._engine.hands.step(node, [row.data for row in rows], self._deadline, asked, day=self._day(rows[0]), keep=self._kept()[1], once=once)
+        self._asked(node, rows, asked)
+        for data, at in found:
             if data.get("_source") == node.id and "_at" not in data:  # como em `_together`; a atrasada fica com a hora dela, e não passa por cima
                 if once and not rows[at].late:
                     if (text := digest(node.id, values.dumps(data), size=32)) in self._same:
@@ -150,21 +188,26 @@ class Walk:
     def _together(self, node: model.Node, rows: list[Row]) -> list[Row]:
         """Um passo que cruza linhas: o que sai é de todas as que entraram, então elas são seguradas juntas. A linha atrasada de uma fonte guardada não
         entra: ele conta o que vale agora, e quem trouxe a mais nova já passou por aqui, ou vai passar."""
-        rows, inputs = [row for row in rows if not row.late], None
+        rows, inputs, asked = [row for row in rows if not row.late], None, list[Any]()
         if not rows:
             return []
         if len(node.after) > 1:
-            inputs = {before: values.encode(row.data for row in rows if row.name.startswith(f"{before}:")) for before in node.after}
-        try:
-            made = self._engine.hands.step(node, [row.data for row in rows], self._deadline, inputs=inputs, day=self._day(rows[0]), keep=self._kept()[1])
-        except Trouble as trouble:
-            for row in rows:
-                row.fail(node, trouble)
-            return []
+            inputs = {before: values.encode({**row.data, "_trace": [str(at)]} for at, row in enumerate(rows) if row.name.startswith(f"{before}:"))
+                      for before in node.after}
+        made = self._engine.hands.step(node, [row.data for row in rows], self._deadline, asked, inputs=inputs, day=self._day(rows[0]), keep=self._kept()[1])
+        self._asked(node, rows, asked)
         units, same = list(dict.fromkeys(unit for row in rows for unit in row.units)), collections.Counter[str]()
+        whose = rows[0].name if self._enter else units[0].task.message.body["file"]
+        came, went = collections.defaultdict[str, list[str]](list), collections.Counter(record_of(self.pipeline, data) for data, _ in made)
+        for row in rows:
+            came[row.record].append(row.name)
         done = []
-        for data, _ in made:  # o nome sai do conteúdo: se faltou uma linha na entrada, o lugar das outras na saída muda
-            text = digest(units[0].task.message.body["file"], values.dumps({name: value for name, value in data.items() if name not in values.MARKS}))
+        for data, _ in made:
+            # Uma linha de um registro que entrou uma vez e saiu uma vez tem o nome da que entrou: feita de novo mais tarde, com outra conta da hora, ela é a
+            # mesma. Nas outras o nome sai do conteúdo: se faltou uma linha na entrada, o lugar das outras na saída muda.
+            record = record_of(self.pipeline, data)
+            text = came[record][0] if record and went[record] == 1 and len(came.get(record, ())) == 1 else \
+                digest(whose, values.dumps({name: value for name, value in data.items() if name not in values.MARKS}))
             if self.source.keep and "_source" not in data:  # uma linha montada do zero é a palavra do passo, da hora da foto, seja quem for que o acordou
                 data = {**data, "_source": node.id, "_at": stamp(self._kept()[0] / 1000)}
             done.append(Row(data, units, name=f"{text}.{same[text]}"))

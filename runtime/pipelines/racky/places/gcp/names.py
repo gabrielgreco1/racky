@@ -11,9 +11,13 @@ import re
 from collections.abc import Mapping
 
 from racky.model import Pipeline
+from racky.places import repair
 
 
 DATABASE = "(default)"  # o único banco do Firestore com cota grátis: todos os pipelines do projeto moram nele, cada um sob `racky/<pipeline>/`
+# O papel que só chama um modelo: os prontos do Google também criam e apagam coisas. É um só no projeto, para todos os pipelines, porque o
+# nome de um papel apagado fica preso por semanas. Sozinho ele não dá nada a ninguém.
+CALLER = "rackyCallsClaude"
 
 
 def names(pipeline: Pipeline, project: str, number: str, region: str) -> dict[str, str]:
@@ -28,6 +32,9 @@ def names(pipeline: Pipeline, project: str, number: str, region: str) -> dict[st
     kept = [node.connection for node in pipeline.nodes if node.connection] + [webhook(node.id) for node in pipeline.nodes if node.webhook]
     found |= {f"secret:{name}": secret(base, name) for name in kept}
     found |= {f"job:{node.id}": _job(base, node.id) for node in pipeline.nodes if node.runs != "function"}
+    if repair.cap(pipeline):
+        found |= {f"job:{role}": _job(base, role) for role in (repair.THINK, repair.JUDGE)}
+        found |= {"think_account": short(f"{base}-think", 30), "judge_account": short(f"{base}-judge", 30), "caller": CALLER}
     return found
 
 
@@ -63,8 +70,9 @@ def secret(base: str, connection: str) -> str:
 
 
 def _job(base: str, node: str) -> str:
-    """O Cloud Run só aceita hífen, então quem separa `ads` + `eu-maps` de `ads-eu` + `maps` é o resumo."""
-    return f"{f'{base}-{node}'[:40].rstrip('-')}-{_digest(f'{base} {node}')}"
+    """O Cloud Run só aceita hífen, então quem separa `ads` + `eu-maps` de `ads-eu` + `maps`, e o `@think` de um nó `think`, é o resumo."""
+    shown = f"{base}-{node.removeprefix('@')}"[:40].rstrip("-")
+    return f"{shown}-{_digest(f'{base} {node}')}"
 
 
 def account(names_: Mapping[str, str], which: str) -> str:

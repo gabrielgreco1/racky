@@ -26,6 +26,8 @@ main { flex: 1 1 560px; display: flex; min-width: 0; min-height: 0; border-left:
 .needs h2 { padding-bottom: 0; color: #eab308; }
 .need { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 10px; border-radius: 10px; background: var(--raised); }
 .need .do { min-height: 32px; padding: 6px 12px; font-weight: 500; }
+.need.two { flex-wrap: wrap; justify-content: flex-end; }   /* dois botões não cabem ao lado da frase: descem */
+.need.two .words { flex: 0 0 100%; }
 .pipes { display: flex; flex-direction: column; gap: 4px; }
 .pipe { min-height: 40px; color: var(--ink); }
 .pipe[aria-current], .agents .nav[aria-current] { background: var(--raised); }

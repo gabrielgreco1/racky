@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from racky.model import Node, Pipeline
+from racky.places import repair
 from racky.places.gcp.entry import SECONDS, THREADS
 from racky.places.gcp.names import account
 
@@ -57,10 +58,17 @@ def job(pipeline: Pipeline, names: Mapping[str, str], code: Code, node: Node) ->
         if node.runs == "browser":
             container["image"] = f"{names['region']}-docker.pkg.dev/{names['project']}/{names['repository']}/playwright/python:v{PLAYWRIGHT}-noble"
             container["env"].append({"name": "RACKY_PIP", "value": f"playwright=={PLAYWRIGHT} tzdata"})
-        task = {"maxRetries": 0, "timeoutSeconds": int(node.timeout) + _START, "serviceAccountName": account(names, "work_account"),
-                "containers": [container]}
-        return {"apiVersion": "run.googleapis.com/v1", "kind": "Job", "metadata": {"name": names[f"job:{node.id}"], "labels": marks},
-                "spec": {"template": {"metadata": {"labels": marks}, "spec": {"parallelism": 1, "taskCount": 1, "template": {"spec": task}}}}}
+        return _once(names[f"job:{node.id}"], marks, account(names, "work_account"), int(node.timeout), container)
+    return _marked(pipeline, code, make)
+
+
+def fixer(pipeline: Pipeline, names: Mapping[str, str], code: Code, role: str) -> dict[str, Any]:
+    """O pensador ou o juiz (`@think`, `@judge`). Sabem só onde ficam os arquivos: nem o nome dos logins, do banco e da fila eles têm."""
+    who, few = role.removeprefix("@"), {key: names[key] for key in ("project", "region", "bucket")}
+
+    def make(code: Code, marks: dict[str, str]) -> dict[str, Any]:
+        container = _container(pipeline, few, code, who, 1, 1 if role == repair.THINK else 2)
+        return _once(names[f"job:{role}"], marks, account(names, f"{who}_account"), repair.SECONDS[role], container)
     return _marked(pipeline, code, make)
 
 
@@ -70,6 +78,12 @@ def text(definition: Mapping[str, Any]) -> str:
 
 def digest(*parts: str) -> str:
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()[:12]
+
+
+def _once(name: str, marks: Mapping[str, str], who: str, seconds: int, container: Mapping[str, Any]) -> dict[str, Any]:
+    task = {"maxRetries": 0, "timeoutSeconds": seconds + _START, "serviceAccountName": who, "containers": [container]}
+    return {"apiVersion": "run.googleapis.com/v1", "kind": "Job", "metadata": {"name": name, "labels": marks},
+            "spec": {"template": {"metadata": {"labels": marks}, "spec": {"parallelism": 1, "taskCount": 1, "template": {"spec": task}}}}}
 
 
 def _service(pipeline: Pipeline, name: str, code: Code, most: int, settings: Mapping[str, str], spec: Mapping[str, Any],

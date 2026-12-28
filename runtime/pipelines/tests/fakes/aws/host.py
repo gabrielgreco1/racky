@@ -50,6 +50,7 @@ class Host:
         self._open: dict[tuple[str, str], Inside | Process] = {}
         self._minute = int(self.aws.now() // 60)
         self.aws.door = self._door
+        self.aws.later = r"/2015-03-31/functions/racky-[\w-]+-(think|judge)/invocations"
         self.aws.functions = {
             r"POST /2015-03-31/functions/racky-[\w-]+-work/invocations": functools.partial(self._asked, "work"),
             r"PUT /2015-03-31/event-source-mappings/[\w-]+": self._change_workers}
@@ -117,6 +118,14 @@ class Host:
             self.codes.append(code)
         return len(waiting)
 
+    def fixes(self) -> int:
+        """O que pediram ao pensador e ao juiz sem esperar: a AWS chama cada função uma vez, e um erro dela não volta para ninguém."""
+        waiting, self.aws.calls = self.aws.calls, []
+        for name, event in waiting:
+            with contextlib.suppress(Exception):
+                self.call(name.rpartition("-")[2], event)
+        return len(waiting)
+
     def _container(self, made: Stacks, task: Mapping[str, Any]) -> int:
         family = task["taskDefinition"]
         definition = next(made.properties(id) for id, one in made.resources.items() if one["Properties"].get("Family") == family)
@@ -172,6 +181,7 @@ class Host:
             except Wrong as error:
                 self.denied.append(str(error))
                 raise
+        watched.lists = rights.lists
         self.aws.rights = watched
         try:
             yield
@@ -239,7 +249,7 @@ class Inside:
             found.loader.exec_module(self._module)
         now = aws.now
         vars(self._module).update(
-            ROOT=root, ports=types.SimpleNamespace(place=functools.partial(ports.place, now=now)),
+            ROOT=root, ports=types.SimpleNamespace(place=functools.partial(ports.place, now=now), FixFiles=ports.FixFiles),
             time=types.SimpleNamespace(time=now, strftime=time.strftime, gmtime=time.gmtime))
 
     def __call__(self, event: Any, timeout: int) -> Any:

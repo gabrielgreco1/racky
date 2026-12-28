@@ -18,7 +18,8 @@ from typing import Any
 
 from racky import model
 from racky.engine.opening import GOODBYE, closing
-from racky.places.azure.arm import Arm, budget, budget_id
+from racky.places.azure import fix
+from racky.places.azure.arm import Arm, budget, budget_id, grant
 from racky.places.azure.names import RECORD, address
 from racky.places.azure.names import deployment as record_of
 from racky.places.azure.ports import NoPermission
@@ -55,16 +56,20 @@ def plan(session: Session, pipeline: str, deployment: Deployment, data: bool) ->
         raise PlaceError(f"Racky did not create the resource group {names['group']}, so it will not touch it.")
     mine, alerts, others = _split(arm, pipeline, names["group"]) if group else ([], [], [])
     known = {thing["id"].lower() for thing in deployment.things}
-    goes = [one for one in mine if data or _kind(one) != _STORAGE]
+    files = address(deployment.account.id, names, "storage").lower()  # a das filas do conserto não guarda dado
+    goes = [one for one in mine if data or one["id"].lower() != files]
     whole = bool(group) and goes == mine and not others
     held, watched = arm.deleted_vault(names["vault"], region), bool(group) and arm.budget(names["group"])
     record = record_of(pipeline, region)
     recorded = arm.recorded(record)
-    items = [_item(one, one in goes, one["id"].lower() in known) for one in mine]
+    fixing = fix.look(arm, deployment.account.id, pipeline, False, names, {one["id"].lower() for one in mine})
+    items = [_item(one, one in goes, one["id"].lower() in known, one["id"].lower() == files) for one in mine]
     if held:
         items.append(Item("azure_keyvault", "Deleted Key Vault", names["vault"], "The sign-ins in it are erased for good", change="delete"))
     if watched:
         items.append(Item("azure_monitor", "Budget", names["group"], "No more e-mails about what it costs", change="delete"))
+    items += [Item("azure_identity", "Permission" if "/roleAssignments/" in id else "Role", fix.called(id),
+                   "Of the fix with the Mac closed", change="delete") for id in fix.leaving({**fixing.gone, "ids": ()})]
     text = f"Azure made it by itself. {'Goes with the group' if whole else 'It is free, and stays'}"
     items += [Item("azure_monitor", "Alert", one["name"], text, change="delete" if whole else "keep") for one in alerts]
     if group:
@@ -75,8 +80,9 @@ def plan(session: Session, pipeline: str, deployment: Deployment, data: bool) ->
         items.append(Item("azure", "Deployment record", record, "The note Azure kept of how all this was created", change="delete"))
     vault = held or any(_kind(one) == _VAULT for one in goes)
     warnings = [f"{what} erased for good. This cannot be undone." for what, lost in (
-        ("Every file, the queue and the state are", any(_kind(one) == _STORAGE for one in goes)), ("The sign-ins are", vault)) if lost]
+        ("Every file, the queue and the state are", any(one["id"].lower() == files for one in goes)), ("The sign-ins are", vault)) if lost]
     facts = {"data": data, "whole": whole, "ids": [one["id"] for one in goes], "vault": vault, "budget": watched and not whole, "record": recorded,
+             "unfix": {name: fixing.gone.get(name) or [] for name in ("grants", "role")},
              "person": dataclasses.asdict(session.person(deployment.account))}
     cost = "Nothing after this" if goes == mine else "A few cents a month for the storage account"
     return Plan("azure", pipeline, deployment.account, region, deployment.version, tuple(items), cost, tuple(warnings), does="remove", facts=facts,
@@ -104,6 +110,7 @@ class _Removal:
     def run(self) -> list[Item]:
         self._save(self.deployment)
         left = self._goodbye()
+        self._unfix()
         if self._plan.facts["whole"]:
             self._group()
         else:
@@ -163,6 +170,20 @@ class _Removal:
         where = {id: (apps[id].receives or {}).get("where") for id in left}
         return {id: Item(apps[id].logo, apps[id].title, f"/in/{id}", texts[ours] + (f": {where[id]}" if where[id] else "."), "delete", public=True)
                 for id, ours in left.items()}
+
+    # Apagar o que não fica no grupo ----------------------------------------------------------------------------------------------
+    def _unfix(self) -> None:
+        """As permissões e o papel do conserto com o Mac fechado, enquanto ainda dá para achar de quem são."""
+        gone = self._plan.facts["unfix"]
+        there = [id for id in gone["grants"] if id in self._arm.permissions(id.partition("/providers/Microsoft.Authorization/")[0])]
+        if there or gone["role"]:
+            self._say("Taking back the permissions of the fix with the Mac closed")
+        if there:
+            self._change("role", "assignment", "delete", "--ids", *there)
+        if gone["role"] and self._arm.role(gone["role"]):
+            self._change("rest", "--method", "delete", "--url", grant(gone["role"]))
+        for id in gone["grants"]:
+            self._gone(id)
 
     # Apagar ---------------------------------------------------------------------------------------------------------------------
     def _group(self) -> None:
@@ -228,8 +249,10 @@ def _kind(resource: Mapping[str, Any]) -> str:
     return resource["type"].lower()
 
 
-def _item(resource: Mapping[str, Any], goes: bool, known: bool) -> Item:
+def _item(resource: Mapping[str, Any], goes: bool, known: bool, data: bool) -> Item:
     logo, service, text = _KINDS.get(_kind(resource), ("azure", resource["type"], "Erased for good"))
+    if _kind(resource) == _STORAGE and not data:
+        text = "Only held the orders of the fix with the Mac closed"
     text = text if goes else "Stays, with the files, the queue and the state"
     return Item(logo, service, resource["name"], text if known else f"Found, made by Racky. {text}",
-                change="delete" if goes else "keep", keeps=_kind(resource) == _STORAGE)
+                change="delete" if goes else "keep", keeps=data)

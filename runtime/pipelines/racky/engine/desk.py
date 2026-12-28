@@ -15,6 +15,7 @@ termina de passar as fichas. É isto que deixa os contadores certos sem depender
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import secrets
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
@@ -67,9 +68,18 @@ class Batch:
         self.id, self.until = id, until
 
 
+_freed: contextvars.ContextVar[bool] = contextvars.ContextVar("racky-freed", default=False)
+
+
 class Desk:
     def __init__(self, kit: Kit):
         self._kit = kit
+
+    def freed(self) -> bool:
+        """Desde a última pergunta, este trabalho terminou algo que um incidente segurava? A pessoa que mandou de novo está olhando esse número."""
+        freed = _freed.get()
+        _freed.set(False)
+        return freed
 
     def open(self, deadline: float) -> Batch:
         """O nome começa pela hora: a lista de lotes sai na ordem em que as coisas aconteceram."""
@@ -113,6 +123,8 @@ class Desk:
         version = self._commit(batch.id, {"until": batch.until, "tasks": ends, "tally": tally})
         if version is None:
             return False
+        if any(what.get("waiting", 0) < 0 for what in tally["incidents"].values()):
+            _freed.set(True)
         self._settle(batch.id, ends)
         with contextlib.suppress(Conflict):  # os contadores já levaram este lote
             self._kit.state.put("batch", batch.id, {"tally": tally}, expect=version)
@@ -135,7 +147,8 @@ class Desk:
         """O trabalho destas tarefas. Se parar no meio com um erro, outro pode pegá-las já, sem esperar o prazo. Erro do lugar (rede, limite) não
         é culpa delas; qualquer outro conta como morte, e é o que acaba separando um evento que derruba o motor."""
         try:
-            yield
+            with self._kit.within(batch.until - GRACE):
+                yield
         except Exception as error:
             blame = not isinstance(error, PlaceError)
             if not self._finish_for(batch.id):

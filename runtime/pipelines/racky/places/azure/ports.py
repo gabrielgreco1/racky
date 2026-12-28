@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from racky.http import RETRY, Client, HTTPError, Request, Response, Unreachable
+from racky.places import repair
 from racky.places.azure.sign import MANAGEMENT, STORAGE, VAULT, Sign, Signer
 from racky.ports import ABSENT, ANY, Conflict, Depth, Doc, FileInfo, Message, Place, PlaceError, Unavailable
 from racky.values import dumps
@@ -50,12 +51,14 @@ class Addresses:
         return cls(blob, queue, table, f"https://{vault}.vault.azure.net")
 
 
-def place(pipeline: str, addresses: Addresses, signer: Signer, *, job: str = "", version: str = "", now: Clock = time.time,
-          info: Mapping[str, Any] | None = None) -> Place:
-    """`job` é o endereço do job no Azure (vazio quando nenhum nó pede) e `version` a do código publicado, a mesma que ele baixa."""
+def place(pipeline: str, addresses: Addresses, signer: Signer, *, job: str = "", fixes: str = "", version: str = "",
+          now: Clock = time.time, info: Mapping[str, Any] | None = None) -> Place:
+    """`job` é o endereço do job no Azure (vazio quando nenhum nó pede), `fixes` o das filas dos dois jobs do conserto com o Mac fechado
+    (vazio com ele desligado), e `version` a do código publicado, a mesma que o job de um nó baixa."""
     storage = signer.bearer(STORAGE)
     files = Blobs(addresses.blob, storage)
-    jobs = ContainerJobs(f"{addresses.management}{job}", signer.bearer(MANAGEMENT), files, version) if job else None
+    nodes = ContainerJobs(f"{addresses.management}{job}", signer.bearer(MANAGEMENT), files, version) if job else None
+    jobs = FixJobs(nodes, fixes, storage, files, now) if fixes else nodes
     return Place("azure", pipeline, files, Tables(addresses.table, storage, now=now), StorageQueue(addresses.queue, storage, files),
                  KeyVault(addresses.vault, signer.bearer(VAULT)), jobs, {"parallel": 8, "version": version, **(info or {})})
 
@@ -115,7 +118,7 @@ class Blobs:
     def put(self, key: str, data: bytes, *, if_absent: bool = False, type: str = "application/octet-stream") -> bool:
         mine = secrets.token_hex(8)
         headers = {"x-ms-blob-type": "BlockBlob", "content-type": type, **({"if-none-match": "*", self._MARK: mine} if if_absent else {})}
-        taken = {"BlobAlreadyExists", "ConditionNotMet"} if if_absent else ()
+        taken = _THERE if if_absent else ()
         slow = 30 + len(data) / 200_000  # segundos: 200 KB por segundo é uma internet ruim no Mac
         if self._service.ask("PUT", self._path(key), data=data, headers=headers, unless=taken, timeout=slow):
             return True
@@ -154,10 +157,37 @@ class Blobs:
         return f"/{self._container}/{urllib.parse.quote(_blob_name(key))}"
 
 
+_THERE = frozenset({"BlobAlreadyExists", "ConditionNotMet"})
+
+
 def _blob_name(key: str) -> str:
     """O Azure trata `..` como pasta de cima e corta ponto no fim de pasta: um id de fora escaparia do contêiner. Ali o ponto vira `%2E`,
     que nenhuma chave usa."""
     return re.sub(r"\.+(?=/|$)", lambda dots: "%2E" * len(dots[0]), key)
+
+
+class FixBlobs(Blobs):
+    """Para o pensador e o juiz, que só leem de umas pastas e só criam em outras, sem poder listar nem gravar por cima. Quando abrem isto já
+    leram o próprio pedido, com a mesma permissão: daí em diante, proibido quer dizer que o arquivo ainda não chegou, ou que já está lá."""
+
+    def put(self, key: str, data: bytes, *, if_absent: bool = False, type: str = "application/octet-stream") -> bool:
+        """Quem não lê o que grava não sabe de quem é o que já está lá. Na dúvida é de outro: parar é melhor que pagar duas vezes."""
+        mark = {"if-none-match": "*"} if if_absent else {}
+        try:
+            done = self._service.ask("PUT", self._path(key), data=data, unless=_THERE if if_absent else (),
+                                     headers={"x-ms-blob-type": "BlockBlob", "content-type": type, **mark},
+                                     timeout=30 + len(data) / 200_000)
+        except NoPermission:
+            if if_absent:
+                return False
+            raise
+        return done is not None
+
+    def get(self, key: str) -> bytes | None:
+        try:
+            return super().get(key)
+        except NoPermission:
+            return None
 
 
 # State -------------------------------------------------------------------------------------------------------------------------------
@@ -479,9 +509,7 @@ class StorageQueue:
 
     def _post(self, queue: str, message: Mapping[str, Any], delay: int = 0) -> None:
         # Sem `messagettl=-1` o Azure apaga a mensagem em sete dias, lida ou não. Repetir é seguro: o motor descarta a segunda.
-        ask = {"messagettl": -1, "visibilitytimeout": min(max(0, delay), self.LONGEST)}
-        body = f"<QueueMessage><MessageText>{base64.b64encode(_text(message).encode()).decode()}</MessageText></QueueMessage>"
-        self._service.ask("POST", self._path(queue), params=ask, data=body, headers={"content-type": "application/xml"}, repeat=True)
+        _leave(self._service, queue, message, messagettl=-1, visibilitytimeout=min(max(0, delay), self.LONGEST))
 
     def _take(self, queue: str, limit: int, how: Mapping[str, Any]) -> list[_Raw]:
         page = self._service.ask("GET", self._path(queue), params={"numofmessages": max(1, min(limit, self._BATCH)), **how})
@@ -497,6 +525,11 @@ class StorageQueue:
     @staticmethod
     def _path(queue: str, id: str = "") -> str:
         return f"/{queue}/messages" + (f"/{urllib.parse.quote(id, safe='')}" if id else "")
+
+
+def _leave(service: Service, queue: str, message: Mapping[str, Any], **ask: int) -> None:
+    body = f"<QueueMessage><MessageText>{base64.b64encode(_text(message).encode()).decode()}</MessageText></QueueMessage>"
+    service.ask("POST", f"/{queue}/messages", params=ask, data=body, headers={"content-type": "application/xml"}, repeat=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -595,6 +628,8 @@ class ContainerJobs:
 
     def start(self, node: str, payload: Mapping[str, Any]) -> str:
         """O código é o de quem pediu: `code/` só guarda os últimos, e o que foi publicado com o app pode já ter saído."""
+        if node.startswith("@"):  # nunca no contêiner que tem os logins do pipeline
+            raise PlaceError("This pipeline cannot be fixed with the Mac closed yet. Review it and publish it again.")
         name = self._begin()
         order = {"node": node, "version": payload.get("code") or self._version, "payload": payload}
         self._files.put(job_file(name), _text(order).encode(), type="application/json")
@@ -622,5 +657,71 @@ class ContainerJobs:
         self._service.ask("POST", f"/executions/{urllib.parse.quote(job, safe='')}/stop", params=self._API, unless={404})
 
 
+class FixJobs:
+    """O job dos nós, quando há, e os dois do conserto, que ninguém daqui começa: quem pode começar um job do Container Apps pode trocar o
+    que ele roda. O motor deixa o pedido em Files e o número dele na fila do papel, e é o Azure que olha a fila e abre o contêiner. O que
+    houve depois está nos dois arquivos de `mark`. O id de um pedido é `@think/<número>`.
+    """
+
+    _LATE = 60  # segundos de folga: entre a hora que se escreve e a que se lê, e entre o relógio de um e o do outro
+
+    def __init__(self, nodes: ContainerJobs | None, queues: str, sign: Sign, files: Blobs, now: Clock = time.time):
+        self.nodes = nodes
+        self._service = Service("Storage Queue", queues, sign, StorageQueue.VERSION)
+        self._files = files
+        self._now = now
+
+    def start(self, node: str, payload: Mapping[str, Any]) -> str:
+        if node in repair.SECONDS:
+            name = uuid.uuid4().hex
+            order = {"payload": payload, "at": self._now()}
+            self._files.put(fix_file(name), _text(order).encode(), type="application/json")
+            # Passado este tempo o Azure apaga a mensagem: a que ninguém consegue ler não fica abrindo contêiner para sempre.
+            _leave(self._service, _queue(node), {"order": name}, messagettl=repair.WAITS)
+            return f"{node}/{name}"
+        if self.nodes is None:
+            raise PlaceError(f"This pipeline has no container for {node}. Review it and publish it again.")
+        return self.nodes.start(node, payload)
+
+    def state(self, job: str) -> str:
+        """Quem não começou a tempo não começa mais, e quem começou e não disse o fim no tempo dele morreu no meio."""
+        role, _, name = job.rpartition("/")
+        if role not in repair.SECONDS:
+            return self.nodes.state(name) if self.nodes else "gone"
+        if ended := self._read(mark(role, name, "ended")):
+            return "done" if ended["ok"] else "failed"
+        if began := self._read(mark(role, name, "began")):
+            return "running" if self._now() <= began["at"] + repair.SECONDS[role] + self._LATE else "gone"
+        order = self._read(fix_file(name))
+        return "starting" if order and self._now() <= order["at"] + repair.WAITS + self._LATE else "gone"
+
+    def stop(self, job: str) -> None:
+        """Os dois do conserto acabam sozinhos no tempo deles: parar um job é um direito que o motor não tem."""
+        if self.nodes and not job.startswith("@"):
+            self.nodes.stop(job)
+
+    def check(self) -> None:
+        """A permissão nas duas filas já vale? Só se sabe pondo uma mensagem: esta não pede nada, e some em um segundo."""
+        for role in repair.SECONDS:
+            _leave(self._service, _queue(role), {}, messagettl=1)
+
+    def _read(self, key: str) -> dict[str, Any] | None:
+        data = self._files.get(key)
+        return json.loads(data) if data else None
+
+
+def _queue(role: str) -> str:
+    return role.removeprefix("@")
+
+
 def job_file(name: str) -> str:
     return f"jobs/{name}.json"
+
+
+def fix_file(name: str) -> str:
+    return f"{repair.ORDERS}{name}.json"
+
+
+def mark(role: str, name: str, what: str) -> str:
+    """O que um dos dois conta de um pedido: `began` ou `ended`. Fica numa pasta onde só ele cria, então o motor lê e não inventa."""
+    return f"{repair.WRITES[role][0]}jobs/{name}.{what}.json"

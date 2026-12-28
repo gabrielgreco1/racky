@@ -146,6 +146,7 @@
   "warnings": [
    "What the runs saved is deleted for good. Your Postgres table stays."
   ],
+  "steps": [],
   "keep_data": {
    "on": true,
    "label": "Keep my tables and files"

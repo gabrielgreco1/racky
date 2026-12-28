@@ -20,6 +20,7 @@ from typing import Any
 from racky import clean, http
 from racky.connect import auth
 from racky.control.parts import Parts
+from racky.control.readonly import Readonly
 from racky.engine.kit import day
 from racky.model import Connector, Node
 from racky.places.mac.ports import Secrets
@@ -61,6 +62,7 @@ class Reading:
     zone: str
     packages: Path | None = None
     pipeline: str = ""
+    guard: Readonly | None = None      # com ele só leitura sai deste Mac: é código que ninguém leu ainda
 
     def signed(self, live: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
         """O acesso pronto deste app e, num banco ou numa caixa de e-mail, o endereço que a PESSOA digitou, que pode ser um da rede dela."""
@@ -94,10 +96,11 @@ class Reading:
                     done[-1].visit = _visit(Path(folder) / "evidence")
                 return done
             sandbox = Sandboxed(Path(folder).resolve(), most=1)
-            try:
-                return [_read(sandbox.run({**job, **more}, near=near), most) for more in several]
-            finally:
-                sandbox.close()
+            with self.guard.open(job, near) if self.guard else contextlib.nullcontext((job, near)) as (job, near):
+                try:
+                    return [_read(sandbox.run({**job, **more}, near=near), most) for more in several]
+                finally:
+                    sandbox.close()
 
     @contextlib.contextmanager
     def replayed(self, calls: Sequence[Mapping[str, Any]]) -> Iterator[Callable[[str, float], Read]]:

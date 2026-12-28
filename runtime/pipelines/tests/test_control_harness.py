@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import sys
@@ -14,7 +15,7 @@ from typing import Any
 from unittest import mock
 
 from racky.connect import standard
-from racky.control import harness, story as stage
+from racky.control import codes, harness, story as stage
 from racky.control.harness import Harness
 from racky.repair import replay
 from tests.helpers import FakeServer
@@ -104,6 +105,32 @@ class Story(Case):
         self.assertIn("No row of table found its pair", said)
         self.assertIn('shop order_id "1"; carrier order_id "NW-1"', said)
 
+    def test_codes_that_are_equal_only_in_the_story(self):
+        """A loja diz 5743 e a transportadora NW-005743: com o mesmo código inventado nas duas o teste passava, e no ar nenhuma entrega achava o pedido."""
+        same = {"shop": {"orders": [{**SHOP[0], "order_id": "NW-1001"}, SHOP[1]]}, "carrier": {"shipments": [{"order_id": "NW-1001", "tracking": "AN1"}]}}
+        real = {"shop": {"orders": [{**SHOP[0], "order_id": "1001"}, SHOP[1]]}, "carrier": {"shipments": [{"order_id": "NW-001001", "tracking": "AN1"}]}}
+        folder, shelf = self.folder(story=same), self.parts.store.of("daily-orders")
+        self.good(self.harness.story(folder))
+        for node, table_, like in (("shop", "orders", "57{:02}"), ("carrier", "shipments", "NW-0057{:02}")):
+            shelf.learned(node, codes.of([{"_table": table_, "order_id": like.format(one)} for one in range(9)]))
+        [said] = self.bad(self.harness.story(folder))
+        self.assertIn('shop sends "5700" and carrier sends "NW-005700"', said)
+        (folder / "samples/story.json").write_text(json.dumps(real))
+        self.assertIn("No row of table found its pair", " ".join(self.bad(self.harness.story(folder))))
+        (folder / "samples/story.json").write_text(json.dumps(same))
+        (folder / "tests").mkdir(exist_ok=True)
+        (folder / "tests/late.json").write_text(json.dumps(same))
+        self.good(self.harness.story(folder, story=folder / "tests/late.json"))   # um caso da própria pessoa prova o que ela quiser
+
+    def test_a_connector_that_gives_nothing_yet(self):
+        self.assertFalse(self.harness.story(self.folder(files={"connectors/shop/connector.json": app("shop", {})})).ok)
+
+    def test_a_connector_that_is_being_written_again(self):
+        """O Codex apaga o arquivo e cria outro: quem testava nesse instante lia "The engine stopped in the middle of something: KeyError: 'orders'"."""
+        folder = self.folder(nodes=[source("shop", "shop", tables=["orders"]), *NODES[1:]])
+        (folder / "connectors/shop/connector.json").unlink()
+        self.assertIn('shop asks for orders, and connectors/shop/connector.json does not say in "gives"', " ".join(self.bad(self.harness.story(folder))))
+
     def test_a_join_in_live_that_keeps_nothing_finds_no_pair(self):
         nodes = [source("shop", "shop"), source("carrier", "carrier"), NODES[2], NODES[3]]
         join = ('def one_table(rows, ctx):\n    sent = {row["order_id"]: row for row in rows if "tracking" in row}\n    return [{**row, "tracking": '
@@ -137,6 +164,33 @@ class Story(Case):
                  NODES[3]]   # uma entrega que chega depois não refaz o pedido
         said = " ".join(self.bad(self.harness.story(self.folder(nodes=nodes))))
         self.assertIn("changes with which source comes first", said)
+
+    def test_the_dates_a_step_waits_for(self):
+        """`ctx.again`: depois da história o relógio vai a cada data, e o relatório diz o que mudou sozinho."""
+        day = lambda ahead: str(dt.datetime.fromtimestamp(time.time() + ahead * 86400, dt.timezone.utc).date())
+        join = JOIN.replace("    return [{**orders", """    for order in orders.values():
+        ctx.again(order.get("promised_on"), order)
+    return [{"is_late": LATE, **orders""", 1)
+        late = 'bool(orders[row["order_id"]].get("promised_on")) and orders[row["order_id"]]["promised_on"] < ctx.day'
+        story = {**GOOD, "shop": {"orders": [{**SHOP[0], "promised_on": day(3)}, {**SHOP[1], "promised_on": day(5)}]}}
+        tell = {"id": "tell", "kind": "destination", "after": ["one-table"], "connector": "slack", "connection": "slack-main", "how": "append",
+                "config": {"channel": "#late", "text": "Order {order_id} is late"}, "when": [{"rule": "one_of", "field": "is_late", "values": [True]}]}
+        report = self.harness.story(self.folder(join=join.replace("LATE", late), story=story, nodes=[*NODES, tell], zone="UTC"))
+        self.assertIn("4 things changed on the dates of ctx.again, with nothing new from the apps", self.good(report))
+        self.assertIn(f"Later, on the dates of ctx.again:\n- {day(4)} 00:00, table: order_id 1, is_late false -> true\n"
+                      f"- {day(4)} 00:00, tell would get: Order 1 is late\n- {day(6)} 00:00, table: order_id 2, is_late false -> true\n", report.text)
+        self.assertEqual({row["is_late"] for row in report.rows["table"]}, {False})   # as linhas do relatório são as de agora
+        # Um agente inventa datas longe: a faxina do motor não pode levar, como velho, o que acabou de ser gravado naquele dia.
+        far = {**GOOD, "shop": {"orders": [{**SHOP[0], "promised_on": "2099-12-04"}, SHOP[1]]}}
+        report = self.harness.story(self.folder(join=join.replace("LATE", late), story=far, zone="UTC"))
+        self.good(report)
+        self.assertIn("- 2099-12-05 00:00, table: order_id 1, is_late false -> true", report.text)
+        past = self.harness.story(self.folder(join=join.replace("LATE", late), zone="UTC"))
+        self.assertIn("no row of this story has a date still to come. Put one in", past.text)
+        still = self.harness.story(self.folder(join=join.replace("LATE", "False"), story=story, zone="UTC"))
+        self.assertIn("nothing changed. Compare the date with ctx.now or ctx.day", still.text)
+        broken = join.replace("LATE", f"(1 / 0 if {late} else False)")
+        self.assertIn(f"On {day(4)} 00:00, one-table: ", " ".join(self.bad(self.harness.story(self.folder(join=broken, story=story, zone="UTC")))))
 
     def test_the_same_person_in_two_apps(self):
         people = {"people": {"key": ["email"], "fields": {"email": {"type": "email"}, "phone": {"type": "phone", "country": "BR"}, "name": {"type": "name"}}}}
@@ -315,7 +369,7 @@ class Live(Case):
         self.enterContext(DEVELOPING)
         self.server = self.enterContext(FakeServer(self.answer))
         self.url = self.server.url.replace("127.0.0.1", "shop.localhost")
-        self.pages = 0
+        self.pages, self.sheets = 0, False
 
     def answer(self, seen) -> tuple:
         if seen.headers.get("X-Key", seen.headers.get("x-key")) != KEY:
@@ -323,6 +377,10 @@ class Live(Case):
         if seen.path == "/me":
             return 200, {"name": "Acme"}
         self.pages += 1
+        if self.sheets:
+            column = "Código" if self.pages < 6 else "Cód."
+            return 200, {"data": [{"id": self.pages * 1000 + one, "status": "", "total": "1", "line": {column: "BK-1"}} for one in range(40)],
+                         "next": "more" if self.pages % 9 else None}
         return 200, {"data": [{"id": self.pages * 1000 + one, "status": f"key {KEY}", "total": "1,00"} for one in range(40)], "next": "more"}
 
     def folder(self, code: str = FETCH, **about: Any) -> Path:
@@ -347,6 +405,18 @@ class Live(Case):
         first = self.harness.first_page("daily-orders", "shop")
         self.good(first)
         self.assertEqual({row["_table"] for row in first.rows["shop"]}, {"orders"})
+        self.assertEqual(self.parts.store.of("daily-orders").codes["shop"]["orders.order_id"]["forms"], ["9"])
+
+    def test_the_other_models_of_a_spreadsheet_are_known_from_the_start(self):
+        """O fornecedor tem três modelos de planilha, e as cem primeiras linhas são de dois: 162 pedaços esperaram um conserto na primeira hora."""
+        self.parts.vault.read.return_value = json.dumps(self.doc())
+        self.sheets = True
+        orders = {**ORDERS, "fields": {**ORDERS["fields"], "line": {"type": "json"}}}
+        self.folder(gives={"orders": orders})
+        first = self.harness.first_page("daily-orders", "shop")
+        self.good(first)
+        self.assertEqual(first.inside, {"line": ["Código", "Cód."]})
+        self.assertLess(len(first.rows["shop"]), 200, "the screen still counts the first page only")
 
     def test_a_login_just_typed(self):
         report = self.harness.connector(self.folder(), "shop", live=self.doc())

@@ -231,7 +231,9 @@ def _plan(body: dict[str, Any], actions: list[Any], caption: str = "acme-data, u
 def plan_update() -> dict[str, Any]:
     rows = [thing("aws_lambda", "Lambda", "run", "Runs the 5 steps, tries 3 times", "update"), thing("aws_lambda", "Lambda", "in", "Receives webhooks", public=True), thing("aws_dynamodb", "DynamoDB", "state", "Another key", "replace", keeps=True),
             thing("slack", "Connection", "Slack (Acme)", "Your sign-in, goes only to slack.com"), thing("aws_s3", "S3", "files", "The rows of each run", "keep")]
-    return _plan({"rows": rows, "question": None, "warnings": ["Undoes the fix of Dec 23 to hotels.example", "The table racky-hotel-prices-state has data and will be created again, empty."], "hash": "81aa"},
+    return _plan({"rows": rows, "question": None, "warnings": ["Undoes the fix of Dec 23 to hotels.example", "The table racky-hotel-prices-state has data and will be created again, empty."],
+                  "steps": [{"text": "Before the first fix, open Claude Opus 5.6 in the model catalog and send it one message. That accepts its terms.",
+                             "action": act("ui.open", "Open Amazon Bedrock", args={"url": "https://console.aws.amazon.com/bedrock/home?region=us-east-1"})}], "hash": "81aa"},
                  [act("fix.keep", "Keep the fix", "outline", args={"plan": "p-2"}), act("plan.approve", "Update AWS", "primary", args={"plan": "p-2", "hash": "81aa"})])
 
 
@@ -282,7 +284,8 @@ def start_settings() -> dict[str, Any]:
 def pipeline_settings() -> dict[str, Any]:
     return panel("pipeline", logo("python"), "customer-360", [("versions", "Versions"), ("settings", "Settings")], "settings", {"kind": "settings", "groups": [
         {"title": "This pipeline", "fields": [_field("zone", "Time zone", "text", "America/Sao_Paulo"), _field("limits.events_per_day", "Events a day", "number", 20000, "Racky pauses when it gets there. Nothing is lost.")]},
-        {"title": "When something breaks", "fields": [_field("repair.agent", "Who fixes it", "choice", "claude", options=[("claude", "Claude Code"), ("codex", "Codex")])]}]},
+        {"title": "When something breaks", "fields": [_field("repair.agent", "Who fixes it", "choice", "claude", options=[("claude", "Claude Code"), ("codex", "Codex")]),
+            _field("limits.repair_usd_per_day", "Fix with this Mac closed", "number", 0, "Up to this many dollars a day, in your AWS account. 0 waits for your Mac.")]}]},
         actions=[act("settings.save", "Save", "primary", args={"node": "pipeline"})])
 
 
@@ -313,7 +316,10 @@ def late() -> dict[str, Any]:
     from fixtures.build_views import home
     doc = home("10 apps, live", "neutral", False)
     return doc | {"needs": [{"id": "vault", "pipeline": None, "title": "Keychain", "text": "Racky needs it to run hotel-prices", "tone": "info", "action": act("vault.unlock", "Unlock", "primary")},
-                           {"id": "orders-sync:notice:n-1", "pipeline": "orders-sync", "title": "orders-sync", "text": "3 orders are late", "tone": "warn", "action": act("notice.seen", "See", args={"id": "n-1", "node": "orders", "tab": "data"})}],
+                           {"id": "orders-sync:notice:n-1", "pipeline": "orders-sync", "title": "orders-sync", "text": "3 orders are late", "tone": "warn", "action": act("notice.seen", "See", args={"id": "n-1", "node": "orders", "tab": "data"})},
+                           {"id": "supplier-catalog:notice:n-2", "pipeline": "supplier-catalog", "title": "supplier-catalog", "text": "Fixed while your Mac was closed", "tone": "info",
+                            "action": act("notice.seen", "See", args={"id": "n-2", "node": "rows", "tab": "fix"}),
+                            "other": act("rollback", "Go back", args={"version": 1}, ask="Go back to version 1? It goes live right away.")}],
                   "pipelines": [row | ({"dot": "warn"} if row["name"] == "orders-sync" else {}) for row in doc["pipelines"]]}
 
 

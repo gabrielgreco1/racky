@@ -16,7 +16,7 @@ extension AppEnvironment {
         }
         pipelines.openWeb = { NSWorkspace.shared.open($0) }
         pipelines.say = { [toasts] text in _ = toasts.show(kind: .success, title: text) }
-        pipelines.warn = { [toasts] text in _ = toasts.show(kind: .error, title: text) }
+        pipelines.warn = { [toasts] text in _ = toasts.show(kind: .error, title: text, duration: Self.pipelineRefusal) }
         pipelines.copy = { text in
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
@@ -27,6 +27,8 @@ extension AppEnvironment {
         pipelines.presentAsk = { [overlays] model in overlays.present(.confirmation(model)) }
         pipelines.closeAsk = { [overlays] in overlays.dismiss() }
         pipelines.refusesApprovals = automationEnabled && !isRehearsal
+        // Num ensaio o centro de notificações pode ser o de verdade, e a pergunta do macOS apareceria para quem usa o Mac.
+        if !isRehearsal { pipelines.approved = { [weak self] in Task { await self?.askToNotifyOnce() } } }
         if let system = rehearsalSystem {
             pipelines.openWeb = { _ = system.openDefault($0) }
             pipelineWindow.openURL = system.openDefault
@@ -46,6 +48,15 @@ extension AppEnvironment {
         }
         do { try pipelines.register(in: registry) } catch { LogFacade(.app, category: "pipelines").publicError("duplicate pipelines registration") }
         attachPipelineExamples()
+    }
+
+    /// Uma recusa de Pipelines é uma frase para ler, sem nada para fazer nela: sai sozinha.
+    static let pipelineRefusal = 8.0
+
+    /// Quem acabou de ligar ou aprovar um pipeline quer saber quando ele parar. O macOS só pergunta uma vez: já respondido, nada acontece.
+    private func askToNotifyOnce() async {
+        guard await attention?.notificationCenter.authorization() == .notDetermined else { return }
+        await settings.requestNotificationAuthorization()
     }
 
     /// O app dirigido por quem o desenvolve, numa casa de mentira: o "sim" também é de mentira, e nada abre nem aparece neste Mac. Quem está usando o

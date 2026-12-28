@@ -3,8 +3,9 @@
     python3.12 -m unittest tests.live.test_azure_bicep       # confere
     python3.12 -m tests.live.test_azure_bicep write          # depois de mudar infra/: grava o que os outros testes e a pessoa usam
 
-`stack.json` é o que o `az` da pessoa manda. `tests/fakes/azure/snapshots/*.json` é cada recurso que ele cria, resolvido pelo próprio Bicep,
-sem conta nenhuma: é o que o Azure de mentira responde nos testes de `deploy.py`.
+`stack.json` é o que o `az` da pessoa manda, e `repair.json` o pedaço que entra nele com o conserto na nuvem ligado.
+`tests/fakes/azure/snapshots/*.json` é cada recurso que o primeiro cria, resolvido pelo próprio Bicep, sem conta nenhuma: é o que o Azure de
+mentira responde nos testes de `deploy.py`.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from tests.fakes.azure.arm import SUBSCRIPTION
 from tests.fakes.azure.cloud import EMAIL, PERSON, TENANT
 
 SNAPSHOTS = Path(__file__).parent.parent / "fakes/azure/snapshots"
+TEMPLATES = ("stack", "repair")
 CASES: dict[str, dict[str, Any]] = {"live": {}, "browser": shop.PORTAL, "runs": shop.SCHEDULED}
 
 
@@ -43,15 +45,15 @@ def infra(at: Path) -> Path:
     return Path(shutil.copytree(planner.INFRA, at / "infra", ignore=shutil.ignore_patterns("__pycache__")))
 
 
-def compiled(folder: Path) -> dict[str, Any]:
-    bicep(folder, "lint", "stack.bicep")
-    return json.loads(bicep(folder, "build", "stack.bicep", "--stdout"))
+def compiled(folder: Path, name: str) -> dict[str, Any]:
+    bicep(folder, "lint", f"{name}.bicep")
+    return json.loads(bicep(folder, "build", f"{name}.bicep", "--stdout"))
 
 
 def resolved(folder: Path, case: str) -> dict[str, Any]:
     """Os parâmetros que o plano manda e cada recurso que sai deles."""
     pipeline = model.load(shop.folder(folder / case, **CASES[case]))
-    files = planner._files(pipeline, "eastus2", named.names(SUBSCRIPTION, pipeline.name), Person(PERSON, "User", EMAIL))
+    files = planner._files(pipeline, SUBSCRIPTION, "eastus2", named.names(SUBSCRIPTION, pipeline.name), Person(PERSON, "User", EMAIL), None)
     given = {name: one["value"] for name, one in json.loads(files["parameters.json"])["parameters"].items()}
     text = "using 'stack.bicep'\n\n" + "\n".join(f"param {name} = {_literal(value)}" for name, value in given.items())
     (folder / f"{case}.bicepparam").write_text(text + "\n", encoding="utf-8")
@@ -76,10 +78,11 @@ class Bicep(unittest.TestCase):
         self.folder = infra(Path(self.enterContext(tempfile.TemporaryDirectory())))
 
     def test_what_the_person_runs_is_what_the_source_says(self):
-        made, kept = compiled(self.folder), json.loads((planner.INFRA / "stack.json").read_text(encoding="utf-8"))
-        for one in (made, kept):
-            _forget(one)
-        self.assertEqual(made, kept)
+        for name in TEMPLATES:
+            made, kept = compiled(self.folder, name), json.loads((planner.INFRA / f"{name}.json").read_text(encoding="utf-8"))
+            for one in (made, kept):
+                _forget(one)
+            self.assertEqual(made, kept, name)
 
     def test_the_other_tests_use_what_the_template_really_creates(self):
         for case in CASES:
@@ -97,7 +100,9 @@ def _forget(template: Any) -> None:
 def write() -> None:
     with tempfile.TemporaryDirectory() as at:
         folder = infra(Path(at))
-        (planner.INFRA / "stack.json").write_text(json.dumps(compiled(folder), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        for name in TEMPLATES:
+            made = json.dumps(compiled(folder, name), indent=1, ensure_ascii=False) + "\n"
+            (planner.INFRA / f"{name}.json").write_text(made, encoding="utf-8")
         SNAPSHOTS.mkdir(exist_ok=True)
         for case in CASES:
             made = json.dumps(resolved(folder, case), indent=1, ensure_ascii=False) + "\n"

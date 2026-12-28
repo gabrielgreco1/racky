@@ -42,6 +42,32 @@
      "tab": "data"
     }
    }
+  },
+  {
+   "id": "supplier-catalog:notice:n-2",
+   "pipeline": "supplier-catalog",
+   "title": "supplier-catalog",
+   "text": "Fixed while your Mac was closed",
+   "tone": "info",
+   "action": {
+    "id": "notice.seen",
+    "label": "See",
+    "style": "outline",
+    "args": {
+     "id": "n-2",
+     "node": "rows",
+     "tab": "fix"
+    }
+   },
+   "other": {
+    "id": "rollback",
+    "label": "Go back",
+    "style": "outline",
+    "args": {
+     "version": 1
+    },
+    "ask": "Go back to version 1? It goes live right away."
+   }
   }
  ],
  "pipelines": [

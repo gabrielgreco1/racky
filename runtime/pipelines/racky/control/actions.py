@@ -12,12 +12,14 @@ import json
 import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from racky import model
 from racky.control import words
 from racky.control.gate import Refused, Who
 from racky.control.jobs import PATIENCE
+from racky.control.look import within
 from racky.control.parts import Doc, Parts
 from racky.control.server import Problem
 from racky.control.store import Change, Planned
@@ -341,6 +343,14 @@ class Actions:
         self._parts.fix.start(name, _text(args, "incident"), "person")
         return {"say": f"{words.AGENTS[self._parts.store.of(name).link.agent]} is on it. You approve the change before it is used."}
 
+    def _open_file(self, name: str, args: Doc, who: Who) -> None:
+        """O arquivo da pasta do pipeline, no editor da pessoa. Quem abre é o app: a página e o Swift só dizem qual."""
+        path, line = _text(args, "path", 400), args.get("line")
+        file = within(Path(self._parts.store.of(name).link.folder), path)
+        if file is None or not file.is_file():
+            raise Problem(f"{words.middle(path, 80)} is not in the folder of this pipeline any more.", 404)
+        self._parts.bridge.ask("open", {"path": str(file), **({"line": line} if isinstance(line, int) and not isinstance(line, bool) and line > 0 else {})})
+
     def _sign_in(self, name: str, args: Doc, who: Who) -> Doc:
         asked = {one: _text(args, one, needed=False) for one in ("node", "connection", "provider", "place")}
         return {"open": f"sign-in/{self._parts.signin.begin(who, pipeline=name, **asked)}"}
@@ -390,6 +400,7 @@ TABLE: dict[str, _Act] = {
     "move": _Act(Actions._move, keeps=None), "settings.save": _Act(Actions._settings, True, None),
     "add": _Act(Actions._add, False, ("app", "idea", "after")), "connector.build": _Act(Actions._build_connector), "ask": _Act(Actions._ask, keeps=None),
     "question": _Act(Actions._question, True, ("node",)), "answer": _Act(Actions._answer, False, ("question",)), "fix.start": _Act(Actions._fix, False, ("incident",)),
+    "ui.open_file": _Act(Actions._open_file, keeps=None),
     "sign_in": _Act(Actions._sign_in, True, ("provider", "connection", "node")), "notice.seen": _Act(Actions._seen, keeps=None)}
 
 
@@ -425,7 +436,7 @@ def _of_plan(planned: Planned) -> tuple[str, list[str]]:
     title = {"create": f"Create {plan.pipeline} {where}", "code": f"Use new code in {plan.pipeline}", "remove": f"Delete {plan.pipeline} {where}"}[plan.does]
     account = [f"Account: {plan.account.name}" + (f", {plan.region}" if plan.region else "")] if plan.place != "mac" else []
     items = sorted(plan.items, key=lambda item: ("replace", "delete").index(item.change) if item.change in ("replace", "delete") else 2)
-    return title, [*account, plan.cost, *also(planned), *plan.warnings, *(f"{_DOES[item.change]} {item.service}: {item.name}" + (", open to the internet" if item.public else "") for item in items)]
+    return title, [*account, plan.cost, *also(planned), *plan.warnings, *(one["text"] for one in plan.steps), *(f"{_DOES[item.change]} {item.service}: {item.name}" + (", open to the internet" if item.public else "") for item in items)]
 
 
 def _of_change(name: str, change: Change) -> tuple[str, list[str]]:

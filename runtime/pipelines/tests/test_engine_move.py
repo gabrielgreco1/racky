@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 from typing import Any
+from unittest import mock
 
 from racky.engine import move, swap
 from racky.engine.core import Engine
@@ -101,6 +102,7 @@ class Live(Moving):
         self.stop(world)
         return world, place, engine
 
+    @mock.patch("racky.engine.kit.AGAIN", (0, 0, 0))  # sem dormir de verdade
     def test_dying_or_failing_at_any_moment_and_copying_again(self):
         world, place, _ = self.small()
         place.faults.restart()
@@ -109,11 +111,11 @@ class Live(Moving):
         self.assertEqual(said, ["Copying the rows of orders", "Copying what already came from shop", "Copying what each row of shop looked like", "Checking the copy"])
         calls = place.faults.calls
         for how in ("fail", "crash", "crash_after"):
-            for call in range(1, calls + 1, 5):
+            for call in range(1, calls + 1, 5):  # "fail": e continua sem responder, porque uma leitura só que falhou é repetida ali mesmo
                 with self.subTest(how=how, call=call):
                     place, engine = self.there(world)
                     place.faults.restart()
-                    place.faults.plan = lambda n, name, write: how if n == call else None
+                    place.faults.plan = lambda n, name, write: how if n == call or how == "fail" and n > call else None
                     with self.assertRaises((Crash, Unavailable)):
                         move.copy(world.place, place, lambda _: None, now=world.clock)
                     place.faults.restart()

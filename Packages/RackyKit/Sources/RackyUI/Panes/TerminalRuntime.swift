@@ -414,6 +414,7 @@ final class TerminalRuntime {
             prepareOrchestration: configuration.prepareOrchestration, endOrchestration: configuration.endOrchestration,
             sessionLibrary: configuration.sessionLibrary)
         setup.pipeline = configuration.pipeline
+        setup.helperPath = configuration.helperPath
         return LaunchCoordinator(daemon: gateway, configuration: setup)
     }()
 

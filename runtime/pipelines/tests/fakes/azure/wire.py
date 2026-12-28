@@ -52,7 +52,7 @@ class Refused(Exception):
         self.status, self.code, self.message, self.headers = status, code, message or code, headers or {}
 
     def answer(self, asked: Asked) -> Answer:
-        if asked.service in ("blob", "queue"):
+        if asked.service in ("blob", "queue", "orders"):
             text = f'<?xml version="1.0" encoding="utf-8"?><Error><Code>{self.code}</Code><Message>{escape(self.message)}</Message></Error>'
             return Answer(self.status, text, {"x-ms-error-code": self.code, "content-type": "application/xml", **self.headers})
         if asked.service == "table":

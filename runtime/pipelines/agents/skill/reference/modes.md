@@ -7,4 +7,6 @@ A source that only has a webhook cannot be asked again: it keeps what arrives fr
 Which source speaks first is luck, so a step works in both directions: an order that arrives looks up its price and its shipment; a price or a shipment that arrives
 looks up its orders and sends them again, complete. `test` also runs everything in the opposite order and shows what changes.
 An e-mail source starts from now. For a list that was already sent: "config": {"start_from": "60d"} (60 days back).
+A column that changes with the clock: in live, `ctx.again(order["promised_date"])` in the step (see steps). In runs ctx.again is refused: give the source "keep": true and
+write `def name(rows, ctx)` over `ctx.rows("<source id>")`, so every run looks at every row again.
 The destination joins by `key`, column by column: a row that brings only {"order_id": ..., "status": ...} does not erase the other columns.

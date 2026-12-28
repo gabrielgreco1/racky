@@ -84,13 +84,13 @@ class Poll:
                 files = self._keep(node, f"{batch.id}.{len(marks)}", before, page, fill) if lines and marks[-1:] != old[len(marks) - 1:len(marks)] else []
                 for at, (table, row) in enumerate(lines):
                     reading.add(table, row, files[at // trace.LINES] if files else "")
-                kept = {**kept, "cursor": page["cursor"], "at": max(self._kit.now(), before)}
+                before = max(self._kit.now(), before + trace.APART * len(files))
+                kept = {**kept, "cursor": page["cursor"], "at": before}
                 past = first and page["cursor"] is not None  # quem não tem cursor lê sempre tudo: nenhuma leitura é a primeira
                 read = [*read, *files][-PAGES:]
                 if read and page["cursor"] is not None and not first:
                     kept["read"] = {"slot": slot, "files": read}
                 version = self._kit.state.put("cursor", node.id, {**kept, **_going(first=past, fill=fill)}, expect=version)
-                before = max(self._kit.now(), before)
             cut = hurried(begun, deadline, self._kit.now())
             past = first and kept.get("cursor") is not None
             good = bool(answers) and any(marks) and reading.usual(self._kit, node.id)

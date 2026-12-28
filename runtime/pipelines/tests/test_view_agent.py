@@ -95,6 +95,7 @@ class StateTests(Case):
         for text, look in (
                 ("Opening Claude Code", looks.empty(session=session("starting"))),
                 ("Idle", looks.empty()),
+                ("Stopped", looks.empty(session=session("failed"))),
                 ("Fixing hotels.example", looks.hotel("fixing")),
                 ("Working", looks.hotel("healthy", session=session("working"))),
                 ("Building 1 app", looks.customer(stages={"mixpanel": Stage("code", 0.65, "codex")}, missing=()))):

@@ -62,6 +62,13 @@ struct PipelineScreenTests {
         try await Self.picture(screen.dressed(PipelinesHomeView(controller: screen.controller)), example, size: CGSize(width: 1000, height: 620), testName: "home")
     }
 
+    /// Needs You na largura da lateral: com um botão ele fica ao lado da frase, com dois eles descem.
+    @Test func needs() async throws {
+        let screen = try PipelineScreen(), home: HomeDoc = try PipelineExample.read("home.late")
+        let rows = VStack(spacing: 0) { ForEach(home.needs) { SidebarPipelineNeedRow(controller: screen.controller, need: $0) } }
+        try await Self.picture(screen.dressed(rows.padding(DS.Space.s2).frame(maxHeight: .infinity, alignment: .top)), "two-buttons", size: CGSize(width: 248, height: 240))
+    }
+
     /// Janela estreita: a coluna do agente vira botão. Janela baixa: o painel fica só com as abas.
     @Test func smallWindow() async throws {
         let screen = try PipelineScreen(), page = try screen.open("hotel-prices.review")
@@ -125,5 +132,36 @@ struct PipelineScreenTests {
         try await Self.picture(screen.view(page), "stopped", size: CGSize(width: 1211, height: 700))
         screen.controller.hear(.link(.open), isHome: false)
         #expect(!screen.controller.isDown)
+    }
+
+    /// O Markdown do agente, desenhado como na web.
+    @Test func whatAnAgentWrites() async throws {
+        let screen = try PipelineScreen(), page = try screen.open("customer-360")
+        let text = """
+        ## What changed
+        The portal moved: the list left `/portal/api/envios` and now comes from **`/api/v2/remessas`**.
+
+        - `referencia` became the order
+        - `status` comes in *English* now, so the step translates it before the table
+          - nothing else changed
+        1. Tested on 1,206 rows
+        2. See [the page](https://andorim.example/docs)
+
+        | Field | Before | Now |
+        |---|---|--:|
+        | total | R$ 249,90 | 249.90 |
+
+        ```
+        for row in page.json("/api/v2/remessas"):
+            yield {"order": row["referencia"]}
+        ```
+        """
+        var doc = try #require(try JSONSerialization.jsonObject(with: PipelineExample.data("customer-360.agent")) as? [String: Any])
+        doc["messages"] = [["id": "m1", "kind": "say", "title": NSNull(), "text": text, "tone": "neutral", "mark": NSNull()] as [String: Any]]
+        doc["building"] = [Any]()
+        doc["needs"] = [Any]()
+        page.show(try JSONDecoder().decode(AgentDoc.self, from: JSONSerialization.data(withJSONObject: doc)))
+        try await Self.waits(page)
+        try await Self.picture(screen.view(page), "prose", size: CGSize(width: 1211, height: 900))
     }
 }

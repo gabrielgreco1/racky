@@ -490,6 +490,7 @@ private struct PipelineSignInForm: View {
                         if isDone, let account = doc.account { PipelineWrap(account, .body, DS.Color.pipelineSecond).padding(.leading, S.signLeading) }
                     }
                     .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isStaticText)
                 }
                 if let code = doc.code { self.code(code) }
                 if !doc.steps.isEmpty { steps(isDone) }

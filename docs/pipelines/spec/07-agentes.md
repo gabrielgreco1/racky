@@ -32,7 +32,7 @@ sessão fica ligada ao pipeline (`link.json`): "Ask for a change" volta para ela
 |---|---|---|
 | habilidade | pasta de plugin própria (`plugin-pipelines/`) por `--plugin-dir` | `-c developer_instructions=...`, no mesmo texto que o Racky já injeta |
 | tipos | `--agents`, juntando com os que já existem | `-c agents.<nome>.description=` e `.config_file=` |
-| permissões | `Bash(racky pipeline *)`, `Edit(//<pasta>/**)`, `WebFetch`, `WebSearch`, e dos consertos deste pipeline `Read(//<consertos>/**)` e `Edit(//<consertos>/*/code/**)`; negados: `aws`, `gcloud`, `az` | `-c sandbox_workspace_write.network_access=true` |
+| permissões | `Bash(racky pipeline *)`, `Edit(//<pasta>/**)`, `WebFetch`, `WebSearch`; negados: `aws`, `gcloud`, `az` | `-c sandbox_workspace_write.network_access=true` |
 | pasta do Racky | confiança perguntada uma vez | `-c 'projects={"<pasta>"={trust_level="trusted"}}' -c check_for_update_on_startup=false`, só em pasta que o próprio Racky criou |
 
 Nada é escrito em `~/.claude` nem `~/.codex`. Funciona com "Subagent computers" desligado. `SubagentSpawnGuard` deixa passar só `racky-pipeline-connector|scraper|steps|cloud|tester`: eles trabalham na pasta, sem
@@ -48,6 +48,8 @@ Permissão que ainda aparecer no terminal vira `needs` na tela: "Claude is askin
 | `racky-pipeline-steps` | limpeza, junção e conferências | `steps/`, `tests/step-*.json` | `test` verde com a história |
 | `racky-pipeline-tester` | um só, depois de tudo junto: tenta quebrar com repetido, fora de ordem, vazio, valor torto, sem par | `tests/` | só o que prova com uma linha |
 | `racky-pipeline-cloud` | um só, antes do plano: olha a conta (só leitura) e escolhe onde cada passo roda e por quê | nada | escolhas marcadas "Claude's choice" |
+O recado de cada um é uma linha: "Run racky pipeline brief <nó> and do what it says". Quem escreve o resto é o Racky, igual para todo agente: o pedido e as respostas da pessoa por inteiro, a pasta que é dele, o que cada
+vizinho dá, as colunas de verdade que já chegaram, o arquivo e o nome da função, e quando está pronto. Um modelo com pouco esforço resumia, e o subagente perguntava de novo.
 Um trabalhador de OUTRO agente (um Codex dentro de um pipeline do Claude): `racky pipeline worker <app> --with codex --brief <arquivo>`. O serviço abre a sessão dele e, quando ele termina, chama o orquestrador.
 App que já está em `apps` não ganha subagente: o orquestrador só configura. Falta uma coluna: `add`; se nem a linha crua a tem, `connector new <app>` copia o pronto e UM `racky-pipeline-connector` muda a cópia.
 
@@ -59,6 +61,8 @@ App que já está em `apps` não ganha subagente: o orquestrador só configura. 
 4. **Combinar os nomes.** `connector new` para cada um, só os `gives`; e `samples/story.json`: `{"<fonte>": {"<tabela>": [linhas com os nomes de gives e add]}}`, os mesmos pedidos em todas as fontes, com um
    atrasado, um sem par, um repetido e um vazio. Só precisa da chave e do que interessa.
 5. **Dividir.** Todos os que podem começar saem na MESMA mensagem, um dono por pasta. Enquanto trabalham, `racky pipeline connect` pede todos os logins, um por conta. O agente termina a vez.
+   Codex não acorda quando um subagente termina, e às vezes para no meio: parado com algo por fazer que não espera a pessoa, o Racky diz ao orquestrador qual é o próximo passo (25 s; 90 s enquanto alguém
+   escreve), uma vez por estado da pasta. Depois que o plano está na tela, ou com uma pergunta sem resposta, ele não diz nada.
    Um site com login não mostra nada antes: o raspador dele só sai quando a pessoa entrou.
 6. **Testar inteiro.** `check`, `test`, ler as linhas como a pessoa leria, um `tester`.
 7. **Pedir o sim.** `plan`. A pessoa entra e aprova na mesma folha, quando quiser.
@@ -73,7 +77,8 @@ App que já está em `apps` não ganha subagente: o orquestrador só configura. 
 - `connector try`: roda `fetch` duas vezes com `samples/calls.json` (os pedidos e as respostas da documentação). Todo parâmetro tem de bater (`*` = qualquer), `"sent"` confere o corpo, pedido fora do arquivo para na
   hora; no máximo 50 pedidos e 60 s. `--live` lê de verdade, mostra linhas e nunca o segredo.
 - `test`: a história inteira pelo motor de verdade, duas vezes, e uma terceira com as fontes na ordem inversa. Mostra quantas linhas entraram, saíram e acharam par, as colunas vazias, o que o código escreveu com
-  `ctx.log` e o texto que cada aviso mandaria. Nenhum par, ou coluna vazia em todas as linhas = vermelho. Termina dizendo "with invented rows".
+  `ctx.log` e o texto que cada aviso mandaria. Nenhum par, ou coluna vazia em todas as linhas = vermelho. Também é vermelho a história juntar dois campos cujos códigos de verdade têm outra forma
+  (`5743` e `NW-005743`): cada leitura real guarda em `codes.json` só a forma e um exemplo, e `plan` confere de novo com o que chegou depois do teste. Termina dizendo "with invented rows".
 
 ## Regras que os agentes seguem
 As nove do começo do `SKILL.md`, mais as das páginas:
@@ -106,7 +111,7 @@ estar nos `hosts` do conector ou ser o que a pessoa disse. Sem login ainda: diz 
 
 ## Conserto
 O caminho, as travas e o que o agente pode estão em `06-servico.md`. O texto que ele lê é `skill/reference/repair.md`. O agente não consegue marcar como certo um conserto que pula linhas, tira conferência ou muda a chave.
-No terminal da pessoa ("fix hotel-prices") quem conserta é o próprio agente, sem subagente: `show` dá o id, `fix start` a cópia e a prova, `fix try` até passar, `fix propose --says`. Não tem conserto (captcha, API que
+No terminal da pessoa ("fix hotel-prices") quem conserta é o próprio agente, sem subagente: `show` dá o id, `fix start` a cópia (em `.racky/repairs/<id>/` da pasta, o único lugar em que os dois agentes escrevem sem perguntar) e a prova, `fix try` até passar, `fix propose --says`. Não tem conserto (captcha, API que
 fechou): `note` e para.
 
 ## Prova

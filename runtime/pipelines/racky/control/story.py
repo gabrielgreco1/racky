@@ -29,6 +29,7 @@ from racky.places.mac.sandbox import Sandboxed
 from racky.ports import Place
 
 READ = ("from", "decimal", "day_first", "excel", "unit", "fraction")   # como se lê um valor cru; o da história já está limpo
+DATES = 12                    # datas marcadas que uma passada visita
 ROUNDS, JUMP = 600, 30.0      # voltas da fila até desistir, e quantos segundos o relógio pula quando nada é para agora
 STEP = 60.0                   # segundos de verdade para cada pedaço de código
 
@@ -45,6 +46,18 @@ class Told:
     columns: dict[str, set[str]] = field(default_factory=dict)  # nó com código → as colunas que ele escreveu, também as que nunca tiveram valor
     logs: list[tuple[str, str, str]] = field(default_factory=list)      # (nó, nível, texto) do `ctx.log`
     troubles: list[dict[str, Any]] = field(default_factory=list)        # {"node", "kind", "title", "text", "file"?, "line"?, "waiting"}
+    asks: list[str] = field(default_factory=list)               # os passos que marcam datas com `ctx.again`
+    later: list[Later] = field(default_factory=list)            # o que aconteceu em cada data marcada, sem nada chegar
+
+
+@dataclass(frozen=True, slots=True)
+class Later:
+    """Uma data que um passo marcou, e o que ela mudou."""
+
+    at: float
+    changes: list[tuple[str, dict[str, Any] | None, dict[str, Any] | None]]    # (destino, a linha antes, a linha depois)
+    troubles: list[dict[str, Any]]                                             # os que apareceram só aqui
+    steps: set[str]                                                            # quem a marcou
 
 
 class Stage:
@@ -63,24 +76,30 @@ class Stage:
         self.sandbox.close()
         self._folder.cleanup()
 
-    def play(self, *, without: str = "", backwards: bool = False) -> Told:
-        """Uma passada, do zero. `without`: como se esta fonte não tivesse trazido nada. `backwards`: a última fonte chega primeiro."""
+    def play(self, *, without: str = "", backwards: bool = False, later: bool = False) -> Told:
+        """Uma passada, do zero. `without`: como se esta fonte não tivesse trazido nada. `backwards`: a última fonte chega primeiro. `later`: e depois o
+        relógio vai a cada data que os passos marcaram; as tabelas são as de antes disso."""
         root, clock = Path(self._folder.name).resolve(), _Clock(self.now)
         pipeline = dataclasses.replace(self.pipeline, nodes=tuple(reversed(self.pipeline.nodes))) if backwards else self.pipeline
         place = mac.place(pipeline.name, root / str(next(self._homes)), _NoVault(), clock)
         place.state.database.read("PRAGMA synchronous=OFF")  # some no fim: não precisa aguentar uma queda de luz, e fica dez vezes mais rápido
         # A pasta das linhas guardadas é uma só: com outra, cada passada abriria outro processo, e o que um passo guarda na memória não apareceria.
-        place = dataclasses.replace(place, info={**place.info, "keep": str(root / "keep"), "parallel": 1})
+        place = dataclasses.replace(place, info={**place.info, "keep": str(root / "keep"), "parallel": 1}, files=_Dated(place.files, clock))
         code = _Code(self, {id: tables for id, tables in self.story.items() if id != without})
         engine = Engine(place, pipeline, code, clock)
         people = itertools.count(1)
         engine.kit.person = lambda: f"c_{next(people)}"
         try:
             told = Told(columns=code.columns, logs=code.logs)
-            told.troubles += _through(engine, place, pipeline, clock)
+            _through(engine, place, pipeline, clock)
+            told.troubles += _wrong(place)
+            told.asks += [node.id for node in pipeline.nodes if engine.dates.uses(node)]
             for node in pipeline.of("destination"):
                 rows = list(code.wrote.get(node.id, {}).values())
                 (told.passed if node.id.startswith(SEEN) else told.tables)[node.id.removeprefix(SEEN)] = rows
+            if later:
+                told.passed, code.logs, code.columns = {id: [*rows] for id, rows in told.passed.items()}, [], collections.defaultdict(set)
+                told.later += _dates(engine, place, pipeline, clock, code, told)
             return told
         finally:
             engine.close()
@@ -114,8 +133,8 @@ def _named(fields: Mapping[str, Mapping[str, Any]], key: Sequence[str]) -> dict[
     return {column: {name: value for name, value in how.items() if name not in READ and (name != "needed" or column in key)} for column, how in fields.items()}
 
 
-def _through(engine: Engine, place: Place, pipeline: Pipeline, clock: _Clock) -> list[dict[str, Any]]:
-    """Faz tudo andar até não haver mais nada para fazer. Devolve o que deu errado."""
+def _through(engine: Engine, place: Place, pipeline: Pipeline, clock: _Clock) -> None:
+    """Faz tudo andar até não haver mais nada para fazer."""
     sources = pipeline.of("source")
     if pipeline.mode == "runs":
         engine.start_run("test")
@@ -125,6 +144,29 @@ def _through(engine: Engine, place: Place, pipeline: Pipeline, clock: _Clock) ->
             place.queue.send([{"t": "poll", "source": source.id, "slot": str(int(clock.at))}])
             _drain(engine, place, pipeline, clock)
             clock.at += 1
+
+
+def _dates(engine: Engine, place: Place, pipeline: Pipeline, clock: _Clock, code: _Code, told: Told) -> Iterator[Later]:
+    """Leva o relógio a cada data marcada, da mais perto à mais longe."""
+    known = {(one["node"], one["title"]) for one in told.troubles}
+    for _ in range(DATES):
+        dates = {id: int(doc.key[:13]) / 1000 for id in told.asks for doc in place.state.list(f"when:{id}", limit=1)}
+        if not dates:
+            return
+        next = min(dates.values())
+        clock.at = code.now = max(clock.at, next)
+        steps = {id for id, at in dates.items() if at <= clock.at}
+        before = {node.id: dict(code.wrote[node.id]) for node in pipeline.of("destination") if not node.id.startswith(SEEN)}
+        _drain(engine, place, pipeline, clock)
+        changes = [(id, rows.get(key), code.wrote[id].get(key)) for id, rows in before.items() for key in {**rows, **code.wrote[id]}
+                   if rows.get(key) != code.wrote[id].get(key)]
+        new = [one for one in _wrong(place) if (one["node"], one["title"]) not in known]
+        known |= {(one["node"], one["title"]) for one in new}
+        yield Later(next, changes, new, steps)
+
+
+def _wrong(place: Place) -> list[dict[str, Any]]:
+    """O que deu errado até aqui."""
     found = [{**doc.data, "id": doc.key} for doc in place.state.list("incident", limit=100) if doc.data["state"] == "open"]
     for run in place.state.list("run", limit=5):
         known = {one["node"] for one in found}
@@ -158,6 +200,25 @@ class _Clock:
         return self.at
 
 
+class _Dated:
+    """Os arquivos com a data do relógio da história. Com a do disco, a página gravada numa data de 2099 parecia ter 70 anos, e a faxina a levava antes de
+    alguém ler."""
+
+    def __init__(self, files: Any, clock: _Clock):
+        self._files, self._clock, self._dates = files, clock, {}
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._files, name)
+
+    def put(self, key: str, data: bytes, **how: Any) -> bool:
+        if new := self._files.put(key, data, **how):
+            self._dates[key] = self._clock()
+        return new
+
+    def list(self, prefix: str, **how: Any) -> list[Any]:
+        return [dataclasses.replace(file, modified=self._dates.get(file.key, file.modified)) for file in self._files.list(prefix, **how)]
+
+
 class _NoVault:
     """Uma história não entra em conta nenhuma."""
 
@@ -180,6 +241,7 @@ class _Code:
         self._newest: dict[tuple[str, str], int] = {}
         self.columns: dict[str, set[str]] = collections.defaultdict(set)
         self.logs: list[tuple[str, str, str]] = []
+        self.now = stage.now    # só anda quando a passada vai às datas marcadas
 
     def run(self, job: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
         node, do = job["node"]["id"], job["do"]
@@ -196,7 +258,7 @@ class _Code:
         yield {"done": {"seconds": 0, "requests": []}}
 
     def _step(self, node: str, job: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
-        now = self._stage.now
+        now = self.now
         packages = {"packages": str(self._stage.packages)} if self._stage.packages else {}
         for message in self._stage.sandbox.run({**job, **packages, "now": now, "day": day(now, self._stage.pipeline.zone), "deadline": time.time() + STEP}):
             if "log" in message:

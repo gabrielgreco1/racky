@@ -21,6 +21,7 @@ from racky.engine.worker import Context, Stop
 FILE, CALLS = "racky_replay.py", "racky_replay.json"
 MOST = 50             # pedidos de uma leitura
 MISSING = "is not in samples/calls.json"
+SPENT = "There is no other answer kept for this."   # acabaram as páginas guardadas; não é culpa do código
 _CODE = '''"""Escrito pelo Racky para uma prova: some no fim dela."""
 
 import connector
@@ -41,30 +42,46 @@ def test(ctx):
 '''
 
 
-def write(source: Path, folder: Path, calls: Sequence[Mapping[str, Any]], hosts: Iterable[str]) -> None:
-    """`source`: a pasta do conector. `folder`: a cópia, que ainda não existe. Um link simbólico não é seguido: vira um link para lugar nenhum."""
+def write(source: Path, folder: Path, calls: Sequence[Mapping[str, Any]], hosts: Iterable[str], *, loose: bool = False) -> None:
+    """`source`: a pasta do conector. `folder`: a cópia, que ainda não existe. Um link simbólico não é seguido: vira um link para lugar nenhum.
+
+    `loose`: `calls` são as últimas respostas de verdade, e não a conversa inteira. Quem pede no mesmo endereço com outros parâmetros (a primeira página,
+    ou sem o cursor daquele dia) recebe a próxima que ainda não foi usada."""
     shutil.copytree(source, folder, symlinks=True, ignore=shutil.ignore_patterns("samples", "__pycache__", FILE, CALLS))
     (folder / FILE).write_text(_CODE, "utf-8")
-    (folder / CALLS).write_text(json.dumps({"calls": list(calls), "hosts": list(hosts)}), "utf-8")
+    (folder / CALLS).write_text(json.dumps({"calls": list(calls), "hosts": list(hosts), "loose": loose}), "utf-8")
 
 
 def answer(ctx: Context, file: str) -> None:
     """Dentro do processo preso: daqui em diante quem responde a `ctx.http` é o arquivo."""
     kept = json.loads(Path(file).with_name(CALLS).read_text("utf-8"))
     ctx._hosts = kept["hosts"]
-    ctx.http = _Client(kept["calls"], auth=ctx._sign, on_answer=ctx._note, sleep=lambda seconds: None)
+    client = _Client(kept["calls"], kept.get("loose", False), auth=ctx._sign, sleep=lambda seconds: None)
+
+    def note(request: http.Request, response: http.Response) -> None:
+        ctx._note(request, response)
+        if ctx.requests:       # o endereço inteiro: aqui ninguém tem chave, e é nele que se vê se o conserto pede menos
+            ctx.requests[-1] |= {"asked": request.url[:2000], "exact": client.exact}
+    client.on_answer = note
+    ctx.http = client
 
 
 class _Client(http.Client):
-    def __init__(self, calls: Sequence[Mapping[str, Any]], **options: Any):
+    def __init__(self, calls: Sequence[Mapping[str, Any]], loose: bool, **options: Any):
         super().__init__(**options)
-        self._calls, self._used, self._asked = calls, set[int](), 0
+        self._calls, self._loose, self._used, self._asked = calls, loose, set[int](), 0
+        self.exact = True      # a última resposta era mesmo deste pedido
 
     def _send(self, request: http.Request, timeout: float) -> http.Response:
         self._asked += 1
         if self._asked > MOST:
             raise Stop(f"This made more than {MOST} requests. It may never stop: end when the answer says there is no other page.")
         same = [at for at, call in enumerate(self._calls) if _same(request, call)]
+        self.exact = bool(same)
+        if not same and self._loose and (near := [at for at, call in enumerate(self._calls) if _near(request, call)]):
+            same = [at for at in near if at not in self._used]
+            if not same:
+                raise Stop(SPENT)
         if not same:
             raise Stop(_missing(request, self._calls))
         at = next((one for one in same if one not in self._used), same[-1])
@@ -86,6 +103,10 @@ def _same(request: http.Request, call: Mapping[str, Any]) -> bool:
             any(len(asked[name]) != len(values) for name, values in wanted.items()):
         return False
     return "sent" not in call or _within(call["sent"], _body(request))
+
+
+def _near(request: http.Request, call: Mapping[str, Any]) -> bool:
+    return request.method == str(call["method"]).upper() and _split(request.url)[0] == _split(call["url"])[0]
 
 
 def _split(url: str) -> tuple[tuple[str, str, str], dict[str, list[str]]]:

@@ -1,4 +1,4 @@
-"""Os contratos de `racky.ports` na AWS: S3, DynamoDB, SQS, Parameter Store e Fargate, por HTTP com a nossa assinatura.
+"""Os contratos de `racky.ports` na AWS: S3, DynamoDB, SQS, Parameter Store, Fargate e Lambda, por HTTP com a nossa assinatura.
 
 O mesmo `Place` serve dentro da nuvem (papel da função ou da tarefa) e no Mac (login da pessoa): só muda o `Login`.
 """
@@ -22,6 +22,7 @@ from typing import Any
 from xml.sax.saxutils import escape
 
 from racky.http import Response
+from racky.places import repair
 from racky.places.aws.api import Access, Refused
 from racky.ports import ABSENT, ANY, Conflict, Depth, Doc, FileInfo, Message, Place, PlaceError, Unavailable
 from racky.values import dumps
@@ -35,7 +36,9 @@ def place(access: Access, pipeline: str, names: Mapping[str, str], *, now: Clock
     """`names` são os nomes que a criação devolveu: os mesmos em `Deployment.names` e nas variáveis `RACKY_*` da função."""
     files = S3Files(access, names["bucket"])
     queue = SqsQueue(access, names["queue"], names["dead"], files, now)
-    jobs = FargateJobs(access, files, names) if names.get("cluster") else None
+    jobs: FargateJobs | FixJobs | None = FargateJobs(access, files, names) if names.get("cluster") else None
+    if names.get("think"):
+        jobs = FixJobs(access, names, jobs, now)
     state = DynamoState(access, names["table"], now)
     return Place("aws", pipeline, files, state, queue, SsmSecrets(access, pipeline, keep), jobs, dict(info or {}))
 
@@ -66,7 +69,7 @@ class S3Files:
         headers = {"content-type": type, **({"if-none-match": "*", self._MARK: mine} if if_absent else {})}
         response = self._send("PUT", key, headers=headers, data=data, timeout=self._access.timeout + len(data) / 1e5)  # o prazo é do envio inteiro
         if response.status == 412:  # já existe; com a nossa marca, quem gravou fomos nós e só a resposta se perdeu
-            return self._send("HEAD", key).headers.get(self._MARK) == mine
+            return self._ours(key, mine)
         if response.status != 200:
             raise Refused("PutObject", response)
         return True
@@ -104,6 +107,9 @@ class S3Files:
             if error is not None:
                 raise PlaceError(f"AWS did not delete {error.findtext('{*}Key')}: {error.findtext('{*}Message')}")
 
+    def _ours(self, key: str, mark: str) -> bool:
+        return self._send("HEAD", key).headers.get(self._MARK) == mark
+
     def _send(self, method: str, key: str, **options: Any) -> Response:
         return self._access.send("s3", method, f"{self._bucket}/{urllib.parse.quote(key)}", **options)
 
@@ -112,6 +118,23 @@ class S3Files:
         if response.status != 200:
             raise Refused(operation, response)
         return xml.fromstring(response.body)
+
+
+class FixFiles(S3Files):
+    """Para o pensador e o juiz, que não podem listar: a AWS não diz a eles que um arquivo não existe, diz que é proibido. As pastas de cada
+    um são conferidas antes (`repair.Drawer`), então aqui proibido é o que ainda não chegou."""
+
+    def get(self, key: str) -> bytes | None:
+        try:
+            return super().get(key)
+        except Refused as error:
+            if error.kind == "AccessDenied":
+                return None
+            raise
+
+    def _ours(self, key: str, mark: str) -> bool:
+        """Quem não lê o que grava não sabe de quem é o que já está lá. Na dúvida é de outro: parar é melhor que pagar duas vezes."""
+        return False
 
 
 class DynamoState:
@@ -585,3 +608,41 @@ class FargateJobs:
         except Refused as error:
             if error.kind != "InvalidParameterException":  # já acabou e a AWS esqueceu
                 raise
+
+
+class FixJobs:
+    """O pensador e o juiz são funções: a AWS aceita o pedido, roda uma vez e não conta como foi. O resto vai para o Fargate, se há um."""
+
+    def __init__(self, access: Access, names: Mapping[str, str], others: FargateJobs | None, now: Clock = time.time):
+        self._access, self._others, self._now = access, others, now
+        self._functions = {repair.THINK: names["think"], repair.JUDGE: names["judge"]}
+
+    def start(self, node: str, payload: Mapping[str, Any]) -> str:
+        """O id diz até quando ela pode estar rodando: o que espera para começar, mais o tempo dela."""
+        if node not in self._functions:
+            if self._others is None:
+                raise PlaceError(f"This pipeline has nothing on AWS that runs {node}.")
+            return self._others.start(node, payload)
+        url = f"{self._access.address('lambda')}/2015-03-31/functions/{self._functions[node]}/invocations"
+        until = math.ceil(self._now() + repair.WAITS + repair.SECONDS[node])
+        try:
+            self._access.ask("Invoke", "lambda", "POST", url, headers={"x-amz-invocation-type": "Event"}, json=payload)
+        except Refused as error:
+            if error.kind == "ResourceConflictException":  # a AWS ainda está pondo a função no ar, ou religando a rede dela
+                raise Unavailable(f"AWS is still getting {self._functions[node]} ready.", 60) from None
+            raise
+        return f"{node}-{until}-{secrets.token_hex(4)}"
+
+    def state(self, job: str) -> str:
+        if not job.startswith("@"):
+            return self._others.state(job) if self._others else "gone"
+        return "running" if self._now() < int(job.split("-")[1]) else "gone"
+
+    def running(self) -> list[str]:
+        """As tarefas do Fargate. A função acaba sozinha, e não segura quem apaga o pipeline."""
+        return self._others.running() if self._others else []
+
+    def stop(self, job: str) -> None:
+        """Uma função que já começou não para antes do tempo dela."""
+        if self._others and not job.startswith("@"):
+            self._others.stop(job)

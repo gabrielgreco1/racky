@@ -132,11 +132,12 @@ import Testing
         // Confirmar é a confirmação explícita: remove o worktree; a branch tem commit não mesclado e fica.
         _ = try await rig.registry.perform(.sessionDelete, .select(s.session.id.uuidString))
         _ = try await rig.registry.perform(.dialogDeleteSessionConfirm, .press)
+        // O aviso some sozinho em segundos: antes de tudo o que espera pelo disco.
+        #expect(rig.env.toasts.items.contains { $0.title == "Session deleted." && $0.detail?.contains("isn't merged") == true && $0.action == nil })
         #expect(!FileManager.default.fileExists(atPath: s.path.path))
         #expect(try await rig.store.session(id: s.session.id) == nil)
         #expect(try await rig.store.worktrees(projectID: s.project.id).isEmpty)
         #expect(try await branchExists(rig, s), "git branch -d recusa a branch não mesclada")
-        #expect(rig.env.toasts.items.contains { $0.title == "Session deleted." && $0.detail?.contains("isn't merged") == true && $0.action == nil })
     }
 
     @Test func settingOffStillAsksWhenThereIsDataToLose() async throws {

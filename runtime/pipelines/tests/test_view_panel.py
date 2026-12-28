@@ -32,6 +32,9 @@ FIELDS = {"email": {"type": "email"}, "order_total": {"from": "total_price", "ty
           "ordered_at": {"from": "created_at", "type": "time"}}
 
 
+STEP = {"text": "Before the first fix, open Claude Opus 5.6 in the model catalog and send it one message. That accepts its terms.", "title": "Open Amazon Bedrock", "url": "https://console.aws.amazon.com/bedrock/home?region=us-east-1"}
+
+
 def example(name: str) -> dict[str, Any]:
     return json.loads((VIEWS / f"{name}.json").read_text("utf-8"))
 
@@ -111,11 +114,12 @@ def seen(**more: Any) -> Seen:
 
 def planned(state: str = "open", *, items: list[Item] | None = None, id: str = "p-1", place: str = "aws", account: Account | None = None,
             cost: str = "Under US$ 1 a month", does: str = "create",
-            warnings: tuple[str, ...] = (), files: Mapping[str, str] | None = None, code_: tuple[Any, ...] = (), **more: Any) -> Planned:
+            warnings: tuple[str, ...] = (), files: Mapping[str, str] | None = None, code_: tuple[Any, ...] = (),
+            steps: tuple[Mapping[str, str], ...] = (), **more: Any) -> Planned:
     account = account or Account(place, "acme-data", "acme-data", "Ana", "us-east-1", "acme-data")
     files = {"racky-hotel-prices-data.json": "{}", "racky-hotel-prices-app.json": "{}"} if files is None else files
     return Planned(id, Plan(place, "hotel-prices", account, "us-east-1", "v8", tuple(items if items is not None else ITEMS), cost, warnings, does, files, {},
-                            "ab" * 32), NOW, "person", state, files=code_, **more)
+                            "ab" * 32, steps), NOW, "person", state, files=code_, **more)
 
 
 ITEMS = [Item("aws_eventbridge", "EventBridge", "daily", "Every day at 06:00"), Item("aws_lambda", "Lambda", "run", "Runs the 4 steps, tries 3 times"),
@@ -180,6 +184,26 @@ class ExampleTests(Case):
         one.live.connectors["shopify"] = replace(CUSTOMER[0], folder=here)
         self.same("customer-360.panel.code", self.open(one, "shopify", "code"))
 
+    def test_the_code_of_a_box_without_code_is_its_own_piece_of_the_drawing(self):
+        """A aba mostrava pipeline.json do começo: quem queria a conferência via a primeira fonte."""
+        folder = self.parts.work / "customer-360"
+        folder.mkdir(parents=True)
+        nodes = [{"id": "shopify", "text": 'a "[{" in the text', "after": []}, {"id": "looks-right", "kind": "check", "rules": [{"rule": "present", "field": "email"}]}]
+        (folder / "pipeline.json").write_text(json.dumps({"racky": 1, "nodes": nodes, "layout": {"looks-right": {}}}, indent=1))
+        lines = (folder / "pipeline.json").read_text().split("\n")
+        first = next(n for n, line in enumerate(lines, 1) if '"id": "looks-right"' in line) - 1
+        one = customer(folder=folder)
+        box = replace(one.draft.nodes[-1], id="looks-right", kind="check", code="", connector=None)
+        one = replace(one, live=None, deployment=None, draft=replace(one.draft, folder=folder, nodes=(*one.draft.nodes, box)))
+        found = self.open(one, "looks-right", "code")
+        shown = found["body"]["lines"]
+        self.assertEqual([line["n"] for line in shown], list(range(first, first + len(shown))))
+        self.assertEqual([line["text"] for line in shown], lines[first - 1:first - 1 + len(shown)])
+        self.assertEqual((shown[0]["text"].strip(), shown[-1]["text"].strip()), ("{", "}"))
+        self.assertEqual(found["actions"][0]["args"], {"path": "pipeline.json", "line": first})
+        (folder / "pipeline.json").write_text('{"nodes": [{"id": "looks-right"')
+        self.assertEqual(self.open(one, "looks-right", "code")["body"]["lines"][0]["n"], 1)
+
     def test_settings_of_an_app(self):
         self.parts.connections.saved.return_value = [{"id": "shopify", "account": "acme.myshopify.com"}]
         self.same("customer-360.panel.settings", self.open(customer(), "shopify", "settings"))
@@ -228,6 +252,8 @@ class ExampleTests(Case):
 
     def test_settings_of_the_pipeline(self):
         self.same("customer-360.panel.pipeline", self.open(customer(), "pipeline", "settings"))
+        labels = [field["label"] for group in self.open(customer(place="mac"), "pipeline", "settings")["body"]["groups"] for field in group["fields"]]
+        self.assertEqual(labels, ["Time zone", "Events a day", "Who fixes it"], "this Mac cannot fix while it is closed")
 
     def fixed(self, name: str, **more: Any) -> Change:
         """A mudança que daria este exemplo."""
@@ -291,7 +317,7 @@ class ExampleTests(Case):
                  Item("slack", "Connection", "Slack (Acme)", "Your sign-in, goes only to slack.com"),
                  Item("aws_s3", "S3", "files", "The rows of each run", "keep")]
         self.plan("hotel-prices.panel.plan.update", planned(items=items, id="p-2", undoes=("Undoes the fix of Dec 23 to hotels.example",),
-                                                           warnings=("The table racky-hotel-prices-state has data and will be created again, empty.",)))
+                                                           warnings=("The table racky-hotel-prices-state has data and will be created again, empty.",), steps=(STEP,)))
 
     def test_a_plan_on_its_way(self):
         """O papel tem outro nome aqui: `Planned.rows` conhece cada recurso só pelo nome, e no exemplo dois se chamam "run"."""
@@ -388,6 +414,38 @@ class StateTests(Case):
         doc = self.open(customer(changes=(self.change("f-2"), self.change("f-1", "approved"))), "shopify", "fix", shown="f-1")
         self.assertEqual((doc["body"]["hash"], doc["newer"]), ("sum of f-2", None))
 
+    # Com o Mac fechado
+    def healing(self, state: str, **more: Any) -> Seen:
+        return seen(incidents=self.incident("bug", waiting=0).incidents, **more, fixes={"i-1": {
+            "incident": "i-1", "node": "shopify", "state": state, "at": NOW - 60, "says": "The site asks for a new password."}})
+
+    def test_what_the_cloud_is_doing(self):
+        doc = self.open(customer(seen=self.healing("thinking")), "shopify", "fix")
+        self.assertEqual((doc["tab"], doc["body"]), ("fix", {"kind": "empty", "title": "Being fixed in the cloud", "text": "The change shows up here for you to approve.",
+                                                             "action": None}))
+        doc = self.open(customer(seen=self.healing("judging", auto_fix={"on": True})), "shopify", "fix")
+        self.assertEqual(doc["body"]["text"], "It goes live by itself if every check passes. If not, it waits here for you.")
+        doc = self.open(customer(seen=self.healing("gave_up")), "shopify", "fix")
+        self.assertEqual((doc["body"]["title"], doc["body"]["text"], doc["body"]["action"]["id"], doc["body"]["action"]["args"]), (
+            "It stopped", "Claude tried in the cloud and could not fix it. The site asks for a new password.", "fix.start", {"incident": "i-1"}))
+
+    def test_a_fix_that_went_live_alone(self):
+        first, fix = Version(1, "s1", "s1", 1, "app", "Created"), Version(2, "s2", "sum of f-1", NOW - 3600, "cloud", "x", "f-1", "fix", "shopify")
+        change = self.change("f-1", "applied", base="s1", why="The total moved.", at=NOW - 3600)
+        one = customer(changes=(change,), versions=(first, fix), seen=seen(code={"sha256": "sum of f-1"}))
+        self.assertEqual(self.tabs(one, "shopify", "x"), ["What arrives", "Live", "Customers", "Code", "Settings", "Fix"])
+        doc = self.open(one, "shopify", "fix")
+        self.assertEqual((doc["tab"], doc["body"]["why"], doc["body"]["files"][0]["file"], doc["body"]["held"]), ("fix", "The total moved.", "a.py", None))
+        self.assertRegex(doc["caption"], "^Live since ")
+        self.assertEqual([(each["id"], each["args"]) for each in doc["actions"]], [("rollback", {"version": 1})])
+        self.assertNotIn("Fix", self.tabs(replace(one, seen=seen(code={"sha256": "s3"})), "shopify", "x"), "it is not what runs any more")
+        self.assertNotIn("Fix", self.tabs(replace(one, now=NOW + 8 * 86400), "shopify", "x"))
+        self.assertEqual(self.tabs(replace(one, seen=replace(self.incident("bug", waiting=0), code={"sha256": "sum of f-1"})), "shopify", "x")[0], "Fix")
+
+    def test_what_only_says_how_it_is_set_is_not_a_warning(self):
+        change = self.change(auto="fixing without asking is off; the pipeline is paused; it changes the settings of shopify")
+        self.assertEqual(self.open(customer(changes=(change,)), "shopify", "fix")["body"]["warnings"], ["It changes the settings of shopify"])
+
     def test_an_open_plan_stays_until_the_person_clicks(self):
         self.parts.plans.accounts.return_value = []
         old, new = planned("discarded", id="p-1"), planned(id="p-2", cost="About US$ 4 a month")
@@ -400,17 +458,24 @@ class StateTests(Case):
         """`facts` e `code` são de máquina: a versão do código está na linha dele e nos arquivos da aba Code."""
         self.parts.plans.accounts.side_effect = PlaceError("no answer")
         account = Account("aws", "123456789012", "Acme data", "Ana", "sa-east-1", "acme-profile")
-        one = planned(account=account, warnings=("Costs money at night.",), files={"racky-x-app.json": "THE-MOLD"})
+        one = planned(account=account, warnings=("Costs money at night.",), steps=(STEP,), files={"racky-x-app.json": "THE-MOLD"})
         doc = self.open(hotels(plans=(one,)), "hotels", "plan", "where")
         said, unseen = json.dumps(doc, ensure_ascii=False), {"facts", "code", "version", "pipeline", "place"}
-        self.assertEqual(set(Plan.__dataclass_fields__) - unseen, {"account", "region", "items", "cost", "warnings", "does", "files"})
-        for text in ("Acme data", "Ana", "123456789012", "us-east-1", one.plan.cost, "Costs money at night.", "Update AWS", "racky-x-app.json"):
+        self.assertEqual(set(Plan.__dataclass_fields__) - unseen, {"account", "region", "items", "cost", "warnings", "steps", "does", "files"})
+        for text in ("Acme data", "Ana", "123456789012", "us-east-1", one.plan.cost, "Costs money at night.", STEP["text"], STEP["title"], STEP["url"], "Update AWS", "racky-x-app.json"):
             self.assertIn(text, said)
         for item, row in zip(one.plan.items, doc["body"]["rows"], strict=True):
             self.assertEqual((item.service, item.name, item.detail, item.change, item.public, item.keeps),
                              tuple(row[name] for name in ("kind", "name", "detail", "change", "public", "keeps")))
         code = self.open(hotels(plans=(one,)), "hotels", "code", "where", file="racky-x-app.json")
         self.assertEqual([line["text"] for line in code["body"]["lines"]], ["THE-MOLD"])
+
+    def test_what_only_the_person_can_do_opens_the_page_where_it_is_done(self):
+        """Só um endereço `https`; de outro jeito fica a frase, sem botão."""
+        bad = STEP | {"url": "file:///etc/passwd"}
+        steps = self.open(hotels(plans=(planned(steps=(STEP, bad)),)), "hotels", "plan", "where")["body"]["steps"]
+        self.assertEqual(steps, [{"text": STEP["text"], "action": {"id": "ui.open", "label": STEP["title"], "style": "outline", "args": {"url": STEP["url"]}}},
+                                 {"text": STEP["text"], "action": None}])
 
     def test_every_file_line_and_address_of_a_change_is_on_the_screen(self):
         files = tuple({"file": f"f{n}.py", "note": "2 lines changed", "lines": [{"op": "-", "text": f"old {n}"}, {"op": "+", "text": f"new {n}"}]}
@@ -551,10 +616,10 @@ class AlertTests(Case):
         return replace(one, draft=replace(one.draft, alerts=alerts), live=one.live and replace(one.live, alerts=alerts))
 
     def test_everything_it_said(self):
-        self.reader.alerts.return_value = Rows(({"at": NOW - 60, "text": "Order 2 is late"}, {"at": NOW - 30 * HOUR, "text": "Order 1 is late"}))
+        self.reader.alerts.return_value = Rows(({"at": NOW - 60, "text": "Order 2 is late"}, {"at": NOW - 30 * HOUR, "text": "2 alerts\nOrder 0 is late\nOrder 1 is late"}))
         doc = self.open(self.late(), "late-orders", "data")
         self.assertEqual((doc["title"], doc["mark"], [one["label"] for one in doc["tabs"]], doc["tab"]), ("Late orders", {"icon": "alert"}, ["Alerts", "Code"], "logs"))
-        self.assertEqual([(one["at"], one["text"]) for one in doc["body"]["lines"]], [("Yesterday, 08:00:00", "Order 1 is late"), ("13:59:00", "Order 2 is late")])
+        self.assertEqual([(one["at"], one["text"]) for one in doc["body"]["lines"]], [*(("Yesterday, 08:00:00", text) for text in ("2 alerts", "Order 0 is late", "Order 1 is late")), ("13:59:00", "Order 2 is late")])
         self.assertEqual(self.reader.alerts.call_args.args, ("late-orders",))
 
     def test_nothing_said_yet(self):

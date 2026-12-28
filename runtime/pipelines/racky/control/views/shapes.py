@@ -152,7 +152,7 @@ pipeline = {**rev, "name": text, "client": Maybe({"name": text, "letter": text, 
             "views": each({"id": view, "label": text}), "view": view, "places": Maybe(each({"id": place, "label": text, "logo": text, "selected": yes_no, "off": Maybe(text)})),
             "actions": each(action), "menu": each(action), "strip": strip, "notice": Maybe({"tone": tone, "text": text, "action": Maybe(action)}), "canvas": canvas, "select": Maybe({"node": text, "tab": text})}
 
-home = {**rev, "status": Maybe({"text": text}), "here": each(text), "needs": each({"id": text, "pipeline": Maybe(text), "title": text, "text": text, "tone": tone, "action": action}), "new": action,
+home = {**rev, "status": Maybe({"text": text}), "here": each(text), "needs": each({"id": text, "pipeline": Maybe(text), "title": text, "text": text, "tone": tone, "action": action, "other": Maybe(action)}), "new": action,
         "pipelines": each({"name": text, "text": text, "marks": Maybe(each(mark)), "bars": Maybe(each({"h": number, "tone": tone})), "dot": Maybe(tone), "menu": each(action)}),
         "agents": each({"id": text, "mark": mark, "title": text}), "empty": Maybe({"title": text, "text": text, "action": Maybe(action)})}
 
@@ -179,7 +179,7 @@ body = by("kind", {
              "does": words("create", "code", "remove"), "columns": each(text),
              "rows": each({"mark": mark, "kind": text, "name": text, "detail": text, "change": words("create", "update", "replace", "delete", "keep"), "state": words("todo", "doing", "done", "failed"),
                            "public": yes_no, "keeps": yes_no, "error": Maybe(text)}),
-             "warnings": each(text), "accounts": each({"id": text, "label": text, "text": text, "selected": yes_no, "off": Maybe(text)}), "files": each({"path": text, "label": text}),
+             "warnings": each(text), "steps": each({"text": text, "action": Maybe(action)}), "accounts": each({"id": text, "label": text, "text": text, "selected": yes_no, "off": Maybe(text)}), "files": each({"path": text, "label": text}),
              "keep_data": Maybe({"on": yes_no, "label": text}), "cost": text, "hash": text},
     "terminal": {"lines": each({"who": text, "mark": Maybe(mark), "text": text, "tone": tone})},
     "settings": {"groups": each({"title": text, "fields": each(field)})},

@@ -10,6 +10,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 
 from racky.model import Pipeline
+from racky.places import repair
 from racky.places.base import Account, Deployment, Item, NotApproved, Plan
 from racky.places.gcp import listing, look, packages, ports
 from racky.places.gcp import names as naming
@@ -20,6 +21,9 @@ from racky.places.gcp.price import price
 from racky.places.gcp.recipe import APIS, IMAGES, Act, Recipe
 from racky.places.gcp.session import CHANGED, COMMANDS, Order, Session
 from racky.ports import PlaceError
+
+_GARDEN = "https://console.cloud.google.com/agent-platform/publishers/anthropic/model-garden"
+_SHARING = "https://docs.cloud.google.com/gemini/platform/models/capabilities/request-response-logging"
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +72,8 @@ def plan(session: Session, pipeline: Pipeline, content: dict[str, bytes], accoun
     items = [listing.code(pipeline, recipe.code.version, "update")] if does == "code" else _items(draft)
     return Plan("gcp", pipeline.name, account, region, recipe.code.version, tuple(items), guess.words, tuple(filter(None, warnings)), does,
                 files={COMMANDS: "".join(f"{line}\n" for line in commands), **files},
-                facts={"names": dict(recipe.names), "things": [dict(one) for one in things], "running": live.code}, code=recipe.code.sha256)
+                facts={"names": dict(recipe.names), "things": [dict(one) for one in things], "running": live.code}, code=recipe.code.sha256,
+                steps=tuple(_steps(draft)))
 
 
 def make(google: Google, pipeline: Pipeline, content: dict[str, bytes], account: Account, region: str, made: Iterable[Thing]) -> Draft:
@@ -76,7 +81,7 @@ def make(google: Google, pipeline: Pipeline, content: dict[str, bytes], account:
     number = _number(google, account.id)
     names = naming.names(pipeline, account.id, number, region)
     recipe = Recipe(pipeline, names, account.person, packages.code(content))
-    on = look.turned_on(google, number, APIS | IMAGES)
+    on = look.turned_on(google, number, APIS | IMAGES | recipe.apis)
     runs_here(google, account.id, region, on)
     world = World(google, names, on)
     things = list(dict.fromkeys(act.thing for act in recipe.acts))
@@ -122,9 +127,22 @@ def _live(google: Google, pipeline: str, names: Mapping[str, str], world: World)
     return Live(code.data["sha256"] if code and worker.get("latestReadyRevision") else "", paused is not None, health.version if health else "")
 
 
+def _steps(draft: Draft) -> Iterator[dict[str, str]]:
+    """Os termos do modelo só a pessoa pode aceitar."""
+    names = draft.recipe.names
+    if draft.recipe.repairs and draft.world.get("job", names[f"job:{repair.THINK}"]) is None:
+        yield {"title": "Open Model Garden", "url": f"{_GARDEN}/{repair.MODEL}?project={names['project']}",
+               "text": f"Before the first fix, press Enable on the page of {repair.TITLE}. That accepts its terms."}
+        yield {"title": "See how to share", "url": _SHARING,
+               "text": f"Then let Google show Anthropic what goes to {repair.TITLE}, which this model asks for. Use the location global."}
+
+
 def _warnings(draft: Draft) -> Iterator[str]:
-    """O que não dá para desfazer."""
+    """O que não dá para desfazer, e o que a pessoa ainda tem de fazer."""
     recipe = draft.recipe
+    if recipe.repairs:
+        yield repair.promise(recipe.pipeline)
+        yield repair.ALONE
     if any(act.kind == "database" for act, _ in draft.acts):
         yield (f"The free database of this project will be created in {recipe.names['region']}. Google never moves it, and every pipeline of this "
                "project uses it.")

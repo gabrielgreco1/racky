@@ -49,8 +49,8 @@ struct PipelineArrivesBody: View {
             let widths = PipelineSides.arrives.widths(room), isWide = widths != nil, became = widths?.1 ?? room
             let sides = isWide ? AnyLayout(HStackLayout(alignment: .top, spacing: P.sidesGap)) : AnyLayout(VStackLayout(alignment: .leading, spacing: P.sidesGap))
             sides {
-                if let request = arrives.request { asked(request).frame(width: widths?.0) }
-                if let fields = arrives.fields { table(fields, became - DSMetrics.hairline * 2).frame(width: became) }
+                if let request = arrives.request { asked(request).frame(width: widths?.0).accessibilityElement(children: .contain) }
+                if let fields = arrives.fields { table(fields, became - DSMetrics.hairline * 2).frame(width: became).accessibilityElement(children: .contain) }
             }
             if let proof = arrives.proof {
                 HStack(alignment: .top, spacing: DS.Space.s2) {
@@ -345,6 +345,7 @@ private struct PipelineOrigin: View {
                     .foregroundStyle(DS.Color.textPrimary)
                 }
                 .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isStaticText)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -473,6 +474,7 @@ struct PipelineTerminalBody: View {
                     }
                     .foregroundStyle(ink)
                     .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isStaticText)
                 }
             }
             .padding(.horizontal, P.paddingH).padding(.vertical, P.paddingV)
@@ -528,7 +530,7 @@ struct PipelineBuildBody: View {
                 PipelineLine(doc.title, .bodyStrong).fixedSize()
                 PipelineLine(build.text, .body, DS.Color.textSecondary)
             }
-            PipelineTrack(progress: build.progress).accessibilityLabel(Text(verbatim: doc.title))
+            PipelineTrack(progress: build.progress, label: doc.title)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: P.fieldColumn), spacing: P.dataGap, alignment: .topLeading)], alignment: .leading, spacing: P.originGap) {
                 ForEach(Array(build.checks.enumerated()), id: \.offset) { _, check in
                     HStack(alignment: .top, spacing: DS.Space.s2) {
@@ -537,6 +539,7 @@ struct PipelineBuildBody: View {
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text("\(PipelineSign.said(check.state)): \(check.text)", bundle: .module))
+                    .accessibilityAddTraits(.isStaticText)
                 }
             }
         }
@@ -546,6 +549,7 @@ struct PipelineBuildBody: View {
 /// Quanto já foi feito.
 struct PipelineTrack: View {
     let progress: Double
+    var label = ""
 
     var body: some View {
         Capsule(style: .circular).fill(DS.Color.accent).frame(height: P.track)
@@ -553,8 +557,7 @@ struct PipelineTrack: View {
                 GeometryReader { room in Capsule(style: .circular).fill(DS.Color.aiAccent).frame(width: room.size.width * progress) }
             }
             .animation(MotionPolicy.shared.animation(MotionTokens.Easing.standard, MotionTokens.Duration.base), value: progress)
-            .accessibilityElement()
-            .accessibilityValue(Text(progress.formatted(.percent.precision(.fractionLength(0)))))
+            .accessibilityRepresentation { ProgressView(value: progress) { Text(verbatim: label) } }
     }
 }
 

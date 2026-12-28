@@ -3,8 +3,8 @@ import dataclasses
 
 from racky.control.look import Look
 from racky.control.parts import Missing, Stage
-from racky.control.store import Repair
-from racky.control.views import agent, home, pipeline
+from racky.control.store import Change, Repair, Version
+from racky.control.views import agent, home, pipeline, shapes
 from tests import looks
 from tests.test_view_pipeline import Case
 
@@ -37,10 +37,18 @@ class ExampleTests(Case):
                 ("home", everyone(looks.hotel("review")), STATUS),
                 ("home.apps", everyone(quiet(), looks.customer()), STATUS),
                 ("home.web", everyone(looks.hotel("healthy")), STATUS),
-                ("home.late", everyone(looks.change(quiet(), missing=locked), seen=late), STATUS),
+                ("home.late", self.mended(everyone(looks.change(quiet(), missing=locked), seen=late)), STATUS),
                 ("home.empty", [], None)):
             with self.subTest(name):
                 self.same(name, "home", home.document(found, status))
+
+    def mended(self, found: list[Look]) -> list[Look]:
+        """O catálogo foi consertado na nuvem com o Mac fechado, depois da última corrida."""
+        at = looks.NOW - 60
+        fixed = Change("f-1", "fix", "Fix for Orders", "The total moved.", "cloud", at, "s1", "s2", "rows", state="applied", incident="i-1")
+        versions = (Version(1, "v1", "s1", 1, "app", "Created"), Version(2, "v2", "s2", at, "cloud", "The total moved.", "f-1", "fix", "rows"))
+        note = {"key": "n-2", "alert": "fix", "node": "rows", "text": "Fixed while your Mac was closed", "says": "The total moved.", "fix": "i-1"}
+        return [looks.change(one, changes=(fixed,), versions=versions, seen={"notices": (note,), "code": {"sha256": "s2"}}) if one.name == "supplier-catalog" else one for one in found]
 
 
 class NeedsTests(Case):
@@ -102,7 +110,7 @@ class NeedsTests(Case):
         self.assertEqual(said(**lost("total", waiting=12)), (
             "Shopify stopped sending total", "See them", "held:total", *["Shopify stopped sending total. 12 orders were saved without it."] * 2))
         self.assertEqual(said(**lost("total", waiting=1), **lost("note")), (
-            "2 fields from Shopify changed", "See them", "held:total", *["2 fields from Shopify changed. 1 order was saved without them."] * 2))
+            "2 fields from Shopify changed", "See it", "held:total", *["2 fields from Shopify changed. 1 order was saved without them."] * 2))
         repair = Repair("r-1", "total", "shopify", "claude", looks.NOW, session="s-1")
         self.assertEqual(home.needs(looks.customer(plans=(), missing=(), repairs=(repair,), seen={"incidents": {**lost("total"), **lost("note")}})), [])
 
@@ -121,12 +129,34 @@ class NeedsTests(Case):
         self.assertEqual(tabs, {"fix": "steps", "arrives": "steps", "versions": "steps", "settings": "steps"})
 
     def test_an_alert_opens_the_box_that_says_it_whole(self):
-        long = "30 rows in Postgres: " + "; ".join(f"Order {number} is late" for number in range(20))
+        long = "30 alerts\n" + "\n".join(f"Order {number} is late" for number in range(20))
         for name, known, opens in (("its own box", {"alert": "late-orders"}, ("late-orders", "logs")), ("a box that left", {"alert": "gone"}, ("orders", "data"))):
             with self.subTest(name):
                 [need] = home.needs(looks.orders(missing=(), seen={"notices": ({"key": "n-1", "node": "orders", "text": long, **known},)}))
                 self.assertEqual((need["action"]["id"], need["action"]["args"]), ("notice.seen", {"id": "n-1", "node": opens[0], "tab": opens[1]}))
-                self.assertLessEqual(len(need["text"]), 90)
+                self.assertEqual(need["text"], "30 alerts")
+
+    def test_what_was_fixed_with_the_mac_closed(self):
+        """O aviso abre o conserto, e o botão ao lado o desfaz enquanto é ele que roda."""
+        def needs(versions, **more):
+            note = {"key": "n-1", "alert": "fix", "node": "shop", "text": "Fixed while your Mac was closed", "says": "The total moved.", "fix": "i-1"}
+            fixed = Change("c-1", "fix", "Fix for Shopify", "The total moved.", "cloud", looks.NOW - 60, "s1", "s2", "shop", state="applied", incident="i-1")
+            return home.needs(looks.orders(missing=(), changes=(fixed,), versions=tuple(versions), seen={"notices": (note,), "code": {"sha256": versions[-1].sha256}}, **more))
+        first, fix = Version(1, "s1", "s1", 1, "app", "Created"), Version(2, "s2", "s2", looks.NOW - 60, "cloud", "The total moved.", "c-1", "fix", "shop")
+        [need] = needs([first, fix])
+        self.assertEqual((need["text"], need["action"]["label"], need["action"]["args"]), ("Fixed while your Mac was closed", "See", {"id": "n-1", "node": "shop", "tab": "fix"}))
+        self.assertEqual((need["other"]["id"], need["other"]["label"], need["other"]["args"], need["other"]["ask"]),
+                         ("rollback", "Go back", {"version": 1}, "Go back to version 1? It goes live right away."))
+        self.assertEqual(shapes.wrong("home", home.document([looks.orders()], None) | {"rev": 1, "needs": [need]}), [])
+        [later] = needs([first, fix, Version(3, "s3", "s3", looks.NOW, "app", "Settings: every: 1h", kind="settings")])
+        self.assertNotIn("other", later, "another change went live on top of it")
+        self.assertEqual(needs([first, fix, Version(3, "s1", "s1", looks.NOW, "app", "Back to version 1: Created", kind="rollback")]), [], "the person already went back")
+
+    def test_what_the_cloud_is_fixing_now_is_not_asked(self):
+        broken = {"i-1": {"node": "shop", "kind": "bug", "title": "Shopify stopped on an error", "waiting": 3, "state": "open", "last": 1}}
+        for state, asked in (("thinking", 0), ("judging", 0), ("gave_up", 1)):
+            fix = {"incident": "i-1", "node": "shop", "state": state, "at": looks.NOW - 60, "says": "x"}
+            self.assertEqual(len(home.needs(looks.orders(missing=(), seen={"incidents": broken, "fixes": {"i-1": fix}}))), asked, state)
 
     def test_what_is_being_solved_is_not_asked_again(self):
         self.assertEqual(self.texts(looks.hotel("review")), [("Fix ready", "Review")])
@@ -137,6 +167,16 @@ class NeedsTests(Case):
                               session={"state": "failed", "text": "", "said": "", "session": ""}, stages={"postgres": Stage("stopped", 0.5, "claude", "x")})
         self.assertEqual(self.texts(look), [("Creation stopped", "See"), ("Claude stopped before the end", "Continue")])
         self.assertEqual(home.document([look], None)["pipelines"][0]["dot"], "bad")
+
+    def test_the_limit_of_the_plan_is_said(self):
+        limit = "You’ve hit your usage limit. Try again at 6:54 PM."
+        for text, said in ((limit, "Claude stopped: You’ve hit your usage limit"), ("rate_limit", "Claude stopped: your plan reached its limit"),
+                           ("strange_code", "Claude stopped before the end")):
+            look = looks.customer(plans=(), missing=(), session={"state": "failed", "text": text, "said": "", "session": "s-1"},
+                                  stages={"postgres": Stage("stopped", 0.5, "claude", "x")})
+            self.assertIn((said, "Continue"), self.texts(look))
+        look = dataclasses.replace(look, session={**look.session, "text": limit})
+        self.assertIn(f"Claude stopped: {limit}", [need["text"] for need in agent.document(look)["needs"]])
 
     def test_many_sign_ins_are_one_line(self):
         missing = tuple(Missing(id, id, id.title(), (id,), "new", f"{id.title()} needs you") for id in looks.ALL_NEW)

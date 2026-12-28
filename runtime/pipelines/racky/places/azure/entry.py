@@ -1,7 +1,7 @@
 """A porta de entrada no Azure: as funções do Function App e o que roda dentro do contêiner de um nó longo.
 
 `function_app.py` chama `app()`. O pacote `azure-functions` só existe lá, por isso é importado na hora. No contêiner roda
-`python -m racky.places.azure.entry job`.
+`python -m racky.places.azure.entry job`, e nos dois do conserto com o Mac fechado, que não abrem o motor, `think` ou `judge`.
 """
 
 from __future__ import annotations
@@ -21,7 +21,9 @@ from racky import model
 from racky.engine import start
 from racky.engine.core import Engine, WebRequest
 from racky.engine.worker import InProcess
-from racky.places.azure import ports, sign
+from racky.places import repair
+from racky.places.azure import claude, ports, sign
+from racky.places.azure.fix import FILE
 from racky.places.azure.names import CHECK
 from racky.ports import Message, Place, PlaceError, Unavailable
 
@@ -96,6 +98,8 @@ class Doors:
         place.files.list("code/", limit=1)
         if place.jobs:
             place.jobs.state("none")
+        if isinstance(place.jobs, ports.FixJobs):
+            place.jobs.check()
         connections = sorted({node.connection for node in engine.pipeline.nodes if node.connection})
         return [name for name in connections if place.secrets.get(name) is None]
 
@@ -110,9 +114,15 @@ class Doors:
 def place(env: Mapping[str, str], signer: sign.Signer, worker: str, now: Callable[[], float] = time.time) -> Place:
     """Os nomes vêm do molde, em `RACKY_*`. `worker` é quem aparece na tela como autor do trabalho."""
     info = {"worker": worker, "address": f"https://{env['WEBSITE_HOSTNAME']}" if "WEBSITE_HOSTNAME" in env else ""}
-    addresses = ports.Addresses.of(env["RACKY_STORAGE"], env["RACKY_VAULT"])
-    return ports.place(env["RACKY_PIPELINE"], addresses, signer, job=env.get("RACKY_JOB", ""), version=env["RACKY_VERSION"], now=now,
-                       info=info)
+    addresses, queues = ports.Addresses.of(env["RACKY_STORAGE"], env["RACKY_VAULT"]), env.get("RACKY_QUEUES")
+    return ports.place(env["RACKY_PIPELINE"], addresses, signer, job=env.get("RACKY_JOB", ""),
+                       fixes=ports.Addresses.of(queues, "").queue if queues else "", version=env["RACKY_VERSION"], now=now, info=info)
+
+
+def fixes(root: Path) -> dict[str, str]:
+    """A conta onde estão as filas do conserto, que `build.py` grava junto do código só quando existem."""
+    file = root / FILE
+    return {"RACKY_QUEUES": json.loads(file.read_text(encoding="utf-8"))["queues"]} if file.exists() else {}
 
 
 def app() -> Any:
@@ -124,7 +134,7 @@ def app() -> Any:
 
     start.sweep()
     pipeline = model.load(ROOT / "pipeline")
-    doors = Doors(pipeline)
+    doors = Doors(pipeline, {**os.environ, **fixes(ROOT)})
     made = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)  # quem prova de onde veio é a assinatura de cada app
 
     if any(node.webhook for node in pipeline.nodes):  # sem quem mande evento, não existe porta aberta para a internet
@@ -156,8 +166,27 @@ def job(env: Mapping[str, str] = os.environ, now: Callable[[], float] = time.tim
     Engine(here, model.load(ROOT / "pipeline"), InProcess(), now=now).job(json.loads(order)["payload"])
 
 
+def fixer(role: str, env: Mapping[str, str] = os.environ, now: Callable[[], float] = time.time) -> None:
+    """`infra/repair.py` já tirou a mensagem da fila. O tempo é o do papel inteiro: o molde dá uns minutos a mais, que são de abrir o
+    contêiner. Um pedido só roda uma vez, mesmo que a mensagem dele chegue duas."""
+    signer, name, began = sign.Signer(sign.managed(env), now), env["RACKY_ORDER"], now()
+    files = ports.FixBlobs(ports.Addresses.of(env["RACKY_STORAGE"], "").blob, signer.bearer(sign.STORAGE))
+    order = json.loads(files.get(ports.fix_file(name)) or "null")
+    if order is None or began > order["at"] + repair.WAITS:
+        raise SystemExit("The order for this fix is gone, or it is too old.")  # o motor já seguiu sem ele
+    if not files.put(ports.mark(role, name, "began"), json.dumps({"at": began}).encode(), if_absent=True):
+        return logging.warning("This order already began in another container.")
+    done = False
+    try:
+        endpoint = claude.endpoint(signer, env["RACKY_CLAUDE"]) if role == repair.THINK else None
+        repair.run(role, files, order["payload"], repair.SECONDS[role], endpoint)
+        done = True
+    finally:
+        files.put(ports.mark(role, name, "ended"), json.dumps({"ok": done}).encode(), if_absent=True)
+
+
 if __name__ == "__main__":
-    if sys.argv[1:] != ["job"]:
-        raise SystemExit("usage: python -m racky.places.azure.entry job")
+    if len(sys.argv) != 2 or sys.argv[1] not in ("job", "think", "judge"):
+        raise SystemExit("usage: python -m racky.places.azure.entry job|think|judge")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    job()
+    job() if sys.argv[1] == "job" else fixer(f"@{sys.argv[1]}")

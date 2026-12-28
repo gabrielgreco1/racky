@@ -1,6 +1,7 @@
 """O Azure de mentira: os serviços que o pipeline usa, num servidor em 127.0.0.1, tão exigentes quanto os de verdade.
 
-Cada serviço fica numa pasta do mesmo endereço (`/blob`, `/queue`, `/table`, `/vault`, `/arm`, `/logs`, `/identity`). Confere o token (para
+Cada serviço fica numa pasta do mesmo endereço (`/blob`, `/queue`, `/table`, `/vault`, `/arm`, `/logs`, `/identity`), e as filas do
+conserto com o Mac fechado, que ficam em outra conta de armazenamento, em `/orders`. Confere o token (para
 qual serviço ele foi dado, de quem, se venceu), os cabeçalhos obrigatórios, os limites de tamanho e o formato exato do pedido. As regras e
 os códigos de erro são os da documentação do Azure; o que ela não aceita, aqui também é erro. Com `strict`, também confere a permissão: só
 entra nos dados quem o molde deixou entrar.
@@ -14,8 +15,10 @@ from __future__ import annotations
 import base64
 import dataclasses
 import email.utils
+import fnmatch
 import http.server
 import json
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -43,12 +46,50 @@ IDENTITY = "33333333-dddd-4eee-8fff-444444444444"  # client id da identidade do 
 TENANT = "55555555-0000-4000-8000-666666666666"
 SECRET = "local-header-only-this-process-knows"
 AUDIENCE = {"blob": "https://storage.azure.com/", "queue": "https://storage.azure.com/", "table": "https://storage.azure.com/",
+            "orders": "https://storage.azure.com/", "claude": "https://ai.azure.com",
             "vault": "https://vault.azure.net", "arm": "https://management.azure.com/", "logs": "https://api.loganalytics.azure.com"}
 # Os papéis prontos que abrem cada serviço, pela lista da Microsoft.
 ROLES = {"blob": {"b7e6dc6d-f1e8-4753-8033-0f276bb0955b", "ba92f5b4-2d11-453d-a403-e96b0029c9fe"},
          "queue": {"974c5e8b-45b9-4653-ba55-5f855dd0fb88"},
          "table": {"0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3"}, "vault": {"b86a8fe4-44ce-4948-aee5-eccb2c155cd7"},
-         "jobs": {"b9a307c4-5aa3-4b52-ba60-2b17c136cd7b"}}
+         "claude": {"a97b65f3-24c7-4388-baec-2e87135dc908"}, "jobs": {"b9a307c4-5aa3-4b52-ba60-2b17c136cd7b"}}
+
+STORES = ("blob", "queue", "table", "orders")
+# O que cada papel pronto deixa fazer com uma fila, pela lista da Microsoft.
+ON_QUEUE = {"c6a89b2d-59bc-44d0-9896-0f6e12d7b80a": {"add"}, "8a0f0c08-91a1-4084-bc3d-661d67233fed": {"peek", "take"},
+            "19e7f393-937e-4f77-808e-94535e297925": {"peek", "count"},
+            "974c5e8b-45b9-4653-ba55-5f855dd0fb88": {"add", "peek", "take", "count", "clear", "change", "make"}}
+
+
+def holds(condition: str, action: str, part: str, box: str, path: str) -> bool:
+    """A condição de uma permissão, com as palavras que `fix.py` usa. Uma palavra que não é da linguagem do Azure é um erro."""
+    here = {"containers:name": box, "containers/blobs:path": path}
+
+    def asks(found: re.Match[str]) -> str:
+        if found["what"]:
+            return str(found["value"] == (action if found["what"] == "ActionMatches" else part))
+        said, wanted = here[found["where"].removeprefix("Microsoft.Storage/storageAccounts/blobServices/")], found["wanted"]
+        if found["where"].endswith("path") and not said:
+            return "False"  # listar não tem caminho
+        if found["how"] == "StringNotEquals":
+            return str(said != wanted)
+        return str(fnmatch.fnmatchcase(said, wanted) == (found["how"] == "StringLike"))
+    text = re.sub(r"(?P<what>ActionMatches|SubOperationMatches)\{'(?P<value>[^']+)'\}|"
+                  r"@Resource\[(?P<where>[^\]]+)\] (?P<how>StringLike|StringNotLike|StringNotEquals) '(?P<wanted>[^']*)'", asks, condition)
+    text = text.replace("!(", " not (").replace(" AND ", " and ").replace(" OR ", " or ").replace("NOT ", "not ")
+    if re.sub(r"\b(True|False|and|or|not)\b|[() ]", "", text):
+        raise AssertionError(f"Azure does not understand this condition: {text}")
+    return bool(eval(text.strip()))
+
+
+def _does_there(asked: Asked) -> str:
+    """O que o pedido faz com uma fila, com as palavras de `ON_QUEUE`."""
+    _, inside, rest = asked.path.partition("/")
+    if not inside:
+        return "count" if asked.method == "GET" else "make"
+    if asked.method == "GET":
+        return "peek" if asked.query.get("peekonly") == "true" else "take"
+    return {"POST": "add", "PUT": "change"}.get(asked.method) or ("take" if "/" in rest else "clear")
 
 
 def token(audience: str, who: str, expires: float) -> str:
@@ -65,6 +106,18 @@ def read(token: str) -> dict[str, Any]:
 
 
 @dataclass
+class Claude:
+    """O recurso do Foundry da pessoa: quem o alcança recebe o que o teste puser em `says`."""
+
+    says: Callable[[dict[str, Any]], dict[str, Any]] = lambda body: {}
+
+    def answer(self, asked: Asked) -> Answer:
+        if (asked.method, asked.path) != ("POST", "anthropic/v1/messages"):
+            raise Refused(404, "DeploymentNotFound")
+        return Answer(200, self.says(json.loads(asked.body)))
+
+
+@dataclass
 class FakeAzure:
     seen: list[Asked] = field(default_factory=list)
     ahead: float = 0.0                                                      # quanto o relógio daqui está adiantado
@@ -78,8 +131,9 @@ class FakeAzure:
     def __post_init__(self) -> None:
         self._lock = threading.Lock()
         self.blob, self.queue, self.table = Blob(self.now), Queue(self.now), Table(self.now)
+        self.orders = Queue(self.now, {"think": [], "judge": []})
         self.vault, self.arm, self.logs = Vault(), Arm(self), Logs()
-        self.account = Account(IDENTITY)
+        self.account, self.claude = Account(IDENTITY), Claude()
         self.cli: Any = None  # quem põe é `cli.installed`
 
     def now(self) -> float:
@@ -96,7 +150,15 @@ class FakeAzure:
         """Como `Addresses.of`: um nome que não existe na assinatura não responde, como no DNS."""
         there, nowhere = {"", *(one["name"] for one in self.account.resources.values())}, "http://127.0.0.1:1"
         found = self.addresses if storage in there else dataclasses.replace(self.addresses, blob=nowhere, queue=nowhere, table=nowhere)
+        if self.lines and storage == self.lines.split("/")[8]:
+            found = dataclasses.replace(found, blob=nowhere, queue=f"{self.url}/orders", table=nowhere)
         return found if vault in there else dataclasses.replace(found, vault=nowhere)
+
+    @property
+    def lines(self) -> str:
+        """O endereço da conta das filas do conserto, com `/queueservices/default/queues/` no fim. "" quando ela não existe."""
+        found = next((id for id in self.account.resources if id.endswith("/queueservices/default/queues/think")), "")
+        return found.removesuffix("think")
 
     @property
     def identity(self) -> dict[str, str]:
@@ -130,13 +192,17 @@ class FakeAzure:
             return service.answer(asked)
 
     def _identity(self, asked: Asked) -> Answer:
-        if asked.headers.get("x-identity-header") != SECRET or asked.query.get("client_id") != IDENTITY:
+        identities = "Microsoft.ManagedIdentity/userAssignedIdentities"
+        names = [one["name"] for one in self.account.resources.values() if one["type"] == identities]
+        people = {IDENTITY: self.account.principal, **dict(self.account.who(name) for name in names)}
+        client = asked.query.get("client_id")
+        if asked.headers.get("x-identity-header") != SECRET or client not in people:
             raise Refused(400, "invalid_request")
         if asked.query.get("api-version") != "2019-08-01" or asked.query.get("resource") not in AUDIENCE.values():
             raise Refused(400, "invalid_scope")
         expires = int(self.now() + 86_400)
-        said = {"access_token": token(asked.query["resource"], self.account.principal, expires), "expires_on": str(expires),
-                "resource": asked.query["resource"], "token_type": "Bearer", "client_id": IDENTITY}
+        said = {"access_token": token(asked.query["resource"], people[client], expires), "expires_on": str(expires),
+                "resource": asked.query["resource"], "token_type": "Bearer", "client_id": client}
         return Answer(200, said)
 
     def _check(self, asked: Asked) -> None:
@@ -147,8 +213,8 @@ class FakeAzure:
         if said["aud"] != AUDIENCE[asked.service] or said["exp"] < self.now():
             raise Refused(401, "InvalidAuthenticationInfo")
         if self.strict and not self._allowed(said["oid"], asked):
-            raise Refused(403, "AuthorizationPermissionMismatch" if asked.service in ("blob", "queue", "table") else "Forbidden")
-        if asked.service in ("blob", "queue", "table"):
+            raise Refused(403, "AuthorizationPermissionMismatch" if asked.service in STORES else "Forbidden")
+        if asked.service in STORES:
             sent = email.utils.parsedate_to_datetime(asked.headers.get("x-ms-date", "Thu, 01 Jan 1970 00:00:00 GMT")).timestamp()
             if abs(time.time() - sent) > 900:
                 raise Refused(403, "AuthenticationFailed")
@@ -159,11 +225,40 @@ class FakeAzure:
         """Pelas permissões que existem na assinatura. A pessoa é dona dela: mexe em todo recurso, mas não nos dados sem um papel."""
         if asked.service == "logs" or asked.service == "arm" and who == PERSON:
             return True
+        if asked.service == "orders":
+            return bool(self.lines) and self.on_queue(who, f"{self.lines}{asked.path.partition('/')[0]}", _does_there(asked))
         parts = ("/" + asked.path).lower().split("/")
         what, at = (asked.service, "") if asked.service != "arm" else (parts[7], "/".join(parts[:9]))
+        if asked.service == "blob" and any(self._custom(one["properties"], asked) for one in self.account.resources.values() if one["type"]
+                                           == "Microsoft.Authorization/roleAssignments" and one["properties"]["principalId"] == who):
+            return True
         return any(one["properties"]["principalId"] == who and one["properties"]["roleDefinitionId"].rpartition("/")[2] in ROLES.get(what, ())
-                   and id.startswith(at) for id, one in list(self.account.resources.items())
-                   if one["type"] == "Microsoft.Authorization/roleAssignments")
+                   and id.startswith(at) and (what != "blob" or self._held(one["properties"], asked))
+                   for id, one in list(self.account.resources.items()) if one["type"] == "Microsoft.Authorization/roleAssignments")
+
+    def on_queue(self, who: str, at: str, does: str) -> bool:
+        """Esta identidade tem, nesta fila ou acima dela, um papel que deixa fazer isto?"""
+        given = {id: one["properties"] for id, one in list(self.account.resources.items())
+                 if one["type"] == "Microsoft.Authorization/roleAssignments" and one["properties"]["principalId"] == who}
+        return any(does in ON_QUEUE.get(one["roleDefinitionId"].rpartition("/")[2], ())
+                   and f"{at}/".startswith(id.partition("/providers/microsoft.authorization/")[0] + "/") for id, one in given.items())
+
+    def _custom(self, given: dict[str, Any], asked: Asked) -> bool:
+        """Uma permissão com um papel feito para isto, e com a condição dela."""
+        role = self.account.resources.get(given["roleDefinitionId"].lower())
+        if role is None:
+            return False
+        return self._does(asked) in role["properties"]["permissions"][0]["dataActions"] and self._held(given, asked)
+
+    def _held(self, given: dict[str, Any], asked: Asked) -> bool:
+        box, _, name = asked.path.partition("/")
+        return "condition" not in given or holds(given["condition"], self._does(asked), "" if name else "Blob.List", box, name)
+
+    def _does(self, asked: Asked) -> str:
+        box, _, name = asked.path.partition("/")
+        there = name in self.blob.boxes.get(box, {})
+        action = {"GET": "read", "HEAD": "read", "DELETE": "delete"}.get(asked.method) or ("write" if there else "add/action")
+        return f"Microsoft.Storage/storageAccounts/blobServices/containers/blobs/{action}"
 
     def __enter__(self) -> FakeAzure:
         outer = self

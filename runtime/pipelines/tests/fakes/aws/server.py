@@ -196,6 +196,8 @@ class FakeAws:
         self.tasks: dict[str, dict[str, Any]] = {}
         self.log_events: dict[str, list[dict[str, Any]]] = {}
         self.functions: dict[str, Any] = {}                          # "PUT /caminho" (expressão regular): função que recebe o corpo
+        self.later = "never"                                         # as funções que aceitam um pedido sem esperar a resposta
+        self.calls: list[tuple[str, dict[str, Any]]] = []            # esses pedidos: a função e o que ela recebe
         self.rights: Any = None                                      # `stacks.Rights`: o papel de quem está pedindo
         self.door: Any = lambda method, target, headers, body: (404, {}, b"")  # quem atende no endereço público da função
         self.count = 0
@@ -272,8 +274,8 @@ class FakeAws:
             return "", status, content, more
         try:
             service = verify(method, target, headers, body)
-            if service == "lambda":  # sem a trava: a função que roda também conversa com esta AWS
-                return self.function(method, target, body)
+            if service in ("lambda", "bedrock"):  # sem a trava: a função que roda também conversa com esta AWS
+                return self.function(service, method, target, body, headers)
             with self.lock:
                 return self.answer(service, method, target, headers, body)
         except Wrong as error:
@@ -329,7 +331,9 @@ class FakeAws:
             objects[key] = (body, self.now(), kept)
             return name, 200, b"", {}
         if name in ("GetObject", "HeadObject"):
-            if key not in objects:
+            if key not in objects:  # quem não pode listar não fica sabendo que o arquivo não existe
+                if self.rights and not self.rights.lists(bucket):
+                    raise Wrong(403, "AccessDenied", "Access Denied")
                 raise Wrong(404, "NoSuchKey", "The specified key does not exist.")
             return name, 200, objects[key][0], {**objects[key][2], "etag": _etag(objects[key][0])}
         if name == "ListObjects":
@@ -560,9 +564,14 @@ class FakeAws:
         more = {"nextToken": str(first + 2)} if len(rows) > first + 2 else {}
         return {"events": rows[first:first + 2], **more}
 
-    def function(self, method: str, target: str, body: bytes) -> Answer:
+    def function(self, service: str, method: str, target: str, body: bytes, headers: dict[str, str]) -> Answer:
         fields = json.loads(body or b"{}")
-        self.record("lambda", f"{method} {target}", fields)
+        self.record(service, f"{method} {target}", fields)
+        if headers.get("x-amz-invocation-type") == "Event":  # a AWS só diz que guardou o pedido; quem roda é `Host.fixes`
+            if not re.fullmatch(self.later, target):
+                raise Wrong(404, "ResourceNotFoundException", "Function not found")
+            self.calls.append((target.split("/")[3], fields))
+            return target, 202, b"", {}
         for pattern, act in self.functions.items():
             if re.fullmatch(pattern, f"{method} {target}"):
                 status, answer, *more = act(fields)

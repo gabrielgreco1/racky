@@ -30,7 +30,7 @@ from racky import http, model
 from racky.engine import worker
 from racky.engine.core import Engine
 from racky.engine.worker import InProcess
-from racky.places import package
+from racky.places import package, repair
 from racky.places.gcp import entry
 from racky.places.gcp.names import webhook
 from racky.places.gcp.serve import Answer, Request
@@ -133,14 +133,27 @@ class Pretend:
         """Roda os jobs que alguém pediu. Devolve quantos."""
         asked = [(name, run) for name, runs in self._cloud.jobs.items() for run in runs.values() if "completionTime" not in run]
         for name, run in asked:
-            more, spec = run["asked"]["overrides"]["containerOverrides"][0]["env"], self._cloud.things[f"jobs/{name}"]["ready"]["spec"]
-            self.account, inside = spec["serviceAccountName"], self._open(f"jobs/{name}", spec)
+            order, spec = _asked(run), self._cloud.things[f"jobs/{name}"]["ready"]["spec"]
+            self.account = spec["serviceAccountName"]
+            if (role := f"@{spec['containers'][0]['args'][-1]}") in repair.READS:
+                self._fix(role, spec, order)
+                run.update(succeededCount=1, completionTime=stamp(self._cloud.now()))
+                continue
+            inside = self._open(f"jobs/{name}", spec)
             try:
-                entry.job(inside.engine, inside.place, {one["name"]: one["value"] for one in more}["RACKY_JOB"])
+                entry.job(inside.engine, inside.place, order["RACKY_JOB"])
                 run.update(succeededCount=1, completionTime=stamp(self._cloud.now()))
             finally:
                 inside.close()
         return len(asked)
+
+    def _fix(self, role: str, spec: dict[str, Any], order: dict[str, str]) -> None:
+        """Um papel do conserto: começa como todos, pelo pacote no bucket, e não abre o motor."""
+        env, account = _env(spec["containers"][0]), spec["serviceAccountName"]
+        if trouble := self._boot(account, env):
+            raise AssertionError(trouble)
+        with nothing_leaves(self._cloud):
+            entry.fix(role, {**env, **order, "RACKY_ADDRESSES": json.dumps(self._cloud.addresses(account))}, self._cloud.now)
 
     def _boot(self, account: str, env: dict[str, str]) -> str:
         """O que o contêiner escreve ao morrer, ou vazio."""
@@ -216,8 +229,7 @@ socketserver.TCPServer.server_bind = near
     def work_jobs(self) -> int:
         asked = [(name, run) for name, runs in self._cloud.jobs.items() for run in runs.values() if "completionTime" not in run]
         for name, run in asked:
-            more = {one["name"]: one["value"] for one in run["asked"]["overrides"]["containerOverrides"][0]["env"]}
-            process, log = self._run(self._cloud.things[f"jobs/{name}"]["ready"]["spec"], more)
+            process, log = self._run(self._cloud.things[f"jobs/{name}"]["ready"]["spec"], _asked(run))
             if process.wait(timeout=60):
                 self._cloud.broken.append(log.read_text())
             run.update(succeededCount=1, completionTime=stamp(self._cloud.now()))
@@ -250,6 +262,12 @@ socketserver.TCPServer.server_bind = near
         log = Path(self._folder.name, f"{len(os.listdir(self._folder.name))}.log")
         with log.open("wb") as out:
             return subprocess.Popen([sys.executable, *container["args"]], env=env, stdout=out, stderr=out), log
+
+
+def _asked(run: dict[str, Any]) -> dict[str, str]:
+    """O ambiente que o Cloud Run dá a esta execução: o nome dela, e o que quem a pediu trocou."""
+    changed = run["asked"].get("overrides", {}).get("containerOverrides", [{"env": []}])[0]["env"]
+    return {"CLOUD_RUN_EXECUTION": run["name"].rpartition("/")[2], **{one["name"]: one["value"] for one in changed}}
 
 
 class _Engine:
@@ -302,6 +320,7 @@ def nothing_leaves(cloud: Any, elsewhere: Mapping[str, str] = types.MappingProxy
             answer = cloud.containers.ask(f"services/{host.partition('.')[0].rpartition('-')[0]}", asked)
             return http.Response(answer.status, dict(answer.headers), answer.body, request.url)
         there = {"metadata.google.internal": f"{cloud.url}/metadata/{cloud.containers.account}", "storage.googleapis.com": f"{cloud.url}/storage",
+                 "aiplatform.googleapis.com": f"{cloud.url}/aiplatform",
                  "127.0.0.1": f"http://{parts.netloc}", **elsewhere}
         if host not in there:
             raise AssertionError(f"unexpected call to {host}")

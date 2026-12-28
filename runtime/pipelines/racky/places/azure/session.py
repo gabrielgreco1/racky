@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from racky.places.azure import ports
+from racky.places.azure import fix, ports
 from racky.places.azure.arm import Arm
 from racky.places.azure.listing import Person
 from racky.places.azure.names import address
@@ -71,8 +71,10 @@ class Session:
 
     def connect(self, deployment: Deployment) -> Place:
         names, account = deployment.names, deployment.account.id
+        queues = self.addresses(names["queues"], "").queue if "queues" in names else ""
         return ports.place(deployment.pipeline, self.addresses(names["storage"], names["vault"]), self.signer(account),
-                           job=address(account, names, "job") if "job" in names else "", version=deployment.version, now=self.now,
+                           job=address(account, names, "job") if "job" in names else "", fixes=queues,
+                           version=deployment.version, now=self.now,
                            info={"address": deployment.address, "region": deployment.region})
 
 

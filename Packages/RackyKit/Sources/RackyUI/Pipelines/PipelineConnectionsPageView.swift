@@ -365,7 +365,8 @@ private struct PipelineFoundBox: View {
                     PipelineMark(found.mark, size: C.foundLogo)
                     ForEach(Array(found.title.enumerated()), id: \.offset) { PipelineLine($0.element, .bodyStrong) }
                 }
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: found.title.joined(separator: " ")))
                 .accessibilityAddTraits(.isHeader)
                 PipelineLine(found.text, .small.lined(18), DS.Color.textSecondary)
             }

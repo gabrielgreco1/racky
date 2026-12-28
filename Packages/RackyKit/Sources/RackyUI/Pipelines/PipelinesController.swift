@@ -82,6 +82,8 @@ public final class PipelinesController {
     @ObservationIgnored var openLog: () async throws -> Void = {}
     /// Quem não conseguiu nem baixar o Python ainda não tem registro para abrir.
     @ObservationIgnored var hasLog: () -> Bool = { true }
+    /// A pessoa ligou um pipeline ou aprovou uma mudança, e o serviço aceitou.
+    @ObservationIgnored var approved: () -> Void = {}
     /// Com o canal de automação ligado, um agente que testa o app não aprova o próprio plano: aprovar é da pessoa.
     @ObservationIgnored var refusesApprovals = false
     @ObservationIgnored private(set) var client: PipelineClient?
@@ -350,6 +352,7 @@ public final class PipelinesController {
         do {
             let reply = try await act(command.action.id, command.action.args, target)
             if command.action.id == "settings.save" { saved(command) }
+            if ["plan.approve", "fix.approve"].contains(command.action.id), command.action.style != .danger { approved() }  // o plano de apagar também se aprova
             hear(reply)
             return reply.say
         } catch let problem as PipelineProblem {

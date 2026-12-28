@@ -10,6 +10,15 @@ enum PipelineSpoken {
         return words.compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
+    /// Em "Where it runs", a faixa em que a caixa está é o que a vista mostra.
+    static func value(_ node: PipelineDoc.Node, in lanes: [PipelineDoc.Canvas.Lane]) -> String {
+        let lane = lanes.first { $0.y <= node.frame.midY && node.frame.midY < $0.y + $0.height }
+        return [lane?.title, value(node)].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    /// O ponto no fim da linha de um pipeline é só uma cor.
+    static func value(_ pipeline: HomeDoc.Pipeline) -> String { pipeline.dot == nil ? "" : String(localized: "Needs You", bundle: .module) }
+
     private static func said(_ node: PipelineDoc.Node) -> String? {
         switch node.state {
         case .idle: nil
