@@ -225,7 +225,8 @@ private func sampleEnvelope(run: UUID = UUID(), id: String = UUID().uuidString.l
                 await offPool {
                     for _ in 0..<60 {
                         for file in (try? HookSpool.takeAll(directory: dir)) ?? [] {
-                            collected.add((try? HookSpool.readLines(file)) ?? [])
+                            guard let lines = try? HookSpool.readLines(file) else { continue }  // fica para a próxima volta, como no app
+                            collected.add(lines)
                             HookSpool.discard(file)
                         }
                     }

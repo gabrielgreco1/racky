@@ -20,17 +20,24 @@ struct PipelineScreenTests {
         defer { window.close() }
         act()
         // Pronta quando para de mudar: chegam depois os logos que vêm do serviço e as letras nítidas do zoom.
-        var last: Data?
-        for _ in 0..<40 {
-            try await Task.sleep(for: .milliseconds(150))
+        // Três iguais seguidas: num Mac cheio, duas podem sair antes de o logo chegar.
+        var last: Data?, same = 0
+        for _ in 0..<80 where same < 2 {
+            try await Task.sleep(for: .milliseconds(100))
             PipelineScreen.settle(host)
             let now = PipelineScreen.picture(host, scale: 1)?.tiffRepresentation
-            if now == last { break }
+            same = now == last ? same + 1 : 0
             last = now
         }
         withSnapshotTesting(record: ComponentSnapshotTests.recording) {
             assertPixelSnapshot(of: host, as: .image(precision: 0.9995, perceptualPrecision: 0.97), named: name, testName: testName)
         }
+    }
+
+    /// O painel sem documento só diz que está abrindo depois de um instante: a imagem é sempre a de depois.
+    static func waits(_ page: PipelinePage) async throws {
+        for _ in 0..<500 where !page.panel.isLate { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(page.panel.isLate)
     }
 
     // MARK: Imagens
@@ -42,7 +49,7 @@ struct PipelineScreenTests {
             try screen.show(panel: whole[2], on: page)
             try screen.show(agent: whole[3], on: page)
         } else if page.panelPlace != nil {  // sem documento, o painel diz que está abrindo depois de um instante
-            for _ in 0..<100 where !page.panel.isLate { try await Task.sleep(for: .milliseconds(20)) }
+            try await Self.waits(page)
         }
         try await Self.picture(screen.view(page), example, size: PipelineCaptureTests.approved, testName: "pipeline")
     }
@@ -77,6 +84,7 @@ struct PipelineScreenTests {
                 try screen.show(panel: "hotel-prices.panel.fix", on: page)
                 try screen.show(agent: "hotel-prices.agent.review", on: page)
             }
+            if page.panelPlace != nil, page.panel.doc == nil { try await Self.waits(page) }
             try await Self.picture(screen.view(page), name, size: size) { act(page) }
         }
     }
@@ -113,6 +121,7 @@ struct PipelineScreenTests {
         let screen = try PipelineScreen(), page = try screen.open("customer-360")
         screen.controller.hear(.link(.down(PipelineProblem(.stopped))), isHome: false)
         #expect(screen.controller.isDown)
+        try await Self.waits(page)
         try await Self.picture(screen.view(page), "stopped", size: CGSize(width: 1211, height: 700))
         screen.controller.hear(.link(.open), isHome: false)
         #expect(!screen.controller.isDown)

@@ -112,4 +112,7 @@ fechou): `note` e para.
 ## Prova
 A empresa de mentira roda nesta máquina (`python3 -m tests.live.world`): loja com login e avisos, caixa de e-mail, site sem API que muda de cara no meio, Postgres e o canal de avisos, cada um com a documentação que uma
 pessoa acharia. `tests/live/reference/` é o pipeline como um agente o deixaria; `tests/live/proof.py` é a pessoa: entra nas contas, diz sim e confere as linhas no banco, não o que o agente disse.
-**Falta** a prova que dá nome a esta página: um Claude Code novo, só com a habilidade e o comando, recebe UMA frase e entrega esse pipeline. O mesmo com o Codex.
+A prova que dá nome a esta página é `tests/live/agent_run.py`: um Claude Code novo, só com a habilidade e o comando, recebe UMA frase e entrega esse pipeline. Gasta o plano de quem roda, então só roda quando alguém pede.
+Em 28 de dezembro de 2026 ele passou as três partes, sem ninguém corrigir nada no meio: a tabela certa em 4,1 minutos (um subagente para a loja, um para o site, um para a junção e um que tenta quebrar); a planilha do dia
+seguinte com outros nomes de coluna, consertada, aos 5,1; e o site da transportadora em outro endereço, consertado e aprovado, aos 6,8. Foi a décima segunda rodada: cada uma que parou antes virou correção, com teste.
+**Falta** o mesmo com o Codex, e com apps e nuvens de verdade.

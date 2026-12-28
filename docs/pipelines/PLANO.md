@@ -42,7 +42,7 @@ de verdade; no lugar do app havia um de mentira.
 | 8 | **Conserto com IA**, no Mac e na nuvem com o Mac fechado | `spec/06-servico.md`, `spec/08-conserto-na-nuvem.md` | o site muda, o conserto sai, e um conserto que pula linha é recusado |
 
 ## A ordem
-Feitos: 1, 2 e 3. O 4 está no meio; o 5 e o 6 esperam.
+Feitos: 1, 2, 3 e 4 no Mac, com a prova final contra a empresa de mentira (`tests/live/agent_run.py`). O 5 espera as contas, e o 6 com nuvem espera o 5.
 1. Contratos (`spec/`) e exemplos de cada tela (`runtime/pipelines/fixtures/`), para todas as peças andarem ao mesmo tempo sem se esperar.
 2. Ao mesmo tempo: motor, conectores, quatro lugares, logos.
 3. Ao mesmo tempo: serviço local, telas em Swift, página web, habilidade dos agentes.

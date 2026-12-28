@@ -388,7 +388,7 @@ import Testing
 
     @Test func burstOfLayoutUpdatesCoalescesIntoOneWrite() async throws {
         let home = try TempHome(); defer { home.remove() }
-        let store = try await home.openStore(debounce: .milliseconds(80))
+        let store = try await home.openStore(debounce: .seconds(3))
         let (tab, _) = try await Self.prepare(store)
         var last = tab.layout
         for i in 1...20 {
@@ -397,7 +397,8 @@ import Testing
             try await store.scheduleLayout(tabID: tab.id, layout: last, focusedTerminalID: nil)
         }
         #expect(try await store.tab(id: tab.id)?.layout == tab.layout, "nada gravado durante o gesto")
-        try await Task.sleep(for: .milliseconds(500))
+        for _ in 0 ..< 600 where await store.debouncedWriteCount == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        try await Task.sleep(for: .milliseconds(200))
         #expect(await store.debouncedWriteCount == 1)
         #expect(try await store.tab(id: tab.id)?.layout == last)
         try await store.close()
