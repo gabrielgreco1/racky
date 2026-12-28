@@ -192,6 +192,47 @@ class Kept(unittest.TestCase):
                 world.settle(120)
                 self.assertEqual([row["order_id"] for row in world.box.rows("orders")], ["2"])
 
+    def test_an_order_that_was_deleted_leaves_when_another_app_has_its_number_too(self):
+        """A loja e a transportadora dizem o número do pedido, e o passo monta a linha sem dizer de quem ela é. Quem sabe se ela ainda existe é o próprio
+        passo: ele roda de novo com o que sobrou daquele número, e a linha que ele não faz mais sai."""
+        code = {"steps.py": '''
+def _line(id, ctx, need):
+    order = {one["order_id"]: one for one in ctx.rows("shop")}.get(id)
+    parcel = {one["order_id"]: one for one in ctx.rows("parcels")}.get(id)
+    if order is None and need:
+        return None
+    return {"order_id": id, "amount": (order or {}).get("amount"), "status": (parcel or {}).get("status")}
+
+def together(rows, ctx):
+    return [line for id in dict.fromkeys(row["order_id"] for row in rows) if (line := _line(id, ctx, True))]
+
+def each(row, ctx):
+    return _line(row["order_id"], ctx, True)
+
+def either(rows, ctx):
+    return [_line(id, ctx, False) for id in dict.fromkeys(row["order_id"] for row in rows)]
+'''}
+        for name, left in (("together", ["3"]), ("each", ["3"]), ("either", ["2", "3"])):
+            for mode in ("live", "runs"):
+                with self.subTest(name, mode=mode):
+                    nodes = [source("shop", tables=["orders"], keep=True), source("parcels", "shop", tables=["orders"], keep=True), step(name, "shop", "parcels"),
+                             box("orders", name, key=["order_id"])]
+                    world = World(self, nodes, files=code, mode=mode)
+                    for id in (1, 2, 3):
+                        world.send("shop", {"id": id, "amount": "5.00"}, type="orders/create")
+                        world.settle(120)
+                    for id in (2, 3):
+                        world.send("parcels", {"id": id, "status": "sent"}, type="orders/create")
+                        world.settle(120)
+                    self.assertEqual(len(world.box.rows("orders")), 3)
+                    for id in (1, 2):
+                        world.send("shop", {"id": id}, type="orders/delete")
+                        world.settle(120)
+                    self.assertEqual((sorted(row["order_id"] for row in world.box.rows("orders")), world.incidents()), (left, {}))
+                    world.send("shop", {"id": 2, "amount": "9.00"}, type="orders/create")
+                    world.settle(120)
+                    self.assertEqual({row["order_id"]: (row["amount"], row["status"]) for row in world.box.rows("orders")}["2"], ("9.00", "sent"))
+
     def test_deleted_twice_with_a_change_of_the_middle_that_comes_last(self):
         world = self.world(BOTH[1])
         for type, at in (("delete", 30), ("delete", 10), ("updated", 20)):

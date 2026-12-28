@@ -70,8 +70,8 @@ dobrada para dentro e apagada no destino. `@<fonte>.<tabela>:<registro>` lembra 
 ## Fonte guardada (`keep.py`)
 A linha atual de cada `key`, a mais nova pela hora do evento. Uma ficha só para todas as fontes, `keep/all` = `{"v", "sources": {fonte: {"file", "rows", "at"}}}`, e as linhas em `keep/<fonte>/<sorteio>.json.gz`, arquivo que nunca
 muda: ler o `State` por linha custaria dólares por dia. `v` põe as fotos em ordem: um caminho usa uma foto do começo ao fim, grava o que trouxe ANTES de olhar, e entre duas contas da
-mesma linha fica a da foto mais nova, também em `runs`. O que foi apagado no app sai das linhas que um passo montou do zero, quando nenhuma outra tabela tem a mesma chave. Um apagado não acorda o passo: um nome ou um total
-já calculado com ele fica até aquela linha ser calculada de novo. `ctx.rows("<fonte>")` devolve todas, em `live` e em `runs`. Teto: 200.000 linhas ou 100 MB; passou, vira incidente que diz para juntar no banco.
+mesma linha fica a da foto mais nova, também em `runs`. O que foi apagado no app sai das linhas que um passo montou do zero. Quando outra fonte guardada tem uma linha viva com a mesma chave (a entrega do
+pedido que a loja apagou), ela passa de novo pelo passo: se ele ainda faz a linha, ela fica; se não faz, sai. Fora isso um apagado não acorda o passo: um nome ou um total já calculado com ele fica até aquela linha ser calculada de novo. `ctx.rows("<fonte>")` devolve todas, em `live` e em `runs`. Teto: 200.000 linhas ou 100 MB; passou, vira incidente que diz para juntar no banco.
 
 ## Descarregar (`flush`)
 Trava `lock/flush:<destino>` com prazo. Lê `stage/<destino>/` na ordem, fica com o maior `_v` de cada chave, `prepare` se surgiu coluna, `write`, soma `count/dest:<destino>`, manda os nós seguintes (um aviso no Slack só sai do que

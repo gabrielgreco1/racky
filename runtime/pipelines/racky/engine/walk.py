@@ -9,9 +9,9 @@ from __future__ import annotations
 import collections
 import contextlib
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from racky import checks, model, values
 from racky.engine.books import Tally
@@ -19,10 +19,12 @@ from racky.engine.hands import Trouble, isolate
 from racky.engine.intake import Row, passes
 from racky.engine.kit import digest, stamp
 from racky.engine.match import Match, people
+from racky.engine.rows import row_key
 
 if TYPE_CHECKING:
     from racky.engine.core import Engine
 
+_One = TypeVar("_One")
 CHUNK = 100  # linhas por chamada de um passo
 
 
@@ -75,9 +77,19 @@ class Walk:
         if node.match:
             made = self._match(node, rows)
         else:  # o que foi apagado só tem a chave: não há o que limpar nem conferir
-            made = [row for row in rows if row.data.get("_deleted")] + self._work(node, [row for row in rows if not row.data.get("_deleted")])
+            gone = [row for row in rows if row.data.get("_deleted")]
+            made = gone + self._work(node, [*(row for row in rows if not row.data.get("_deleted")), *(self._left(node, gone) if self.source.keep else ())])
         self.flow[node.id] = made
         self._tally.node(node.id, self._engine.now(), rows=len(made), seconds=time.monotonic() - started)
+
+    def _left(self, node: model.Node, gone: list[Row]) -> list[Row]:
+        """O que sobrou das linhas apagadas nas outras fontes guardadas passa de novo por este passo: a entrega de um pedido que a loja apagou ainda faz uma
+        linha? Só ele sabe, e `Landing.merge` tira a que ele não fizer mais."""
+        found = []
+        for row, left in orphans(self._engine, node, [row for row in gone if not row.late], lambda row: row.data) if node.code else ():
+            before = f"{left['_source']}:" if len(node.after) > 1 else ""
+            found.append(replace(row, data=left, record=record_of(self.pipeline, left), name=f"{before}{row.name}~{record_of(self.pipeline, left)}"))
+        return found
 
     def _from(self, node: model.Node, before: str) -> list[Row]:
         """Onde dois caminhos se encontram a mesma linha pode chegar duas vezes, e o nome diz por onde ela veio."""
@@ -174,6 +186,26 @@ class Walk:
             elif person:
                 done.append(replace(row, data={**row.data, into: person}))
         return done
+
+
+def orphans(engine: Engine, node: model.Node, gone: list[_One], data: Callable[[_One], Mapping[str, Any]]) -> Iterator[tuple[_One, dict[str, Any]]]:
+    """(o que foi apagado, uma linha viva com a mesma chave numa fonte que chega direto a este passo), para cada tabela do fim."""
+    pipeline, told = engine.pipeline, set[str]()
+    for key in {to.key for to in pipeline.of("destination") if to.how != "append" and node.id in pipeline.upstream(to.id)}:
+        named = {row_key(values.plain(data(one)[column]) for column in key): one for one in gone if key and all(data(one).get(column) not in (None, "") for column in key)}
+        for name, rows in ((engine.keep.alike(node, key, named) or {}) if named else {}).items():
+            for row in rows:
+                if row["_source"] in node.after and (who := record_of(pipeline, row)) not in told:
+                    told.add(who)
+                    yield named[name], row
+
+
+def record_of(pipeline: model.Pipeline, row: Mapping[str, Any]) -> str:
+    """O registro no app de onde esta linha veio, enquanto os passos não tiraram a chave dela."""
+    source = next((node for node in pipeline.of("source") if node.id == row.get("_source")), None)
+    what = pipeline.connectors[source.connector or ""].gives.get(row.get("_table") or "", {}) if source else {}
+    parts = [row.get(column) for column in what.get("key") or ()]
+    return f"{row['_source']}.{row['_table']}:{row_key(parts)}" if parts and None not in parts else ""
 
 
 def nobody(node: model.Node) -> Trouble:

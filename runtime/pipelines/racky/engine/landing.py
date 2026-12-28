@@ -17,7 +17,7 @@ from racky.engine.hands import Trouble
 from racky.engine.intake import Row, gives, keyless
 from racky.engine.kit import digest, pieces
 from racky.engine.rows import Rows, Table, TooBig, Word, line, row_key, tell
-from racky.engine.walk import Walk
+from racky.engine.walk import Walk, record_of
 
 if TYPE_CHECKING:
     from racky.engine.core import Engine
@@ -75,7 +75,7 @@ class Landing:
 
         A hora do que se diz é a da linha (`_at`): a que saiu de uma fonte guardada continua com a dela, mesmo quando foi outra que acordou o passo. O
         telefone que a loja deu no mês passado não passa por cima do de ontem só porque chegou uma tabela de preços. `makers`: `Walk.makers`."""
-        table = self.table(node)
+        table, gone = self.table(node), list[tuple[str, Word, Row]]()
         groups: dict[str, list[tuple[Word, Row]]] = {}
         for row in rows:
             lost = [column for column in node.key if row.data.get(column) in (None, "")]
@@ -88,8 +88,17 @@ class Landing:
             word = Word(row.data.get("_source") or source, row.data.get("_table") or "", moment(row.data, max(unit.at for unit in row.units)), said,
                         bool(row.data.get("_deleted")), row.units[0].trace, record if record != key else "", seen(row))
             groups.setdefault(key, []).append((word, row))
-            if word.deleted and not row.late and self._alone(node, word, set(made := makers(row))):
-                groups[key] += [(replace(word, source=who, table="", record="", at=word.at if at is None else at, seen=0), row) for who, at in made.items()]
+            if word.deleted and not row.late:
+                gone.append((key, word, row))
+        alike = self._engine.keep.alike(node, node.key, {key for key, _, _ in gone}) if any(makers(row) for _, _, row in gone) else {}
+        for key, word, row in gone:
+            made, left = makers(row), None if alike is None else alike.get(key, [])
+            if left is None and not self._alone(node, word, set(made)) or left and not self._unmade(node, left, groups[key]):
+                continue
+            groups[key] += [(replace(word, source=who, table="", record="", at=word.at if at is None else at, seen=0), row) for who, at in made.items()]
+            for one in left or ():  # um passo que trata uma linha por vez leva as marcas dela: o que ele disse está no nome dela
+                who = record_of(self._engine.pipeline, one).partition(":")[2]
+                groups[key].append((replace(word, source=one["_source"], table=one["_table"], record=who if who != key else "", at=moment(one, word.at)), row))
         if v is not None:
             return [line(key, {**tell({}, [word for word, _ in told], node.key), "v": v}) for key, told in groups.items()]
 
@@ -108,6 +117,17 @@ class Landing:
         given = self._given(node)
         mine = given.get((gone.get("_source", ""), gone.get("_table", "")))
         return bool(mine) and not {*lost} & {*mine} and any({*lost} <= {*fields} for fields in given.values())
+
+    def _unmade(self, node: model.Node, left: list[dict[str, Any]], told: list[tuple[Word, Row]]) -> bool:
+        """O que sobrou desta chave passou de novo pelos passos (`Walk._left`), e nenhum fez a linha? Não vale o que quebrou no caminho, nem o que também
+        chega aqui sem passar por passo nenhum: esse continua dizendo o dele."""
+        pipeline = self._engine.pipeline
+        steps = [pipeline.node(id) for id in pipeline.upstream(node.id) if pipeline.node(id).code]
+
+        def straight(to: model.Node, source: str) -> bool:
+            return any(id == source or not pipeline.node(id).code and straight(pipeline.node(id), source) for id in to.after)
+        return all(any(one["_source"] in step.after for step in steps) and not straight(node, one["_source"]) for one in left) and all(
+            word.deleted and not any(unit.trouble for unit in row.units) for word, row in told)
 
     def _alone(self, node: model.Node, gone: Word, makers: set[str]) -> bool:
         """A linha que um passo montou é deste registro que foi apagado? Só se nenhuma outra tabela de onde ele pode tê-la tirado tem a mesma chave."""

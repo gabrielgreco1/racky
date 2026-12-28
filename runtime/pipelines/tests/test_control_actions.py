@@ -125,7 +125,7 @@ class TheEngine(Doing):
 
     def test_send_again_says_how_many(self):
         self.engine.release = lambda incident: {"i-1": 12}.get(incident, 0)
-        self.assertEqual(self.do("release", AGENT, incident="i-1")["say"], "12 rows sent again.")
+        self.assertEqual(self.do("release", AGENT, incident="i-1")["say"], "12 rows sent again. It can take a minute.")
         self.assertEqual(self.do("release", incident="i-2")["say"], "Nothing is waiting here any more.")
 
     def test_a_page_asks_this_mac_before_rows_are_lost(self):

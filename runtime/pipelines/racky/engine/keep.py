@@ -23,7 +23,7 @@ import shutil
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -172,6 +172,24 @@ class Keep:
             self._ours = Path(tempfile.mkdtemp(prefix="racky-keep-"))
         return self._ours
 
+    def alike(self, node: model.Node, columns: tuple[str, ...], wanted: Collection[str]) -> dict[str, list[dict[str, Any]]] | None:
+        """As linhas vivas, em todas as tabelas de onde vem o que chega a `node`, que têm estes valores em `columns`: {`row_key` deles: linhas}. None
+        quando uma dessas tabelas não é guardada, e então não há como saber."""
+        pipeline, found = self._pipeline(), collections.defaultdict[str, list[dict[str, Any]]](list)
+        for source in (pipeline.node(id) for id in pipeline.upstream(node.id)):
+            if source.kind != "source" or not (tables := {name for name, what in gives(pipeline, source).items() if {*columns} <= {*what["fields"]}}):
+                continue
+            if not source.keep:
+                return None
+            kept = None
+            while kept is None:  # trocaram o arquivo entre a ficha e a leitura
+                file = self._held()[1].get(source.id, {}).get("file")
+                kept = self._open(source.id, file) if file else _Kept()
+            for _, row in kept.rows.values():
+                if row.get("_table") in tables and (key := row_key(row.get(column) for column in columns)) in wanted:
+                    found[key] += values.decode({"types": kept.types, "rows": [row]})
+        return dict(found)
+
     # Limpar --------------------------------------------------------------------------------------------------------------------------
     def tidy(self) -> None:
         """Os arquivos de quem morreu entre gravar e trocar a ficha."""
@@ -183,6 +201,12 @@ class Keep:
     def close(self) -> None:
         if self._ours:
             shutil.rmtree(self._ours, ignore_errors=True)
+
+
+def gives(pipeline: model.Pipeline, source: model.Node) -> dict[str, dict[str, Any]]:
+    """{tabela: o que `gives` diz dela, com as colunas de `add` por cima}, só das tabelas que este pipeline quer."""
+    return {name: {**what, "fields": {**(what.get("fields") or {}), **source.add.get(name, {})}}
+            for name, what in pipeline.connectors[source.connector or ""].gives.items() if name in source.tables}
 
 
 def _joined(kept: _Kept, news: list[tuple[str, Mapping[str, Any], float, bool]], now: float) -> _Kept | None:

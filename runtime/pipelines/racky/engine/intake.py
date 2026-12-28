@@ -15,7 +15,7 @@ from racky.engine import shape, trace
 from racky.engine.books import Tally
 from racky.engine.desk import Task
 from racky.engine.hands import DEATHS, Trouble, crashed
-from racky.engine.keep import ROWS, TooMany
+from racky.engine.keep import ROWS, TooMany, gives
 from racky.engine.kit import digest, stamp
 from racky.engine.rows import row_key
 from racky.ports import ABSENT, Conflict, safe_key
@@ -293,12 +293,6 @@ class Intake:
     def _undone(self, record: str, before: float, now: float) -> bool:
         """O registro voltou a ser como era depois de uma versão que ficou esperando? Então ele anda de novo: é ele que diz como o registro está hoje."""
         return bool(record and self._look) and any(before < mark.at < now for mark in self._look(record))
-
-
-def gives(pipeline: model.Pipeline, source: model.Node) -> dict[str, dict[str, Any]]:
-    """{tabela: o que `gives` diz dela, com as colunas de `add` por cima}, só das tabelas que este pipeline quer."""
-    return {name: {**what, "fields": {**(what.get("fields") or {}), **source.add.get(name, {})}}
-            for name, what in pipeline.connectors[source.connector or ""].gives.items() if name in source.tables}
 
 
 def passes(node: model.Node, row: dict[str, Any]) -> bool:

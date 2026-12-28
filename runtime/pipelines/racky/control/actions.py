@@ -107,7 +107,7 @@ class Actions:
     def _release(self, name: str, args: Doc, who: Who) -> Doc:
         with self._engine(name) as engine:
             many = engine.release(_text(args, "incident"))
-        return {"say": f"{words.many(many, 'row')} sent again." if many else "Nothing is waiting here any more."}
+        return {"say": f"{words.many(many, 'row')} sent again. It can take a minute." if many else "Nothing is waiting here any more."}
 
     def _discard(self, name: str, args: Doc, who: Who) -> Doc:
         """Jogar fora o que espera; ou, de um campo que o app parou de mandar, dizer que ele pode faltar. `all`: de todos os que sumiram nesta caixa."""

@@ -362,6 +362,20 @@ class Sheet(Case):
         self.assertNotIn("repeat the same", report.text)
         self.assertTrue(self.judge(self.names("Code", "CODE", "Product code")).ok)
 
+    def test_each_kind_of_sheet_says_its_own_names(self):
+        """Uma frase só, com os nomes de uma e a conta de todas, fez um agente culpar a coluna errada."""
+        said = self.judge(self.names("Code")).text
+        self.assertIn('10 of 40 rows from Shop cannot be used: lines.sku is empty. The names in those rows are "CODE", "Cost"', said)
+        self.assertIn('10 of 40 rows from Shop cannot be used: lines.sku is empty. The names in those rows are "Product code", "Cost"', said)
+
+    def test_the_total_at_the_end_of_a_sheet_does_not_stop_a_repair(self):
+        self.lines.append({"file": "list-3.csv", "line": 10, "data": {"Product code": None, "Cost": "49,50"}})
+        self.world.poll()
+        report = self.judge(self.names("Code", "CODE", "Product code"))
+        self.assertTrue(report.ok, report.text)
+        self.assertIn('1 of 41 rows from Shop still cannot be used, like {"Product code": null, "Cost": "49,50"}', report.waits)
+        self.assertIn('11 of 41 rows from Shop cannot be used', self.judge(self.names("Code", "CODE")).text)
+
     def test_a_column_that_came_and_cannot_be_read(self):
         for one in self.lines[20:]:
             one["data"]["Price"] = one["data"].pop("Cost").replace(",", ".")

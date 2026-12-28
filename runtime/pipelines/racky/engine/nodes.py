@@ -21,9 +21,8 @@ from racky.engine.intake import Intake, Row, Unit, passes
 from racky.engine.kit import GRACE, KEEP, PIECE, Kit, day, digest, stamp
 from racky.engine.landing import joined, moment
 from racky.engine.match import Match, people
-from racky.engine.rows import row_key
 from racky.engine.target import ROWS, Target
-from racky.engine.walk import nobody
+from racky.engine.walk import nobody, orphans, record_of
 from racky.ports import ABSENT, Message
 
 if TYPE_CHECKING:
@@ -199,18 +198,25 @@ class Nodes:
 
     def _code(self, shift: Shift) -> Iterator[Some]:
         """O que a função devolve, aos pedaços quando ela trata uma linha por vez. O que foi apagado só tem a chave: passa ao lado."""
-        node, alive = shift.node, []
+        node, alive, again = shift.node, [], list[dict[str, Any]]()
         whole = self._engine.hands.takes(node) != "row"
         for batch in self._before(shift):
             rows = [row for row in batch["rows"] if not row.get("_deleted")]
             if len(rows) < len(batch["rows"]):
-                yield {**batch, "rows": [row for row in batch["rows"] if row.get("_deleted")]}
+                gone = [row for row in batch["rows"] if row.get("_deleted")]
+                yield {**batch, "rows": gone}
+                left = [{**row, "_trace": one.get("_trace") or []} for one, row in orphans(self._engine, node, gone, lambda row: row)]  # como em `Walk._left`
+                if left:
+                    again += left
+                    batch = _together([{**batch, "rows": rows}, values.encode(left)])
+                    rows = batch["rows"]
             alive.append({**batch, "rows": rows})
             if not whole:
                 yield from (self._call(shift, {**batch, "rows": rows[at: at + CHUNK]}) for at in range(0, len(rows), CHUNK))
                 alive.clear()
         if whole:
-            inputs = {before: _together(self._before(shift, before)) for before in node.after} if len(node.after) > 1 else None
+            inputs = {before: _together([*self._before(shift, before), values.encode(row for row in again if row["_source"] == before)])
+                      for before in node.after} if len(node.after) > 1 else None
             yield self._call(shift, _together(alive), inputs=inputs)
 
     def _call(self, shift: Shift, batch: Some, **more: Any) -> Some:
@@ -231,7 +237,7 @@ class Nodes:
         into, lost = node.match["into"], []
         match = Match(self._kit, node.id, list(node.match["by"]), [landing.table(one) for one in people(self._engine.pipeline, node)])
         for batch in self._before(shift):
-            found = list(zip(batch["rows"], self._kit.each(lambda row: match.person(row, self._record(row), moment(row, shift.run["at"])), batch["rows"])))
+            found = list(zip(batch["rows"], self._kit.each(lambda row: match.person(row, record_of(self._engine.pipeline, row), moment(row, shift.run["at"])), batch["rows"])))
             lost += [(nobody(node), row) for row, person in found if person is None]
             out.add({"types": {**batch["types"], into: "text"}, "rows": [{**row, into: person} for row, person in found if person]})
         for to, lines in match.lines.items():
@@ -248,13 +254,6 @@ class Nodes:
             photo = nodes.get(row.data.get("_source") or "", {}).get("photo") or max((one.get("photo") or 0 for one in nodes.values()), default=0)
             return {id: photo / 1000 for id in steps} if photo else {shift.node.after[0]: shift.run["at"]}
         return made
-
-    def _record(self, row: Mapping[str, Any]) -> str:
-        """O registro no app de onde esta linha veio, enquanto os passos não tiraram a chave dela."""
-        source = next((node for node in self._engine.pipeline.of("source") if node.id == row.get("_source")), None)
-        what = self._engine.pipeline.connectors[source.connector or ""].gives.get(row.get("_table") or "", {}) if source else {}
-        parts = [row.get(column) for column in what.get("key") or ()]
-        return f"{row['_source']}.{row['_table']}:{row_key(parts)}" if parts and None not in parts else ""
 
     # Destino -------------------------------------------------------------------------------------------------------------------------
     def _destination(self, shift: Shift, out: Output) -> None:
@@ -294,7 +293,7 @@ class Nodes:
             moments = [moment(row, run["at"]) for row in rows] if known else range(len(rows))  # na mesma corrida, a última linha é a que vale
             seen = max((run["nodes"][id].get("photo") or 0 for id in pipeline.upstream(node.id) if pipeline.node(id).code), default=0)  # como em `Walk.seen`
             units = [Unit(_REDO, None, at, next(iter(row.get("_trace") or ()), "")) for at, row in zip(moments, rows)]
-            lines = self._engine.landing.merge(node, [Row(row, [unit], self._record(row)) for row, unit in zip(rows, units)], node.after[0],
+            lines = self._engine.landing.merge(node, [Row(row, [unit], record_of(self._engine.pipeline, row)) for row, unit in zip(rows, units)], node.after[0],
                                                v=None if known else v, seen=lambda row: seen, makers=self._makers(shift))
             bad = [(unit.trouble, unit.data) for unit in units if unit.trouble]
             if by_person:  # junto vai o que as pessoas que viraram uma só deixaram na porta, desta corrida ou de uma que parou antes daqui
