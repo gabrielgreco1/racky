@@ -152,8 +152,8 @@ import Testing
         #expect(await window.asked.isEmpty)
         #expect(await mac.answer(try enter("https://hotels.example/login"), port: 1) == .closed)
         let cookie = BridgeCookie(name: "sid", value: "v", domain: "hotels.example", path: "/", expires: nil, httpOnly: true, secure: true, sameSite: .lax)
-        await window.set(signed: ([cookie], agent: "Safari"))
-        #expect(await mac.answer(try enter("https://hotels.example/login"), port: 1) == .cookies([cookie], agent: "Safari"))
+        await window.set(signed: ([cookie], agent: "Safari", at: "https://hotels.example/home"))
+        #expect(await mac.answer(try enter("https://hotels.example/login"), port: 1) == .cookies([cookie], agent: "Safari", at: "https://hotels.example/home"))
         await window.set(answer: nil)
         let operation = try enter("https://hotels.example/login"), waiting = Task { await mac.answer(operation, port: 1) }
         try await eventually("it is on the screen") { await window.asked.count == 3 }

@@ -16,6 +16,8 @@ public struct PipelineInjection: Sendable, Equatable {
     /// A pasta foi criada pelo Racky: só nela o Codex é avisado de que é de confiança.
     public var ownFolder: Bool
     public var helperPath: String
+    /// Onde o serviço põe os consertos deste pipeline: `racky pipeline fix start` manda o agente ler o que houve ali e mudar só a cópia do código.
+    public var repairs: String
     /// `SKILL.md` e `reference/*.md`, por caminho relativo.
     public var skill: [LaunchFile]
     public var types: [AgentType]
@@ -23,9 +25,9 @@ public struct PipelineInjection: Sendable, Equatable {
     public var codexServers: [String]
 
     public init(
-        mode: PipelineLaunch.Mode, folder: String, ownFolder: Bool, helperPath: String, skill: [LaunchFile] = [], types: [AgentType] = [], codexServers: [String] = []
+        mode: PipelineLaunch.Mode, folder: String, ownFolder: Bool, helperPath: String, repairs: String, skill: [LaunchFile] = [], types: [AgentType] = [], codexServers: [String] = []
     ) {
-        self.mode = mode; self.folder = folder; self.ownFolder = ownFolder; self.helperPath = helperPath
+        self.mode = mode; self.folder = folder; self.ownFolder = ownFolder; self.helperPath = helperPath; self.repairs = repairs
         self.skill = skill; self.types = types; self.codexServers = codexServers
     }
 
@@ -71,7 +73,7 @@ public struct PipelineInjection: Sendable, Equatable {
     /// `permissions` de `--settings`. Num conserto as regras só repetem o que as opções já tiram: uma ferramenta nova do Claude Code ainda cai no `--tools`.
     var claudeRules: (allow: [String], deny: [String]) {
         switch mode {
-        case .build: (Self.building(folder), Self.clouds)
+        case .build: (Self.building(folder) + ["Read(/\(repairs)/**)", "Edit(/\(repairs)/*/code/**)"], Self.clouds)
         case .worker: (Self.building(folder), Self.clouds + ["Skill", "Agent", "Task"])
         case .repair: ([], ["Bash", "WebFetch", "WebSearch", "Agent", "Task", "Skill", "NotebookEdit", "mcp__*"])
         }
@@ -163,7 +165,8 @@ public enum PipelineAgentFiles {
     ) throws -> PipelineInjection {
         let own = home.appendingPathComponent("pipelines", isDirectory: true).resolvingSymlinksInPath().path + "/"
         var made = PipelineInjection(
-            mode: launch.mode, folder: launch.folder, ownFolder: URL(fileURLWithPath: launch.folder).resolvingSymlinksInPath().path.hasPrefix(own), helperPath: helperPath)
+            mode: launch.mode, folder: launch.folder, ownFolder: URL(fileURLWithPath: launch.folder).resolvingSymlinksInPath().path.hasPrefix(own), helperPath: helperPath,
+            repairs: "\(own)\(launch.pipeline)/repairs")
         switch launch.mode {
         case .repair:
             if provider == .codex { made.codexServers = try codexServers(in: codexConfigs) }

@@ -398,6 +398,9 @@ class SignIns(Protocol):
     def missing(self, name: str) -> list[Missing]:
         """Barato: roda a cada foto."""
 
+    def over(self, name: str, connection: str) -> None:
+        """O site não reconhece mais quem entrou: `connect` volta a pedir."""
+
     def begin(self, who: Who, *, pipeline: str = "", node: str = "", connection: str = "", provider: str = "", place: str = "") -> str:
         """Devolve o id. O mesmo pedido em andamento devolve o mesmo. De um agente só cria o aviso; quem abre o navegador é o clique da pessoa."""
 

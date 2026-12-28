@@ -100,7 +100,7 @@ OPS: dict[str, Op] = {
     "computers.picture": Op({"id": text}, {"file": file}),                                                  # PNG ou JPEG em tmp/; quem apaga é o serviço
 
     # O Mac da pessoa. `*.localhost` só abre em desenvolvimento: quem confere é o app
-    "window.sign_in": Op({"title": text, "address": address, "hosts": each(text)}, either({"cookies": each(cookie), "agent": text}, {"state": one_of("closed")}), SIGN_IN),   # `expires` -1 = até fechar
+    "window.sign_in": Op({"title": text, "address": address, "hosts": each(text)}, either({"cookies": each(cookie), "agent": text, "at": Maybe(text)}, {"state": one_of("closed")}), SIGN_IN),   # `expires` -1 = até fechar
     "terminal.open": Op({"title": text, "program": one_of("aws", "gcloud", "az"), "args": each(text)}, nothing),
     "open": Op(either({"url": address}, {"path": text, "line": Maybe(number)}), nothing),                   # arquivo: só de um pipeline, sempre no editor
     "notify": Op({"title": text, "text": text, "open": Maybe(text)}, nothing),                              # `open` é um tópico

@@ -71,7 +71,7 @@ struct PipelineServiceIntegrationTests {
         #expect(try await ask("computers.start", #"{"pipeline": "hotel-prices", "folder": "/etc", "argv": ["ls"], "hosts": [], "seconds": 5}"#) == "Racky could not open the folder of this step.")
         let enter = #"{"title": "Sign in to Hotels", "address": "https://hotels.example/", "hosts": ["hotels.example"]}"#
         #expect(try await ask("window.sign_in", enter) == #"{"state": "closed"}"#)
-        await window.set(signed: ([.init(name: "sid", value: "v", domain: "hotels.example", path: "/", expires: nil, httpOnly: true, secure: true, sameSite: .lax)], agent: "Racky"))
+        await window.set(signed: ([.init(name: "sid", value: "v", domain: "hotels.example", path: "/", expires: nil, httpOnly: true, secure: true, sameSite: .lax)], agent: "Racky", at: ""))
         #expect(try await ask("window.sign_in", enter).contains(#""agent": "Racky""#))
         await #expect(window.pages.map(\.absoluteString) == ["https://hotels.example/"])
         await #expect(window.asked.map { $0.prefix(16) } == ["Create 9 things ", "Sign in to Hotel", "Sign in to Hotel"])

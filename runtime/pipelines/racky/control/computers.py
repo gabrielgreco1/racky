@@ -125,9 +125,10 @@ class Computers:
 
     # Por dentro -------------------------------------------------------------------------------------------------------------------------
     def _visit(self, name: str, node: Node, connector: Connector, zone: str, address: str) -> tuple[dict[str, Any], list[str]]:
+        access = self._access(name, node, connector)
         job = {"pipeline": name, "do": "test", "function": "site", "file": "racky_site.py", "folder": str(connector.folder),
-               "node": {"id": node.id, "config": {"address": address}}, "connection": node.connection,
-               "access": self._access(name, node, connector), "zone": zone, "deadline": time.time() + VISIT}
+               "node": {"id": node.id, "config": {"address": address, "landed": access.pop("landed", "")}}, "connection": node.connection,
+               "access": access, "zone": zone, "deadline": time.time() + VISIT}
         return job, hosts({**job, "node": {"config": node.config}, "hosts": connector.hosts})
 
     def _opened(self, job: Mapping[str, Any], open_to: list[str], host: str, kept: Path, where: str, names: Mapping[str, str] = {}) -> Report:
@@ -138,6 +139,8 @@ class Computers:
             for message in run.messages():
                 found = message.get("value") or found
                 error = message.get("error")
+        if (error or {}).get("kind") == "sign_in" and job["connection"]:
+            self._parts.signin.over(job["pipeline"], job["connection"])
         return _told(found, error, host, where, {file: names.get(file, file) for file in EVIDENCE if (kept / "evidence" / file).exists()})
 
     @contextlib.contextmanager
@@ -164,7 +167,7 @@ class Computers:
         if text is None:
             raise SignInAgain("This sign-in is not here any more. Sign in again.")
         doc = json.loads(text)
-        return {**auth.access(connector, doc, name), "agent": doc.get("agent") or ""}
+        return {**auth.access(connector, doc, name), "agent": doc.get("agent") or "", "landed": doc.get("landed") or ""}
 
     def _said(self, shelf: Any, host: str) -> bool:
         """A pessoa escreveu este site, com ou sem o que vem antes do domínio: na frase que começou tudo, numa resposta ou na conversa."""

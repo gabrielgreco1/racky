@@ -186,6 +186,12 @@ class ValuesTests(unittest.TestCase):
         self.assertEqual(batch["rows"][0]["b"], "0.10")
         self.assertEqual(values.decode(batch), rows)
 
+    def test_a_number_inside_a_spreadsheet_row(self):
+        """No arquivo ele fica número, para a limpeza; quem escreve um passo recebe o texto exato, como sempre."""
+        batch = json.loads(values.dumps(values.encode([{"data": {"Cost": 2166.04, "Many": [0.1], "Text": "1,50", "Odd": float("nan"), "Exact": Decimal("249.90")}}])))
+        self.assertEqual(values.decode(batch, cells=True)[0]["data"], {"Cost": 2166.04, "Many": [0.1], "Text": "1,50", "Odd": None, "Exact": "249.90"})
+        self.assertEqual(values.decode(batch)[0]["data"], {"Cost": "2166.04", "Many": ["0.1"], "Text": "1,50", "Odd": None, "Exact": "249.90"})
+
     def test_mixed_columns(self):
         batch = values.encode([{"a": 1, "b": 1}, {"a": Decimal("1.5"), "b": "x"}, {"a": None, "b": None}])
         self.assertEqual(batch["types"], {"a": "decimal", "b": "text"})

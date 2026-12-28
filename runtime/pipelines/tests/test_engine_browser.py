@@ -157,6 +157,22 @@ class ACarrierWithoutAnAPI(Visits):
         self.assertIn(self.carrier.url + "/portal/api/envios", told)
         self.assertEqual(self.carrier.failures, [])
 
+    def test_the_sign_in_page_itself_does_not_say_that_the_sign_in_is_over(self) -> None:
+        def look(address: str, landed: str = "") -> str:
+            job = {"do": "test", "function": "site", "folder": str(self.root / "code"), "file": "racky_site.py", "hosts": [self.carrier.host], "connection": "portal",
+                   "node": {"id": "site", "config": {"address": self.carrier.url + address, "landed": landed and self.carrier.url + landed}},
+                   "scratch": str(self.scratch), "deadline": time.time() + 90,
+                   "access": {"cookies": self.about["cookies"], "agent": AGENT, "hide": [SECRET]}}
+            last = list(worker.execute(job))[-1]
+            return f'{last["error"]["kind"]}: {last["error"]["text"]}' if "error" in last else "opened"
+        (self.root / "code" / "racky_site.py").write_text("from racky.engine.browser import site\n")
+        (self.root / "code" / "connector.json").write_text(json.dumps({"auth": {"session": {"start": self.carrier.url}}}))
+        self.assertRegex(look("/entrar", "/envios"), r"^stop: .*/entrar shows the sign-in form.*took the person to .*/envios: open that one\.$")
+        self.assertRegex(look("/entrar"), r"^stop: .*Open a page that is only for people who are signed in\.$")
+        self.assertEqual(look("/envios", "/envios"), "opened")
+        self.carrier.expire_sessions()
+        self.assertEqual(look("/envios", "/envios"), "sign_in: portal.andorim.localhost asked to sign in again.")
+
     def test_a_sign_in_that_expired_asks_the_person_and_leaves_what_the_page_showed(self) -> None:
         self.carrier.expire_sessions()
         said = self.error(self.fetch(self.READ, **self.about, patience=1000), "sign_in")

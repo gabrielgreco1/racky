@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import json
 import re
 import secrets
 import threading
@@ -234,6 +235,11 @@ class SignIns:
         if known is None or known[0] != print_:
             known = self._checked[connector.folder] = (print_, all(problem.kind == "note" for problem in standard.check(connector.folder)))
         return known[1]
+
+    def over(self, name: str, connection: str) -> None:
+        """O site não reconhece mais quem entrou: `connect` volta a pedir."""
+        with self._lock:
+            self._asked.add((name, connection))
 
     # Começar ----------------------------------------------------------------------------------------------------------------------
     def begin(self, who: Who, *, pipeline: str = "", node: str = "", connection: str = "", provider: str = "", place: str = "") -> str:
@@ -629,6 +635,8 @@ class SignIns:
         self._show(flow, turn, state="checking")
         doc = auth.filled(connector, flow.values, self.parts.now(), kind="session", jar=said["cookies"])
         doc |= {"agent": said["agent"]} if said.get("agent") else {}
+        if cookies.within(said.get("at") or "", hosts):
+            doc["landed"] = http.without_query(said["at"])
         # Quase todo site põe um cookie já na página de entrar. Se o código do conector já existe, o site é que diz se a pessoa entrou.
         with contextlib.suppress(Problem, PlaceError):
             if self._tried(flow.need, doc).refused:
@@ -788,6 +796,8 @@ class SignIns:
         if not need.pipeline:
             return
         told, lines = [f"The person signed in to {flow.subject} (connection {need.connection})."], []
+        if landed := (self._read(need.connection) or {}).get("landed"):
+            told.append(f"{words.OUTSIDE} the site then showed {words.middle(landed, 200)}")
         for node in need.nodes:
             if node.kind == "source" and _of(need, node).asks is not None and self._ready(_of(need, node)):
                 shown, says = self._first_page(need, node)
@@ -810,7 +820,11 @@ class SignIns:
         if not report.ok:
             return shown, f"The first real page of {node.id} did not pass. {words.OUTSIDE} {_masked(report.text, private)[:1500]}"
         self.parts.agents.proved(need.pipeline, node.id, "real test", "; ".join(_line(one) for one in came))
-        return shown, " ".join([f"A real page of {node.id} came.", *(f"{_line(one, whole=True)}." for one in came)])
+        if not came:
+            return shown, f"The sign-in works, and {node.id} brought no rows. That is right only while its connector is not written yet, or when the app is empty."
+        inside = _inside(report, node, came)
+        return shown, " ".join([f"A real page of {node.id} came.", *(f"{_line(one, whole=True)}." for one in came),
+                                *([f"{words.OUTSIDE} {_masked(inside, private)}"] if inside else [])])
 
     def _bring(self, name: str, connection: str, doc: Doc) -> None:
         """Grava onde o pipeline roda e faz a fonte recomeçar: o relógio do motor vê que o documento mudou e solta o que esperava por ele."""
@@ -1234,6 +1248,19 @@ def _came(report: Report, node: Node) -> list[dict[str, Any]]:
     for row in report.rows.get(node.id, ()):
         tables.setdefault(str(row.get("_table") or node.title), []).append(row)
     return [{"table": table, "rows": len(rows), "full": _full(rows)} for table, rows in tables.items()]
+
+
+def _inside(report: Report, node: Node, came: Sequence[Mapping[str, Any]]) -> str:
+    """Uma coluna veio toda vazia: quase sempre o agente adivinhou o nome dela. Os nomes de verdade estão dentro da linha."""
+    empty = {str(one["table"]) for one in came if 0 in one["full"].values()}
+    found: dict[str, dict[str, None]] = {}
+    for row in report.rows.get(node.id, ()):
+        if str(row.get("_table") or node.title) in empty:
+            for column, value in row.items():
+                if isinstance(value, Mapping) and not column.startswith("_"):
+                    found.setdefault(column, {}).update(dict.fromkeys(str(name) for name in value))
+    return "; ".join(f'"{words.short(column, 40)}" has {", ".join(json.dumps(words.short(name, 60), ensure_ascii=False) for name in [*names][:40])}'
+                     for column, names in found.items() if names)
 
 
 def _full(rows: Sequence[Mapping[str, Any]]) -> dict[str, float]:

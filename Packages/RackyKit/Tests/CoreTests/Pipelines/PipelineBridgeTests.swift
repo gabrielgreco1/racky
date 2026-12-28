@@ -150,7 +150,7 @@ enum BridgeTable {
         ("chat.list", .sessions(rows)), ("chat.read", .chat(chat)), ("chat.read", .chat(screen)), ("chat.send", .sent), ("chat.stop", .done()),
         ("computers.start", .run("r-1")), ("computers.poll", .run(.starting, out: "")), ("computers.poll", .run(.running, out: "a\n")), ("computers.poll", .run(.done, out: "", code: 0)),
         ("computers.poll", .run(.failed, out: "", code: 1)), ("computers.poll", .run(.gone, out: "")), ("computers.stop", .done()), ("computers.list", .computers(items)), ("computers.picture", .picture("c-1.png")),
-        ("window.sign_in", .cookies([cookie], agent: "Mozilla/5.0")), ("window.sign_in", .closed), ("terminal.open", .done()), ("open", .done()), ("notify", .done()),
+        ("window.sign_in", .cookies([cookie], agent: "Mozilla/5.0", at: "https://hotels.example/home")), ("window.sign_in", .closed), ("terminal.open", .done()), ("open", .done()), ("notify", .done()),
         ("person.confirm", .confirmed(true)), ("person.confirm", .confirmed(false)),
         ("chat.send", .failed("Claude is asking something.")), ("chat.send", .failed("Claude is asking something.", action: DocAction(id: "chat.show", label: "Open", icon: .terminal, args: ["session": session]))),
     ]

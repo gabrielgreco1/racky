@@ -10,6 +10,7 @@ import base64
 import datetime as dt
 import io
 import json
+import math
 import tokenize
 from collections.abc import Iterable, Mapping
 from decimal import Decimal
@@ -72,8 +73,10 @@ def join_types(one: str | None, other: str | None) -> str | None:
     return "json" if "json" in pair else "text"
 
 
-def plain(value: Any) -> Any:
-    """Um valor pronto para JSON. Número com vírgula vira texto exato: 249.90 não pode virar 249.89999."""
+def plain(value: Any, *, cells: bool = False) -> Any:
+    """Um valor pronto para JSON. Número com vírgula vira texto exato: 249.90 não pode virar 249.89999.
+
+    `cells`: um float de dentro de um `json` continua número, porque lá não há tipo do lado que diga o que ele era (ver `encode`)."""
     if value is None or isinstance(value, (bool, int, str)):
         return value
     if isinstance(value, float):
@@ -90,15 +93,21 @@ def plain(value: Any) -> Any:
     if isinstance(value, (bytes, bytearray)):
         return base64.b64encode(value).decode()
     if isinstance(value, Mapping):
-        return {str(name): plain(item) for name, item in value.items()}
+        return {str(name): _cell(item) if cells else plain(item) for name, item in value.items()}
     if isinstance(value, (list, tuple)):
-        return [plain(item) for item in value]
+        return [_cell(item) if cells else plain(item) for item in value]
     raise TypeError(f"a row cannot hold {type(value).__name__}")
+
+
+def _cell(value: Any) -> Any:
+    return value if isinstance(value, float) and math.isfinite(value) else plain(value, cells=True)
 
 
 def rich(value: Any, type: str | None) -> Any:
     """O contrário de `plain`. Valor que não combina com o tipo volta como veio."""
-    if value is None or type in (None, "text", "boolean", "integer", "json"):
+    if type == "json":
+        return plain(value)
+    if value is None or type in (None, "text", "boolean", "integer"):
         return value
     try:
         if type == "decimal":
@@ -115,14 +124,16 @@ def rich(value: Any, type: str | None) -> Any:
 
 
 def encode(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
-    """`{"types": {...}, "rows": [...]}`, pronto para JSON. As marcas (`_source`, ...) passam sem tipo."""
+    """`{"types": {...}, "rows": [...]}`, pronto para JSON. As marcas (`_source`, ...) passam sem tipo.
+
+    A célula 2166.04 de uma planilha fica número no arquivo. Como texto, uma coluna com `"decimal": ","`, que lê o CSV do mesmo fornecedor, não a leria."""
     types: dict[str, str | None] = {}
     done = []
     for row in rows:
         for name, value in row.items():
             if name not in MARKS:
                 types[name] = join_types(types.get(name), type_of(value))
-        done.append({name: plain(value) for name, value in row.items()})
+        done.append({name: plain(value, cells=True) for name, value in row.items()})
     texts = [name for name, kind in types.items() if kind == "text"]
     for row in done:  # coluna que juntou número e texto vira texto em todas as linhas
         for name in texts:
@@ -131,9 +142,11 @@ def encode(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     return {"types": {name: kind for name, kind in types.items() if kind}, "rows": done}
 
 
-def decode(batch: Mapping[str, Any]) -> list[dict[str, Any]]:
+def decode(batch: Mapping[str, Any], *, cells: bool = False) -> list[dict[str, Any]]:
+    """`cells`: com os números de dentro de um `json` ainda números, para quem vai limpar a linha. Todos os outros recebem texto exato."""
     types = batch.get("types") or {}
-    return [{name: rich(value, types.get(name)) for name, value in row.items()} for row in batch.get("rows") or ()]
+    return [{name: value if cells and types.get(name) == "json" else rich(value, types.get(name)) for name, value in row.items()}
+            for row in batch.get("rows") or ()]
 
 
 def dumps(value: Any) -> str:

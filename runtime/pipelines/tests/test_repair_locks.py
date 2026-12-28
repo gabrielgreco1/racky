@@ -200,6 +200,8 @@ class Reading(unittest.TestCase):
         turnover = [{**row, "id": row["id"] if n % 2 else f"old-{n}"} for n, row in enumerate(rows(20))]    # metade troca toda vez
         self.assertEqual(self.bad(rows(20), rows(12), ["id"], earlier=turnover), "")
         self.assertIn("repeat the same id", self.bad(rows(10), rows(10) * 2, ["id"]))
+        nameless = self.bad(rows(20), [*rows(20), *rows(10, id=None)], ["id"])
+        self.assertNotIn("repeat the same id", nameless, "a row with no id repeats nothing")
 
     def test_columns(self):
         self.assertIn("total is empty in 10 of 10 rows", self.bad(rows(), rows(total=None), ["id"]))

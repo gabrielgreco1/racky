@@ -127,10 +127,10 @@ final class NotedMac: PipelineMacHost {
     }
     func set(answer: Bool?) { self.answer = answer }
     /// O que a janela de entrar devolve; nil = a pessoa a fechou.
-    var signed: (cookies: [BridgeCookie], agent: String)?
-    func signIn(title: String, address: URL, hosts: [String]) async throws -> (cookies: [BridgeCookie], agent: String)? {
+    var signed: (cookies: [BridgeCookie], agent: String, at: String)?
+    func signIn(title: String, address: URL, hosts: [String]) async throws -> (cookies: [BridgeCookie], agent: String, at: String)? {
         guard try await confirm(title: title, lines: [address.absoluteString] + hosts) else { return nil }
         return signed
     }
-    func set(signed: (cookies: [BridgeCookie], agent: String)?) { self.signed = signed }
+    func set(signed: (cookies: [BridgeCookie], agent: String, at: String)?) { self.signed = signed }
 }

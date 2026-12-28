@@ -151,7 +151,7 @@ def _open(place: Place, file: str, only: list[int] | None) -> Raw | None:
         return Raw(event.get("at") or 0, event=event)
     head, *lines = values.from_lines(data)
     some = [lines[at] for at in only if at < len(lines)] if only is not None else lines
-    return Raw(head["at"], rows=[(table, values.decode({"types": head["types"].get(table), "rows": [row]})[0]) for table, row, *_ in some])
+    return Raw(head["at"], rows=[(table, values.decode({"types": head["types"].get(table), "rows": [row]}, cells=True)[0]) for table, row, *_ in some])
 
 
 def _kept(place: Place, source: Node) -> Rows:

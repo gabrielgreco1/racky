@@ -69,6 +69,7 @@ private final class Website: Sendable {
         let signed = try #require(try await asked.value)
         #expect(signed.cookies.map { "\($0.domain) \($0.name)=\($0.value) \($0.expires) \($0.httpOnly) \($0.sameSite.rawValue)" } == ["127.0.0.1 sid=login -1.0 true Strict"])
         #expect(signed.agent.contains("AppleWebKit"), "the page does not choose the name: \(signed.agent)")
+        #expect(signed.at == login.absoluteString, "where the site left the person")
         #expect(window.page == nil && !page.window.isVisible)
         // A janela seguinte não sabe de nada.
         let (next, _, again) = try await open(try await site.address("/plain"))

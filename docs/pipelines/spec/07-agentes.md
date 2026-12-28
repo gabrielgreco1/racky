@@ -32,7 +32,7 @@ sessão fica ligada ao pipeline (`link.json`): "Ask for a change" volta para ela
 |---|---|---|
 | habilidade | pasta de plugin própria (`plugin-pipelines/`) por `--plugin-dir` | `-c developer_instructions=...`, no mesmo texto que o Racky já injeta |
 | tipos | `--agents`, juntando com os que já existem | `-c agents.<nome>.description=` e `.config_file=` |
-| permissões | `Bash(racky pipeline *)`, `Edit(//<pasta>/**)`, `WebFetch`, `WebSearch`; negados: `aws`, `gcloud`, `az` | `-c sandbox_workspace_write.network_access=true` |
+| permissões | `Bash(racky pipeline *)`, `Edit(//<pasta>/**)`, `WebFetch`, `WebSearch`, e dos consertos deste pipeline `Read(//<consertos>/**)` e `Edit(//<consertos>/*/code/**)`; negados: `aws`, `gcloud`, `az` | `-c sandbox_workspace_write.network_access=true` |
 | pasta do Racky | confiança perguntada uma vez | `-c 'projects={"<pasta>"={trust_level="trusted"}}' -c check_for_update_on_startup=false`, só em pasta que o próprio Racky criou |
 
 Nada é escrito em `~/.claude` nem `~/.codex`. Funciona com "Subagent computers" desligado. `SubagentSpawnGuard` deixa passar só `racky-pipeline-connector|scraper|steps|cloud|tester`: eles trabalham na pasta, sem

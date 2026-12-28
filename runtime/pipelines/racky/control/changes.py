@@ -217,9 +217,13 @@ class Changes:
             self._publish(name, shelf, base, content, by=by, kind=change.kind, why=_line(change.title, change.why), node=change.node, change=change)
         if approval is None:
             shelf.who("auto", "fix.approve", fix=id, hash=change.sha256)
-        else:
-            self._parts.agents.tell(name, f'The person approved "{change.title}". It is live now, and the folder has it.')
-        self._use(name, change)
+        waited = ""
+        try:
+            self._use(name, change)
+            waited = " What was waiting for it goes through by itself: there is nothing to send again, and it can take a few minutes." if change.incident else ""
+        finally:
+            if approval:
+                self._parts.agents.tell(name, f'The person approved "{change.title}". It is live now, and the folder has it.{waited}')
 
     def discard(self, name: str, id: str) -> None:
         shelf = self._parts.store.of(name)

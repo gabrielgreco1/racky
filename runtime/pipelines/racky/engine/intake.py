@@ -156,7 +156,7 @@ class Intake:
 
     def _event(self, task: Task, event: dict[str, Any]) -> Opened:
         unit = Unit(task, None, event["at"], trace.key(task.message.body["file"]))
-        given = [(table, raw) for table, batch in self._tables(event).items() if table in self._gives for raw in values.decode(batch)]
+        given = [(table, raw) for table, batch in self._tables(event).items() if table in self._gives for raw in values.decode(batch, cells=True)]
         rows, wrong = [], None
         for place, (table, raw) in enumerate(given):  # até o fim, mesmo com uma ruim: quem segura o evento precisa saber de quem ele fala
             try:
@@ -176,7 +176,7 @@ class Intake:
         for table, batch in self._tables(event).items():
             fields = self._connector.gives[table].get("fields") and self._gives[table].get("fields") if table in self._gives else None
             found += [[table, clean.item(raw, fields)[0] if fields else raw, bool(raw.get("_deleted"))]
-                      for raw in (values.decode(batch) if table in self._gives else ())]
+                      for raw in (values.decode(batch, cells=True) if table in self._gives else ())]
         return found
 
     def _tables(self, event: dict[str, Any]) -> dict[str, Any]:
@@ -203,7 +203,7 @@ class Intake:
             unit = Unit(task, number, head["at"], told.get("trace") or trace.key(body["file"]), changed=set(told["changed"]) if "changed" in told else None)
             units.append(unit)
             try:
-                [real] = values.decode({"types": head["types"].get(table), "rows": [raw]})
+                [real] = values.decode({"types": head["types"].get(table), "rows": [raw]}, cells=True)
                 rows.append(self._row(table, real, unit, told.get("name") or f"{body['file']}:{number}"))
             except Trouble as trouble:
                 unit.fail(self._source, trouble, {**raw, "_table": table})
@@ -232,6 +232,7 @@ class Intake:
                 record = f"{self._source.id}.{table}:{row_key(row.get(column) for column in key)}"
         else:
             unit.records = None
+        row = {name: values.plain(value) if isinstance(value, (dict, list)) else value for name, value in row.items()}  # daqui em diante, texto exato
         unit.read = None
         unit.came.append(Came(table, row, raw))
         marks = {"_source": self._source.id, "_table": table, "_at": stamp(unit.at), **({"_deleted": True} if gone else {})}

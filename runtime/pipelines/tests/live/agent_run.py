@@ -67,7 +67,8 @@ class Session:
             _, head, text = file.read_text("utf-8").split("---", 2)
             said = dict(line.split(": ", 1) for line in head.strip().splitlines())
             types[said["name"]] = {"description": said["description"], "prompt": text.strip(), "disallowedTools": ["Skill", "Agent"]}
-        allow = ["Bash(racky pipeline *)", f"Edit(/{folder}/**)", "WebFetch", "WebSearch", f"Read(/{here}/**)", f"Bash(curl -s {self.life.about['shop']['url']}/*)"]
+        allow = ["Bash(racky pipeline *)", f"Edit(/{folder}/**)", "WebFetch", "WebSearch", f"Read(/{here}/**)",
+                 f"Read(/{self.life.repairs}/**)", f"Edit(/{self.life.repairs}/*/code/**)", f"Bash(curl -s {self.life.about['shop']['url']}/*)"]
         settings = here / "settings.json"
         settings.write_text(json.dumps({"permissions": {"allow": allow, "deny": CLOUDS}}))
         return ["--strict-mcp-config", "--permission-prompts", "none", "--settings", str(settings), "--plugin-dir", str(here / "plugin-pipelines"), "--agents", json.dumps(types)]
@@ -154,7 +155,7 @@ class Real(Life):
         if "usuario" not in browser.form.fields:
             browser.go(urllib.parse.urljoin(args["address"], "/entrar"))
         browser.fill(usuario=carrier["user"], senha=carrier["password"])
-        return {"cookies": browser.cookies(), "agent": "Mozilla/5.0 (Macintosh) Racky"}
+        return {"cookies": browser.cookies(), "agent": "Mozilla/5.0 (Macintosh) Racky", "at": browser.address}
 
     # A pessoa ---------------------------------------------------------------------------------------------------------------------------
     def facts(self) -> str:
@@ -174,7 +175,8 @@ class Real(Life):
         for one in self.ask("GET", f"/api/agent/{NAME}")["questions"]:
             if one["answer"] is None:
                 options = one["options"]
-                answer = next((option for option in options if "postgres" in option.lower()), options[0]) if options else self.facts()
+                answer = next((option for true in ("postgres", "imap", "other") for option in options if true in option.lower()), options[0]) if options \
+                    else self.facts()     # o banco é Postgres, e a caixa não é do Gmail nem do Outlook
                 self.tell("question", f"{one['text']} {one['options'] or ''}")
                 self.click("answer", question=one["id"], text=answer)
                 did.append("answer")
@@ -214,6 +216,17 @@ class Real(Life):
                 self.ask("POST", f"/api/sign-ins/{id}", {"id": button["id"], "args": button.get("args") or {}, "values": {name: str(known[name]) for name in asked & known.keys()}})
             return sheet["state"] == "done"
         self.until(done, 60, f"the sign-in of {node}", every=0.5)
+
+    @property
+    def repairs(self) -> Path:
+        return self.home / f"racky/pipelines/{NAME}/repairs"
+
+    def _wrong(self) -> list[str]:
+        """Aqui a tabela tem os nomes que a pessoa pediu, e não os de `reference/`."""
+        try:
+            return self.world.compare(proof.table(self.world)) + self.world.failures
+        except Exception as error:  # noqa: BLE001  antes da primeira gravação não há tabela
+            return [str(error)]
 
     def follow(self, over: Any, minutes: float, what: str) -> None:
         """A pessoa olha de tempos em tempos até a tabela estar certa."""

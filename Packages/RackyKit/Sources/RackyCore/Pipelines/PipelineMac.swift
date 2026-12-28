@@ -14,7 +14,7 @@ public protocol PipelineMacHost: AnyObject, Sendable {
     func confirm(title: String, lines: [String]) async throws -> Bool
     /// A pessoa entra num site, numa janela que não guarda nada. Só os cookies que `hosts` receberiam, e o nome com que a janela se apresentou;
     /// nil = ela fechou sem entrar. Cancelada: fecha a janela.
-    func signIn(title: String, address: URL, hosts: [String]) async throws -> (cookies: [BridgeCookie], agent: String)?
+    func signIn(title: String, address: URL, hosts: [String]) async throws -> (cookies: [BridgeCookie], agent: String, at: String)?
 }
 
 /// O que o serviço pede ao Mac (`open`, `terminal.open`, `notify`, `person.confirm`, `window.sign_in`), conferido antes de chegar à janela.
@@ -56,7 +56,7 @@ public actor PipelineMac: PipelineBridgePart {
             case .windowSignIn(let title, let address, let hosts):
                 try await check(address, port)
                 guard let signed = try await signIn(title, address, hosts) else { return .closed }
-                return .cookies(signed.cookies, agent: signed.agent)
+                return .cookies(signed.cookies, agent: signed.agent, at: signed.at)
             default: return nil
             }
             return .done()
@@ -120,7 +120,7 @@ public actor PipelineMac: PipelineBridgePart {
         return try await wait { try await host.confirm(title: title, lines: lines) } ?? false
     }
 
-    private func signIn(_ title: String, _ address: URL, _ hosts: [String]) async throws -> (cookies: [BridgeCookie], agent: String)? {
+    private func signIn(_ title: String, _ address: URL, _ hosts: [String]) async throws -> (cookies: [BridgeCookie], agent: String, at: String)? {
         guard !entering else { throw Refusal("Another sign-in window is open on this Mac. Finish that one first.") }
         entering = true
         defer { entering = false }

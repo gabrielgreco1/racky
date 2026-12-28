@@ -9,7 +9,8 @@ import WebKit
 /// só saem daqui os cookies que o navegador mandaria aos `hosts`.
 @MainActor @Observable
 final class SignInWindow {
-    typealias Signed = (cookies: [BridgeCookie], agent: String)
+    /// `at`: a página em que a pessoa estava ao dizer que entrou, sem o que vem depois do `?`: ali pode haver um segredo.
+    typealias Signed = (cookies: [BridgeCookie], agent: String, at: String)
 
     /// Os testes desligam: nenhuma janela vai para a tela de quem roda a suíte.
     static var orderingEnabled = true
@@ -124,7 +125,16 @@ final class SignInPage: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         let agent = try? await view.evaluateJavaScript("navigator.userAgent", in: nil, contentWorld: .defaultClient) as? String
         let cookies = await view.configuration.websiteDataStore.httpCookieStore.allCookies().map(BridgeCookie.init).filter { $0.reaches(hosts) }
         guard !cookies.isEmpty else { return nothing = true }
-        finish((cookies, agent ?? ""))
+        finish((cookies, agent ?? "", pages[0].url.flatMap(Self.plain) ?? ""))
+    }
+
+    private static func plain(_ url: URL) -> String? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.query = nil
+        parts.fragment = nil
+        parts.user = nil
+        parts.password = nil
+        return parts.string
     }
 
     func finish(_ signed: SignInWindow.Signed?) {

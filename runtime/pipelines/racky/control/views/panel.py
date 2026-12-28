@@ -621,9 +621,6 @@ class _Panel:
     def _pipeline_settings(self) -> list[Doc]:
         pipeline, look = self.look.pipeline, self.look
         fixing = [_field("repair.agent", "Who fixes it", "choice", look.link.agent, options=list(facts.CODES.items()))]
-        if look.place != "mac":
-            help = f"Up to this many dollars a day, in your {words.PLACES[look.place]} account. 0 waits for your Mac."
-            fixing.append(_field("limits.repair_usd_per_day", "Fix with this Mac closed", "number", pipeline.limits.get("repair_usd_per_day", 0), help))
         most = pipeline.limits.get("events_per_day", model.EVENTS_PER_DAY)
         about = [_field("zone", "Time zone", "text", pipeline.zone),
                  _field("limits.events_per_day", "Events a day", "number", most, "Racky pauses when it gets there. Nothing is lost.")]

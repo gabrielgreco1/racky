@@ -242,6 +242,11 @@ class ApproveTests(RunningCase):
         self.assertEqual((self.shelf.deployment.code, self.shelf.deployment.version), (change.sha256, change.sha256[:12]))
         self.assertEqual((self.shelf.change(change.id).state, self.shelf.change(other.id).state), ("approved", "stale"), "the other was compared with code that is gone")
         self.parts.agents.tell.assert_called_once()
+        self.assertIn("there is nothing to send again", self.parts.agents.tell.call_args.args[1], "or the agent opens another fix while the rows are on their way")
+
+    def test_a_change_that_nothing_waited_for_says_nothing_about_waiting(self):
+        self.yes(self.propose(self.on_air() | {CLEAN: b"x = 1\n"}, kind="change"))
+        self.assertNotIn("waiting", self.parts.agents.tell.call_args.args[1])
 
     def test_an_app_that_was_read_wrong_is_read_again(self):
         file = "racky/library/exchange_rates/connector.py"

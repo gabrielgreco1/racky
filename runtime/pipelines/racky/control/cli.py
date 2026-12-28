@@ -510,7 +510,8 @@ class Cli:
                 self.parts.signin.begin(call.who, pipeline=name, connection=connection)
                 done.append(connection)
                 lines.append(f"- {connection}: asked the person to sign in to {one.title} ({', '.join(one.nodes)}).")
-        lines += [f"- {node.id}: connectors/{node.connector}/ does not exist yet. Racky asks the person when it does and its check passes."
+        lines += [f"- {node.id}: connectors/{node.connector}/ is not ready yet. Racky asks the person when it exists and its check passes: "
+                  f"racky pipeline connector check {node.connector}"
                   for node in draft.nodes
                   if node.connection and node.connection not in known and draft.connectors[node.connector or ""].folder is None
                   and (not asked or node.connection == asked)]

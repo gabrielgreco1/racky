@@ -282,8 +282,7 @@ def start_settings() -> dict[str, Any]:
 def pipeline_settings() -> dict[str, Any]:
     return panel("pipeline", logo("python"), "customer-360", [("versions", "Versions"), ("settings", "Settings")], "settings", {"kind": "settings", "groups": [
         {"title": "This pipeline", "fields": [_field("zone", "Time zone", "text", "America/Sao_Paulo"), _field("limits.events_per_day", "Events a day", "number", 20000, "Racky pauses when it gets there. Nothing is lost.")]},
-        {"title": "When something breaks", "fields": [_field("repair.agent", "Who fixes it", "choice", "claude", options=[("claude", "Claude Code"), ("codex", "Codex")]),
-                                                    _field("limits.repair_usd_per_day", "Fix with this Mac closed", "number", 0, "Up to this many dollars a day, in your AWS account. 0 waits for your Mac.")]}]},
+        {"title": "When something breaks", "fields": [_field("repair.agent", "Who fixes it", "choice", "claude", options=[("claude", "Claude Code"), ("codex", "Codex")])]}]},
         actions=[act("settings.save", "Save", "primary", args={"node": "pipeline"})])
 
 

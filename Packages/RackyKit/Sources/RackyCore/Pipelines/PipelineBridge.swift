@@ -127,7 +127,7 @@ public enum BridgeAnswer: Encodable, Equatable, Sendable {
     case sessions([SessionsDoc.Row])
     case computers([ComputersDoc.Item])
     case chat(BridgeChat)
-    case cookies([BridgeCookie], agent: String)
+    case cookies([BridgeCookie], agent: String, at: String)
     /// A frase vai para a tela, com o botão se houver.
     case failed(String, action: DocAction? = nil)
 
@@ -168,14 +168,14 @@ public enum BridgeAnswer: Encodable, Equatable, Sendable {
     /// `computers.picture`: o nome de um PNG ou JPEG em `$RACKY_HOME/pipelines/tmp/`, nunca um caminho. Quem apaga é o serviço.
     public static func picture(_ file: String) -> Self { .done(.object(["file": .text(file)])) }
 
-    /// `window.sign_in`: a pessoa fechou a janela sem entrar. Quando entrou, `cookies`: só os dos `hosts` pedidos, e o nome com que a janela se
-    /// apresentou ao site.
+    /// `window.sign_in`: a pessoa fechou a janela sem entrar. Quando entrou, `cookies`: só os dos `hosts` pedidos, o nome com que a janela se
+    /// apresentou ao site, e a página em que a pessoa estava no fim.
     public static let closed = state("closed")
 
     private static func state(_ word: String) -> Self { .done(.object(["state": .text(word)])) }
 
     public func encode(to encoder: any Encoder) throws {
-        struct Signed: Encodable { let cookies: [BridgeCookie]; let agent: String }
+        struct Signed: Encodable { let cookies: [BridgeCookie]; let agent, at: String }
         struct Refusal: Encodable { let text: String; let action: DocAction }
         var box = encoder.container(keyedBy: DocKey.self)
         if case .failed(let text, let action) = self {
@@ -189,7 +189,7 @@ public enum BridgeAnswer: Encodable, Equatable, Sendable {
         case .sessions(let rows): try box.encode(["rows": rows], forKey: "value")
         case .computers(let items): try box.encode(["items": items], forKey: "value")
         case .chat(let chat): try box.encode(chat, forKey: "value")
-        case .cookies(let cookies, let agent): try box.encode(Signed(cookies: cookies, agent: agent), forKey: "value")
+        case .cookies(let cookies, let agent, let at): try box.encode(Signed(cookies: cookies, agent: agent, at: at), forKey: "value")
         case .failed: break
         }
     }

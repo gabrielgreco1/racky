@@ -12,7 +12,7 @@ import json
 import re
 import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -193,10 +193,13 @@ class Judge:
         if read.error and read.error.get("kind") not in ("retry", "stop"):
             self._paper.bad.append(f"fetch broke after {words.many(len(rows), 'row')}. {troubled(read.error, where)}")
             return []
-        if lost := [text for row in rows if (text := _missing(new, row))]:
-            self._paper.bad.append(f"{len(lost)} of {words.many(len(rows), 'row')} from {connector.title} cannot be used: {lost[0]}")
+        if lost := [(text, row) for row in rows if (text := _missing(new, row))]:
+            why = lost[0][0]
+            self._paper.bad.append(f"{len(lost)} of {words.many(len(rows), 'row')} from {connector.title} cannot be used: {why}"
+                                   f"{_inside(row for text, row in lost if text == why)}")
         if rows and not read.requests and connector.kind in ("app", "site"):
             self._paper.bad.append("fetch gave rows without asking the app anything. Read them from the app each time.")
+        self._unread(old, new, rows)
         now, answers = new.cleaned(rows), _spoken(read.answers)
         self._pages(new, waiting, now, whole=read.whole)
         for table in node.tables:
@@ -242,6 +245,15 @@ class Judge:
             self._paper.bad.append(f"{column} is still empty in {len(empty)} of {words.many(len(waiting), 'event')} that came without it. {RENAME}")
         elif waiting and not stuck:
             self._paper.good.append(f"What was waiting at {new.node.title} passes: {words.many(len(waiting), 'event')}")
+
+    def _unread(self, old: Reading, new: Reading, rows: Rows) -> None:
+        """Uma coluna que não precisa vir não para linha nenhuma: quando o conserto a acha e não a sabe ler, ela ficaria vazia sem ninguém ver."""
+        for table in new.node.tables:
+            mine = [row for row in rows if row["_table"] == table and not row.get("_deleted")]
+            before = _odd(old, table, mine)
+            for column, (many, why) in _odd(new, table, mine).items():
+                if many - before.get(column, (0, ""))[0] > locks.CUT * len(mine):
+                    self._paper.bad.append(f"{table}.{column} came in {words.many(len(mine), 'row')} and cannot be read in {many} of them: {why}")
 
     def _pages(self, side: Reading, held: Sequence[evidence.Raw], now: Rows, *, whole: bool) -> None:
         """As linhas de página que esperam. A que a busca velha leu errado está guardada errada, e limpar de novo não a conserta: a busca nova traz o registro
@@ -366,10 +378,27 @@ def _missing(side: Reading, raw: Mapping[str, Any]) -> str:
     if not fields or raw.get("_deleted"):
         return ""
     row, missing, _, unread = clean.item({name: value for name, value in raw.items() if name != "_table"}, fields)
-    key = (side.connector.gives.get(table) or {}).get("key") or ()
+    key = side.key(table)
     if lost := [column for column in fields if column in missing or column in key and row.get(column) is None]:
         return f"{table}.{lost[0]} is empty"
     return next((f"{table}.{column}: {why}" for column, why in unread if fields[column].get("needed") or column in key), "")
+
+
+def _odd(side: Reading, table: str, rows: Rows) -> dict[str, tuple[int, str]]:
+    """{coluna: (em quantas linhas ela veio e não deu para ler, por quê)}, como este lado a lê."""
+    found: dict[str, tuple[int, str]] = {}
+    if fields := side.fields(table):
+        for row in rows:
+            for column, why in clean.item({name: value for name, value in row.items() if name != "_table"}, fields)[3]:
+                found[column] = (found.get(column, (0, ""))[0] + 1, why)
+    return found
+
+
+def _inside(rows: Iterable[Mapping[str, Any]]) -> str:
+    """Os nomes que estas linhas trazem dentro delas, como as colunas de uma planilha: quase sempre o que falta mudou de nome."""
+    names = dict.fromkeys(str(name) for row in rows for column, value in row.items() if column[0] != "_" and isinstance(value, Mapping) for name in value)
+    shown = ", ".join(json.dumps(words.short(name, 60), ensure_ascii=False) for name in [*names][:20])
+    return f". The names in those rows are {shown}" if shown else ""
 
 
 def _spoken(answers: Sequence[Mapping[str, Any]]) -> str:

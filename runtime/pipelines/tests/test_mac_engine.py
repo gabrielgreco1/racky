@@ -215,8 +215,8 @@ class RealEngine(ThisMac):
             with contextlib.closing(service.stdin):
                 try:
                     if hours < 2:
-                        before = len(self.world.table)
-                        self.assertTrue(until(lambda: len(self.world.table) > before, 30))
+                        before = len(self.world.table)   # num Mac lento a primeira vida pode ter gravado tudo antes de alguém olhar
+                        self.assertTrue(until(lambda: len(self.world.table) > before or before == ORDERS, 30), f"{before} before")
                     else:
                         self.everything_arrived()
                 finally:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 import unittest
+from pathlib import Path
 from typing import Any
 
 from racky.control.harness import Harness
@@ -322,6 +323,51 @@ class WrongReading(Case):
         past = evidence.past(self.world.place, self.world.pipeline, next(iter(self.world.incidents())), self.parts.now())
         judge._pages(judge._reading(self.world.pipeline, self.world.pipeline.node("shop")), past.held["shop"], [], whole=False)
         self.assertEqual((judge._paper.bad, judge._waits), ([], ["6 of 6 rows waiting at Shop can only be read again after this goes live"]))
+
+
+class Sheet(Case):
+    """Uma planilha: o pipeline é que diz qual coluna é a chave, e o fornecedor troca o nome dela sem avisar, e para mais de um nome."""
+
+    READ = """def fetch(ctx):
+    answer = ctx.http.get("@/orders", params={"since": ctx.cursor or "0"}).json()
+    ctx.cursor = answer["now"]
+    yield {"lines": answer["data"]}
+"""
+
+    def setUp(self):
+        super().setUp()
+        lines = {"key": ["file", "line"], "fields": {"file": {"type": "text", "needed": True}, "line": {"type": "number", "needed": True}, "data": {"type": "json"}}}
+        source = {"id": "shop", "title": "Shop", "kind": "source", "connector": "shop", "start": {"every": "15m"}, "tables": ["lines"], "key": ["sku", "file"], "keep": True,
+                  "add": {"lines": {"sku": {"from": "data.Code", "type": "id"}, "cost": {"from": "data.Cost", "type": "money", "decimal": ","}}}}
+        table = {"id": "table", "title": "Table", "kind": "destination", "after": ["shop"], "connector": "sqlite", "key": ["sku", "file"],
+                 "config": {"table": "rows", "file": str(Path(self.parts.home).resolve() / "rows.sqlite3")}}
+        self.world = Broken(self, self.parts, mode="live", code=self.READ, name="price-lists", gives={"lines": lines}, nodes=[source, table])
+        self.lines = self.sheet(0, "Code") + self.sheet(1, "Code")
+        self.world.answer = lambda seen: (200, {"data": self.lines[int(seen.query["since"]):], "now": len(self.lines)})
+        self.world.poll()
+        self.lines += self.sheet(2, "CODE") + self.sheet(3, "Product code")
+        self.world.poll()
+
+    @staticmethod
+    def sheet(number: int, name: str) -> list[dict[str, Any]]:
+        return [{"file": f"list-{number}.csv", "line": line, "data": {name: f"BK-{line}", "Cost": f"{line},50"}} for line in range(10)]
+
+    def names(self, *names: str) -> dict[str, bytes]:
+        return self.world.redesign(lambda data: data["nodes"][0]["add"]["lines"]["sku"].update({"from": " | ".join(f"data.{name}" for name in names)}))
+
+    def test_a_row_with_no_key_does_not_repeat_another(self):
+        report = self.judge(self.names("Code", "CODE"))
+        self.assertFalse(report.ok, report.text)
+        self.assertIn('10 of 40 rows from Shop cannot be used: lines.sku is empty. The names in those rows are "Product code", "Cost"', report.text)
+        self.assertNotIn("repeat the same", report.text)
+        self.assertTrue(self.judge(self.names("Code", "CODE", "Product code")).ok)
+
+    def test_a_column_that_came_and_cannot_be_read(self):
+        for one in self.lines[20:]:
+            one["data"]["Price"] = one["data"].pop("Cost").replace(",", ".")
+        new = json.loads(self.names("Code", "CODE", "Product code")[DESIGN])
+        new["nodes"][0]["add"]["lines"]["cost"]["from"] = "data.Cost | data.Price"
+        self.refused({**self.world.running, DESIGN: json.dumps(new).encode()}, 'lines.cost came in 40 rows and cannot be read in 20 of them: ".*" does not fit "decimal"')
 
 
 class Kept(Case):

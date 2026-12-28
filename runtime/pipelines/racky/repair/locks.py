@@ -403,8 +403,9 @@ def reading(good: Rows, now: Rows, key: Sequence[str], *, earlier: Rows = (), he
     if not now:
         return Found([f"No row came. {f'The last good run had {len(good)}. ' if good else ''}Find where the rows are in the answer of now."])
     was, here, before = _by(good, key), _by(now, key), _by(earlier, key)
-    if len(here) < len(now) * (1 - CUT):
-        found.bad.append(f"{len(now) - len(here)} of {len(now)} rows repeat the same {', '.join(key)}. Each row needs its own.")
+    named = [row for row in now if all(_has(row, column) for column in key)]   # sem um pedaço da chave a linha não repete nenhuma: ela não tem nome
+    if (own := len(_by(named, key))) < len(named) * (1 - CUT):
+        found.bad.append(f"{len(named) - own} of {len(now)} rows repeat the same {', '.join(key)}. Each row needs its own.")
     lost, common = [one for one in was if one not in here], [one for one in was if one in here]
     usual = sum(one not in was for one in before) / len(before) if before else 0
     if was and len(lost) > max(CUT, usual) * len(was):

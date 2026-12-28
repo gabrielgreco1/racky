@@ -97,7 +97,7 @@ final class PipelineWindow: PipelineMacHost {
         try signInWindow.register(in: registry)
     }
 
-    func signIn(title: String, address: URL, hosts: [String]) async throws -> (cookies: [BridgeCookie], agent: String)? {
+    func signIn(title: String, address: URL, hosts: [String]) async throws -> (cookies: [BridgeCookie], agent: String, at: String)? {
         // Um agente que testa o app não leva o login de uma pessoa.
         guard !refusesApprovals else {
             throw PipelineMac.Refusal(String(localized: "Sign-in windows are off while Racky is being automated. Sign in from a normal Racky window.", bundle: .module))

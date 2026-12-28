@@ -365,6 +365,15 @@ class HappyPath(unittest.TestCase):
         self.assertEqual(world.count("dest:orders") | {"at": 0}, {"written": 1, "rows": 1, "at": 0})
         self.assertEqual((world.held(), world.left(), world.incidents()), (0, [], {}))
 
+    def test_the_same_price_in_a_csv_and_in_a_spreadsheet(self):
+        """O fornecedor manda ora um CSV ("2.166,04"), ora uma planilha, onde o custo é um número. A mesma coluna lê os dois."""
+        cost = {"cost": {"from": "data.Cost", "type": "money", "decimal": ","}, "data": {"type": "json"}}
+        world = World(self, [source("sheet", start={"every": "5m"}, add={"rows": cost}), box("prices", "sheet", key=["email"])])
+        world.fill([{"email": "a@x.com", "data": {"Cost": "2.166,04"}}, {"email": "b@x.com", "data": {"Cost": 2166.04}}, {"email": "c@x.com", "data": {"Cost": 1.234}}])
+        world.minutes()
+        self.assertEqual([(row["cost"], row["data"]) for row in world.box.rows("prices")],
+                         [("2166.04", {"Cost": "2.166,04"}), ("2166.04", {"Cost": "2166.04"}), ("1.234", {"Cost": "1.234"})])
+
     def test_three_apps_feed_one_row(self):
         world = World(self, PEOPLE)
         world.fill([{"email": "Ana@X.com ", "phone": "+55 11 98765-4321", "plan": "gold"}])

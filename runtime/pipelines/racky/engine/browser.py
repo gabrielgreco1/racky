@@ -80,17 +80,28 @@ def opened(ctx: Context, job: Mapping[str, Any]) -> Iterator[Any]:
 def site(ctx: Context) -> dict[str, Any]:
     """O que `racky pipeline site` conta de uma página: os pedidos que trouxeram JSON, o melhor primeiro, e o que não foi aberto. A foto e o HTML
     ficam em `evidence/`. Quem chama é `control/computers.py`, dentro do computador."""
+    asked, landed = ctx.config["address"], ctx.config.get("landed") or ""
     with _visit(ctx, ctx._job) as visit:
         page = visit.page
-        page.goto(ctx.config["address"], wait_until="domcontentloaded")
+        page.goto(asked, wait_until="domcontentloaded")
         for _ in range(2):  # muitas páginas só pedem o dado um instante depois de quietas
             with contextlib.suppress(visit.kit.TimeoutError):  # há página que nunca se cala: vale o que já veio
                 page.wait_for_load_state("networkidle", timeout=15_000)
             page.wait_for_timeout(700)
         visit.look()
+        if visit.closed() and _same(page.url, asked) and not _same(asked, landed):  # a própria página de entrar não diz se o login vale
+            visit.start = ""  # senão `why` troca este erro pelo do login que caiu
+            raise Stop(f"{visit.address(page.url)} shows the sign-in form. A sign-in page shows it to everybody, so this does not mean the sign-in is over. " + (
+                f"After signing in, the site took the person to {visit.address(landed)}: open that one." if landed else
+                "Open a page that is only for people who are signed in."))
         found = sorted(filter(None, map(visit.told, list(visit.answers))), key=lambda one: (-one["rows"], -one["size"]))
         visit.keep()
         return {"title": visit.covered(page.title())[:200], "address": visit.address(page.url), "requests": found[:20], "refused": sorted(visit.refused)[:20]}
+
+
+def _same(one: str, other: str) -> bool:
+    here, there = (urllib.parse.urlsplit(url) for url in (one, other))
+    return (here.hostname, here.path.rstrip("/")) == (there.hostname, there.path.rstrip("/"))
 
 
 @contextlib.contextmanager
@@ -290,8 +301,7 @@ class _Visit:
     def closed(self, *, failed: bool = False) -> Exception | None:
         """O site não deixou entrar: pediu login ou mostrou um captcha."""
         if self.start:
-            here, door = (urllib.parse.urlsplit(url) for url in (self._now().url, self.start))
-            same = (here.hostname, here.path.rstrip("/")) == (door.hostname, door.path.rstrip("/")) and _SIGN_IN.search(door.path)
+            same = _same(self._now().url, self.start) and _SIGN_IN.search(urllib.parse.urlsplit(self.start).path)
             refused = failed and (self._trouble and self._trouble[1] == 401 or _SIGN_IN.search(http.without_query(self._away)))
             if self._seen.get("password") or same or refused:
                 return SignIn(f"{self._host()} asked to sign in again.")

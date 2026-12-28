@@ -103,6 +103,8 @@ import Testing
         #expect(types.allSatisfy { ((agents[$0] as? [String: Any])?["disallowedTools"] as? [String]) == ["Skill", "Agent"] })
         let rules = try #require(try seen.file("--settings")["permissions"] as? [String: [String]])
         #expect(Set(["Bash(racky pipeline *)", "Edit(/\(house.folder)/**)", "WebFetch", "WebSearch"]).isSubset(of: rules["allow"] ?? []))
+        let repairs = house.root.appendingPathComponent("home/pipelines").resolvingSymlinksInPath().path + "/hotel-prices/repairs"
+        #expect(Set(["Read(/\(repairs)/**)", "Edit(/\(repairs)/*/code/**)"]).isSubset(of: rules["allow"] ?? []), "`racky pipeline fix start` sends the agent there")
         #expect(Set(["Bash(aws *)", "Bash(gcloud *)", "Bash(az *)"]).isSubset(of: rules["deny"] ?? []))
     }
 

@@ -126,7 +126,7 @@ class WhatsAppTests(LibraryCase):
         row = self.one("messages", self.sample("order.json")["body"])
         self.assertEqual(row["text"], "Can it arrive by Friday?")
         self.assertEqual(row["order_items"], [
-            {"product_retailer_id": "TSHIRT-BLUE-M", "quantity": 2, "item_price": "49.9", "currency": "BRL"},
+            {"product_retailer_id": "TSHIRT-BLUE-M", "quantity": 2, "item_price": 49.9, "currency": "BRL"},
             {"product_retailer_id": "MUG-01", "quantity": 1, "item_price": 25, "currency": "BRL"}])
 
     def test_a_form_a_product_an_ad_a_group_and_a_choice(self):
