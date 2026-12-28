@@ -12,7 +12,6 @@ export const UI = {
   "ui.new": () => sheet({kind: "new"}),
   "ui.add": ({kind, after}) => sheet({kind: "add", name: state.at.name, what: kind ?? (page()?.mode === "live" ? "source" : "step"), after: after ?? null}),
   "ui.build_connector": () => sheet({kind: "build"}),
-  "ui.apps": () => sheet({kind: "add", name: state.at.name, what: "source", after: null}),
   "ui.open": ({url, topic}) => (topic ? openTopic(topic) : /^https:\/\//.test(url) && window.open(url, "_blank", "noopener,noreferrer")),
   "ui.open_file": ({path, line}) => post(here(), "ui.open_file", {path, line}),
   "ui.replay_build": async () => replay(await get(`/api/pipelines/${state.at.name}/build`)),

@@ -46,8 +46,7 @@ def live(groups: list[Group], cards: list[Node], links: list[tuple[str, str]], g
         nodes += [*tiles, service]
         wires += _rails(group.id, tiles, rails, hub)
         for tile in tiles:
-            if tile["shape"] == "tile":
-                pulses[tile["id"]] = _pulse(tile, rails[tile["id"]], hub, group.colors.get(tile["id"], "#ecedef"))
+            pulses[tile["id"]] = _pulse(tile, rails[tile["id"]], hub, group.colors.get(tile["id"], "#ecedef"))
         target = at.get(group.feeds or (stack[0]["id"] if stack else ""))
         if target:
             path = _to_column(hub, _port(target))
@@ -69,33 +68,30 @@ def live(groups: list[Group], cards: list[Node], links: list[tuple[str, str]], g
 
 
 def _tiles(tiles: list[Node], top: int) -> tuple[list[Node], dict[str, int], int]:
-    """Até 6 apps numa fila de tiles grandes; depois duas e três filas menores. Passou de 27, o último vira "+N"."""
-    shown = tiles
-    if len(tiles) > 27:
-        rest = len(tiles) - 26
-        shown = [*tiles[:26], {"id": "more", "shape": "more", "title": f"+{rest}", "state": "idle", "action": {"id": "ui.apps", "label": f"{rest} more apps", "style": "plain"}}]
-    rows = 1 if len(shown) <= 6 else 2 if len(shown) <= 14 else 3
-    columns = max(5, -(-len(shown) // rows))
+    """Até 6 apps numa fila de tiles grandes; depois duas filas, e de 15 em diante filas menores, quantas precisar: nenhum app fica fora da tela."""
+    count = len(tiles)
+    rows = 1 if count <= 6 else 2 if count <= 14 else max(3, -(-count // 9))
+    columns = max(5, -(-count // rows))
     cell = SPREAD / columns
-    size = int(min({1: 48, 2: 34, 3: 26}[rows], cell - (6 if rows < 3 else 4)))
-    step = {1: 46, 2: 46, 3: 35}[rows]
+    size = int(min({1: 48, 2: 34}.get(rows, 26), cell - (6 if rows < 3 else 4)))
+    step = 46 if rows < 3 else 35
     placed, rails = [], {}
-    for i, tile in enumerate(shown):
+    for i, tile in enumerate(tiles):
         rail = top + 38 + (i // columns) * step
         x = LEFT + (i % columns) * cell + (cell - size) / 2
         node = {**tile, "x": round(x), "y": rail + 8, "w": size, "h": size}
-        if len(shown) > 5:
+        if count > 5:
             node.pop("label", None)
         placed.append(node)
         rails[tile["id"]] = rail
-    return placed, rails, 144 if rows < 3 else 152
+    return placed, rails, 144 if rows < 3 else 152 + (rows - 3) * step
 
 
 def _rails(group: str, tiles: list[Node], rails: dict[str, int], hub: int) -> list[dict[str, Any]]:
     """Cada fila tem um trilho até a peça da nuvem. Quem já chega é linha cheia; quem ainda está sendo feito, pontilhada."""
     wires = []
     for rail in sorted(set(rails.values())):
-        row = [t for t in tiles if rails[t["id"]] == rail and t["shape"] == "tile" and t["state"] != "idle"]
+        row = [t for t in tiles if rails[t["id"]] == rail and t["state"] != "idle"]
         on = [t for t in row if t["state"] not in ("building", "needs_you")]
         soon = [t for t in row if t not in on]
         trunk = [["C", 300, rail, 288, hub, 306, hub], ["L", 318, hub]]

@@ -129,8 +129,7 @@ node = by("shape", {
     "tile": {**box, "mark": mark, "title": text, "label": Maybe(text), "progress": Maybe(number), "by": Maybe(words("claude", "codex"))},
     "card": {**box, "mark": mark, "title": text, "text": Maybe(text), "mono": yes_no, "text_tone": Maybe(tone), "body": each(block), "foot": Maybe(badge)},
     "service": {**box, "rows": each({"mark": mark, "title": text, "text": text, "tone": tone})},
-    "ghost": {**box, "title": text, "action": action},
-    "more": {**box, "title": text, "action": action}})
+    "ghost": {**box, "title": text, "action": action}})
 
 wire = {"id": text, "from": Maybe(text), "to": Maybe(text), "path": Maybe(path), "curve": Maybe(words("side", "down")), "style": words("solid", "dots", "dash"),
         "tone": words("dim", "normal", "strong", "live"), "arrow": yes_no, "ports": yes_no, "flow": yes_no}

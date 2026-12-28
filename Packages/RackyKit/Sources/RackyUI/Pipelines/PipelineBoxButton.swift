@@ -74,7 +74,7 @@ struct PipelineBoxButton: View {
 
 extension PipelineDoc.Node.Shape {
     /// Clareia com o mouse em cima. As outras não mudam: redesenhar uma caixa cheia a cada passagem do mouse só gastaria.
-    var lightsUp: Bool { self == .tile || self == .more || self == .ghost }
+    var lightsUp: Bool { self == .tile || self == .ghost }
 }
 
 private struct PipelineDragging<G: Gesture>: ViewModifier {
@@ -95,7 +95,7 @@ private struct PipelineCursor: View {
 
     var body: some View {
         if canvas.showsCursor, canvas.cursor == box.id {
-            Color.clear.pipelineFocusRing(true, radius: (box.node.shape == .tile || box.node.shape == .more ? PipelineBoxMetrics.tileRadius : PipelineBoxMetrics.radius) * canvas.sharp)
+            Color.clear.pipelineFocusRing(true, radius: (box.node.shape == .tile ? PipelineBoxMetrics.tileRadius : PipelineBoxMetrics.radius) * canvas.sharp)
         }
     }
 }

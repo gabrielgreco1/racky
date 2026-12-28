@@ -301,7 +301,7 @@ extension PipelineDoc {
 
     public struct Node: Decodable, Equatable, Identifiable, Sendable {
         public enum Shape: String, DocWord {
-            case tile, card, service, ghost, more
+            case tile, card, service, ghost
             /// Uma caixa com título serve para qualquer coisa.
             public static let strange = Self.card
         }
@@ -345,7 +345,7 @@ extension PipelineDoc {
         public var foot: DocBadge?
         /// `service`: as peças, ligadas por um risco vertical.
         public var rows: [Row]
-        /// `ghost` e `more`: o que clicar faz.
+        /// `ghost`: o que clicar faz.
         public var action: DocAction?
 
         public init(from decoder: any Decoder) throws {

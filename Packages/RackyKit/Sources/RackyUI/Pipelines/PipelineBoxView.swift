@@ -17,7 +17,6 @@ struct PipelineBoxFace: View {
     var body: some View {
         switch node.shape {
         case .tile: PipelineTile(node: node, k: k, isSelected: isSelected, isHovered: isHovered)
-        case .more: PipelineTileFrame(ring: DS.Color.accent, k: k, isHovered: isHovered) { PipelineLine(node.title, .tileMore, k: k) }
         case .ghost: ghost
         case .card, .service: card
         }

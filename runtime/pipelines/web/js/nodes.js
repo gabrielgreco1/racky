@@ -52,7 +52,6 @@ function tile(node) {
 const shapes = {
   tile, service, card: (node, kind) => ({steps: step, where: place, live}[kind] ?? step)(node),
   ghost: (node) => [node.action.icon !== null && icon(node.action.icon ?? "plus", 16), node.title],
-  more: (node) => h("span.in", null, node.title),
 };
 
 /** O que o leitor de tela fala: `name` do serviço, ou o que se lê na caixa. */
@@ -65,7 +64,7 @@ export function Node(node, kind, {chosen, stop, held, x, y, on}) {
   const slim = node.shape === "card" && !node.body.length && !node.foot;
   return h("button", {
     key: node.id, type: "button", "data-node": node.id, title: node.title ?? null, "aria-label": spoken(node),
-      "aria-pressed": ["ghost", "more", "service"].includes(node.shape) && kind !== "where" ? null : String(chosen),
+      "aria-pressed": ["ghost", "service"].includes(node.shape) && kind !== "where" ? null : String(chosen),
     class: `node ${node.shape} is-${node.state} ${node.drag ? "drags" : ""} ${held ? "held" : ""} ${slim ? "slim" : ""}`, tabindex: stop ? "0" : "-1", on,
     style: {left: `${x}px`, top: `${y}px`, width: `${node.w}px`, height: `${node.h}px`,
       ...(node.progress != null ? {"--turn": `${Math.round(node.progress * 360)}deg`, "--done": node.progress} : {})},

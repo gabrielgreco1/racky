@@ -34,7 +34,6 @@ struct PipelineFont: Equatable {
     static let stepText = Self(size: 11, line: 15)
     static let stepMono = Self(size: 11, line: 15, mono: true)
     static let tileLabel = Self(size: 10.5, line: 13, tracking: -0.01)
-    static let tileMore = Self(size: 13, line: 18, weight: 600)
     static let laneTitle = Self(size: 12, line: 15, weight: 600)
     static let laneText = Self(size: 11, line: 14)
     static let check = Self(size: 12, line: 17)

@@ -135,9 +135,7 @@ def of_group(base: dict[str, Any], group: str) -> list[dict[str, str]]:
     tops = sorted(s["y"] - 24 for s in services) + [10**6]
     top = next(s["y"] - 24 for s in services if s["id"] == f"service:{group}")
     end = tops[tops.index(top) + 1]
-    marks = [n["mark"] for n in base["canvas"]["nodes"] if n["shape"] == "tile" and top <= n["y"] < end]
-    more = next((n for n in base["canvas"]["nodes"] if n["shape"] == "more" and top <= n["y"] < end), None)
-    return marks + [logo("app")] * (int(more["title"][1:]) if more else 0)
+    return [n["mark"] for n in base["canvas"]["nodes"] if n["shape"] == "tile" and top <= n["y"] < end]
 
 
 GROUPS = [("webhooks", logo("webhook"), "Webhooks", "function"), ("asked", icon("clock"), "APIs and databases", "function"), ("sites", icon("monitor"), "No API", "browser")]

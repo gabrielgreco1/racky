@@ -72,7 +72,9 @@ class AnySizeTests(CanvasCase):
                 groups = [layout.Group(f"g{i}", {"icon": "clock"}, "T", [build_views.tile(f"a{i}_{n}", "x", "X", "X", random.choice(["ok", "building", "idle", "needs_you"])) for n in range(count)],
                                        build_views.service(f"s{i}", ("x", "A", "a"), ("x", "B", "b"))) for i, count in enumerate(counts) if count]
                 cards = [build_views.card(f"c{i}", {"icon": "clock"}, "C", "c") for i in range(sum(counts) % 9 + 1)]
-                self.sound(layout.live(groups, cards, [(a["id"], b["id"]) for a, b in itertools.pairwise(cards)], build_views.ghost("Add an app")))
+                canvas = layout.live(groups, cards, [(a["id"], b["id"]) for a, b in itertools.pairwise(cards)], build_views.ghost("Add an app"))
+                self.sound(canvas)
+                self.assertEqual(sum(n["shape"] == "tile" for n in canvas["nodes"]), sum(counts))   # nenhum app fica fora da tela
 
     def test_lines_outside_the_column_do_not_share_a_rail(self):
         cards = [build_views.card(i, {"icon": "clock"}, "C", "c") for i in "abcdef"]

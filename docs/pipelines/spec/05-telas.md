@@ -90,11 +90,10 @@ faixa só, "This Mac", e é por `places` que se muda para uma nuvem. As duas vis
 **Node** (sempre `id, shape, x, y, w, h, state, name`; `name` = o que o leitor de tela fala; `drag`: true = a pessoa pode arrastar)
 | shape | O que é | Chaves |
 |---|---|---|
-| `tile` | um app da tela ao vivo | `mark, title, label` (nome curto embaixo), `progress` 0..1, `by`: `claude`\|`codex` |
+| `tile` | um app da tela ao vivo; todos aparecem, em mais filas quando são muitos | `mark, title, label` (nome curto embaixo), `progress` 0..1, `by`: `claude`\|`codex` |
 | `card` | caixa com título | `mark, title, text, mono` (text em fonte de código), `text_tone` ausente = neutral, `body`: [Block], `foot`: {text, tone} |
 | `service` | duas peças da nuvem numa caixa | `rows`: [{mark, title, text, tone}] ligadas por um risco vertical |
 | `ghost` | "Add an app", "Add a step" | `title`, `action` |
-| `more` | "+12" quando não cabe | `title`, `action` |
 
 `state`: `idle` (apagado) · `waiting` · `running` · `ok` · `failed` · `fixing` · `needs_you` · `building` · `new` · `paused`.
 | state | ponto | borda | pé |
@@ -179,7 +178,6 @@ primeiro · conserto que entrou no ar sozinho = Fix por último, com "Live since
 | caixa de serviço | vista where, com aquela peça marcada |
 | barra de uma corrida | Logs daquela corrida |
 | sugestão do agente | manda o texto como mensagem da pessoa |
-| "+12" | a folha Add an app, com os apps do pipeline no topo |
 | Settings do menu | painel `settings` do pipeline (nó `pipeline`): fuso, eventos por dia, quem conserta e, numa nuvem, "Fix with this Mac closed", o teto em dólares por dia (`08`), inteiro de 0 a 100; 0 espera o Mac |
 
 ## AgentDoc, tópico `agent/<name>`
