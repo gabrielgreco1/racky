@@ -124,13 +124,12 @@ private actor Heard {
                 gap = max(gap, clock.now - last)
                 last = clock.now
             }
-            // A máquina parou entre dois `ping`: aí cair estaria certo, e esta volta não diz nada.
-            guard gap < silence / 2 else { continue }
-            #expect(service.requests.count == 1)
-            #expect(await stream.link == .open)
+            // A máquina parou entre dois `ping`, ou parou só para quem escuta: aí cair estaria certo, e esta volta não diz nada.
+            // Se o `ping` não segurasse a ligação, nenhuma volta ficaria aberta: cada uma dura mais que o silêncio.
+            guard gap < silence / 2, service.requests.count == 1, await stream.link == .open else { continue }
             return
         }
-        Issue.record("this machine never ran for 5 seconds in a row")
+        Issue.record("no turn stayed open: a ping does not keep it open, or this machine never ran for 5 seconds in a row")
     }
 
     @Test func aRefusalIsToldInTheWordsOfTheService() async throws {

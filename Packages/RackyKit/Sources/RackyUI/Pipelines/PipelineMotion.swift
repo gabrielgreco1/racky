@@ -224,10 +224,13 @@ final class PipelineMotionView: NSView {
 }
 
 extension CGPath {
-    /// O comprimento do caminho, medido em pedaços retos.
+    /// O comprimento do caminho, medido em pedaços retos. As contas são curtas e de um tipo só: numa expressão única, o Xcode 26.3 desiste.
     fileprivate var pipelineLength: Double {
-        var length = 0.0, here = CGPoint.zero
+        var length: CGFloat = 0, here = CGPoint.zero
         func to(_ next: CGPoint) { length += hypot(next.x - here.x, next.y - here.y); here = next }
+        /// O ponto entre dois, a `t` do primeiro.
+        func between(_ a: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGPoint { CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t) }
+        func bend(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ t: CGFloat) -> CGPoint { between(between(a, b, t), between(b, c, t), t) }
         applyWithBlock { element in
             let points = element.pointee.points, start = here, parts = 16
             switch element.pointee.type {
@@ -235,20 +238,16 @@ extension CGPath {
             case .addLineToPoint: to(points[0])
             case .addQuadCurveToPoint:
                 let c = points[0], end = points[1]
-                for i in 1...parts {
-                    let t = Double(i) / Double(parts), u = 1 - t
-                    to(CGPoint(x: u * u * start.x + 2 * u * t * c.x + t * t * end.x, y: u * u * start.y + 2 * u * t * c.y + t * t * end.y))
-                }
+                for i in 1...parts { to(bend(start, c, end, CGFloat(i) / CGFloat(parts))) }
             case .addCurveToPoint:
                 let a = points[0], b = points[1], end = points[2]
                 for i in 1...parts {
-                    let t = Double(i) / Double(parts), u = 1 - t
-                    let p = u * u * u, q = 3 * u * u * t, r = 3 * u * t * t, s = t * t * t
-                    to(CGPoint(x: p * start.x + q * a.x + r * b.x + s * end.x, y: p * start.y + q * a.y + r * b.y + s * end.y))
+                    let t = CGFloat(i) / CGFloat(parts)
+                    to(between(bend(start, a, b, t), bend(a, b, end, t), t))
                 }
             default: break
             }
         }
-        return length
+        return Double(length)
     }
 }
