@@ -424,7 +424,7 @@ public final class PipelinesController {
         case .openWeb:
             guard let client else { return nil }
             do {
-                openWeb(try await client.page(target.pipeline.map { "\($0)/\(page($0).view)" } ?? ""))
+                openWeb(try await client.page(target.pipeline.map { PipelineClient.address(of: $0, view: page($0).view) } ?? ""))
             } catch let problem as PipelineProblem { throw ActionError.failed(.pipelinesDo, message: problem.text) }
         case .replayBuild: if let name = target.pipeline { present(.replay(pipeline: name)) }
         case .holdView: if let name = target.pipeline { page(name).toggleHold() }

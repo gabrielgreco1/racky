@@ -65,8 +65,10 @@ struct SidebarPipelineNeedRow: View {
         layout {
             VStack(alignment: .leading, spacing: 0) {
                 PipelineLine(need.title, .bodyStrong)
-                PipelineLine(need.text, .small, need.tone == .info ? DS.Color.pipelineInfoText : PipelineTone(need.tone).text)
+                // Duas linhas, como na web: o que falta vem no fim da frase ("and 3 more need you").
+                PipelineWrap(need.text, .small, need.tone == .info ? DS.Color.pipelineInfoText : PipelineTone(need.tone).text).lineLimit(2)
             }
+            .layoutPriority(1)
             HStack(spacing: DS.Space.s2) {
                 Spacer(minLength: 0)
                 if let other = need.other { button(other) }

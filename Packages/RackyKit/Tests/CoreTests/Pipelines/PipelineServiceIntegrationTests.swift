@@ -35,6 +35,10 @@ struct PipelineServiceIntegrationTests {
         #expect(help.code == 0 && help.out.contains("racky pipeline") && help.err.isEmpty, "\(help)")
         #expect(PipelineServiceDoor.find(home: house.home) != nil)
         let home = try await server.client.home()
+        for path in ["", "connections", PipelineClient.address(of: "hotel-prices", view: "steps"), PipelineClient.address(of: "hotel-prices", view: "where")] {
+            let (page, answer) = try await URLSession.shared.data(from: try await server.client.page(path))
+            #expect((answer as? HTTPURLResponse)?.statusCode == 200 && String(decoding: page.prefix(15), as: UTF8.self).lowercased() == "<!doctype html>", "\(path)")
+        }
         #expect(home.needs.isEmpty)
 
         // Cada linha da tabela, pedida pelo próprio serviço.

@@ -178,6 +178,9 @@ public struct PipelineClient: Sendable {
         return made.name
     }
 
+    /// O endereço de um pipeline na página web, como o serviço os conhece (`gate.is_page`): a vista dos passos não tem nome.
+    public static func address(of name: String, view: String) -> String { view == "where" ? "\(name)/where" : name }
+
     /// O endereço que abre a página web já como a pessoa, uma vez e em até 60 s. `path`: `""`, `hotel-prices/where`, `connections`...
     @concurrent public func page(_ path: String = "") async throws -> URL {
         struct Code: Decodable { let code: String }
