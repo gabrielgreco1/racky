@@ -25,7 +25,7 @@ jobs:
           - {os: ubuntu-latest, python: "3.11"}   # o mais antigo que prometemos
           - {os: ubuntu-latest, python: "3.13"}   # o que o app leva
           - {os: ubuntu-latest, python: "3.14"}   # o das nuvens
-          - {os: macos-latest, python: "3.13"}    # o lugar "este Mac"
+          - {os: macos-15, python: "3.13"}        # o lugar "este Mac"; faltam máquinas com o macOS mais novo no GitHub
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:

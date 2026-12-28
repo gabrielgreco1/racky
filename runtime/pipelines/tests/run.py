@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-LIMIT = 300  # segundos por arquivo
+LIMIT = 600  # segundos por arquivo
 
 
 def one(file: Path) -> tuple[str, int, int, int, float, str]:

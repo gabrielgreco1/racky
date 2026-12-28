@@ -220,4 +220,18 @@ if bad:
     sys.exit(1)
 PY
 
+# O Python mais antigo que os pipelines prometem (3.11) não lê tudo que o mais novo escreve, e quem desenvolve costuma ter só o novo.
+if command -v python3.11 >/dev/null 2>&1; then
+  python3.11 -I - "$ROOT/runtime/pipelines" <<'PY' || { echo "lint: FALHOU (Python 3.11)" >&2; exit 1; }
+import pathlib, sys
+bad = 0
+for file in pathlib.Path(sys.argv[1]).rglob("*.py"):
+    try:
+        compile(file.read_bytes(), str(file), "exec", dont_inherit=True)
+    except SyntaxError as error:
+        bad = print(f"{file}:{error.lineno}: {error.msg}", file=sys.stderr) or 1
+sys.exit(bad)
+PY
+fi
+
 echo "lint: OK"

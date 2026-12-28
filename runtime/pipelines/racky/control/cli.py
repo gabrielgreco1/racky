@@ -769,8 +769,8 @@ class Cli:
         story = self._story(root, call["--story"]) if call["--story"] else None
         self._told(state, until, story or root / "samples" / "story.json")
         before = self.parts.agents.digest(name)
-        key = f"test:{name}:{until}:{digest({'files': before.encode(), 'story': story.read_bytes() if story else b'',
-                                                 'codes': json.dumps(self.parts.store.of(name).codes, sort_keys=True).encode()})}"
+        codes = json.dumps(self.parts.store.of(name).codes, sort_keys=True).encode()
+        key = f"test:{name}:{until}:" + digest({"files": before.encode(), "story": story.read_bytes() if story else b"", "codes": codes})
 
         def work() -> tuple[Report, bool]:
             report = self.parts.harness.story(root, until=until, story=story)
