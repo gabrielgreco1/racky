@@ -130,7 +130,7 @@ class Real(Life):
     """O `Life` de `test_whole_mac`, com o agente e a pessoa de verdade no lugar do script."""
 
     def __init__(self, test: unittest.TestCase, folder: Path, world: World, helper: Path, log: Path):
-        self.helper, self.log, self.claude, self.sessions = helper, log, shutil.which("claude") or "", {}
+        self.helper, self.log, self.claude, self.sessions, self.closed = helper, log, shutil.which("claude") or "", {}, False
         self.began, self._line, self._said = time.monotonic(), threading.Lock(), (log / "story.txt").open("w", encoding="utf-8")
         super().__init__(test, folder, world)
 
@@ -151,6 +151,9 @@ class Real(Life):
     def _window(self, args: dict[str, Any]) -> dict[str, Any]:
         """A janela abre onde o agente mandou, que pode ser a capa do site: a pessoa acha a área do cliente."""
         browser, carrier = proof.Browser(), self.about["carrier"]
+        if urllib.parse.urlsplit(args["address"]).netloc != urllib.parse.urlsplit(carrier["url"]).netloc:
+            self.closed = True   # um site em que ela não tem senha: fecha a janela, e espera o agente dizer melhor o que é
+            return {"state": "closed"}
         browser.go(args["address"])
         if "usuario" not in browser.form.fields:
             browser.go(urllib.parse.urljoin(args["address"], "/entrar"))
@@ -205,6 +208,10 @@ class Real(Life):
         id = self.click("sign_in", node=node)["open"].removeprefix("sign-in/")
 
         def done() -> bool:
+            if self.closed:
+                self.closed = False
+                self.tell("person", f"closed the window of {node}: there is no password for it")
+                return True
             sheet = self.ask("GET", f"/api/sign-in/{id}")
             asked = {field["id"] for field in sheet["fields"] or ()}
             known = {**base, "port": str(base["port"])} if "database" in asked else {**mail, "host": f"{mail['host']}:{mail['tls_port']}"} if "host" in asked else shop

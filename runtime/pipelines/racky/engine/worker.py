@@ -110,6 +110,7 @@ class Context:
         self._answers: list[dict[str, Any]] | None = [] if job.get("do") == "fetch" and (job.get("run") or job.get("answers")) else None
         self._inputs = job.get("inputs") or {}
         self._keep = job.get("keep") or {}
+        self.looked = False   # o código já leu uma fonte guardada
         self._log: list[dict[str, Any]] = []
         self._dropped = 0
         self._job = job
@@ -123,6 +124,7 @@ class Context:
     def rows(self, node: str) -> list[dict[str, Any]]:
         """As linhas atuais de uma fonte com `"keep": true`, ou as de UM dos nós de `after`, para um passo que cruza duas fontes."""
         if node in self._keep:
+            self.looked = True
             return kept(self._keep[node])
         if node not in self._inputs:
             raise Stop(f'"{node}" is not in the "after" of this node, and is not a source with "keep": true.')
@@ -443,7 +445,7 @@ def _step(job: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
     if not names or names[0] not in ("row", "rows"):
         raise Stop(f'The first argument of {job["function"]} must be "row" (one at a time) or "rows" (all of them).')
     if names[0] == "row":
-        done = []
+        done, same = [], set[str]()
         for row in rows:
             marks = {name: row[name] for name in values.MARKS if name in row}
             try:
@@ -456,7 +458,14 @@ def _step(job: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
             for one in [given] if isinstance(given, Mapping) else given or ():
                 if not isinstance(one, Mapping):
                     raise Stop(f'{job["function"]} must return a row, a list of rows or None.')
-                done.append({**marks, **one})
+                if ctx.looked and "_source" not in one:   # contada com as linhas guardadas: é a palavra do passo, seja quem for que o acordou
+                    if job.get("once"):   # cem preços refazem os mesmos pedidos, e só chegam a tabelas: basta uma vez
+                        if (text := values.dumps(one)) in same:
+                            continue
+                        same.add(text)
+                    done.append({"_trace": marks.get("_trace", []), "_source": job["node"]["id"], **one})
+                else:
+                    done.append({**marks, **one})
         return values.encode(done)
     given = _call(function, rows, ctx)
     done = [dict(row) for row in given or ()]

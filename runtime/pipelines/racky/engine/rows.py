@@ -96,17 +96,26 @@ def tell(doc: Mapping[str, Any], words: Iterable[Word], key: tuple[str, ...]) ->
     new: dict[str, Any] = {"row": dict(doc.get("row") or {}), "gone": dict(doc.get("gone") or {}), "trace": dict(doc.get("trace") or {})}
     for name in ("said", "under"):
         new[name] = {column: dict(each) for column, each in (doc.get(name) or {}).items()}
+    heard: dict[str, dict[str, Any]] = {}  # o que se ouviu de cada coluna e ainda não se pôs em ordem: uma vez no fim, e não a cada palavra
+
+    def settle() -> None:
+        for column, said in heard.items():
+            _show(new, column, said)
+        heard.clear()
     for word in words:
         if word.trace:
             new["trace"][word.source] = word.trace
         if word.deleted:
+            settle()
             _erase(new, word, key)
         elif _when(word.time) > _when(new["gone"].get(word.who, _NEVER)):
             for column, value in word.values.items():
                 if _when(word.time) >= _when(new["said"].get(column, {}).get(word.who, _NEVER)):
-                    said = _words(new, column) | {word.who: value}
+                    if column not in heard:
+                        heard[column] = _words(new, column)
+                    heard[column][word.who] = value
                     new["said"].setdefault(column, {})[word.who] = word.time
-                    _show(new, column, said)
+    settle()
     _forget(new)
     new["deleted"] = bool(new["gone"]) and not new["said"]
     new["from"] = {}

@@ -22,7 +22,7 @@ from racky.engine.kit import GRACE, KEEP, PIECE, Kit, day, digest, stamp
 from racky.engine.landing import joined, moment
 from racky.engine.match import Match, people
 from racky.engine.target import ROWS, Target
-from racky.engine.walk import nobody, orphans, record_of
+from racky.engine.walk import nobody, orphans, record_of, tables_only
 from racky.ports import ABSENT, Message
 
 if TYPE_CHECKING:
@@ -224,10 +224,10 @@ class Nodes:
         if self._kit.now() > shift.deadline:
             raise Trouble("stop", f'This did not finish in {node.timeout} seconds. Give it a longer "timeout", or "runs": "job".', mark="timeout")
         with self._engine.keep.shot() as (photo, kept):
-            made = self._engine.hands.call(node, node.kind, shift.deadline, batch=batch, keep=kept, **shift.job, **more) or {"types": {}, "rows": []}
+            made = self._engine.hands.call(node, node.kind, shift.deadline, batch=batch, keep=kept, once=tables_only(self._engine.pipeline, node), **shift.job, **more) or {"types": {}, "rows": []}
         shift.notes["photo"] = photo
         if photo and any(self._engine.pipeline.node(id).keep for id in self._engine.pipeline.upstream(node.id)):  # como em `Walk._together`
-            made = {**made, "rows": [{"_source": node.id, "_at": stamp(photo / 1000), **row} if "_source" not in row else row for row in made["rows"]]}
+            made = {**made, "rows": [{"_source": node.id, "_at": stamp(photo / 1000), **row} if row.get("_source", node.id) == node.id else row for row in made["rows"]]}
         return made
 
     def _match(self, shift: Shift, out: Output) -> None:

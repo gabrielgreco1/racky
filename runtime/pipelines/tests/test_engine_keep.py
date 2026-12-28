@@ -209,14 +209,21 @@ def together(rows, ctx):
 def each(row, ctx):
     return _line(row["order_id"], ctx, True)
 
+def every(row, ctx):
+    return [line for order in ctx.rows("shop") if (line := _line(order["order_id"], ctx, True))]
+
+def carried(row, ctx):
+    return [{**order, **line} for order in ctx.rows("shop") if (line := _line(order["order_id"], ctx, True))]
+
 def either(rows, ctx):
     return [_line(id, ctx, False) for id in dict.fromkeys(row["order_id"] for row in rows)]
 '''}
-        for name, left in (("together", ["3"]), ("each", ["3"]), ("either", ["2", "3"])):
+        for name, left in (("together", ["3"]), ("each", ["3"]), ("every", ["3"]), ("carried", ["3"]), ("either", ["2", "3"])):
             for mode in ("live", "runs"):
                 with self.subTest(name, mode=mode):
-                    nodes = [source("shop", tables=["orders"], keep=True), source("parcels", "shop", tables=["orders"], keep=True), step(name, "shop", "parcels"),
-                             box("orders", name, key=["order_id"])]
+                    nodes = [source("shop", tables=["orders"], keep=True), source("parcels", "shop", tables=["orders"], keep=True),
+                             *([source("prices", "shop", tables=["customers"], keep=True)] if name in ("every", "carried") else []),
+                             step(name, "shop", "parcels", *(["prices"] if name in ("every", "carried") else [])), box("orders", name, key=["order_id"])]
                     world = World(self, nodes, files=code, mode=mode)
                     for id in (1, 2, 3):
                         world.send("shop", {"id": id, "amount": "5.00"}, type="orders/create")
@@ -225,6 +232,9 @@ def either(rows, ctx):
                         world.send("parcels", {"id": id, "status": "sent"}, type="orders/create")
                         world.settle(120)
                     self.assertEqual(len(world.box.rows("orders")), 3)
+                    if name in ("every", "carried"):   # muitos preços refazem todos os pedidos
+                        world.send("prices", [{"id": id, "name": f"BK-{id}"} for id in range(5)], type="customers/update")
+                        world.settle(120)
                     for id in (1, 2):
                         world.send("shop", {"id": id}, type="orders/delete")
                         world.settle(120)
@@ -232,6 +242,18 @@ def either(rows, ctx):
                     world.send("shop", {"id": 2, "amount": "9.00"}, type="orders/create")
                     world.settle(120)
                     self.assertEqual({row["order_id"]: (row["amount"], row["status"]) for row in world.box.rows("orders")}["2"], ("9.00", "sent"))
+
+    def test_the_same_row_twice_is_one_in_a_table_and_two_messages(self):
+        """Cem preços refazem o mesmo pedido, e ele segue uma vez. Dois pedidos com o mesmo aviso são dois avisos."""
+        code = {"steps.py": "def one(row, ctx):\n    return [{'order_id': o['order_id'], 'names': str(len(ctx.rows('shop')))} for o in ctx.rows('shop')]\n"}
+        for how, many in (("merge", 3), ("append", 9)):
+            for mode in ("live", "runs"):
+                with self.subTest(how, mode=mode):
+                    key = {"key": ["order_id"]} if how == "merge" else {"how": "append"}
+                    world = World(self, [source("shop", tables=["orders"], keep=True), step("one", "shop"), box("orders", "one", **key)], files=code, mode=mode)
+                    world.send("shop", [{"id": id, "amount": "5.00"} for id in (1, 2, 3)], type="orders/create")
+                    world.settle(120)
+                    self.assertEqual((len(world.box.rows("orders")), world.incidents()), (many, {}))
 
     def test_deleted_twice_with_a_change_of_the_middle_that_comes_last(self):
         world = self.world(BOTH[1])

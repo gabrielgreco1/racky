@@ -83,11 +83,15 @@ class Landing:
                 if not (row.data.get("_deleted") and self._of_another(node, row.data, lost)):
                     row.fail(node, keyless(node, lost))
                 continue
-            said, record = _plain(row), row.record.partition(":")[2]
+            # O registro é o da linha que saiu: um preço que refaz os pedidos traz a marca da loja, e o registro de quem o acordou é o do preço
+            mine = row.record.startswith(f"{row.data.get('_source') or source}.{row.data.get('_table') or ''}:")
+            said, record = _plain(row), (record_of(self._engine.pipeline, row.data) or (row.record if mine else "")).partition(":")[2]
             key = row_key(said[column] for column in node.key)
             word = Word(row.data.get("_source") or source, row.data.get("_table") or "", moment(row.data, max(unit.at for unit in row.units)), said,
                         bool(row.data.get("_deleted")), row.units[0].trace, record if record != key else "", seen(row))
-            groups.setdefault(key, []).append((word, row))
+            told = groups.setdefault(key, [])
+            if not told or (told[-1][0].who, told[-1][0].time, told[-1][0].values) != (word.who, word.time, said) or word.deleted:   # cem preços refazem o mesmo pedido
+                told.append((word, row))
             if word.deleted and not row.late:
                 gone.append((key, word, row))
         alike = self._engine.keep.alike(node, node.key, {key for key, _, _ in gone}) if any(makers(row) for _, _, row in gone) else {}

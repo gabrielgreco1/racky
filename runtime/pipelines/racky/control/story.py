@@ -22,12 +22,12 @@ from racky import checks, clean, values
 from racky.engine import worker
 from racky.engine.core import STOPPED, Engine
 from racky.engine.kit import day, digest
+from racky.engine.walk import SEEN
 from racky.model import Connector, Node, Pipeline
 from racky.places import mac
 from racky.places.mac.sandbox import Sandboxed
 from racky.ports import Place
 
-SEEN = "racky-seen-"          # o destino que olha o que saiu de um nó
 READ = ("from", "decimal", "day_first", "excel", "unit", "fraction")   # como se lê um valor cru; o da história já está limpo
 ROUNDS, JUMP = 600, 30.0      # voltas da fila até desistir, e quantos segundos o relógio pula quando nada é para agora
 STEP = 60.0                   # segundos de verdade para cada pedaço de código

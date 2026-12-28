@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from racky.engine.core import Engine
 
 _One = TypeVar("_One")
+SEEN = "racky-seen-"  # o destino com que um teste olha o que saiu de um nó (`racky/control/story.py`)
 CHUNK = 100  # linhas por chamada de um passo
 
 
@@ -39,6 +40,7 @@ class Walk:
         self.matches: list[Match] = []
         self._using = contextlib.ExitStack()
         self._shot: tuple[int, dict[str, str]] | None = None
+        self._same = set[str]()  # o que um passo já fez neste caminho, com a mesma foto
 
     def run(self) -> None:
         order = self.pipeline.order()
@@ -133,8 +135,14 @@ class Walk:
         return self._kit.day(row.units[0].at)
 
     def _each(self, node: model.Node, rows: list[Row]) -> list[Row]:
-        made, many = [], collections.Counter[int]()
-        for data, at in self._engine.hands.step(node, [row.data for row in rows], self._deadline, day=self._day(rows[0]), keep=self._kept()[1]):
+        made, many, once = [], collections.Counter[int](), tables_only(self.pipeline, node)
+        for data, at in self._engine.hands.step(node, [row.data for row in rows], self._deadline, day=self._day(rows[0]), keep=self._kept()[1], once=once):
+            if data.get("_source") == node.id and "_at" not in data:  # como em `_together`; a atrasada fica com a hora dela, e não passa por cima
+                if once and not rows[at].late:
+                    if (text := digest(node.id, values.dumps(data), size=32)) in self._same:
+                        continue
+                    self._same.add(text)
+                data = {**data, "_at": rows[at].data["_at"] if rows[at].late and "_at" in rows[at].data else stamp(self._kept()[0] / 1000)}
             made.append(replace(rows[at], data=data, name=f"{rows[at].name}.{many[at]}" if many[at] else rows[at].name))
             many[at] += 1
         return made
@@ -186,6 +194,11 @@ class Walk:
             elif person:
                 done.append(replace(row, data={**row.data, into: person}))
         return done
+
+
+def tables_only(pipeline: model.Pipeline, node: model.Node) -> bool:
+    """O que sai daqui só chega a tabelas, onde a mesma linha duas vezes é uma? Duas mensagens iguais são duas."""
+    return not any(to.how == "append" and not to.id.startswith(SEEN) and node.id in pipeline.upstream(to.id) for to in pipeline.of("destination"))
 
 
 def orphans(engine: Engine, node: model.Node, gone: list[_One], data: Callable[[_One], Mapping[str, Any]]) -> Iterator[tuple[_One, dict[str, Any]]]:
