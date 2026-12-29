@@ -34,16 +34,16 @@ public struct AdapterContext: Sendable {
     public var newUUID: @Sendable () -> UUID
     /// Injeções por lançamento (Fatia 2+). `nil` na Fatia 1: o segmento `injected` fica vazio.
     public var injection: LaunchInjection?
-    /// Diz se uma conversa nativa com esse ID já existe em disco (Claude: transcript em `~/.claude/projects/*/<id>.jsonl`).
+    /// Diz se uma conversa nativa com esse ID já existe em disco (Claude: transcript em `projects/*/<id>.jsonl` da pasta em uso).
     /// Relançar com `--session-id` de um ID que já existe falha com "Session ID … is already in use"; nesse caso usa `--resume`.
-    public var conversationExists: @Sendable (String) -> Bool = { ClaudeTranscripts.exists(id: $0) }
+    public var conversationExists: @Sendable (String) -> Bool
 
     public init(
         executablePath: String, cwd: String, runID: UUID, terminalID: UUID, launchDirectory: URL,
         mode: LaunchMode = .automatic, environment: [String: String] = [:], newUUID: @escaping @Sendable () -> UUID = { UUID() },
-        injection: LaunchInjection? = nil
+        injection: LaunchInjection? = nil, conversationExists: @escaping @Sendable (String) -> Bool = { ClaudeTranscripts.exists(id: $0) }
     ) {
-        self.injection = injection
+        self.injection = injection; self.conversationExists = conversationExists
         self.executablePath = executablePath; self.cwd = cwd; self.runID = runID; self.terminalID = terminalID
         self.launchDirectory = launchDirectory; self.mode = mode; self.environment = environment; self.newUUID = newUUID
     }
@@ -157,9 +157,15 @@ enum AdapterKit {
 
 /// Transcripts do Claude Code por ID de sessão.
 public enum ClaudeTranscripts {
-    public static func exists(id: String, home: String = NSHomeDirectory()) -> Bool {
+    /// Pasta em que um `claude` com este env guarda as conversas: `CLAUDE_CONFIG_DIR` ou `~/.claude`.
+    public static func folder(environment: [String: String]) -> String {
+        if let own = environment[AccountKind.claude.environmentVariable], own.hasPrefix("/") { return own }
+        return ((environment["HOME"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? NSHomeDirectory()) as NSString).appendingPathComponent(".claude")
+    }
+
+    public static func exists(id: String, folder: String = folder(environment: [:])) -> Bool {
         guard !id.isEmpty, !id.contains("/") else { return false }
-        let root = (home as NSString).appendingPathComponent(".claude/projects")
+        let root = (folder as NSString).appendingPathComponent("projects")
         guard let dirs = try? FileManager.default.contentsOfDirectory(atPath: root) else { return false }
         for dir in dirs where FileManager.default.fileExists(atPath: "\(root)/\(dir)/\(id).jsonl") { return true }
         return false

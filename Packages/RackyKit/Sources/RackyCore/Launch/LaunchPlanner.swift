@@ -49,14 +49,16 @@ public struct LaunchPlanInput: Sendable {
     public var appSocketPath: String
     /// Conteúdo das injeções por lançamento. Só vale quando `slice >= .slice2` (feature flag de fatia).
     public var injection: LaunchInjection?
+    /// Conta escolhida para este lançamento. `nil` = sem escolha: o env de login segue como veio.
+    public var account: LaunchAccount?
 
     public init(
         spec: LaunchSpec, terminalID: UUID, runID: UUID, cwd: String, projectID: UUID? = nil, terminalAddDirs: [String] = [],
         catalog: ProfileCatalog = ProfileCatalog(), executablePath: String, capabilities: CLICapabilities? = nil,
         loginEnvironment: [String: String], launchDirectory: URL, mode: LaunchMode = .automatic, slice: LaunchSlice = .slice1,
-        appVersion: String = "0.0.0", appSocketPath: String, injection: LaunchInjection? = nil
+        appVersion: String = "0.0.0", appSocketPath: String, injection: LaunchInjection? = nil, account: LaunchAccount? = nil
     ) {
-        self.injection = injection
+        self.injection = injection; self.account = account
         self.spec = spec; self.terminalID = terminalID; self.runID = runID; self.cwd = cwd; self.projectID = projectID
         self.terminalAddDirs = terminalAddDirs; self.catalog = catalog; self.executablePath = executablePath
         self.capabilities = capabilities; self.loginEnvironment = loginEnvironment; self.launchDirectory = launchDirectory
@@ -76,10 +78,16 @@ public enum LaunchPlanner {
         var mode = input.mode
         if mode == .automatic, let resumeOf = spec.resumeOf, !resumeOf.isEmpty { mode = .resume(nativeID: resumeOf) }
 
+        // Um perfil (ou o spec) que já aponta a pasta vence a conta; aí a sessão não é de conta nenhuma.
+        let account = input.account.flatMap { launch.env[$0.variable] == nil ? $0 : nil }
+        let login = account?.applied(to: input.loginEnvironment) ?? input.loginEnvironment
+        let claudeFolder = ClaudeTranscripts.folder(environment: login.merging(launch.env) { _, new in new })
+
         let context = AdapterContext(
             executablePath: input.executablePath, cwd: input.cwd, runID: input.runID, terminalID: input.terminalID,
-            launchDirectory: input.launchDirectory, mode: mode, environment: input.loginEnvironment, newUUID: newUUID,
-            injection: input.slice >= .slice2 ? input.injection : nil
+            launchDirectory: input.launchDirectory, mode: mode, environment: login, newUUID: newUUID,
+            injection: input.slice >= .slice2 ? input.injection : nil,
+            conversationExists: { ClaudeTranscripts.exists(id: $0, folder: claudeFolder) }
         )
         let capabilities = input.capabilities ?? CLICapabilities.baseline(for: adapter)
         let output = try adapter.build(launch, context: context, capabilities: capabilities)
@@ -89,7 +97,7 @@ public enum LaunchPlanner {
         let composer = LaunchEnvironmentComposer(appVersion: input.appVersion, appSocketPath: input.appSocketPath)
         // Env por lançamento do Claude (CS-325: limite de subagentes; CS-310: agent teams desligado, sem a variável do shell de login).
         let claudeInjection = (spec.provider == .claude && input.slice >= .slice2) ? input.injection : nil
-        var captured = input.loginEnvironment
+        var captured = login
         for name in claudeInjection?.claudeUnsetEnvironment ?? [] { captured[name] = nil }
         let composed = composer.compose(
             captured: captured, terminalID: input.terminalID, runID: input.runID,
@@ -98,6 +106,7 @@ public enum LaunchPlanner {
 
         var updated = spec
         updated.profileID = profile?.id ?? spec.profileID
+        if input.account != nil { updated.accountID = account?.id }
         if let id = output.nativeConversationID, spec.provider == .claude || spec.provider == .codex || spec.provider == .opencode {
             if case .resume = mode { updated.resumeOf = id } else { updated.nativeSessionID = id }
         }

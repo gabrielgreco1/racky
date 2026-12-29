@@ -125,13 +125,14 @@ public enum RestorePlanner {
         return (spec, .continueLast)
     }
 
-    /// Spec do Start Fresh: mesma configuração, conversa nova (sem ID e sem prompt).
+    /// Spec do Start Fresh: mesma configuração, conversa nova (sem ID, sem prompt e na conta que vale agora).
     public static func startFresh(_ terminal: Terminal) -> LaunchSpec {
         var spec = terminal.launchSpec
         spec.initialPrompt = nil
         spec.initialPromptFile = nil
         spec.nativeSessionID = nil
         spec.resumeOf = nil
+        spec.accountID = nil
         return spec
     }
 
