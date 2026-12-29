@@ -55,6 +55,8 @@ public enum LaunchEvent: Sendable, Equatable {
 /// Falhas do lançamento mostradas no estado "Couldn't start" (03 §4.6).
 public enum LaunchFailure: Error, Sendable, Equatable {
     case daemonUnavailable
+    /// O `rackyd` não está dentro deste app: tentar de novo não resolve.
+    case incompleteApp
     case cliNotFound(String)
     case plan(String)
     case workspace(String)
@@ -66,6 +68,7 @@ extension LaunchFailure: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .daemonUnavailable: "The background service isn't running."
+        case .incompleteApp: "This copy of Racky is incomplete. Quit it, download Racky again and open the one in Applications."
         case .cliNotFound(let name): "\(name) isn't installed or isn't on your PATH."
         case .plan(let detail), .workspace(let detail), .spawn(let detail): detail
         case .cancelled: "Launch cancelled."
@@ -76,7 +79,7 @@ extension LaunchFailure: LocalizedError {
     public var step: LaunchStepKey {
         switch self {
         case .cliNotFound: .cliResolve
-        case .daemonUnavailable, .spawn, .cancelled: .ptySpawn
+        case .daemonUnavailable, .incompleteApp, .spawn, .cancelled: .ptySpawn
         case .plan: .launchConfig
         case .workspace: .gitWorktree
         }
@@ -202,6 +205,8 @@ public actor LaunchCoordinator {
         public var pipeline: (@Sendable @concurrent (PipelineLaunch, TerminalProvider, _ login: [String: String]) async throws -> PipelineInjection)?
         /// O `racky` deste app: a pasta dele entra no fim do `PATH` de todo terminal.
         public var helperPath: String?
+        /// Falta o `rackyd` neste app (uma cópia do meio de um build, um download cortado).
+        public var isIncomplete: @Sendable () -> Bool = { false }
 
         public init(
             launchRoot: URL, appSocketPath: String, appVersion: String = "0.1.0",
@@ -361,7 +366,7 @@ public actor LaunchCoordinator {
 
             // Daemon.
             emit(.ptySpawn, .running)
-            guard await daemon.connect() else { throw LaunchFailure.daemonUnavailable }
+            guard await daemon.connect() else { throw configuration.isIncomplete() ? LaunchFailure.incompleteApp : .daemonUnavailable }
             var openCodeBefore: [OpenCodeSession] = []
             if case .openCodeSessionList(let cwd) = plan.capture {
                 openCodeBefore = await configuration.capturer.snapshotOpenCode(executable: executable, environment: plan.environment, cwd: cwd)

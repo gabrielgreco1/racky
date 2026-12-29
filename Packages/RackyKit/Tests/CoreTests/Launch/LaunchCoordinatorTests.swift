@@ -45,15 +45,15 @@ final class EventLog: @unchecked Sendable {  // SAFETY: estado sob `lock`.
 
 @Suite struct LaunchCoordinatorTests {
     private func makeCoordinator(
-        gateway: FakeGateway, executables: [String: String] = ["claude": "/usr/local/bin/claude", "zsh": "/bin/zsh"]
+        gateway: FakeGateway, executables: [String: String] = ["claude": "/usr/local/bin/claude", "zsh": "/bin/zsh"], isIncomplete: Bool = false
     ) -> LaunchCoordinator {
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lc-\(UUID().uuidString)", isDirectory: true)
-        return LaunchCoordinator(
-            daemon: gateway,
-            configuration: .init(
-                launchRoot: root, appSocketPath: "/tmp/app.sock",
-                loginEnvironment: { ["PATH": "/usr/bin:/bin", "HOME": "/Users/example", "SHELL": "/bin/zsh"] },
-                resolveExecutable: { name, _ in executables[name] }))
+        var setup = LaunchCoordinator.Configuration(
+            launchRoot: root, appSocketPath: "/tmp/app.sock",
+            loginEnvironment: { ["PATH": "/usr/bin:/bin", "HOME": "/Users/example", "SHELL": "/bin/zsh"] },
+            resolveExecutable: { name, _ in executables[name] })
+        setup.isIncomplete = { isIncomplete }
+        return LaunchCoordinator(daemon: gateway, configuration: setup)
     }
 
     private func job(_ spec: LaunchSpec, workspace: LaunchWorkspaceStep? = nil) -> LaunchJob {
@@ -127,6 +127,16 @@ final class EventLog: @unchecked Sendable {  // SAFETY: estado sob `lock`.
             _ = try await coordinator.launch(request, onEvent: log.add)
         }
         #expect(log.status(of: .ptySpawn) == [.running, .failed])
+    }
+
+    /// O dono abriu uma cópia do meio de um build, sem o `rackyd`: "isn't running" e "Try Again" não diziam nada.
+    @Test func anAppWithoutItsServiceSaysSo() async {
+        let gateway = FakeGateway()
+        gateway.configure { $0.connected = false }
+        let coordinator = makeCoordinator(gateway: gateway, isIncomplete: true)
+        let request = job(LaunchSpec(provider: .shell))
+        await #expect(throws: LaunchFailure.incompleteApp) { _ = try await coordinator.launch(request, onEvent: { _ in }) }
+        #expect(LaunchFailure.incompleteApp.errorDescription?.contains("incomplete") == true)
     }
 
     @Test func daemonUnavailableFails() async {

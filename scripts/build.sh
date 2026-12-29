@@ -29,6 +29,7 @@ OUT="${RACKY_BUILD_DIR:-$ROOT/build/Racky}"
 APP="$OUT/Racky.app"
 DD="$OUT/DerivedData"
 IDENT_NAME="${RACKY_SIGN_IDENTITY:-Racky Local Signing}"
+LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 cd "$ROOT"
 
 # A Geist é gitignored e vem do bootstrap: num clone novo ela não existe e o app sairia, sem erro nenhum, com a fonte do sistema.
@@ -88,7 +89,9 @@ done
 BIN="$(swift build -c release --package-path Packages/RackyKit --show-bin-path)"
 
 rm -rf "$APP"
-ditto "$DD/Build/Products/Release/Racky.app" "$APP"
+# Move, não copia: a do xcodebuild não tem o rackyd, e o macOS abre pelo nome qualquer Racky.app que achar no disco.
+"$LSREG" -u "$DD/Build/Products/Release/Racky.app" >/dev/null 2>&1 || true
+mv "$DD/Build/Products/Release/Racky.app" "$APP"
 # APFS é case-insensitive: o executável do app ("Racky") colidiria com o helper "racky" em Contents/MacOS; o helper vive em Contents/Helpers.
 mkdir -p "$APP/Contents/Helpers"
 [ ! -e "$APP/Contents/Helpers/racky" ] || fail "Contents/Helpers/racky já existe antes de embutir o helper"
@@ -164,9 +167,5 @@ done
 codesign -dv "$APP" 2>&1 | grep -E 'flags=|Identifier=' || true
 # O Dock guarda o ícone por caminho: sem re-registrar, um bundle reconstruído no mesmo lugar aparece com o ícone genérico.
 touch "$APP"
-LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 "$LSREG" -f "$APP" >/dev/null 2>&1 || true
-# A cópia intermediária do xcodebuild tem o mesmo bundle id: sem tirá-la do LaunchServices, o Dock pode abrir ela (fora do lugar,
-# sem achar o daemon: "The background service isn't running").
-"$LSREG" -u "$DD/Build/Products/Release/Racky.app" >/dev/null 2>&1 || true
 echo "build: OK -> $APP"

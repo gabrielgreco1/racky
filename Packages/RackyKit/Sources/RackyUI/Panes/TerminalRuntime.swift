@@ -265,6 +265,8 @@ final class TerminalRuntime {
         }
     }
 
+    private var daemonExecutable: URL? { configuration.daemonExecutable ?? ChildDaemon.defaultExecutable() }
+
     private func respawnDaemon() {
         guard !quitting else { return }
         if hostMode.isLaunchAgent, let host = configuration.backgroundAgent {
@@ -276,7 +278,7 @@ final class TerminalRuntime {
             }
             return
         }
-        guard let exe = configuration.daemonExecutable ?? ChildDaemon.defaultExecutable() else { return }
+        guard let exe = daemonExecutable else { return }
         do { try daemon.start(executable: exe, idleExitSeconds: 60, exitWithParent: configuration.daemonFollowsApp) } catch { log.error("daemon respawn failed: \(error)") }
     }
 
@@ -306,8 +308,12 @@ final class TerminalRuntime {
             startMonitor()
             return true
         }
-        if let exe = configuration.daemonExecutable ?? ChildDaemon.defaultExecutable() {
+        if let exe = daemonExecutable {
             do { try daemon.start(executable: exe, idleExitSeconds: 60, exitWithParent: configuration.daemonFollowsApp) } catch { log.error("daemon start failed: \(error)") }
+        }
+        guard ChildDaemon.isThere(daemonExecutable) else {
+            setConnection(.unavailable)
+            return false
         }
         for _ in 0 ..< 100 {
             if (try? await client.start()) != nil {
@@ -415,6 +421,7 @@ final class TerminalRuntime {
             sessionLibrary: configuration.sessionLibrary)
         setup.pipeline = configuration.pipeline
         setup.helperPath = configuration.helperPath
+        setup.isIncomplete = { [exe = daemonExecutable] in !ChildDaemon.isThere(exe) }
         return LaunchCoordinator(daemon: gateway, configuration: setup)
     }()
 

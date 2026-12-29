@@ -54,7 +54,13 @@ public struct ClaudeAdapter: ProviderAdapter {
         switch context.mode {
         case .resume(let id):
             resuming = true
-            if capabilities.supports("--resume") { identity = ["--resume", id]; nativeID = id }
+            if capabilities.supports("--session-id"), ClaudeTranscripts.neverStarted(id: id, environment: context.environment.merging(launch.env) { _, new in new }) {
+                // "Restart to apply" antes da primeira mensagem: o Claude só grava a conversa quando alguém fala, e `--resume` saía com
+                // "No conversation found". Abre de novo com o mesmo ID.
+                identity = ["--session-id", id]
+                nativeID = id
+                capture = .assigned(id)
+            } else if capabilities.supports("--resume") { identity = ["--resume", id]; nativeID = id }
             else { warnings.append(AdapterKit.unsupported("--resume", adapter: self, field: "Resume")) }
         case .continueLast:
             resuming = true
