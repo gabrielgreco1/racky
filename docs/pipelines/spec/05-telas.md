@@ -95,7 +95,7 @@ faixa só, "This Mac", e é por `places` que se muda para uma nuvem. As duas vis
 | `service` | duas peças da nuvem numa caixa | `rows`: [{mark, title, text, tone}] ligadas por um risco vertical |
 | `ghost` | "Add an app", "Add a step" | `title`, `action` |
 
-`state`: `idle` (apagado) · `waiting` · `running` · `ok` · `failed` · `fixing` · `needs_you` · `building` · `new` · `paused`.
+`state`: `idle` (a 45 %, na cor dele) · `waiting` · `running` · `ok` · `failed` · `fixing` · `needs_you` · `building` · `new` · `paused`.
 | state | ponto | borda | pé |
 |---|---|---|---|
 | waiting | anel cinza | mais escura | tom 3 |
@@ -193,7 +193,7 @@ primeiro · conserto que entrou no ar sozinho = Fix por último, com "Live since
 - `user` e `say` vêm da conversa de verdade com o agente (só o pedido da pessoa, nunca o cabeçalho que o serviço pôs); `step` são fatos do serviço e os `racky pipeline note` dos agentes.
 - `needs`: até 3 cartões e "2 more". Serve para login, nuvem e agente parado: "Claude is asking something", botão "Answer", que abre a sessão.
 - `questions`: texto, opções em botões (a primeira é a do agente, marcada "Claude's choice") e um campo. Responder = `answer {question, text}`. Respondida, vira uma linha.
-- Etapas, que são fatos do SERVIÇO: `docs` 0.15 · `sign-in` 0.5 · `code` 0.65 · `sample test` 0.75 · `real test` 0.85 · pronto 1. Parada: "Stopped. Ask Claude to continue."
+- Etapas, que são fatos do SERVIÇO: `docs` 0.15 · `sign-in` 0.5 · `code` 0.65 · `sample test` 0.75 · `real test` 1, e a parte está pronta. As prontas ficam na lista, com a barra cheia, até a última terminar. Parada: "Stopped. Ask Claude to continue."
 
 ## BuildDoc (`GET /api/pipelines/<name>/build`), para "Watch it being built"
 `{"seconds": 14, "frames": [{"t": 1.3, "nodes": {"stripe": {"state", "progress", "by"}}, "message": Message | null, "badge": {...} | null}]}` montado do registro real da

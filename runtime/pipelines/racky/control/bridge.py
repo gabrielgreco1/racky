@@ -84,6 +84,7 @@ OPS: dict[str, Op] = {
                         by("state", {"working": born, "asks": born, "failed": {"text": text}})),
     "session.tell": Op({"session": session, "text": text}, {"how": one_of("typed", "resumed", "waits")}),     # `waits`: terminal ocupado, nada escrito; `session/<id>` diz quando ficar livre
     "session.show": Op({"session": session}, nothing),
+    "session.trust": Op({"session": session}, nothing),                                                     # a pessoa disse que o agente pode trabalhar na pasta
     "session.end": Op({"session": session}, nothing),                                                       # só a que o serviço criou
 
     # O terminal espelhado

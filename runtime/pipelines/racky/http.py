@@ -98,6 +98,11 @@ def near(host: str) -> bool:
     return os.environ.get("RACKY_CONTROL_DEV") == "1" and host.partition(":")[0].lower().endswith(".localhost")
 
 
+def place(host: str) -> str:
+    """Onde procurar este nome: até o macOS 15, `*.localhost` não leva a lugar nenhum."""
+    return "127.0.0.1" if near(host) else host
+
+
 def without_query(url: str) -> str:
     parts = urllib.parse.urlsplit(url)
     host = parts.hostname or ""
@@ -158,7 +163,7 @@ def dial(host: str, port: int, timeout: float = 20.0) -> socket.socket:
     """Uma conexão crua (banco, e-mail), passando pelo intermediário quando existe um."""
     through = proxy()
     if not through:
-        return socket.create_connection((host, port), timeout)
+        return socket.create_connection((place(host), port), timeout)
     connection = http.client.HTTPConnection(*through, timeout=timeout)
     connection.response_class = _Exact
     connection.set_tunnel(host, port)

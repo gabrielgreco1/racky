@@ -13,7 +13,7 @@ from typing import Any
 
 from racky import model
 from racky.connect import standard
-from racky.control import words
+from racky.control import named, words
 from racky.control.look import Look
 from racky.engine.hold import LIMIT
 from racky.model import Node
@@ -53,13 +53,18 @@ def icon(name: str) -> Doc:
 
 
 def mark(look: Look, node: Node) -> Doc:
-    """O logo do app deste nó; um passo é Python, uma conferência é um escudo. Conector novo sem logo oficial mostra as iniciais."""
+    """O logo do app deste nó; um passo é Python, uma conferência é um escudo. Conector sem logo ainda usa o do site que a pessoa citou, e um sem
+    nenhum mostra as iniciais."""
     app = connector(look, node)
-    if app is None:
+    if app is None and node.kind != "source":
         return icon("shield") if node.kind == "check" else logo("python")
-    if app.logo in ("logo.svg", "logo.png"):
+    if app and app.logo in ("logo.svg", "logo.png"):
         return logo(f"@{look.name}/{app.app}")
-    return logo(app.logo) if app.logo in standard.brands() else {"letters": words.initials(app.title)}
+    if app and app.logo in standard.brands():
+        return logo(app.logo)
+    if one := named.like(look.named, app.app if app else node.connector or node.id.replace("-", "_"), app.hosts if app else ()):
+        return named.mark(look.name, one, standard.brands())
+    return {"letters": words.initials(app.title if app else node.title)}
 
 
 def connector(look: Look, node: Node) -> model.Connector | None:
@@ -67,6 +72,12 @@ def connector(look: Look, node: Node) -> model.Connector | None:
         if pipeline and node.connector in pipeline.connectors:
             return pipeline.connectors[node.connector]
     return None
+
+
+def making(look: Look) -> str:
+    """O que o agente faz antes de haver desenho; vazio quando não há agente nenhum nisto."""
+    state = look.session["state"] if look.session and not look.nodes else ""
+    return {"starting": f"Opening {CODES.get(look.link.agent, 'Claude Code')}", "working": "Reading your request", "asks": "Waiting for you"}.get(state, "")
 
 
 def color(mark: Mapping[str, str]) -> str:
@@ -214,12 +225,16 @@ def _agreed(look: Look, stage: Any) -> bool:
 
 def _built(look: Look, node: Node) -> State:
     stage = look.stages.get(node.id)
+    if stage is None and node.kind == "source" and (app := connector(look, node)) and app.ours and not any(node.id in one.nodes for one in look.missing):
+        return State("waiting", "Ready")                 # veio com o Racky e o login já está feito: não há o que construir
     if stage is None or stage.name == "ready":
         return State("idle")
     if stage.name == "stopped":
         return State("paused", words.short(stage.text, 60) or "Stopped", "warn")
     if stage.name in TESTED and look.plan and look.plan.state == "open":   # um passo só tem o teste com exemplos
         return State("waiting", "Tested, waits for you")
+    if stage.done:
+        return State("waiting", "Ready")
     return State("building", STAGES.get(stage.name, "Being built"), "ai")
 
 
@@ -272,7 +287,7 @@ def connected(look: Look) -> tuple[int, int]:
 def _signed(look: Look, node: Node) -> bool:
     """O que não pede login (um site aberto) está ligado quando fica pronto."""
     stage = look.stages.get(node.id)
-    return not any(node.id in one.nodes for one in look.missing) if node.connection else stage is not None and stage.name == "ready"
+    return not any(node.id in one.nodes for one in look.missing) if node.connection else stage is not None and (stage.done or stage.name == "ready")
 
 
 def joined(look: Look, node: Node) -> bool:

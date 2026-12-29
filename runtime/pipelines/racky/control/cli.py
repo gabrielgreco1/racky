@@ -22,7 +22,7 @@ from typing import Any
 
 from racky import model, values
 from racky.connect import standard
-from racky.control import codes, guide, look, store, words
+from racky.control import codes, guide, look, named, store, words
 from racky.control.gate import Refused, Who
 from racky.control.jobs import PATIENCE
 from racky.control.look import Look
@@ -712,6 +712,19 @@ class Cli:
         report = self._wait(f"site:{name}:{node.id}:{address}", lambda: self.parts.computers.site(name, node.id, address), "Still opening the page.")
         return Answer(f"{OUTSIDE}\n{report.text}", 0 if report.ok else 1, _reported(report))
 
+    def found(self, call: Call) -> Answer:
+        """A tela mostra de onde os dados vêm antes de existir desenho."""
+        name, those = self._name(call), []
+        for word in call.words:
+            if one := named.library().get(word.lower()) or next(iter(named.find(word if "://" in word else f"https://{word}")), None):
+                those.append(one)
+            else:
+                raise Wrong(f"{words.short(word, 60)} is not the address of a site, nor an app of racky pipeline apps. Example: racky pipeline found "
+                            "https://news.example.com shopify")
+        new = self.parts.apps.found(name, those)
+        return Answer(f"On the person's screen: {words.listed([one.title for one in new] or [one.title for one in those])}. Racky gets the logos.",
+                      data={"apps": [one.app for one in those]})
+
     def logo(self, call: Call) -> Answer:
         name, app, address = self._name(call), call.words[0], call["--from"]
         if not address:
@@ -1143,6 +1156,8 @@ COMMANDS: dict[str, Command] = {
                                 least=1),
     "site": Command(Cli.site, "site <node> <address>", "Opens a page of the site with the person's sign-in and lists the requests that brought data.",
                     "site shipments https://portal.example.com/shipments", least=2, most=2),
+    "found": Command(Cli.found, "found <address or app> ...", "Shows on the screen where the data comes from, with the logos, before anything is drawn.",
+                     "found https://news.example.com shopify", least=1, most=12),
     "logo": Command(Cli.logo, "logo <app> --from <address>", "Brings the official logo from the brand's own site.",
                     "logo carrier --from https://carrier.example/press/logo.svg", {"--from": "an address"}, 1),
     "note": Command(Cli.note, 'note "<title>" [--text "<text>"] [--app <node>] [--stage docs|failed] [--idea]',

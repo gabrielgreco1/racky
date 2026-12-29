@@ -50,7 +50,7 @@ Leitura e conferência: `racky/model.py`. Quem roda o código: `racky/engine/wor
   consertar ver (`06-servico.md`, "Conserto"). `connector new --site <endereço>` já põe ali o endereço dado.
 - `built`: só nos conectores que vêm com o Racky. Num conector do pipeline o `check` recusa o campo: "testado" é fato do serviço, guardado no estado e ligado ao resumo da pasta.
 - `logo`: id de `brands.json`, ou `logo.svg`/`logo.png` (até 200 KB) na pasta. Num conector do pipeline ele só entra por `racky pipeline logo <app> --from <url>`, que grava
-  `"logo": {"file", "from", "sha256"}`; arquivo com outro resumo é recusado: "A logo is never drawn. Run racky pipeline logo." Sem logo oficial: a tela mostra as
+  `"logo": {"file", "from", "sha256"}`; arquivo com outro resumo é recusado: "A logo is never drawn. Run racky pipeline logo." De um site, o Racky busca o ícone que a própria página declara, já no pedido da pessoa (`named.py`, `icons.py`). Sem logo oficial: a tela mostra as
   iniciais e fica um aviso, não um erro. Logo de marca (id) num conector do pipeline só vale se os `hosts` são daquela marca (`hosts` em `brands.json`).
 
 ## `connector.py`

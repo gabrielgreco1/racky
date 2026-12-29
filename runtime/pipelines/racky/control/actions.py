@@ -330,6 +330,14 @@ class Actions:
     def _ask(self, name: str, args: Doc, who: Who) -> None:
         self._parts.agents.say(name, _text(args, "text", 20_000))
 
+    def _trust(self, name: str, args: Doc, who: Who) -> None:
+        """O sim da pessoa à pergunta do agente sobre a pasta. Só para uma sessão deste pipeline, que é a que está na tela."""
+        session = _text(args, "session")
+        now = self._parts.agents.state(name)
+        if not now or now["session"] != session or now["state"] != "asks":
+            raise Problem("Nobody is asking this any more.", 409)
+        self._parts.bridge.ask("session.trust", {"session": session})
+
     def _question(self, name: str, args: Doc, who: Who) -> None:
         options = args.get("options") or []
         if not isinstance(options, list) or len(options) > 6 or not all(isinstance(one, str) and 0 < len(one) <= 200 for one in options):
@@ -399,6 +407,7 @@ TABLE: dict[str, _Act] = {
     "auto_fix": _Act(Actions._auto_fix, keeps=None), "rollback": _Act(Actions._rollback, keeps=None),
     "move": _Act(Actions._move, keeps=None), "settings.save": _Act(Actions._settings, True, None),
     "add": _Act(Actions._add, False, ("app", "idea", "after")), "connector.build": _Act(Actions._build_connector), "ask": _Act(Actions._ask, keeps=None),
+    "session.trust": _Act(Actions._trust),
     "question": _Act(Actions._question, True, ("node",)), "answer": _Act(Actions._answer, False, ("question",)), "fix.start": _Act(Actions._fix, False, ("incident",)),
     "ui.open_file": _Act(Actions._open_file, keeps=None),
     "sign_in": _Act(Actions._sign_in, True, ("provider", "connection", "node")), "notice.seen": _Act(Actions._seen, keeps=None)}

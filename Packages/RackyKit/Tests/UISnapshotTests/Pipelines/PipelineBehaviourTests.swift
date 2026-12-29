@@ -46,6 +46,14 @@ struct PipelineBehaviourTests {
         #expect(screen.controller.busy.isEmpty)
     }
 
+    @Test func answerOpensTheConversationOfTheAgent() async throws {
+        let (screen, _, service) = try screen("hotel-prices.review")
+        var opened: [String] = []
+        screen.controller.showSession = { opened.append($0) }
+        _ = try await screen.registry.perform(.pipelinesDo, try command(#"{"id": "ui.open", "label": "Answer", "args": {"topic": "chat/s-1"}}"#, .pipeline("hotel-prices")))
+        #expect(opened == ["s-1"] && service.asked.isEmpty)
+    }
+
     @Test func aRefusalIsTheSentenceOfTheService() async throws {
         let (screen, _, service) = try screen("hotel-prices.review")
         service.answer = .failure(PipelineProblem(.refused(status: 409), text: "A run is going. Wait for it, or stop it."))
@@ -80,7 +88,7 @@ struct PipelineBehaviourTests {
     @Test func aTestingAgentCannotApprove() async throws {
         let (screen, _, service) = try screen("hotel-prices.where")
         screen.controller.refusesApprovals = true
-        for id in ["plan.approve", "fix.approve", "auto_fix"] {
+        for id in ["plan.approve", "fix.approve", "auto_fix", "session.trust"] {
             await #expect(throws: ActionError.self) {
                 _ = try await screen.registry.perform(.pipelinesDo, try command(#"{"id": "\#(id)", "label": "Approve"}"#, .pipeline("hotel-prices")))
             }

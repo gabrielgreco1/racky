@@ -67,6 +67,6 @@ export function Node(node, kind, {chosen, stop, held, x, y, on}) {
       "aria-pressed": ["ghost", "service"].includes(node.shape) && kind !== "where" ? null : String(chosen),
     class: `node ${node.shape} is-${node.state} ${node.drag ? "drags" : ""} ${held ? "held" : ""} ${slim ? "slim" : ""}`, tabindex: stop ? "0" : "-1", on,
     style: {left: `${x}px`, top: `${y}px`, width: `${node.w}px`, height: `${node.h}px`,
-      ...(node.progress != null ? {"--turn": `${Math.round(node.progress * 360)}deg`, "--done": node.progress} : {})},
+      ...(node.progress != null ? {"--turn": `${Math.round(node.progress * 360)}deg`} : {})},
   }, shapes[node.shape](node, kind));
 }

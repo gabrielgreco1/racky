@@ -54,6 +54,10 @@ public protocol PipelineSessionHost: AnyObject, Sendable {
     /// Retoma a conversa de um terminal fechado com o recado como argumento.
     func resume(_ id: String, with text: String)
     func show(_ id: String) -> Bool
+    /// O agente está parado perguntando se a pasta é de confiança.
+    func asksTrust(_ id: String) async -> Bool
+    /// A pessoa disse sim. `false` = a pergunta já não estava lá.
+    func trust(_ id: String) async -> Bool
     func end(_ id: String) async
 }
 
@@ -80,6 +84,8 @@ public final class PipelineSessions: PipelineBridgePart {
     private var round = 0
     /// Abriram e não deram sinal: quase sempre o agente está perguntando algo que só o terminal mostra.
     private var silent: Set<String> = []
+    /// Destes já se sabe o que é: a pergunta se a pasta é de confiança, que a pessoa responde no Racky.
+    private var trusting: Set<String> = []
     /// O serviço guarda um recado para estes terminais. O texto diz à pessoa o que o segura.
     private var held: [String: String] = [:]
     /// Um recado por vez em cada terminal.
@@ -104,6 +110,15 @@ public final class PipelineSessions: PipelineBridgePart {
         case .sessionStart(let start): return await begin(start)
         case .sessionTell(let session, let text): return await queue(session, text)
         case .sessionShow(let session): return host?.show(session.lowercased()) == true ? .done() : Self.lost
+        case .sessionTrust(let session):
+            let id = session.lowercased()
+            guard let look = host?.look(id) else { return Self.lost }
+            guard look.ours else { return .failed("This session is yours. Answer it in its terminal.") }
+            let said = await host?.trust(id) == true
+            trusting.remove(id)
+            if said { silent.remove(id) }
+            changed()
+            return .done()
         case .sessionEnd(let session):
             let id = session.lowercased()
             guard let look = host?.look(id) else { return .done() }  // já não existe: era isso que se queria
@@ -139,7 +154,7 @@ public final class PipelineSessions: PipelineBridgePart {
         guard isHeard else { return }
         let looks = host?.looks() ?? [:]
         for (id, look) in looks {
-            if look.state != .starting { silent.remove(id) }
+            if look.state != .starting { silent.remove(id); trusting.remove(id) }
             let state = said(id, look), last = told[id]
             guard last != state else { continue }
             told[id] = state
@@ -153,6 +168,7 @@ public final class PipelineSessions: PipelineBridgePart {
             told[id] = nil
             held[id] = nil
             silent.remove(id)
+            trusting.remove(id)
             if last.state != .ended { pushes.yield(.session(id, .init(state: .ended, text: "", said: last.said, terminal: id))) }
         }
     }
@@ -160,9 +176,11 @@ public final class PipelineSessions: PipelineBridgePart {
     private func said(_ id: String, _ look: PipelineSessionLook) -> BridgePush.SessionState {
         if let why = held[id], look.live { return .init(state: .asks, text: why, said: look.said, terminal: id) }
         let waits = look.state == .asks || silent.contains(id) && look.state == .starting
-        return .init(state: waits ? .asks : look.state, text: waits ? Self.waiting(look.agent) : look.text, said: look.said, terminal: id)
+        return .init(state: waits ? .asks : look.state, text: waits ? trusting.contains(id) ? Self.trust(look.agent) : Self.waiting(look.agent) : look.text, said: look.said, terminal: id)
     }
 
+    /// O serviço conhece esta frase pelo fim, e põe ao lado dela o botão que manda `session.trust`.
+    static func trust(_ agent: String) -> String { "\(agent) asks if it can work in this folder" }
     static func waiting(_ agent: String) -> String { "\(agent) is waiting for you" }
     /// No Racky, a conversa de uma sessão é o terminal dela.
     static func open(_ id: String) -> DocAction { DocAction(id: "ui.open", label: "Open the session", args: ["topic": .text("chat/\(id)")]) }
@@ -181,14 +199,26 @@ public final class PipelineSessions: PipelineBridgePart {
         case .failed?, .ended?, nil: return .sessionFailed(look.map { $0.text.isEmpty ? "\($0.agent) closed before it began." : $0.text } ?? "The session was closed before it began.")
         case .working?: return .session(id, terminal: id, state: .working)
         case .idle? where look?.said.isEmpty == false: return .session(id, terminal: id, state: .working)  // já respondeu: o aviso que veio antes diz o resto
-        case .asks?, .starting?, .idle?: return .session(id, terminal: id, state: .asks, text: Self.waiting(look?.agent ?? "The agent"))
+        case .asks?, .starting?, .idle?:
+            let agent = look?.agent ?? "The agent"
+            return .session(id, terminal: id, state: .asks, text: trusting.contains(id) ? Self.trust(agent) : Self.waiting(agent))
         }
     }
 
     /// Espera o agente começar, perguntar, falhar ou sair. Com um pedido na mão, parado também é silêncio.
     private func sign(from id: String, until end: ContinuousClock.Instant) async -> PipelineSessionLook? {
+        var next = ContinuousClock.now + pause
         while ContinuousClock.now < end, !Task.isCancelled {
             guard let look = host?.look(id) else { return nil }
+            if look.state == .starting, ContinuousClock.now >= next {      // ela não avisa ninguém: só a tela a mostra
+                if await host?.asksTrust(id) == true {
+                    silent.insert(id)
+                    trusting.insert(id)
+                    changed()
+                    return look
+                }
+                next = .now + pause
+            }
             if ![.starting, .idle].contains(look.state) || look.state == .idle && !look.said.isEmpty { return look }
             try? await Task.sleep(for: .milliseconds(50))
         }

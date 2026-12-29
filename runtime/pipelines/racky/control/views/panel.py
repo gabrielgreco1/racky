@@ -78,10 +78,10 @@ def _shows(one: Mapping[str, Any]) -> bool:
 def _find(look: Look, view: str, id: str) -> Node | None:
     """O nó, como roda; em `where`, como o rascunho o quer. None para as caixas que não são um nó: o começo, o pipeline inteiro, um aviso e as peças da
     nuvem."""
-    nodes = [*look.draft.nodes, *look.nodes] if view == "where" else look.nodes
+    nodes = [*look.draft.nodes, *look.nodes] if view == "where" else look.nodes or look.asked
     if found := next((node for node in nodes if node.id == id), None):
         return found
-    if id == "pipeline" or id == "start" and look.pipeline.schedule or _alert(look, id) or view == "where" and (id in ("clock", "start") or id.startswith("service:")):
+    if id in ("pipeline", live.READER) or id == "start" and look.pipeline.schedule or _alert(look, id) or view == "where" and (id in ("clock", "start") or id.startswith("service:")):
         return None
     raise Problem("This is not in the pipeline any more.", 404)
 
@@ -113,6 +113,8 @@ class _Panel:
             return facts.mark(self.look, self.node), facts.name(self.node)
         if self.id == "pipeline":
             return logo("python"), self.look.name
+        if self.id == live.READER:
+            return logo(self.look.link.agent), facts.CODES.get(self.look.link.agent, "Claude Code")
         if alert := _alert(self.look, self.id):
             return (box := live.bell(self.look, alert))["mark"], box["title"]
         if self.id.startswith("service:"):
@@ -124,6 +126,8 @@ class _Panel:
         look, node = self.look, self.node
         wrong = self._wrong()
         fix = (self._about("fix", wrong), "Fix" if self._change() is None or self._change().kind == "fix" else "Change", self.fix)
+        if node in look.asked or self.id == live.READER:
+            return [("build", "Being built", self.asked_)]
         code, settings = ("code", "Code", self.code), ("settings", "Settings", self.settings)
         logs, data = ("logs", "Logs", self.logs), ("data", "Data", self.data)
         if self.view == "where":
@@ -137,7 +141,7 @@ class _Panel:
             first, label = ("arrives", "What arrives") if node.kind == "source" else ("data", "Data")
             return [(first, label, lambda: self.needs(missing)), settings]
         if not facts.runs(look, node) and (stage := look.stages.get(node.id)) and stage.name != "ready":
-            return [("build", "Being built", self.build), code]
+            return [("build", "Built" if stage.done else "Being built", self.build), code]
         held = [(self._about("held", waits), "Waiting", self.held)] if (waits := self._holding()) else []
         if look.pipeline.mode == "runs":
             return [*held, fix, data, code, logs, *([settings] if self.app else [])]
@@ -606,6 +610,10 @@ class _Panel:
                 "current": current, "action": None if current or look.deployment is None else facts.back(one.number),
                 "text": words.short(undoing(worst, look.versions, look.pipeline, look.now) + (f" and {len(lost) - 1} more" if len(lost) > 1 else ""), 300) if worst else None}
 
+    def asked_(self) -> Tab:
+        """O pedido ainda está sendo lido: não há parte nenhuma para mostrar."""
+        return Tab({"kind": "empty", "title": facts.making(self.look) or "Not started", "text": words.short(self.look.link.asked, 300), "action": None})
+
     def build(self) -> Tab:
         """Cada linha é um fato do serviço: `docs` e `code` são o que está sendo feito agora, os dois testes são o que já passou."""
         look, stage = self.look, self.look.stages[self.id]
@@ -614,7 +622,7 @@ class _Panel:
         done = set(names[:at + (stage.name in ("sample test", "real test"))]) - ({"sign-in"} if any(self.id in one.nodes for one in look.missing) else set())
         skip = () if self.app and not self.app.optional else ("sign-in",) if self.app else ("docs", "sign-in")
         checks = [{"text": text, "state": "ok" if name in done else "waiting"} for name, text in STEPS if name not in skip]
-        planned = stage.name == "real test" or look.plan is not None and look.plan.state == "open"
+        planned = stage.done or look.plan is not None and look.plan.state == "open"
         text = "It goes live when you approve the plan." if planned else "It goes live when all pass."
         if stage.name == "stopped" and stage.text:
             text = words.short(stage.text, 300)

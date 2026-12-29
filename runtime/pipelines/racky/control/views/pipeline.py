@@ -13,11 +13,12 @@ VIEWS = [{"id": "steps", "label": words.STEPS_VIEW}, {"id": "where", "label": wo
 def document(look: Look, view: str) -> Doc:
     kind = live if look.pipeline.mode == "live" else steps
     there = view == "where"
+    drawing = where.canvas if there else live.asked if facts.making(look) or look.asked else kind.canvas
     return {"name": look.name, "client": facts.client(look), "mode": look.pipeline.mode, "place": look.draft.place if there else look.place,
             "badge": _badge(look), "views": VIEWS, "view": view,
             "places": where.places(look) if there else None, "actions": [] if there else _actions(look), "menu": facts.menu(look),
             "strip": where.strip(look) if there else kind.strip(look),
-            "notice": None if there else _notice(look), "canvas": where.canvas(look) if there else kind.canvas(look), "select": _select(look, view)}
+            "notice": None if there else _notice(look), "canvas": drawing(look), "select": _select(look, view)}
 
 
 def _badge(look: Look) -> Doc:
@@ -25,7 +26,8 @@ def _badge(look: Look) -> Doc:
     if why := facts.stopped(look):
         return {"text": why, "tone": "warn" if why == facts.LIMIT else "neutral"}
     if not look.nodes:
-        return {"text": "Empty", "tone": "neutral"}
+        making = facts.making(look)
+        return {"text": "Being built", "tone": "info" if home.needs(look) else "ai"} if making else {"text": "Empty", "tone": "neutral"}
     if look.plan and look.plan.state != "open":
         going, where_ = look.plan.state == "creating", "this Mac" if look.plan.plan.place == "mac" else words.PLACES[look.plan.plan.place]
         if look.plan.plan.does == "remove":

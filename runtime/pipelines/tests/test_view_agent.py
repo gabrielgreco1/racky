@@ -1,6 +1,6 @@
 """A coluna do agente: igual aos exemplos."""
 from racky.control.parts import Missing, Stage
-from racky.control.views import agent
+from racky.control.views import agent, home
 from tests import looks
 from tests.test_view_pipeline import Case
 
@@ -14,6 +14,10 @@ def talk(*said):
 def told(*lines):
     return tuple({"id": f"l{n}", "kind": kind, "at": at, "title": title, "text": text, "node": "", **more} for n,
                  (kind, title, text, at, more) in enumerate(lines))
+
+
+def tested(ok, at):
+    return {"id": "t", "kind": "test", "ok": ok, "at": at, "print": "", "text": ""}
 
 
 def note(title, text, at, by="claude"):
@@ -117,11 +121,32 @@ class StateTests(Case):
         """Clicar três vezes numa nuvem sem a ferramenta dela não enche a conversa com a mesma frase."""
         lines = told(fact("No plan", "The AWS tool is not installed.", 3, "warn"), fact("No plan", "The AWS tool is not installed.", 4, "warn"),
                      fact("No plan", "The Azure tool is not installed.", 5, "warn"), fact("No plan", "The AWS tool is not installed.", 6, "warn"))
-        self.assertEqual([one["text"][4:9] for one in agent.document(looks.customer(talk=(), lines=lines))["messages"]], ["AWS t", "Azure", "AWS t"])
+        self.assertEqual([one["text"][4:9] for one in agent.document(looks.customer(talk=(), lines=lines))["messages"][1:]], ["AWS t", "Azure", "AWS t"])
 
     def test_the_last_hundred_messages(self):
         self.assertEqual([one["text"] for one in agent.document(looks.customer(talk=talk(*(("user", str(n), n) for n in range(150))), lines=()))["messages"]],
                          [str(n) for n in range(50, 150)])
+
+    def test_a_part_that_finished_fills_its_bar_and_the_list_leaves_with_the_last_one(self):
+        def look(stages, lines=(), **more):
+            return looks.customer(live=None, deployment=None, seen=None, missing=(), lines=lines, stages=stages,
+                                  session={"state": "working", "text": "", "said": "", "session": "s-1"}, **more)
+        ready, going = Stage("real test", 1.0, at=5, done=True), Stage("sample test", 0.75, at=4)
+        doc = agent.document(look({"shopify": ready, "carrier": going}))
+        self.assertEqual([(one["node"], one["stage"], one["progress"]) for one in doc["building"]], [("shopify", "ready", 1.0), ("carrier", "sample test", 0.75)])
+        self.assertEqual(doc["state"]["text"], "Building 1 app")
+        both = {"shopify": ready, "carrier": ready, "clean": Stage("sample test", 1.0, at=6, done=True)}
+        for lines, text in (((), "Putting it together"), ((tested(True, 5),), "Putting it together"),
+                            ((tested(False, 9),), "Putting it together"), ((tested(True, 9),), "Preparing the plan")):
+            doc = agent.document(look(both, lines))
+            self.assertEqual((doc["building"], doc["state"]["text"]), ([], text))
+
+    def test_the_folder_question_is_answered_here_and_not_in_the_terminal(self):
+        for session, action, label in (("Claude Code asks if it can work in this folder", "session.trust", "Allow"), ("Claude Code is waiting for you", "ui.open", "Answer")):
+            look = looks.empty(session={"state": "asks", "text": session, "said": "", "session": "s-1"})
+            need = agent.document(look)["needs"][0]
+            self.assertEqual((need["action"]["id"], need["action"]["label"]), (action, label))
+            self.assertEqual(home.needs(look)[0]["action"]["id"], action)
 
     def test_answered_questions_leave(self):
         lines = ({"id": "q", "kind": "question", "text": "Which?", "options": [], "node": "", "at": 1},

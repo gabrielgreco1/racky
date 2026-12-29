@@ -36,4 +36,14 @@ struct InputDraftTests {
         #expect(InputDraft.shows(String(repeating: "x", count: 5000), on: "❯ [Pasted text #1 +40 lines]"))
         #expect(!InputDraft.shows("The test failed again", on: "❯ "))
     }
+
+    @Test func theFolderQuestionSaysHowFarTheYesIs() {
+        let head = "Trust this folder?\n  /x/noticias\n\nFiles here can run code without asking.\n\n"
+        #expect(InputDraft.trust(head + "❯ No, exit\n  Yes, I trust this folder\n\nenter to confirm · esc to cancel") == 1)
+        #expect(InputDraft.trust(head + "  No, exit\n❯ Yes, I trust this folder\n") == 0)
+        #expect(InputDraft.trust("Do you trust the files in this folder?\n❯ 1. Yes, proceed\n  2. No, exit\n") == 0)
+        #expect(InputDraft.trust("Do you trust the files in this folder?\n  1. Yes, proceed\n❯ 2. No, exit\n") == -1)
+        #expect(InputDraft.trust("Run rm -rf build?\n❯ 1. Yes\n  2. No\n") == nil, "any other question stays with the person")
+        #expect(InputDraft.trust(head + "  No, exit\n  Yes, I trust this folder\n") == nil, "no mark, no key")
+    }
 }

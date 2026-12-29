@@ -43,29 +43,43 @@ def _state(look: Look, building: list[Doc], waiting: bool) -> Doc:
         return {"text": "Waiting for your answers", "tone": "info"}
     if session == "starting":
         return {"text": f"Opening {facts.CODES.get(look.link.agent, 'Claude Code')}", "tone": "ai"}
-    if session == "working" and not look.nodes:
-        return {"text": "Reading your request", "tone": "ai"}
+    if text := facts.making(look):
+        return {"text": text, "tone": "ai"}
     if node := next((one for one in look.nodes if one.id == look.mending[0]), None):
         return {"text": f"Fixing {words.short(facts.name(node), 30)}", "tone": "ai"}
-    if building:
-        apps = sum(1 for one in building if any(node.id == one["node"] and node.kind == "source" for node in look.nodes))
-        return {"text": f"Building {words.many(apps, 'app') if apps == len(building) else words.many(len(building), 'part')}", "tone": "ai"}
+    if left := [one["node"] for one in building if one["progress"] < 1]:
+        apps = sum(1 for node in look.nodes if node.id in left and node.kind == "source")
+        return {"text": f"Building {words.many(apps, 'app') if apps == len(left) else words.many(len(left), 'part')}", "tone": "ai"}
     if session == "working":
-        return {"text": "Working", "tone": "ai"}
+        return {"text": _after(look), "tone": "ai"}
     if home.needs(look):
         return {"text": "Waiting for you", "tone": "info"}
     return {"text": "Watching" if look.deployment else "Idle", "tone": "neutral"}
 
 
+def _after(look: Look) -> str:
+    """Todas as partes prontas, e ainda nada no ar: o que falta é o teste do conjunto, e depois o plano."""
+    built = [stage for stage in look.stages.values() if stage.name in facts.TESTED]
+    if look.deployment or look.plan or not built or not all(stage.done for stage in look.stages.values()):
+        return "Working"
+    test = next((line for line in reversed(look.lines) if line["kind"] == "test"), None)
+    return "Preparing the plan" if test and test["ok"] and test["at"] >= max(stage.at for stage in built) else "Putting it together"
+
+
 def _building(look: Look) -> list[Doc]:
-    found = []
+    """Quem terminou fica na lista, com a barra cheia, até o último terminar. Aí a lista sai."""
+    found, left = [], False
     for node in look.nodes:
         stage, state = look.stages.get(node.id), facts.state(look, node).state
-        if stage and (state == "building" or stage.name == "stopped" and state == "paused"):
+        if stage and stage.done and stage.name in facts.TESTED and state == "waiting" and not (look.plan and look.plan.state == "open"):
+            found.append({"node": node.id, "mark": facts.mark(look, node), "title": facts.name(node), "stage": "ready", "progress": 1.0,
+                          "by": stage.by or look.link.agent})
+        elif stage and (state == "building" or stage.name == "stopped" and state == "paused"):
+            left = True
             found.append({"node": node.id, "mark": facts.mark(look, node), "title": facts.name(node), "stage": words.short(stage.text, 80)
                           if stage.name == "stopped" and stage.text else stage.name,
                           "progress": stage.progress, "by": stage.by or look.link.agent})
-    return found
+    return found if left else []
 
 
 # ---- a conversa
@@ -73,10 +87,14 @@ def _building(look: Look) -> list[Doc]:
 
 def messages(look: Look) -> list[Doc]:
     """A conversa de verdade e o que o serviço e os agentes registraram, na ordem em que aconteceram."""
+    if look.link.asked and not any(one["who"] == "user" for one in look.talk):      # o pedido aparece já, e não quando a sessão começa a contar
+        first = [(0.0, _message("asked", "user", text=words.said(look.link.asked, 4000)))]
+    else:
+        first = []
     said = [(one["at"], _message(one["id"], "user" if one["who"] == "user" else "say", text=words.said(one["text"], 4000))) for one in look.talk]
     steps = [(line["at"], step(look, line)) for line in look.lines if line["kind"] in ("note", "fact")]
     found: list[Doc] = []
-    for _, one in sorted([*said, *steps], key=lambda pair: pair[0]):
+    for _, one in sorted([*first, *said, *steps], key=lambda pair: pair[0]):
         if found and one["kind"] == "step" and {**found[-1], "id": ""} == {**one, "id": ""}:
             found.pop()                                     # o mesmo recado de novo, sem nada no meio: um só, o mais novo
         found.append(one)
@@ -117,7 +135,11 @@ def _suggestion(look: Look) -> Doc | None:
 
 def _needs(look: Look) -> list[Doc]:
     who, found = facts.agent(look), []
-    if _asks(look) and look.session:
+    if allow := home.trust(look):
+        found.append({"id": "trust", "mark": logo("codex" if home.asking(look) == "Codex" else "claude"),
+                      "text": f"{home.asking(look)} asks if it can work in the folder Racky made for this pipeline",
+                      "action": allow | {"style": "primary"}})
+    elif _asks(look) and look.session:
         found.append({"id": f"asks:{look.session['session']}", "mark": logo("codex" if home.asking(look) == "Codex" else "claude"),
                       "text": words.short(home.held(look), 200) or f"{home.asking(look)} is asking something",
                       "action": act("ui.open", "Open" if home.held(look) else "Answer", "primary", args={"topic": f"chat/{look.session['session']}"})})

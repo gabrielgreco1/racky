@@ -25,7 +25,7 @@ from tests.memory_place import memory_place
 NAME = "daily-orders"
 SHA = "c" * 64
 PERSON_ONLY = ("allow.today", "discard", "place.choose", "place.account", "place.use", "plan.approve", "plan.discard", "fix.approve", "fix.discard", "fix.keep", "auto_fix",
-               "rollback", "move", "add", "connector.build", "ask", "answer", "fix.start", "notice.seen", "ui.open_file")
+               "rollback", "move", "add", "connector.build", "ask", "answer", "fix.start", "notice.seen", "ui.open_file", "session.trust")
 
 
 class Doing(unittest.TestCase):
@@ -60,6 +60,16 @@ class WhoMay(Doing):
         with self.assertRaises(Problem) as no:
             self.parts.actions.do("other", "run", {}, PERSON)
         self.assertEqual(no.exception.status, 404)
+
+    def test_allowing_the_folder_reaches_only_the_agent_that_asks(self):
+        asked = []
+        self.parts.bridge.ask.side_effect = app(**{"session.trust": lambda args: asked.append(args) or {}})
+        self.parts.agents.state.return_value = {"state": "asks", "session": "s-1", "text": "", "said": ""}
+        self.assertEqual(self.refused("session.trust", session="s-2").status, 409)
+        self.do("session.trust", session="s-1")
+        self.parts.agents.state.return_value = {"state": "working", "session": "s-1", "text": "", "said": ""}
+        self.assertEqual(self.refused("session.trust", session="s-1").status, 409)
+        self.assertEqual(asked, [{"session": "s-1"}])
 
     def test_the_editor_opens_a_file_of_the_folder_and_no_other(self):
         """O botão existia nas duas telas, e o serviço não o conhecia."""

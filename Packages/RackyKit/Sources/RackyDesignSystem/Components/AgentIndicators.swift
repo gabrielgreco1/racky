@@ -21,6 +21,9 @@ public enum DSIndicatorGlyph: Equatable, Sendable {
     case waiting
     /// `done` em tabs, linhas e Inbox: check em círculo esmeralda (M-403). Na coluna do card vira bolinha (`.dot`).
     case done
+
+    /// Um anel que gira: nada se desenha por cima dele.
+    public var isTurning: Bool { self == .working || self == .spinner }
 }
 
 /// Caixa do indicador (02 §2.6): `sm` 10 · `md` 12 · `lg` 16.

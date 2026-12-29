@@ -63,8 +63,8 @@
   "on": false,
   "mark": null,
   "title": null,
-  "text": "Nothing has arrived yet",
-  "count": "0 events today",
+  "text": "Nothing runs yet",
+  "count": "",
   "action": null
  },
  "notice": null,

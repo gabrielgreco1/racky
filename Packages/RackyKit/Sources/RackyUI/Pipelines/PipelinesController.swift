@@ -64,6 +64,8 @@ public final class PipelinesController {
     // MARK: Ligações
 
     @ObservationIgnored var showPage: (CenterPage) -> Void = { _ in }
+    /// Traz para a frente o terminal de uma conversa.
+    @ObservationIgnored var showSession: (String) -> Void = { _ in }
     /// A pessoa abriu uma tela daqui.
     @ObservationIgnored var visited: () -> Void = {}
     @ObservationIgnored var present: (Sheet) -> Void = { _ in }
@@ -308,7 +310,7 @@ public final class PipelinesController {
         return try await run(command)
     }
 
-    static let approvals: Set<String> = ["plan.approve", "fix.approve", "auto_fix"]
+    static let approvals: Set<String> = ["plan.approve", "fix.approve", "auto_fix", "session.trust"]
 
     /// A pergunta em cima, o resto embaixo.
     static func confirmation(_ ask: String, for action: DocAction) -> ConfirmationModel {
@@ -398,7 +400,8 @@ public final class PipelinesController {
         case .computers: showPage(.computers)
         case .library: showPage(.library)
         case .data: showPage(.datasets)
-        case .sessions, .chat: break  // telas só da página web
+        case .chat(let id): showSession(id)  // aqui a conversa inteira é o terminal dela
+        case .sessions: showPage(.workspace)
         }
     }
 

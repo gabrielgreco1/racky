@@ -37,6 +37,14 @@ import Testing
     func isFree(_ id: String) async -> Bool { all[id].map { [.idle, .working, .failed].contains($0.state) && !$0.writing } ?? false && typing == .sent }
     func resume(_ id: String, with text: String) { resumed.append(text); all[id] = next }
     func show(_ id: String) -> Bool { shown.append(id); return all[id] != nil }
+    /// Os terminais parados na pergunta sobre a pasta.
+    var trusting: Set<String> = []
+    func asksTrust(_ id: String) async -> Bool { trusting.contains(id) }
+    func trust(_ id: String) async -> Bool {
+        guard trusting.remove(id) != nil else { return false }
+        all[id]?.state = .working
+        return true
+    }
     func end(_ id: String) async { ended.append(id); all[id]?.state = .ended }
 }
 
@@ -68,6 +76,22 @@ import Testing
     @Test func aSessionThatStartsWorkingSaysSo() async {
         #expect(await sessions().answer(start, port: 1) == .session("t1", terminal: "t1", state: .working))
         #expect(desk.opened.map(\.prompt) == ["Build it"] && desk.shown.isEmpty, "it is born in the background")
+    }
+
+    @Test func theFolderQuestionIsSaidAtOnceAndAnsweredWithoutTheTerminal() async {
+        let part = sessions(patience: .seconds(20))
+        _ = await part.current()
+        desk.next = look(.starting)
+        desk.trusting = ["t1"]
+        let words = "Claude Code asks if it can work in this folder"
+        #expect(await part.answer(start, port: 1) == .session("t1", terminal: "t1", state: .asks, text: words))
+        #expect(await part.answer(.sessionTrust(session: "T1"), port: 1) == .done())
+        #expect(desk.trusting.isEmpty && desk.shown.isEmpty)
+        #expect(await part.current() == [.session("t1", .init(state: .working, text: "", said: "", terminal: "t1"))])
+        desk.all["mine"] = look(.starting, ours: false)
+        desk.trusting = ["mine"]
+        #expect(await part.answer(.sessionTrust(session: "mine"), port: 1) == .failed("This session is yours. Answer it in its terminal."))
+        #expect(desk.trusting == ["mine"])
     }
 
     @Test func silenceAndAQuestionBothWaitForThePerson() async throws {

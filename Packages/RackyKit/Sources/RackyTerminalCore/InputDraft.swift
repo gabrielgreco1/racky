@@ -74,6 +74,20 @@ public struct InputDraft: Sendable, Equatable {
         return text.first?.isNumber == true && text.drop(while: \.isNumber).hasPrefix(". ")
     }
 
+    /// A pergunta do agente se a pasta é de confiança: quantas linhas para baixo (negativo = para cima) fica o sim. nil = não é ela que está na tela.
+    /// O Claude Code já abre com o "não" marcado, e um Enter ali fecha o agente.
+    public static func trust(_ screen: String) -> Int? {
+        let lines = screen.split(separator: "\n")
+        guard lines.contains(where: { $0.localizedCaseInsensitiveContains("trust this folder") || $0.localizedCaseInsensitiveContains("trust the files") }) else { return nil }
+        let options = lines.compactMap { line -> (text: Substring, marked: Bool)? in
+            let marked = field(line), bare = marked ?? line.trimmingCharacters(in: CharacterSet(charactersIn: " \t\u{a0}│┃▌"))
+            let digits = bare.prefix(while: \.isNumber), text = !digits.isEmpty && bare.dropFirst(digits.count).hasPrefix(". ") ? bare.dropFirst(digits.count + 2) : bare[...]
+            return text.hasPrefix("Yes") || text.hasPrefix("No") ? (text, marked != nil) : nil
+        }
+        guard options.count == 2, let now = options.firstIndex(where: \.marked), let yes = options.firstIndex(where: { $0.text.hasPrefix("Yes") }) else { return nil }
+        return yes - now
+    }
+
     private static func field(_ line: Substring) -> String? {
         let bare = line.trimmingCharacters(in: CharacterSet(charactersIn: " \t\u{a0}│┃▌"))
         guard let mark = bare.first, "❯›>".contains(mark) else { return nil }

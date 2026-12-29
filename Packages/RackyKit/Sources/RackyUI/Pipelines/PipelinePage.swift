@@ -33,6 +33,8 @@ final class PipelinePage {
     private(set) var selection: Selection? { didSet { if selection != oldValue { moved() } } }
     /// O painel tem outra coisa para mostrar.
     @ObservationIgnored var moved: () -> Void = {}
+    /// O agente já desenhou alguma coisa. Antes disso não há o que abrir embaixo, e o desenho fica com a altura toda.
+    private(set) var isDrawn = true
     /// O último evento que passou, para a faixa ao vivo.
     private(set) var last: PulseDoc?
     /// `ui.hold_view`: a pessoa parou a animação da faixa.
@@ -78,6 +80,7 @@ final class PipelinePage {
         let header = Header(
             client: doc.client, place: doc.place, badge: doc.badge, views: doc.views, places: doc.places, actions: doc.actions, menu: doc.menu)
         if self.header != header { self.header = header }
+        if isDrawn != (doc.select != nil) { isDrawn = doc.select != nil }
         strips[view] = doc.strip
         if strip != doc.strip { strip = doc.strip }
         if notice != doc.notice { notice = doc.notice }

@@ -271,7 +271,7 @@ Linhas ausentes não aparecem. ID: `sidebar.session.<id>.hoverCard`.
 | hover | `hoverRow`, ações de hover, tempo some |
 | selecionado (ativo) | `fg10` + borda `fg18` (M-203 desliza) |
 | focado por teclado | anel interno 2 `ring/50` |
-| não lido | nome 600 + bolinha âmbar |
+| não lido | nome 600 + bolinha (nunca por cima do anel que gira: trabalhando, só o anel) |
 | arquivando | 50% + grayscale + pílula `Archiving…` com spinner (M-209) |
 | excluindo | 50% + grayscale + pílula `Deleting…` |
 | erro de diretório (pasta sumiu) | linha 2 vira `AlertCircle` 10 `destructive` + `Folder not found`; ação `Locate Folder…` no hover (§24) |
@@ -938,7 +938,7 @@ Duas páginas do centro, abertas pelo item `Datasets` da sidebar (`page.datasets
 O desenho, os textos e os números vêm prontos do serviço de pipelines; o app só desenha. Tudo que é tela, estado, cor e medida está em 05-telas.md; aqui ficam os ids e as ações (§22 e §24.4).
 
 - **Lista** (`page.pipelines`): todos os pipelines, ou o estado vazio com `New pipeline`.
-- **Um pipeline** (`pipelines.open`): cabeçalho, faixa, aviso, canvas, painel de baixo e coluna do agente.
+- **Um pipeline** (`pipelines.open`): cabeçalho, faixa, aviso, canvas, painel de baixo e coluna do agente. Sem nada desenhado não há painel de baixo. `Answer` traz para a frente o terminal da conversa.
 
 ### 12.7 Connections (`docs/pipelines/spec/05-telas.md`)
 

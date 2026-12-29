@@ -150,8 +150,7 @@ private struct PipelineTile: View {
                 .clipShape(RoundedRectangle(cornerRadius: M.tileLogoRadius * k, style: .circular))
                 .foregroundStyle(DS.Color.pipelineSoft)
                 .scaleEffect(logoScale)
-                .grayscale(node.state == .building ? 1 - done : node.state == .idle ? 1 : 0)
-                .opacity(node.state == .building ? M.tileBuildingFloor + done * M.tileBuildingRise : node.state == .idle ? M.tileIdle : 1)
+                .opacity(node.state == .idle ? M.tileIdle : 1)  // quem está sendo feito já tem a cor dele: o quanto falta é o anel que diz
         }
         .overlay { PipelineHalo(isOn: isSelected, radius: M.tileRadius, isTile: true, k: k) }
         .overlay(alignment: .topTrailing) { stamp.offset(x: M.stampOut * k, y: -M.stampOut * k) }
@@ -163,7 +162,6 @@ private struct PipelineTile: View {
         }
     }
 
-    private var done: Double { node.progress ?? 1 }
     private var isMaking: Bool { node.state == .building || node.state == .fixing }
 
     private var ring: Color { isSelected && node.state == .ok ? DS.Color.pipelineOff : PipelineStateLook(node.state).border }

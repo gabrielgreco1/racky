@@ -341,13 +341,13 @@ class StageTest(Case):
         self.agents.proved("daily-orders", "carrier", "sample test")
         self.assertEqual(self.stage(), ("sample test", 0.75))
         self.agents.proved("daily-orders", "moves", "real test")
-        self.assertEqual(self.stage(), ("real test", 0.85))
+        self.assertEqual(self.stage(), ("real test", 1.0))
         self.write("steps/clean.py", "def clean(row, ctx):\n    return None\n")   # é de outro dono: não mexe na prova deste
-        self.assertEqual(self.stage(), ("real test", 0.85))
+        self.assertEqual(self.stage(), ("real test", 1.0))
         self.write("connectors/carrier/connector.py", "def fetch(ctx):\n    yield {'shipments': []}\n")
         self.assertEqual(self.stage(), ("code", 0.65))
         self.write("connectors/carrier/connector.py", "def fetch(ctx):\n    yield {}\n")
-        self.assertEqual(self.stage(), ("real test", 0.85))
+        self.assertEqual(self.stage(), ("real test", 1.0))
 
     def test_a_real_page_proves_only_what_the_node_asked_for(self) -> None:
         self.agents.proved("daily-orders", "carrier", "sample test")

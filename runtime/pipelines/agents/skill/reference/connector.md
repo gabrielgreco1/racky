@@ -17,5 +17,5 @@ connector.py: only what JSON cannot say. It returns what the app sent, as it cam
 samples/<table>.json: a list of raw items, as the app sends them, with invented people at example.com.
 samples/calls.json: the calls your fetch makes, with the answers the official docs show, so that Racky can run fetch before anybody signs in:
   [{"method": "GET", "url": "https://api.example.com/v1/orders?page=1", "status": 200, "body": {...}}]. Every parameter must be the same ("*" matches any value). For a POST (GraphQL), "sent": {"variables": {"after": null}} compares what the body must have. Equal calls are answered in the order of the file. A call that is not in the file stops, so write the last page too.
-Logo: only with racky pipeline logo <app> --from <official address>. Never draw one. No official one? Leave it out and say it in your report.
+Logo: a site made with --site already has its own, or none can be had: leave it. An app: racky pipeline logo <app> --from <its official page, or the picture itself>. Never draw one. No official one? Leave it out and say it in your report.
 Order: racky pipeline connector check <app>, then racky pipeline connector try <app>.

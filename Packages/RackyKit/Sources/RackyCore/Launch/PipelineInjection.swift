@@ -157,13 +157,15 @@ public struct PipelineInjection: Sendable, Equatable {
 public enum PipelineAgentFiles {
     /// - Parameters:
     ///   - root: a pasta `agents`; a do conserto não é lida, porque ele não leva habilidade nem tipos.
-    ///   - home: `$RACKY_HOME`. As pastas que o Racky cria para pipelines moram em `pipelines/`.
+    ///   - home: `$RACKY_HOME`. As cópias em que um conserto trabalha moram em `pipelines/`.
+    ///   - work: onde nascem as pastas dos pipelines, `~/Racky/pipelines`.
     public static func injection(
-        for launch: PipelineLaunch, root: URL?, home: URL, codexConfigs: [URL], helperPath: String, provider: TerminalProvider
+        for launch: PipelineLaunch, root: URL?, home: URL, work: URL, codexConfigs: [URL], helperPath: String, provider: TerminalProvider
     ) throws -> PipelineInjection {
-        let own = home.appendingPathComponent("pipelines", isDirectory: true).resolvingSymlinksInPath().path + "/"
+        let own = [home.appendingPathComponent("pipelines", isDirectory: true), work].map { $0.resolvingSymlinksInPath().path + "/" }
+        let folder = URL(fileURLWithPath: launch.folder).resolvingSymlinksInPath().path
         var made = PipelineInjection(
-            mode: launch.mode, folder: launch.folder, ownFolder: URL(fileURLWithPath: launch.folder).resolvingSymlinksInPath().path.hasPrefix(own), helperPath: helperPath)
+            mode: launch.mode, folder: launch.folder, ownFolder: own.contains(where: folder.hasPrefix), helperPath: helperPath)
         switch launch.mode {
         case .repair:
             if provider == .codex { made.codexServers = try codexServers(in: codexConfigs) }

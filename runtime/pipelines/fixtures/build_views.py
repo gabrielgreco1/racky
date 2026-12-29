@@ -368,7 +368,7 @@ def many() -> dict[str, Any]:
 
 def new() -> dict[str, Any]:
     return customer() | {"name": "new-pipeline", "client": None, "place": "mac", "badge": {"text": "Empty", "tone": "neutral"}, "actions": [], "menu": menu("new-pipeline", place=""),
-                         "strip": {"kind": "live", "on": False, "mark": None, "title": None, "text": "Nothing has arrived yet", "count": "0 events today", "action": None}, "canvas": layout.live([], [], [], ghost("Add an app")), "select": None}
+                         "strip": {"kind": "live", "on": False, "mark": None, "title": None, "text": "Nothing runs yet", "count": "", "action": None}, "canvas": layout.live([], [], [], ghost("Add an app")), "select": None}
 
 
 def build_doc() -> dict[str, Any]:

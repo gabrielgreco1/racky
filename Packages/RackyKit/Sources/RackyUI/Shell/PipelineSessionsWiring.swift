@@ -265,6 +265,17 @@ final class PipelineSessionWindow: PipelineSessionHost, PipelineChatHost {
         return true
     }
 
+    func asksTrust(_ id: String) async -> Bool {
+        guard let terminal = find(id) else { return false }
+        return await workspace.runtime.asksTrust(terminal)
+    }
+
+    func trust(_ id: String) async -> Bool {
+        guard let found = find(id), let terminal = workspace.load(sessionOf: found.id) else { return false }
+        workspace.paneReady(terminal.id)
+        return await workspace.runtime.trust(terminal)
+    }
+
     func end(_ id: String) async {
         guard let found = find(id), let terminal = workspace.load(sessionOf: found.id), let session = workspace.sessionID(of: terminal) else { return }
         // Ainda abrindo não há processo para encerrar: desiste do que falta.
@@ -295,6 +306,7 @@ extension AppEnvironment {
         workspace.addListener(changed)
         attention?.addListener(changed)
         pipelineSessionWindow = window
+        pipelines.showSession = { [weak window] in _ = window?.show($0) }
         return part
     }
 
@@ -378,7 +390,7 @@ extension AppEnvironment {
                 Result {
                     try PipelineAgentFiles.injection(
                         for: launch, root: RuntimeContextLocator.root(environment: environment, bundleURL: bundle)?.appendingPathComponent("pipelines/agents", isDirectory: true),
-                        home: storeRoot, codexConfigs: [codex.appendingPathComponent("config.toml"), URL(fileURLWithPath: "/etc/codex/config.toml")],
+                        home: storeRoot, work: home.appendingPathComponent("Racky/pipelines", isDirectory: true), codexConfigs: [codex.appendingPathComponent("config.toml"), URL(fileURLWithPath: "/etc/codex/config.toml")],
                         helperPath: helper, provider: provider)
                 }
             }.get()

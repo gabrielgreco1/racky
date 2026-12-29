@@ -112,6 +112,7 @@ O que não está aqui é só da pessoa (app e web). "agente" = aceita também `a
 | `question {text, options, node}` · `answer {question, text}` | | agente · **pessoa** | |
 | `fix.start {incident}` | | pessoa | "Fix with Claude" para o que não virou conserto sozinho |
 | `sign_in {provider?, node?, connection?, place?}` | | agente (só pede), pessoa | o agente cria o aviso "needs you"; quem entra é a pessoa → `{"ok", "open": "sign-in/<id>"}` |
+| `session.trust {session}` | | pessoa | o agente perguntou se pode trabalhar na pasta deste pipeline: o app responde que sim |
 | `ui.open_file {path, line?}` | | pessoa | um arquivo da pasta do pipeline, no editor: o serviço confere o caminho e pede ao app |
 | `notice.seen {id, node, tab}` | | pessoa | o "See" de um aviso: ele sai de Needs You, e a resposta abre a caixa dele, com tudo que ele já disse |
 Em `connections/actions`: `sign_in`, `connection.use {id}`, `connection.remove {connection}` (com `ask` que lista os pipelines que param), `pages.close`,
@@ -198,6 +199,7 @@ e nunca é reenviado. Arquivo grande vai por caminho em `tmp/`, nunca dentro do 
 | `session.start {pipeline, mode, folder, title, provider, prompt}` → `{state: "working"\|"asks", session, terminal, text?}` ou `{state: "failed", text}` | `mode`: `build`, `repair` ou `worker` (`07-agentes.md`). Nasce em segundo plano; vem para a frente só se foi um clique no app, e a de New pipeline fica escolhida atrás da página dele. Sem sinal do agente em 15 s: `asks`, "Claude is waiting for you", botão Open |
 | `session.tell {session, text}` → `{"how": "typed"\|"resumed"\|"waits"}` | recado que começa com `Racky: `. Terminal fechado: retoma a sessão com o recado como argumento. Ocupado com uma pergunta ou com texto da pessoa pela metade: `waits`, nada foi escrito; `session/<id>` diz `asks` e por quê, e o serviço guarda o recado (em `agent.json`; o de um conserto, só na memória) e manda de novo quando ela sai de `asks` |
 | `session.show {session}`, `session.end {session}` | mostra; encerra (só sessão que o serviço criou) |
+| `session.trust {session}` | a pessoa clicou em Allow: o app escolhe o "sim" na pergunta do agente sobre a pasta, e só aperta Enter com a marca já nele. Só numa sessão que o serviço criou |
 | `chat.list` → `{rows}`, `chat.read {session, before?}` → ChatDoc | o terminal espelhado: um ChatDoc com `at` em segundos (quem escreve "14:02" é o serviço), sem precisar de `rev`, e com `screen` = o que o terminal mostra, quando o agente não tem conversa em arquivo |
 | `chat.send {session, text}` → `{"sent": true}` ou erro com botão, `chat.stop {session}` | moldura de colagem e Enter em escrita separada, uma fila por terminal, nunca a área de transferência. Recusa quando o agente está perguntando, começando ou encerrado |
 | `computers.start {pipeline, folder, argv, hosts, seconds, secretEnv}` → `{run}`, `computers.poll {run, after}` → `{state: "starting"\|"running"\|"done"\|"failed"\|"gone", out, code}`, `computers.stop {run}` | navegador do Mac. A pasta é `$RACKY_HOME/pipelines/tmp/browser-<pipeline>/<corrida>/work` e aparece em `/work`, a mesma dos dois lados e ao vivo, não uma cópia: os computadores do mesmo pipeline dividem memória, os de outro não. Segredo vai por `secretEnv`, nunca em `argv`. `after` = bytes de `out` já recebidos. `failed` sem `code` = não ligou, e `out` diz por quê; `gone` = o computador acabou sem o programa acabar. Ele para com `computers.stop`, no fim de `seconds`, ou 45 s sem ninguém perguntar |
@@ -247,6 +249,7 @@ racky pipeline brief <nó>                o recado inteiro para quem constrói u
 racky pipeline connector new <app> [--site <endereço>] | check <app> | try <app> [--live] | remove <app>
 racky pipeline site <nó> <endereço>      abre com o login guardado, ou sem nenhum se o app não é um site com login, e lista os pedidos que trouxeram dado, com o JSON, foto e HTML; sem JSON, o texto da página
 racky pipeline logo <app> --from <url>   o único jeito de pôr um logo
+racky pipeline found <endereço ou app> ...   o que o pedido cita: o logo aparece no desenho antes de existir uma parte (`named.json` e `named/` na estante)
 racky pipeline note "<título>" [--text ..] [--app <nó>] [--stage docs|failed] [--idea]      --idea: oferece um passo em Add a step
 racky pipeline connect [<conexão>]       pede na tela os logins que faltam, um por conta; volta na hora
 racky pipeline look aws|gcp|azure        conta, região a usar, o que já existe, o que a pessoa pode criar (só leitura)
@@ -312,7 +315,7 @@ Quem lê o que ela deixou é `away.py`: confere caminho, tamanho, travas e SHA-2
 De todos: `gate.py server.py stream.py` · `parts.py` (o que cada peça promete às outras: comece por ele) · `store.py` · `look.py` (a foto de um pipeline, de onde sai toda tela) · `jobs.py` · `words.py` · `folder.py` ·
 `views/shapes.py views/layout.py`.
 Cada peça é uma classe `X(parts)`: `service.py __main__.py` · `watch.py reader.py peek.py` · `actions.py approvals.py` · `views/*.py` · `bridge.py vault.py chat.py` · `signin.py connections.py` · `plans.py changes.py` ·
-`fix.py away.py dossier.py` · `harness.py judge.py story.py reading.py readonly.py codes.py paper.py` · `computers.py` · `agents.py cli.py guide.py apps.py`. Uma peça fala com outra por `parts`.
+`fix.py away.py dossier.py` · `harness.py judge.py story.py reading.py readonly.py codes.py paper.py` · `computers.py` · `agents.py cli.py guide.py apps.py named.py icons.py`. Uma peça fala com outra por `parts`.
 
 ## Testes
 Cada peça sozinha numa casa de mentira (`tests/helpers_control.py`: disco de verdade, um dublê conferido no lugar das outras). Todas juntas: servidor de verdade numa porta livre, lugar do Mac numa pasta

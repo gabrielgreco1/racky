@@ -14,6 +14,7 @@ public struct BridgeRequest: Decodable, Equatable, Sendable, CustomStringConvert
         case sessionStart(SessionStart)
         case sessionTell(session: String, text: String)
         case sessionShow(session: String)
+        case sessionTrust(session: String)
         case sessionEnd(session: String)
         case chatList
         case chatRead(session: String, before: String?)
@@ -91,6 +92,7 @@ public struct BridgeRequest: Decodable, Equatable, Sendable, CustomStringConvert
         case "vault.delete": return .vaultDelete(name: try args.need("name"))
         case "session.tell": return .sessionTell(session: try args.need("session"), text: try args.need("text"))
         case "session.show": return .sessionShow(session: try args.need("session"))
+        case "session.trust": return .sessionTrust(session: try args.need("session"))
         case "session.end": return .sessionEnd(session: try args.need("session"))
         case "chat.read": return .chatRead(session: try args.need("session"), before: try args.sure("before"))
         case "chat.send": return .chatSend(session: try args.need("session"), text: try args.need("text"))

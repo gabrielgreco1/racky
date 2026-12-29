@@ -62,7 +62,7 @@ struct PipelinePageView: View {
     /// Janela baixa: as abas ficam no lugar, e o corpo abre para cima, sobre o desenho.
     @ViewBuilder private var panel: some View {
         let area = PipelinePanelArea(controller: controller, page: page, isLow: isLow).modifier(asleep(DS.Color.panel))
-        if isLow { Color.clear.frame(height: M.panelTabs).overlay(alignment: .bottom) { area } } else { area }
+        if !page.isDrawn, page.selection == nil { EmptyView() } else if isLow { Color.clear.frame(height: M.panelTabs).overlay(alignment: .bottom) { area } } else { area }
     }
 
     private var agentOver: some View {

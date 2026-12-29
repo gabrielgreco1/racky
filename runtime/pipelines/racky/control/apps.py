@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import dataclasses
+import functools
 import hashlib
 import http.client
 import json
@@ -23,7 +24,7 @@ from typing import Any
 import racky.http
 from racky import model
 from racky.connect import standard
-from racky.control import look, store, words
+from racky.control import icons, look, named, store, words
 from racky.control.parts import Doc, Parts
 from racky.control.server import Problem
 from racky.model import Connector, Invalid
@@ -36,8 +37,9 @@ ANY_APP = "webhook"                          # na folha "Add an app" ele é "Any
 CLOUDS = ("aws", "gcp", "azure")
 _SHARED = ("co", "com", "org", "net", "gov", "edu", "ac")   # acme.com.br: o dono é quem tem três partes
 _HOPS = 5
-_PATIENCE = 15.0
-_PNG = b"\x89PNG\r\n\x1a\n"
+_PATIENCE, _SOON = 15.0, 5.0     # segundos por pedido: o que o agente escreveu, e cada ícone de uma página
+_PAGE = 2 * 1024 * 1024         # de uma página só interessa o começo, onde ela diz os ícones
+_PNG = icons.PNG
 
 
 class Apps:
@@ -47,8 +49,11 @@ class Apps:
     # O desenho -------------------------------------------------------------------------------------------------------------------------
     def logo(self, name: str, dark: bool) -> bytes | None:
         if own := OWN.fullmatch(name):
-            found = self._mine(own[1]).get(own[2]) if own[1] in self.parts.store.names() else None
-            return _picture(found) if found else None
+            if own[1] not in self.parts.store.names():
+                return None
+            found = self._mine(own[1]).get(own[2])
+            other = named.like(named.kept(self.parts.store.of(own[1])), own[2], found.hosts if found else ())
+            return next((data for one in (found, other) if one and (data := _picture(one, dark))), None)
         known = standard.brands().get(name)
         if known is None:
             return None
@@ -62,18 +67,48 @@ class Apps:
             raise Problem(f"There is no connectors/{words.short(app, 40)}/ in this pipeline. A connector from the library already has its logo.", 404)
         domains = _domains(found)
         folder = _folder(shelf.link.folder, app)
-        data = _fetch(address, domains, found.title)
-        kind = "png" if data.startswith(_PNG) else "svg"
-        if wrong := _not_a_picture(data, kind):
-            raise Problem(f"What is at {words.middle(address, 80)} {wrong} Racky needs the logo as an SVG or a PNG of up to 200 KB.")
+        kind, data = _find(address, domains, found.title)
         with shelf.turn:
-            file = f"logo.{kind}"
-            store.save(folder / file, data)
-            about = json.loads((folder / "connector.json").read_text("utf-8"))
-            about["logo"] = {"file": file, "from": address, "sha256": hashlib.sha256(data).hexdigest()}
-            store.save(folder / "connector.json", json.dumps(about, ensure_ascii=False, indent=1).encode())
+            about = _put(folder, kind, data, address)
         self.parts.watch.changed(name)
-        return {**about["logo"], "file": f"connectors/{app}/{file}"}
+        return {**about, "file": f"connectors/{app}/{about['file']}"}
+
+    # Os sites que a pessoa citou --------------------------------------------------------------------------------------------------------
+    def found(self, name: str, those: Iterable[Connector]) -> list[Connector]:
+        """Eles entram na tela já; o logo de cada um chega em segundo plano, e quem não tiver fica com as iniciais."""
+        shelf = self.parts.store.of(name)
+        new = named.keep(shelf, those)
+        for one in new:
+            if not one.ours:
+                if (old := self.parts.jobs.get(f"named:{name}:{one.app}")) and old.ended:      # de um pipeline apagado que tinha este nome
+                    self.parts.jobs.take(old)
+                self.parts.jobs.do(f"named:{name}:{one.app}", lambda _, one=one: self._picture_of(name, one))
+        if new:
+            self.parts.watch.changed(name)
+        return new
+
+    def _picture_of(self, name: str, one: Connector) -> None:
+        try:
+            kind, data = _find(one.docs[0], _domains(one), one.title)
+        except Problem as problem:
+            self.parts.log.info("no logo for %s: %s", one.hosts[0], problem.text)
+            return
+        if name in self.parts.store.names():             # a pessoa pode ter apagado o pipeline enquanto isso
+            named.picture(self.parts.store.of(name), one.app, kind, data, one.docs[0])
+            self.parts.watch.changed(name)
+
+    def _adopt(self, name: str, app: str) -> None:
+        """O logo que já está na tela vai para a pasta do conector do mesmo site. Só agora, que ela acabou de nascer: depois um agente está escrevendo
+        nela, e um arquivo que muda sozinho estraga a edição dele e a prova do teste."""
+        shelf, mine = self.parts.store.of(name), self._mine(name).get(app)
+        if mine is None or mine.folder is None or mine.logo or not (one := named.like(named.kept(shelf), app, mine.hosts)):
+            return
+        if waiting := self.parts.jobs.get(f"named:{name}:{one.app}"):
+            waiting.wait(_SOON + 3)
+            one = next((again for again in named.kept(shelf) if again.app == one.app), one)
+        if one.folder and one.logo in ("logo.svg", "logo.png") and (address := named.source(one)):
+            with shelf.turn:
+                _put(_folder(shelf.link.folder, app), one.logo.removeprefix("logo."), (one.folder / one.logo).read_bytes(), address)
 
     # `racky pipeline connector new` e `remove` ---------------------------------------------------------------------------------------------
     def make(self, name: str, app: str, site: str) -> str:
@@ -97,11 +132,17 @@ class Apps:
                 (folder / "samples").mkdir(parents=True, exist_ok=True)
                 store.save(folder / "connector.py", (_SITE_CODE if site else _CODE).encode())
                 auth = {"session": {"start": site}} if site and (node is None or node.connection) else {}
-                about = {"racky": 1, "app": app, "title": words.sentence(app.replace("_", " ")), "kind": "site" if site else "app", "about": "",
+                known = named.known(host) if host else None
+                title = known[1] if known else words.sentence(app.replace("_", " "))
+                about = {"racky": 1, "app": app, "title": title, **({"short": named.short(known[0], title)} if known and len(title) > 10 else {}),
+                         "kind": "site" if site else "app", "about": "",
                          "hosts": [host] if site else [], "auth": auth,
                          "asks": {"every": "1h"}, "gives": {}, "docs": [site] if site else []}
             store.save(folder / "connector.json",
                        json.dumps(about, ensure_ascii=False, indent=1).encode())   # por último: sem ele a pasta ainda não é um conector
+        if site:
+            self.found(name, [named.site(app, about["title"], f"https://{host}")] if not named.like(named.kept(shelf), app, [host]) else [])
+            self._adopt(name, app)
         self.parts.agents.made(name, app)
         if ready and not site:
             return (f"Copied the ready {ready.title} connector to connectors/{app}/. "
@@ -437,7 +478,7 @@ def _mark(one: Connector, pipeline: str = "") -> Doc:
 
 
 # O logo ---------------------------------------------------------------------------------------------------------------------------------
-def _picture(one: Connector) -> bytes | None:
+def _picture(one: Connector, dark: bool) -> bytes | None:
     """Só o que `bring` guardou, conferido de novo: a pasta é do agente, e isto vai para a tela. Um PNG vai dentro de um SVG: o endereço é sempre `.svg`."""
     file = (one.folder or Path()) / (one.logo or "none")
     if one.logo not in ("logo.svg", "logo.png") or file.is_symlink() or not file.is_file() or file.stat().st_size > standard.MAX_LOGO:
@@ -448,8 +489,62 @@ def _picture(one: Connector) -> bytes | None:
     if one.logo == "logo.svg":
         return data
     wide, high = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {wide} {high}"><image width="{wide}" height="{high}" '
-            f'href="data:image/png;base64,').encode() + base64.b64encode(data) + b'"/></svg>'
+    edge, back, moved = 0, "", ""
+    if dark and _fades(data):                            # preto sobre transparente: ganha um cartão branco, como no ícone de um celular
+        edge = max(wide, high) // 6
+        moved = f'x="{edge}" y="{edge}" '
+        back = f'<rect width="{wide + 2 * edge}" height="{high + 2 * edge}" rx="{(wide + 2 * edge) // 5}" fill="#fff"/>'
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {wide + 2 * edge} {high + 2 * edge}">{back}<image '
+            f'{moved}width="{wide}" height="{high}" href="data:image/png;base64,').encode() + base64.b64encode(data) + b'"/></svg>'
+
+
+_fades = functools.lru_cache(200)(icons.fades)
+
+
+def _put(folder: Path, kind: str, data: bytes, address: str) -> Doc:
+    file = f"logo.{kind}"
+    store.save(folder / file, data)
+    about = json.loads((folder / "connector.json").read_text("utf-8"))
+    about["logo"] = {"file": file, "from": address, "sha256": hashlib.sha256(data).hexdigest()}
+    store.save(folder / "connector.json", json.dumps(about, ensure_ascii=False, indent=1).encode())
+    return about["logo"]
+
+
+def _find(address: str, domains: Iterable[str], title: str) -> tuple[str, bytes]:
+    """(svg ou png, o desenho). O endereço de uma página serve: ela diz onde está o ícone dela, que pode morar em outro servidor."""
+    try:
+        data, at = _fetch(address, domains, title)
+    except Problem:
+        if urllib.parse.urlsplit(address).path.strip("/"):
+            raise
+        data, at = b"<html>", address                    # há site que não abre a página para um programa, e entrega o ícone, que é público
+    if not _is_page(data):
+        kind, data, wrong = _drawing(data)
+        if wrong:
+            raise Problem(f"What is at {words.middle(address, 80)} {wrong} Racky needs the logo as an SVG or a PNG of up to 200 KB, or the address of "
+                          "a page of the site.")
+        return kind, data
+    def look_at(link: str) -> tuple[str, bytes, str]:
+        try:
+            return _drawing(_fetch(link, None, title, _SOON)[0])
+        except Problem as problem:
+            return "", b"", problem.text
+    with ThreadPoolExecutor(8) as pool:                  # todos juntos: um servidor que trava não atrasa os outros
+        for kind, one, wrong in pool.map(look_at, icons.links(data, at)):
+            if not wrong:
+                return kind, one
+    raise Problem(f"{words.middle(address, 80)} does not say where its logo is. Use the address of the picture itself, or leave the logo out: "
+                  "the screen shows the first letters.")
+
+
+def _is_page(data: bytes) -> bool:
+    return bool(re.search(rb"<(!doctype html|html|head|body|link|script)\b", data[:65536], re.IGNORECASE)) and not re.match(rb"\s*(<\?xml[^>]*>\s*)?<svg\b", data)
+
+
+def _drawing(data: bytes) -> tuple[str, bytes, str]:
+    data = icons.from_ico(data) or data
+    kind = "png" if data.startswith(_PNG) else "svg"
+    return kind, data, _not_a_picture(data, kind)
 
 
 def _not_a_picture(data: bytes, kind: str) -> str:
@@ -484,40 +579,40 @@ def _domain(host: str) -> str:
     return ".".join(names[-3:] if len(names) > 2 and len(names[-1]) == 2 and names[-2] in _SHARED else names[-2:])
 
 
-def _fetch(address: str, domains: Iterable[str], title: str) -> bytes:
-    """Cada volta é conferida como a primeira. O túnel do Mac é quem abre a conexão:
-    ele recusa este Mac e a rede dele, e liga no mesmo endereço que conferiu."""
+def _fetch(address: str, domains: Iterable[str] | None, title: str, patience: float = _PATIENCE) -> tuple[bytes, str]:
+    """(o conteúdo, o endereço final). Cada volta é conferida como a primeira. O túnel do Mac é quem abre a conexão:
+    ele recusa este Mac e a rede dele, e liga no mesmo endereço que conferiu. `domains=None`: um ícone que a página da marca apontou."""
     for _ in range(_HOPS):
         parts = urllib.parse.urlsplit(address)
         host = (parts.hostname or "").lower()
         if parts.scheme != "https" or not host or parts.username or parts.port not in (None, 443):
             raise Problem("A logo comes from an https address, like https://acme.example/brand/logo.svg.")
-        if not any(host == domain or host.endswith(f".{domain}") for domain in domains):
+        if domains is not None and not any(host == domain or host.endswith(f".{domain}") for domain in domains):
             sites = words.listed(list(domains)) or "none yet: fill \"hosts\" and \"docs\" in connector.json first"
             raise Problem(f"{words.middle(host, 60)} is not a site of {title} (its sites: {sites}). Use its press or brand page, or leave the logo out: "
                           f"the screen shows the first letters.")
-        found = _get(host, parts)
+        found = _get(host, parts, patience)
         if isinstance(found, bytes):
-            return found
+            return found, address
         address = urllib.parse.urljoin(address, found)
     raise Problem("That address keeps sending to another one. Use the address of the picture itself.")
 
 
-def _get(host: str, parts: urllib.parse.SplitResult) -> bytes | str:
+def _get(host: str, parts: urllib.parse.SplitResult, patience: float = _PATIENCE) -> bytes | str:
     """O conteúdo, ou para onde o site mandou."""
     with contextlib.closing(Proxy([host])) as door:
-        line = http.client.HTTPSConnection("127.0.0.1", door.port, timeout=_PATIENCE, context=racky.http.tls())
+        line = http.client.HTTPSConnection("127.0.0.1", door.port, timeout=patience, context=racky.http.tls())
         line.set_tunnel(host, 443)
         try:
             line.request("GET", (parts.path or "/") + (f"?{parts.query}" if parts.query else ""),
-                         headers={"accept": "image/svg+xml,image/png", "user-agent": "Racky"})
+                         headers={"accept": "image/svg+xml,image/png,text/html;q=0.8", "user-agent": "Racky"})
             answer = line.getresponse()
             if answer.status in (301, 302, 303, 307, 308) and (to := answer.getheader("location")):
                 return to
             if answer.status != 200:
                 raise Problem(f"{words.middle(host, 60)} answered {answer.status} for that address. "
                               f"Open the page, copy the address of the logo file and try again.")
-            return answer.read(standard.MAX_LOGO + 1)
+            return answer.read(_PAGE if "html" in (answer.getheader("content-type") or "").lower() else standard.MAX_LOGO + 1)
         except (OSError, http.client.HTTPException, UnicodeError) as error:
             why = (door.refusals() or ["it did not answer."])[0]
             raise Problem(f"Racky could not open {words.middle(host, 60)}: {why}") from error

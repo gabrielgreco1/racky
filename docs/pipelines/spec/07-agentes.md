@@ -33,7 +33,7 @@ sessão fica ligada ao pipeline (`link.json`): "Ask for a change" volta para ela
 | habilidade | pasta de plugin própria (`plugin-pipelines/`) por `--plugin-dir` | `-c developer_instructions=...`, no mesmo texto que o Racky já injeta |
 | tipos | `--agents`, juntando com os que já existem | `-c agents.<nome>.description=` e `.config_file=` |
 | permissões | `Bash(racky pipeline *)`, `Edit(//<pasta>/**)`, `WebFetch`, `WebSearch`; negados: `aws`, `gcloud`, `az` | `-c sandbox_workspace_write.network_access=true` |
-| pasta do Racky | confiança perguntada uma vez | `-c 'projects={"<pasta>"={trust_level="trusted"}}' -c check_for_update_on_startup=false`, só em pasta que o próprio Racky criou |
+| pasta do Racky | confiança perguntada uma vez, e respondida na página do pipeline com Allow (`session.trust`) | `-c 'projects={"<pasta>"={trust_level="trusted"}}' -c check_for_update_on_startup=false`, só em pasta que o próprio Racky criou (`~/Racky/pipelines` e as cópias de um conserto) |
 
 Nada é escrito em `~/.claude` nem `~/.codex`. Funciona com "Subagent computers" desligado. `SubagentSpawnGuard` deixa passar só `racky-pipeline-connector|scraper|steps|cloud|tester`: eles trabalham na pasta, sem
 computador; site é aberto pelo SERVIÇO, dentro de um computador do Racky, com `racky pipeline site`.
@@ -58,7 +58,7 @@ App que já está em `apps` não ganha subagente: o orquestrador só configura. 
 1. **Olhar.** `show`, `apps`, e na nuvem `look`.
 2. **Perguntar uma vez, na tela.** `racky pipeline ask`, no máximo 5, todas juntas. Fato que só a pessoa sabe não tem opções, e o que depende dele espera. Escolha tem opções: a primeira é a do agente, e ele segue com
    ela. Nunca pergunta "webhook ou API?".
-3. **Desenhar inteiro.** `pipeline.json` com todos os nós: a tela mostra o pipeline todo, apagado, e cada parte acende quando fica pronta. `model.draft` nunca reclama do que falta construir.
+3. **Desenhar inteiro.** `pipeline.json` com todos os nós: a tela mostra o pipeline todo, com os logos na cor deles, e cada parte acende quando fica pronta. `model.draft` nunca reclama do que falta construir.
 4. **Combinar os nomes.** `connector new` para cada um, só os `gives`; e `samples/story.json`: `{"<fonte>": {"<tabela>": [linhas com os nomes de gives e add]}}`, os mesmos pedidos em todas as fontes, com um
    atrasado, um sem par, um repetido e um vazio. Só precisa da chave e do que interessa.
 5. **Dividir.** Todos os que podem começar saem na MESMA mensagem, um dono por pasta. Enquanto trabalham, `racky pipeline connect` pede todos os logins, um por conta. O agente termina a vez.

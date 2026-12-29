@@ -12,6 +12,7 @@ from racky.control.views import facts, layout
 from racky.control.views.facts import Doc, act, icon, logo
 from racky.model import Alert, Node, Timing
 
+READER = "reader"                     # a caixa do agente enquanto não há desenho
 ADD = act("ui.add", "Add an app", "plain", icon="plus")
 SITES = (logo("chromium"), "Browser", "opens the site")
 # As duas peças de cada jeito de chegar. Texto vazio = de quanto em quanto tempo
@@ -44,6 +45,16 @@ def canvas(look: Look) -> Doc:
     return named(layout.live(groups, cards, links, ghost), {node.id: way(node) for node in look.nodes if node.kind == "source"})
 
 
+def asked(look: Look) -> Doc:
+    """Antes do desenho: os sites que a pessoa citou, já com o logo, e o agente lendo o pedido."""
+    by = look.link.agent if look.link.agent in facts.CODES else "claude"
+    going = facts.making(look)
+    cards = [{"id": READER, "shape": "card", "mark": logo(by), "title": facts.CODES[by], "text": going, "mono": False, "drag": False,
+              "state": "needs_you" if look.session and look.session["state"] == "asks" else "building", "body": [], "foot": None}] if going else []
+    groups = [_group(look, id, nodes) for id, nodes in arrivals(look).items()]
+    return named(layout.live(groups, cards, [], None))
+
+
 def named(canvas: Doc, what: Mapping[str, str] | None = None) -> Doc:
     """Cada caixa com o nome que o leitor de tela fala."""
     for box in canvas["nodes"]:
@@ -58,9 +69,9 @@ def way(node: Node) -> str:
 def arrivals(look: Look) -> dict[str, list[Node]]:
     """Cada jeito de chegar com os apps dele."""
     found: dict[str, list[Node]] = {id: [] for id in GROUPS}
-    for node in look.nodes:
+    for node in look.nodes or look.asked:
         if node.kind == "source":
-            app = facts.connector(look, node)
+            app = facts.connector(look, node) or next((one for one in look.named if one.app == node.connector), None)
             site, mail = node.runs == "browser" or app and app.kind == "site", app and app.kind == "mail"
             found["webhooks" if node.webhook else "sites" if site else "mail" if mail else "asked"].append(node)
     return {id: nodes for id, nodes in found.items() if nodes}
@@ -81,6 +92,8 @@ def _pieces(place: str, id: str, nodes: list[Node]) -> list[tuple[Doc, str, str]
     every = often([node.timing for node in nodes if node.timing])
     if place == "mac":
         every = every.replace(" minutes", " min")        # "looks every 15 minutes" não cabe na caixa
+        if not any(node.timing for node in nodes):
+            every = "for new data" if id == "asked" else "for new e-mail"
         text = {"webhooks": "receives webhooks", "asked": f"asks {every}", "mail": f"looks {every}", "sites": "opens the site"}[id]
         return [(logo("mac"), "This Mac", text)]
     rows = PIECES[place]["asked" if id == "mail" else id]
@@ -105,8 +118,12 @@ def often(timings: Sequence[Timing]) -> str:
 
 
 def tile(look: Look, node: Node) -> Doc:
-    state = facts.state(look, node)
     app = facts.connector(look, node)
+    if node in look.asked:                               # ninguém começou por ele ainda, mas já é parte do pedido
+        one = next(one for one in look.named if one.app == node.connector)
+        return {"id": node.id, "shape": "tile", "mark": facts.mark(look, node), "title": facts.name(node), "label": words.short(one.short or one.title, 10),
+                "state": "building", "progress": 0.0, "by": None, "drag": False}
+    state = facts.state(look, node)
     building = look.stages[node.id] if state.state == "building" else None
     return {"id": node.id, "shape": "tile", "mark": facts.mark(look, node), "title": facts.name(node),
             "label": words.short(app.short or app.title if app and app.logo not in ANY else node.title, 10), "state": state.state,
@@ -203,6 +220,9 @@ def strip(look: Look) -> Doc:
     seen = look.seen
     last = seen.feed[0] if seen and seen.feed else None
     source = next((node for node in look.nodes if last and node.id == last["source"]), None)
+    if not look.deployment and not last:
+        text = "Nothing runs until you approve the plan" if look.nodes else "Nothing runs yet"
+        return {"kind": "live", "on": False, "mark": None, "title": None, "text": text, "count": "", "action": None}
     on = bool(look.deployment and seen and not seen.problem and not seen.stopped and not facts.stopped(look))
     return {"kind": "live", "on": on, "mark": facts.mark(look, source) if source else None, "title": facts.name(source) if source else None,
             "text": words.short(last["text"], 200) if last else "Nothing has arrived yet", "count": words.events(seen.today.get("events", 0) if seen else 0),

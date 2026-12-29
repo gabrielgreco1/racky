@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from racky import model
-from racky.control import look, store, words
+from racky.control import look, named, store, words
 from racky.control.gate import Who
 from racky.control.jobs import Job
 from racky.control.parts import Doc, Parts, Stage
@@ -52,7 +52,7 @@ MOST_BRIEF = 12_000       # letras do que um agente pede a outro
 MOST_OPEN = 5             # perguntas esperando ao mesmo tempo (`07`, "O caminho", 2)
 MOST_TOLD = 5            # perguntas abertas já respondidas sem nada mudar na pasta: daqui em diante é o agente que decide
 MOST_WORKERS = 6
-PROGRESS = {"docs": 0.15, "sign-in": 0.5, "code": 0.65, "sample test": 0.75, "real test": 0.85, "ready": 1.0}
+PROGRESS = {"docs": 0.15, "sign-in": 0.5, "code": 0.65, "sample test": 0.75, "real test": 1.0, "ready": 1.0}
 COLORS = ("#5b5fd6", "#2f8f6b", "#b4632f", "#a8457a", "#3d7fb0", "#7a6a2f")
 IGNORE = "packages/\n.env*\n"
 # O que a pessoa fez, com o id da ação em `who.jsonl`, dito para o agente
@@ -120,6 +120,7 @@ class Agents:
             name = self._named(name) if name.strip() else self._name(ask)
             self._make(name, place, "", client, self.parts.work / name, Link(str(self.parts.work / name), asked=ask, agent=agent))
         self._keep(name, state="starting", text=f"Opening {TITLES[agent]}")
+        self.parts.apps.found(name, named.find(ask))
         self._start(name, ask)
         return name
 
@@ -504,10 +505,12 @@ class Agents:
         arrived = seen.get("real") or seen.get("rows") and seen.get("at")
         comes = (one := draft.connectors.get(node.connector or "")) is not None and one.ours   # a versão no ar guarda uma cópia do que veio com o Racky
         if live and running and arrived and self._part(live, running, "real test", bare=comes) == self._part(draft, node, "real test", bare=comes):
-            return Stage("ready", PROGRESS["ready"], at=arrived)
+            return Stage("ready", PROGRESS["ready"], at=arrived, done=True)
         for stage in ("real test", "sample test"):
             if line := last(stage):
-                return Stage(stage, PROGRESS[stage], text=line["text"], at=line["at"])
+                # Um passo e um destino só têm o teste com exemplos, e um webhook só recebe dado de verdade depois do sim
+                done = stage == "real test" or node.kind != "source" or node.webhook
+                return Stage(stage, 1.0 if done else PROGRESS[stage], text=line["text"], at=line["at"], done=done)
         said = max(filter(None, (last("docs"), last("failed"))), key=lambda line: line["at"], default=None)
         if said and said["stage"] == "failed":
             return Stage("stopped", PROGRESS["code"], text=said["text"], at=said["at"])

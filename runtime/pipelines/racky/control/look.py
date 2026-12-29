@@ -14,9 +14,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from racky import model
+from racky.control import named
 from racky.control.server import Problem
 from racky.control.store import Change, Link, Planned, Repair, Shelf, Version, save
-from racky.model import Node, Pipeline
+from racky.model import Connector, Node, Pipeline
 from racky.places.base import Deployment
 
 if TYPE_CHECKING:
@@ -92,6 +93,7 @@ class Look:
     talk: tuple[Mapping[str, Any], ...] = ()                        # a conversa: {"id", "who": "user"|"agent", "text", "at"}
     others: tuple[Deployment, ...] = ()                             # o que ainda existe dele em outro lugar, parado: cada um com "Remove from ..."
     found: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)     # conexão que é uma coisa da conta da nuvem → {"logo", "text"}
+    named: tuple[Connector, ...] = ()                               # os sites e apps que a pessoa citou no pedido, com o logo que já chegou
 
     @property
     def pipeline(self) -> Pipeline:
@@ -105,6 +107,11 @@ class Look:
             return self.draft.order()
         known = {node.id for node in self.live.nodes}
         return [*self.live.order(), *(node for node in self.draft.order() if node.id not in known)]
+
+    @property
+    def asked(self) -> list[Node]:
+        """Enquanto o agente não desenhou nada: o que a pessoa citou, como fontes."""
+        return [] if self.nodes else [Node(id=one.app, kind="source", title=one.title, connector=one.app) for one in self.named]
 
     @property
     def place(self) -> str:
@@ -143,7 +150,7 @@ def take(parts: Parts, name: str) -> Look:
                 tuple(shelf.versions), tuple(shelf.plans), tuple(shelf.changes), tuple(shelf.repairs), tuple(shelf.lines("build.jsonl")), parts.agents.stages(name),
                 tuple(parts.signin.missing(name)), shelf.choice, shelf.positions, parts.agents.state(name), tuple(parts.chat.talk(link.session)) if link.session else (), shelf.others,
                 {one["id"]: {"logo": one["apps"][one["app"]]["mark"].get("logo", "app"), "text": one["title"]}
-                 for one in parts.connections.saved() if one.get("found")})
+                 for one in parts.connections.saved() if one.get("found")}, named.kept(shelf))
 
 
 _known: dict[Path, tuple[str, tuple[Pipeline, tuple[model.Problem, ...]]]] = {}

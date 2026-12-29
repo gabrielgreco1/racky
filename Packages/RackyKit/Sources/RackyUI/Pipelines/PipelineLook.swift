@@ -197,9 +197,7 @@ enum PipelineBoxMetrics {
     static let tileLogo: CGFloat = 0.56
     static let tileLogoRadius: CGFloat = 5
     static let tileLabelGap: CGFloat = 3
-    static let tileIdle: Double = 0.16
-    static let tileBuildingFloor: Double = 0.4
-    static let tileBuildingRise: Double = 0.5
+    static let tileIdle: Double = 0.45
     static let stamp: CGFloat = 19
     static let stampOut: CGFloat = 6
     static let stampLogo: CGFloat = 13

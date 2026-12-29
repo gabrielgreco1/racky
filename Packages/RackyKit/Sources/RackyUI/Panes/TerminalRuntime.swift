@@ -603,6 +603,25 @@ final class TerminalRuntime {
         guard let binding = entries[terminal.id]?.binding else { return _ = try? await client.sendInput(sessionID: session, origin: .appPaste, bytes: Data([0x1b])) }
         binding.send([0x1b], origin: .appPaste)
     }
+    /// O agente pergunta se a pasta é de confiança, e a pessoa disse sim no Racky. O Enter só vai com a marca já no sim. `false` = a pergunta não está lá.
+    func trust(_ terminal: Terminal) async -> Bool {
+        guard let binding = entries[terminal.id]?.binding else { return false }
+        for _ in 0 ..< 20 {
+            guard let screen = try? await screenText(of: terminal, lines: Self.fieldLines), let steps = InputDraft.trust(screen) else { return false }
+            guard steps != 0 else {
+                binding.send([0x0d], origin: .appPaste)
+                return true
+            }
+            binding.send(steps > 0 ? [0x1b, 0x5b, 0x42] : [0x1b, 0x5b, 0x41], origin: .appPaste)
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        return false
+    }
+
+    func asksTrust(_ terminal: Terminal) async -> Bool {
+        (try? await screenText(of: terminal, lines: Self.fieldLines)).flatMap(InputDraft.trust) != nil
+    }
+
     /// O campo do agente e o que fica embaixo dele.
     private static let fieldLines = 40
 

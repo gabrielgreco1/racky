@@ -15,7 +15,7 @@ import threading
 import time
 from collections.abc import Iterable
 
-from racky.http import near
+from racky.http import near, place
 
 _REQUEST = re.compile(r"CONNECT \[?([^\s\[\]/@]{1,253}?)\]?:(\d{1,5}) HTTP/1\.[01]")
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
@@ -122,7 +122,7 @@ class Proxy:
         if not allowed(host, port, self.hosts):
             raise Refused(403, f"{host}:{port} is not one of the approved addresses of this connector.")
         try:
-            found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            found = socket.getaddrinfo(place(host), port, type=socket.SOCK_STREAM)
         except (OSError, UnicodeError):
             raise Refused(502, f"The address {host} was not found.") from None
         inside = f"{host}:{port}" == self.near or near(host)

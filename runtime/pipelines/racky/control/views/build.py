@@ -9,7 +9,7 @@ from racky.control.look import Look
 from racky.control.views import agent, facts
 from racky.control.views.facts import Doc
 
-PROGRESS = {"docs": 0.15, "made": 0.65, "sample test": 0.75, "real test": 0.85}
+PROGRESS = {"docs": 0.15, "made": 0.65, "sample test": 0.75, "real test": 1.0}
 END = 1.5            # segundos parado no fim, para a pessoa ver o resultado
 LONG = 4             # uma espera vale no máximo tantas vezes a do meio: a noite em que ninguém mexeu não ocupa o filme
 

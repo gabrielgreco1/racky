@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from racky.control.parts import Missing, Stage
-from racky.control.views import agent, build, home, pipeline, shapes
+from racky.control.views import agent, build, facts, home, pipeline, shapes
 from tests import looks
 
 VIEWS = Path(__file__).parent.parent / "fixtures" / "views"
@@ -182,6 +182,12 @@ class HeadTests(Case):
                 ("creating", "remove", "Removing from AWS"),
                 ("failed", "remove", "Removal stopped")):
             self.assertEqual(self.head(looks.customer(plans=(looks.plan("customer-360", state=state, does=does),)))[0], badge)
+
+    def test_an_open_site_counts_when_its_part_is_ready(self):
+        look = looks.customer(live=None, deployment=None, seen=None, missing=(), stages={"carrier": Stage("real test", 1.0, at=5, done=True)})
+        carrier = next(node for node in look.nodes if node.id == "carrier")
+        self.assertEqual((facts.state(look, carrier).state, facts.state(look, carrier).text), ("waiting", "Ready"))
+        self.assertTrue(facts._signed(look, dataclasses.replace(carrier, connection=None)))
 
     def test_who_signed_in_counts_before_the_first_row(self):
         """Antes de ir ao ar nada chega: o número é de quem já entrou, e não de quem já trouxe dado."""

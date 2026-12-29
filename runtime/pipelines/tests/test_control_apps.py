@@ -199,7 +199,8 @@ class LogoTest(Case):
                                                              ""), (SVG.replace(b"<path", b'<path onload="x()"'), ""), (SVG[:40], ""),
                            (b'<svg xmlns="http://www.w3.org/2000/svg"></svg>', "nothing drawn"), (b"x" * (standard.MAX_LOGO + 1),
                                    "larger than 200 KB"), (PNG[:30], "whole PNG")):
-            self.refuses(part or "Racky needs the logo", self.bring, data)
+            self.refuses(part or "Racky needs the logo", self.bring, data) if data[:6] != b"<html>" else self.refuses(
+                "does not say where its logo is", self.bring, data, b"", b"")
         self.assertEqual(sorted(one.name for one in (self.root / "connectors/acme").iterdir()), ["connector.json", "connector.py"])
 
     def test_the_door_refuses_this_mac_even_if_a_site_points_to_it(self) -> None:

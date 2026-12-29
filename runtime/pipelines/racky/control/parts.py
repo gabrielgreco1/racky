@@ -44,6 +44,7 @@ class Stage:
     by: str = ""            # claude ou codex
     text: str = ""          # "Stopped. Ask Claude to continue."
     at: float = 0.0
+    done: bool = False      # não falta mais nada nesta parte: a barra dela está cheia, e ela só espera o sim do plano
 
 
 @dataclass(frozen=True, slots=True)
@@ -470,6 +471,9 @@ class Apps(Protocol):
     def drop(self, name: str, app: str) -> str: ...
     def bring(self, name: str, app: str, address: str) -> Doc:
         """`racky pipeline logo`. Demora: chame dentro de um `Job`."""
+
+    def found(self, name: str, those: Iterable[Connector]) -> list[Connector]:
+        """Os sites que a pessoa citou: entram na tela já, e o logo de cada um vem atrás. Devolve os que ainda não estavam."""
 
 
 class Actions(Protocol):

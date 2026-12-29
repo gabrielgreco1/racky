@@ -46,7 +46,7 @@ import Testing
                 capabilities: { provider, _ in LaunchSamples.helpCapabilities(provider, removing: removing) }, slice: .slice2,
                 injection: { _ in LaunchInjection(helperPath: helper) })
             setup.pipeline = { launch, provider, _ in
-                try PipelineAgentFiles.injection(for: launch, root: agents, home: root.appendingPathComponent("home"), codexConfigs: [config], helperPath: helper, provider: provider)
+                try PipelineAgentFiles.injection(for: launch, root: agents, home: root.appendingPathComponent("home"), work: root.appendingPathComponent("work"), codexConfigs: [config], helperPath: helper, provider: provider)
             }
             setup.helperPath = helper
             return LaunchCoordinator(daemon: gateway, configuration: setup)

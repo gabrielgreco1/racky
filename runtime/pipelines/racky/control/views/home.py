@@ -49,7 +49,7 @@ def _about(look: Look) -> str:
     if why := facts.stopped(look):
         return why
     if not look.nodes:
-        return "Empty"
+        return "Being built" if facts.making(look) else "Empty"
     if facts.off(look):
         return "Not running"
     if not look.live:
@@ -84,7 +84,8 @@ def needs(look: Look) -> list[Doc]:
                           go("Review", first, "plan", view="where")))
     if look.session and look.session["state"] == "asks":
         text, label = ("A message for the agent waits", "Open") if held(look) else (f"{asking(look)} is asking something", "Answer")
-        found.append(need("asks", text, "info", act("ui.open", label, args={"topic": f"chat/{look.session['session']}"})))
+        answer = act("ui.open", label, args={"topic": f"chat/{look.session['session']}"})
+        found.append(need("asks", f"{asking(look)} {TRUST}", "info", allow) if (allow := trust(look)) else need("asks", text, "info", answer))
     if open_ := [line for line, answer in looks_.questions(look.lines) if answer is None]:
         found.append(need("question", words.many(len(open_), "question") + f" from {who}", "info", act("ui.select", "Answer", args={"pipeline": look.name})))
     found += [need(*one) for one in _sign_ins(look)]
@@ -134,6 +135,9 @@ def topic(look: Look, id: str) -> str:
     return f"panel/{look.name}/{args.get('view', 'steps')}/{args['node']}/{args.get('tab', 'arrives')}" if args.get("node") else f"pipeline/{look.name}/steps"
 
 
+TRUST = "asks if it can work in this folder"        # como o app o diz (`PipelineSessions.trust`)
+
+
 def gone(look: Look) -> bool:
     """O agente parou e deixou alguma coisa pela metade."""
     working = look.session is not None and look.session["state"] in ("starting", "working", "asks")
@@ -152,6 +156,12 @@ def asking(look: Look) -> str:
     """Quem pergunta pode ser um trabalhador de outro agente: a frase da sessão começa com o nome dele."""
     said = look.session["text"] if look.session else ""
     return next((name for id, name in words.AGENTS.items() if id in facts.CODES and said.startswith(name)), facts.agent(look))
+
+
+def trust(look: Look) -> Doc | None:
+    """O agente quer saber se pode trabalhar na pasta. Ela é do pipeline, e quem responde é a pessoa, aqui mesmo: no terminal o "não" já vem marcado."""
+    asks = look.session if look.session and look.session["state"] == "asks" and look.session["text"].endswith(TRUST) else None
+    return act("session.trust", "Allow", "outline", args={"session": asks["session"]}) if asks else None
 
 
 def held(look: Look) -> str:
