@@ -94,7 +94,7 @@ struct AccountList: View {
                 .dsFieldChrome(focused: nameFocused, invalid: accounts.addError != nil, disabled: false, height: DSMetrics.fieldHeightComposer)
                 .frame(width: AccountMetrics.nameField)
                 .a11y(.settings("agents", "accountName"), kind: "textfield", value: accounts.newName)
-                DSButton(.accountAdd, id: .settings("agents", "accountCreate"), "Sign In", variant: .primary)
+                DSButton(.accountAdd, id: .settings("agents", "accountCreate"), "Log In", variant: .primary)
                 DSButton(.accountCancelAdd, id: .settings("agents", "accountCancel"), "Cancel", variant: .outline)
             }
             if let error = accounts.addError {
@@ -131,7 +131,7 @@ private struct AccountRow: View {
             Text(verbatim: detail(status)).dsFont(DS.Font.small).foregroundStyle(DS.Color.textSecondary).lineLimit(1).truncationMode(.middle)
                 .a11y(id("Status"), kind: "text", value: detail(status))
             if status?.loggedIn == false {
-                DSButton(.accountSignIn, id: id("SignIn"), "Sign In", variant: .outline, size: .xs, argument: .select(account.id))
+                DSButton(.accountSignIn, id: id("SignIn"), "Log In", variant: .outline, size: .xs, argument: .select(account.id))
             }
             iconButton(.accountEdit, id("Edit"), "pencil", String(localized: "Rename…", bundle: .module), active: accounts.editingID == account.id)
             if account.isMain {

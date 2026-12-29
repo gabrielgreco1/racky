@@ -16772,17 +16772,6 @@
         }
       }
     },
-    "Sign In": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sign In"
-          }
-        }
-      }
-    },
     "Sign in from Settings › Agents.": {
       "extractionState": "manual",
       "localizations": {

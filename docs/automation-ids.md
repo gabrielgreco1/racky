@@ -902,7 +902,7 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 | `account.moveSession` | Move This Session | — | slice2 |
 | `account.add` | Add Claude Account… | — | slice2 |
 | `account.cancelAdd` | Cancel (conta nova) | — | slice2 |
-| `account.signIn` | Sign In (conta) | — | slice2 |
+| `account.signIn` | Log In (conta) | — | slice2 |
 | `account.edit` | Rename (conta) | — | slice2 |
 | `account.rename` | Account name | — | slice2 |
 | `account.remove` | Remove… (conta) | — | slice2 |

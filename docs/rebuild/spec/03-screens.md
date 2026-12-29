@@ -1625,7 +1625,7 @@ Toda interação da UI é uma ação do registro (`ActionRegistry`: `ActionID` �
 | Move This Session | `account.moveSession` | — | Relança a sessão do Claude em foco na conta em uso, com a mesma conversa; `select(<terminalId>)` escolhe outra. Agente trabalhando: confirma antes | Já na conta: `This session already uses it.` | v1 | `testAction_account_moveSession` |
 | Add Claude Account… | `account.add` | — | Sem argumento abre o nome em Settings › Agents; `set(<nome>)` cria a conta e abre um terminal com `claude auth login` | — | v1 | `testAction_account_add` |
 | Cancel (conta nova) | `account.cancelAdd` | — | Fecha o campo do nome | — | v1 | `testAction_account_cancelAdd` |
-| Sign In (conta) | `account.signIn` | — | `select(<id>)`: terminal com `claude auth login` na pasta da conta | — | v1 | `testAction_account_signIn` |
+| Log In (conta) | `account.signIn` | — | `select(<id>)`: terminal com `claude auth login` na pasta da conta | — | v1 | `testAction_account_signIn` |
 | Rename (conta) / Account name | `account.edit` / `account.rename` | — | `select(<id>)` abre ou fecha o campo / `set(<nome>)` grava | Nome repetido: `There is already an account called <name>.` | v1 | `testAction_account_edit` · `testAction_account_rename` |
 | Remove… (conta) | `account.remove` | — | `select(<id>)`: confirma e move a pasta da conta para o Lixo; as conversas ficam | Primeira conta: sem botão. Sessões abertas nela: `Close its sessions first.` | v1 | `testAction_account_remove` |
 | Use in Any Terminal… | `account.shell` | — | Mostra as linhas exatas que entram no arquivo do shell e só grava depois de confirmar | — | v1 | `testAction_account_shell` |

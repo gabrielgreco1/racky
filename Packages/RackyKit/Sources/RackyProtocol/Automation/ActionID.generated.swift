@@ -621,7 +621,7 @@ extension ActionID {
         ActionSpec(id: ActionID(unchecked: "account.moveSession"), label: "Move This Session", shortcut: "", slice: .slice2),
         ActionSpec(id: ActionID(unchecked: "account.add"), label: "Add Claude Account…", shortcut: "", slice: .slice2),
         ActionSpec(id: ActionID(unchecked: "account.cancelAdd"), label: "Cancel (conta nova)", shortcut: "", slice: .slice2),
-        ActionSpec(id: ActionID(unchecked: "account.signIn"), label: "Sign In (conta)", shortcut: "", slice: .slice2),
+        ActionSpec(id: ActionID(unchecked: "account.signIn"), label: "Log In (conta)", shortcut: "", slice: .slice2),
         ActionSpec(id: ActionID(unchecked: "account.edit"), label: "Rename (conta)", shortcut: "", slice: .slice2),
         ActionSpec(id: ActionID(unchecked: "account.rename"), label: "Account name", shortcut: "", slice: .slice2),
         ActionSpec(id: ActionID(unchecked: "account.remove"), label: "Remove… (conta)", shortcut: "", slice: .slice2),
