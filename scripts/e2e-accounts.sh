@@ -87,7 +87,10 @@ check "duas contas: o chip aparece" wait_for 10 has statusBar.account
 check "a sessão de antes segue rodando na conta dela" shows "$FIRST" "DIR=unset"
 
 act account.menu >/dev/null; sleep 1; shot 4-menu
+check "login feito: a tab dele fecha e a sessão volta ao foco" sh -c "[ \"\$(sqlite3 '$DB' 'SELECT count(*) FROM tab WHERE closed_at IS NULL')\" = 1 ]"
+check "a principal não tem uso a mostrar" hasnt statusBar.usage.claude
 act account.use select work >/dev/null
+check "trocar mostra o uso da Work" wait_for 10 has statusBar.usage.claude
 check "um clique grava a conta de todo lugar" sh -c "[ \"\$(jq -r .current '$USER_T/.claude-accounts/accounts.json')\" = work ]"
 check "a sessão aberta oferece mover" wait_for 10 has statusBar.account.move
 sleep 2; shot 5-switched
@@ -115,6 +118,7 @@ act settings.openSection select agents >/dev/null; act agent.detect select claud
 act account.shell >/dev/null; sleep 1; shot 8-shell-lines; act dialog.accountShell.cancel >/dev/null
 check "cancelar não escreve no arquivo do shell" sh -c "[ ! -e '$USER_T/.zshrc' ]"
 
+# As telas de lista do Settings saem em branco sem a permissão de Gravação de Tela: a referência delas é o teste settingsWithTwoAccounts.
 # Troca a global para a principal e reabre: cada sessão fica onde estava.
 act account.use select default >/dev/null
 BEFORE="$(app_pid)"; act app.quitCompletely >/dev/null; wait_for 20 sh -c "! kill -0 $BEFORE"

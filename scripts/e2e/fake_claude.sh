@@ -14,7 +14,7 @@ esac
 id=""; mode=new; previous=""
 for arg in "$@"; do
   case "$previous" in --session-id) id="$arg" ;; --resume) id="$arg"; mode=resume ;; esac
-  [ "$arg" = "/usage" ] && { echo '{"type":"result","result":"Current session: 37% used\nCurrent week (all models): 12% used"}'; exit 0; }
+  [ "$arg" = "/usage" ] && { printf '%s\n' '{"type":"result","result":"Current session: 37% used\nCurrent week (all models): 12% used"}'; exit 0; }
   previous="$arg"
 done
 file="$dir/projects/-e2e/$id.jsonl"
