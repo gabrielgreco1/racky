@@ -14,7 +14,7 @@ import SwiftUI
 final class AccountsController {
     private(set) var snapshot: AccountSnapshot
     /// O que `claude auth status` disse de cada conta (só o que já foi perguntado).
-    private(set) var statuses: [String: AccountStatus] = [:]
+    var statuses: [String: AccountStatus] = [:]
     private(set) var checking: Set<String> = []
     /// Uso das contas além da principal (a principal é a do Insights, como sempre foi).
     private(set) var usage: [String: AccountUsage] = [:]
@@ -51,6 +51,8 @@ final class AccountsController {
     @ObservationIgnored var relaunch: @MainActor (UUID, _ accountID: String) async -> Void = { _, _ in }
     /// Abre um terminal com o login oficial na pasta da conta e devolve o terminal.
     @ObservationIgnored var openSignIn: @MainActor (AgentAccount) async throws -> UUID? = { _ in nil }
+    /// Login feito: o terminal dele não tem mais o que mostrar.
+    @ObservationIgnored var closeSignIn: @MainActor (UUID) -> Void = { _ in }
     @ObservationIgnored var openSettings: @MainActor () -> Void = {}
     @ObservationIgnored var helperPath: String?
 
@@ -163,16 +165,17 @@ final class AccountsController {
             let current = terminal(terminalID)
             if let current, [.notStarted, .launching, .running].contains(current.state) { continue }
             signIns[terminalID] = nil
-            confirmSignIn(accountID)
+            confirmSignIn(accountID, terminalID: terminalID)
         }
     }
 
-    private func confirmSignIn(_ id: String) {
+    private func confirmSignIn(_ id: String, terminalID: UUID) {
         guard let account = snapshot.account(id: id) else { return }
         Task {
             await refreshStatuses(only: id)
             guard let status = statuses[id] else { return }
             if status.loggedIn {
+                closeSignIn(terminalID)
                 toasts.show(kind: .success, title: String(localized: "Signed in to \(account.name).", bundle: .module), detail: status.email)
                 refreshUsage(force: true)
             } else {
@@ -211,6 +214,7 @@ final class AccountsController {
                 if let folder = inUse.localFolder { try registry.use(id: chosen.id, inFolder: folder) } else { try registry.use(id: chosen.id) }
             }
             refresh()
+            if overlays.popoverIsOpen { overlays.dismissPopover() }
             return chosen.id
         }
         try actions.register(
@@ -503,7 +507,7 @@ enum AccountMetrics {
 extension ConfirmationModel {
     static func moveSession(to name: String) -> ConfirmationModel {
         ConfirmationModel(
-            name: "confirmMoveSession", rootID: .overlayConfirmMoveSession, title: String(localized: "Move this session to \(name)?", bundle: .module),
+            name: "confirmMoveSession", rootID: .overlayConfirmMoveSession, title: String(localized: "Restart this session in \(name)?", bundle: .module),
             message: String(localized: "Claude is still working. It stops, restarts in \(name) and continues the same conversation.", bundle: .module),
             confirmTitle: "Move Session", confirmAction: .dialogMoveSessionConfirm, confirmID: .overlayConfirmMoveSessionConfirm,
             cancelAction: .dialogMoveSessionCancel, cancelID: .overlayConfirmMoveSessionCancel, destructive: false, symbol: "arrow.right.arrow.left")

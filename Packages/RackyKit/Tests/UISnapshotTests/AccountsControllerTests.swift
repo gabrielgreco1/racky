@@ -3,6 +3,7 @@ import RackyDesignSystem
 import RackyPlatform
 import RackyProtocol
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import RackyUI
@@ -149,5 +150,32 @@ struct AccountsControllerTests {
         try AccountRegistry(home: world.home).use(id: "work")
         for _ in 0 ..< 200 where world.controller.snapshot.currentID != "work" { try await Task.sleep(for: .milliseconds(20)) }
         #expect(world.controller.inUse.account.id == "work")
+    }
+
+    // MARK: Telas
+
+    @Test func chipWithTheOfferToMove() async throws {
+        let world = try World(names: ["Work"])
+        world.focused = world.claude(account: nil)
+        _ = try await world.registry.perform(.accountUse, .select("work"))
+        let bar = StatusBarController(preview: StatusBarContent())
+        bar.accounts = world.controller
+        StatusBarUITests().render(
+            StatusBarUITests().environment(StatusBarView(controller: bar), registry: world.registry), size: CGSize(width: 1000, height: DS.Layout.statusBarHeight), name: "accounts")
+    }
+
+    @Test func settingsWithTwoAccounts() async throws {
+        let world = try World(names: ["Work", "Client"])
+        world.controller.statuses = [
+            "default": AccountStatus(loggedIn: true, email: "me@example.com", plan: "Max"),
+            "work": AccountStatus(loggedIn: true, email: "me@company.example", plan: "Team"), "client": AccountStatus(loggedIn: false),
+        ]
+        _ = try await world.registry.perform(.accountAdd, .press)
+        let env = SettingsSnapshotTests.demoEnv()
+        await env.settings.refreshAgents(force: false)
+        env.settings.accounts = world.controller
+        env.settings.select("agents")
+        env.settings.open()
+        SettingsSnapshotTests().snap(SettingsView(model: env.settings), env: env, size: CGSize(width: 1440, height: 1000), name: "agents-accounts")
     }
 }

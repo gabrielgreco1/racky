@@ -22,6 +22,8 @@ extension AppEnvironment {
         accounts.openSignIn = { [weak self] account in
             try await self?.openLoginTerminal(.claude, ["claude", "auth", "login"], account: account)
         }
+        // Só quando o login abriu ao lado de outra tab: fechar a única deixaria a sessão vazia.
+        accounts.closeSignIn = { [workspace] id in if workspace.tabs.count > 1 { workspace.perform(close: [id]) } }
         workspace.addListener { [accounts] in accounts.terminalsChanged() }
         statusBar.accounts = accounts
         settings.accounts = accounts

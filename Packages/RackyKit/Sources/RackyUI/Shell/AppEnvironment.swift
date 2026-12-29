@@ -243,7 +243,8 @@ public final class AppEnvironment {
         insights = InsightsModel(service: Self.makeInsightsService(supportDirectory: storeRoot, userHome: userHome, limits: limits))
         statusBar = StatusBarController(insights: insights, computers: computers, overlays: overlays, elements: elements, flags: flags)
         accounts = AccountsController(
-            probe: AccountProbe(registry: AccountRegistry(home: userHome.url), searchHome: userHome.cliSearchHome, loginEnvironment: loginEnvironment),
+            // Telas de fixture não mostram as contas de quem as abre.
+            probe: AccountProbe(registry: AccountRegistry(home: fixture == nil ? userHome.url : userHome.url.appendingPathComponent(".racky-fixture")), searchHome: userHome.cliSearchHome, loginEnvironment: loginEnvironment),
             overlays: overlays, elements: elements, toasts: toasts)
         updates = Self.makeUpdates(environment: environment, storeRoot: storeRoot, overlays: overlays, toasts: toasts)
         // Ícone real na barra de menus só no produto (`.app`): testes e execuções fora do bundle usam o item de mentira.

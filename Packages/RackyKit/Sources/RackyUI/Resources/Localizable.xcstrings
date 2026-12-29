@@ -16684,13 +16684,13 @@
         }
       }
     },
-    "Move this session to %@?": {
+    "Restart this session in %@?": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Move this session to %@?"
+            "value": "Restart this session in %@?"
           }
         }
       }
