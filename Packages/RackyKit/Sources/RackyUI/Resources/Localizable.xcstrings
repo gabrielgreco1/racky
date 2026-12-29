@@ -1992,6 +1992,17 @@
         }
       }
     },
+    "\"%@\" is still running. Restarting ends it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\"%@\" is still running. Restarting ends it."
+          }
+        }
+      }
+    },
     "\"%@\" is still running. Closing ends it.": {
       "extractionState": "manual",
       "localizations": {
@@ -7895,6 +7906,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Restart"
+          }
+        }
+      }
+    },
+    "Restart this terminal?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart this terminal?"
           }
         }
       }

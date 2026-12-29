@@ -515,6 +515,27 @@ final class TerminalRuntime {
         try? await client.kill(sessionID: session, mode: mode)
     }
 
+    /// Encerra o processo que outro vai substituir no mesmo pane e só volta quando ele saiu: pede com calma e força depois de `patience`.
+    func end(_ session: SessionID, patience: Duration = .seconds(5)) async {
+        try? await client.kill(sessionID: session, mode: .graceful)
+        if await !hasEnded(session, within: patience) {
+            try? await client.kill(sessionID: session, mode: .force)
+            _ = await hasEnded(session, within: .seconds(2))
+        }
+        try? await client.forget(sessionID: session)
+    }
+
+    private func hasEnded(_ session: SessionID, within limit: Duration) async -> Bool {
+        let deadline = ContinuousClock.now + limit
+        while true {
+            // Sem resposta do serviço não há o que esperar: o lançamento seguinte mostra o erro.
+            guard let all = try? await client.list() else { return true }
+            guard all.first(where: { $0.sessionID == session })?.state == .running else { return true }
+            guard ContinuousClock.now < deadline else { return false }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
     func sendInterrupt(_ terminal: Terminal) async {
         guard let session = Self.session(of: terminal) else { return }
         try? await client.signal(sessionID: session, signal: SIGINT, target: .group)

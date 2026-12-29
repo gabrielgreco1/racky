@@ -147,6 +147,25 @@ import Testing
         await rig.finish()
     }
 
+    /// O Restart soltava o processo antigo sem encerrar: dois agentes vivos na mesma conversa, e o primeiro sem pane nenhum.
+    @Test(arguments: ["echo hi; exec cat", "trap '' HUP TERM; echo hi; while :; do sleep 0.2; done"])
+    func restartEndsTheProcessItReplaces(script: String) async throws {
+        let rig = try await Rig()
+        let id = rig.launch(["/bin/sh", "-c", script])
+        try await eventually("running", timeout: .seconds(30)) { rig.model.paneState(id) == .running && rig.model.terminal(id)?.ptySessionID != nil }
+        let first = try #require(rig.model.terminal(id)?.ptySessionID)
+        let pid = try #require(await rig.runtime.summary(of: rig.model.terminal(id)!)?.pid)
+        rig.model.restart(id)
+        rig.model.restart(id)  // dois cliques seguidos abrem um só
+        try await eventually("running again", timeout: .seconds(30)) {
+            guard let now = rig.model.terminal(id)?.ptySessionID else { return false }
+            return now != first && rig.model.paneState(id) == .running
+        }
+        #expect(kill(pid, 0) != 0, "o processo antigo continua vivo")
+        #expect(try await rig.runtime.client.list().map(\.sessionID.description) == [rig.model.terminal(id)?.ptySessionID])
+        await rig.finish()
+    }
+
     @Test func earlyExitWithoutOutputIsCouldntStart() async throws {
         let rig = try await Rig()
         let id = rig.launch(["/bin/sh", "-c", "exit 3"])

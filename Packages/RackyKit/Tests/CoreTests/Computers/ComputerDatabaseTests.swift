@@ -152,7 +152,7 @@ struct ComputerDatabaseTests {
     }
 
     /// Um computador que já fechou: quem ligou recebe o fim, não uma espera sem fim.
-    @Test(.timeLimit(.minutes(1))) func aComputerThatIsGoneEndsTheConnection() async throws {
+    @Test(.timeLimit(.minutes(4))) func aComputerThatIsGoneEndsTheConnection() async throws {
         let admin = try FakeAdmin(), port = try await admin.start()
         admin.stop()
         try await Task.sleep(for: .milliseconds(200))

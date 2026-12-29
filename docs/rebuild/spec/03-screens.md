@@ -1746,9 +1746,9 @@ Toda interação da UI é uma ação do registro (`ActionRegistry`: `ActionID` �
 | Equalize Pane Sizes | `pane.equalize` | — | Divide o espaço igualmente na árvore da tab; também duplo clique no divisor (§4.3) | Um só pane: `Only one pane` | v1 | `testAction_pane_equalize` |
 | Close Other Panes | `pane.closeOthers` | — | Fecha os outros panes da tab (confirmação agrupada) | Um só pane: `Only one pane` | v1 | `testAction_pane_closeOthers` |
 | Show Pane | `pane.show` | — | Seleciona a tab e foca o pane (rim flash) | — | v1 | `testAction_pane_show` |
-| Restart / Restart with ▸ | `terminal.restart` / `terminal.restartWithProfile` | — | Relança no mesmo cwd (com o perfil escolhido; sem resume) | Processo vivo: `Restart` pede §16.1 antes | v1 | `testAction_terminal_restart` · `testAction_terminal_restartWithProfile` |
-| Resume Conversation | `terminal.resume` | — | Relança com `--resume <id>` e flags regeneradas | Sem ID: `No conversation ID for this terminal` | v1 | `testAction_terminal_resume` |
-| Start Fresh | `terminal.startFresh` | — | Relança o agente sem resume | — | v1 | `testAction_terminal_startFresh` |
+| Restart / Restart with ▸ | `terminal.restart` / `terminal.restartWithProfile` | — | Relança no mesmo cwd (com o perfil escolhido; sem resume) | Processo vivo: `Restart` pede §16.1 antes (`Restart this terminal?`, `"Claude Code" is still running. Restarting ends it.`, `[Restart]`) e só abre o novo depois que o antigo saiu | v1 | `testAction_terminal_restart` · `testAction_terminal_restartWithProfile` |
+| Resume Conversation | `terminal.resume` | — | Relança com `--resume <id>` e flags regeneradas | Sem ID: `No conversation ID for this terminal`. Processo vivo: como no `Restart` | v1 | `testAction_terminal_resume` |
+| Start Fresh | `terminal.startFresh` | — | Relança o agente sem resume | Processo vivo: como no `Restart` | v1 | `testAction_terminal_startFresh` |
 | Copy Resume Command | `terminal.copyResumeCommand` | — | Copia o comando de resume | Sem ID: idem | v1 | `testAction_terminal_copyResumeCommand` |
 | Copy Terminal / Conversation / Pane ID (⌥) | `terminal.copyId` / `.copyConversationId` / `pane.copyId` | ⌥ | Copia | Sem conversa: `No conversation ID` | v1 | `testAction_terminal_copyId` · `testAction_terminal_copyConversationId` · `testAction_pane_copyId` |
 | Show Hook Log (⌥) | `terminal.showHookLog` | ⌥ | Popover com os últimos 50 eventos de hook do terminal (hora, evento, estado resultante) | Sem hooks: `No hook events yet` | v1 (Fatia 2) | `testAction_terminal_showHookLog` |

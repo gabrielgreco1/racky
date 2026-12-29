@@ -183,7 +183,8 @@ import Testing
     }
 }
 
-@Suite(.timeLimit(.minutes(1))) struct CodexTurnTests {
+// Folga para a máquina do GitHub, onde a suíte inteira divide três núcleos e um teste curto já esperou mais de um minuto.
+@Suite(.timeLimit(.minutes(4))) struct CodexTurnTests {
     private func read(_ lines: [String]) -> CodexTurn {
         var turn = CodexTurn()
         for line in lines { turn.read(Data(line.utf8)) }
