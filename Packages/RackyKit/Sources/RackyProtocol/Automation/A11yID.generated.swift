@@ -120,6 +120,10 @@ extension A11yID {
     public static let findClose = A11yID(unchecked: "find.close")
     /// `statusBar`
     public static let statusBar = A11yID(unchecked: "statusBar")
+    /// `statusBar.account`
+    public static let statusBarAccount = A11yID(unchecked: "statusBar.account")
+    /// `statusBar.account.move`
+    public static let statusBarAccountMove = A11yID(unchecked: "statusBar.account.move")
     /// `statusBar.usage.claude`
     public static let statusBarUsageClaude = A11yID(unchecked: "statusBar.usage.claude")
     /// `statusBar.usage.codex`
@@ -712,6 +716,24 @@ extension A11yID {
     public static let overlayConfirmRestartAgentsCancel = A11yID(unchecked: "overlay.confirmRestartAgents.cancel")
     /// `overlay.confirmRestartAgents.confirm`
     public static let overlayConfirmRestartAgentsConfirm = A11yID(unchecked: "overlay.confirmRestartAgents.confirm")
+    /// `overlay.confirmRemoveAccount`
+    public static let overlayConfirmRemoveAccount = A11yID(unchecked: "overlay.confirmRemoveAccount")
+    /// `overlay.confirmRemoveAccount.cancel`
+    public static let overlayConfirmRemoveAccountCancel = A11yID(unchecked: "overlay.confirmRemoveAccount.cancel")
+    /// `overlay.confirmRemoveAccount.confirm`
+    public static let overlayConfirmRemoveAccountConfirm = A11yID(unchecked: "overlay.confirmRemoveAccount.confirm")
+    /// `overlay.confirmMoveSession`
+    public static let overlayConfirmMoveSession = A11yID(unchecked: "overlay.confirmMoveSession")
+    /// `overlay.confirmMoveSession.cancel`
+    public static let overlayConfirmMoveSessionCancel = A11yID(unchecked: "overlay.confirmMoveSession.cancel")
+    /// `overlay.confirmMoveSession.confirm`
+    public static let overlayConfirmMoveSessionConfirm = A11yID(unchecked: "overlay.confirmMoveSession.confirm")
+    /// `overlay.confirmAccountShell`
+    public static let overlayConfirmAccountShell = A11yID(unchecked: "overlay.confirmAccountShell")
+    /// `overlay.confirmAccountShell.cancel`
+    public static let overlayConfirmAccountShellCancel = A11yID(unchecked: "overlay.confirmAccountShell.cancel")
+    /// `overlay.confirmAccountShell.confirm`
+    public static let overlayConfirmAccountShellConfirm = A11yID(unchecked: "overlay.confirmAccountShell.confirm")
     /// `overlay.confirmDeleteComputer.confirm`
     public static let overlayConfirmDeleteComputerConfirm = A11yID(unchecked: "overlay.confirmDeleteComputer.confirm")
     /// `overlay.confirmDelete`
@@ -2533,6 +2555,8 @@ extension A11yID {
         A11yIDSpec(pattern: "find.next", surface: "Find"),
         A11yIDSpec(pattern: "find.close", surface: "Find"),
         A11yIDSpec(pattern: "statusBar", surface: "Status bar"),
+        A11yIDSpec(pattern: "statusBar.account", surface: "Status bar"),
+        A11yIDSpec(pattern: "statusBar.account.move", surface: "Status bar"),
         A11yIDSpec(pattern: "statusBar.usage.claude", surface: "Status bar"),
         A11yIDSpec(pattern: "statusBar.usage.codex", surface: "Status bar"),
         A11yIDSpec(pattern: "statusBar.agents", surface: "Status bar"),
@@ -2966,6 +2990,15 @@ extension A11yID {
         A11yIDSpec(pattern: "overlay.confirmRestartAgents", surface: "Dialogs"),
         A11yIDSpec(pattern: "overlay.confirmRestartAgents.cancel", surface: "Dialogs"),
         A11yIDSpec(pattern: "overlay.confirmRestartAgents.confirm", surface: "Dialogs"),
+        A11yIDSpec(pattern: "overlay.confirmRemoveAccount", surface: "Dialogs"),
+        A11yIDSpec(pattern: "overlay.confirmRemoveAccount.cancel", surface: "Dialogs"),
+        A11yIDSpec(pattern: "overlay.confirmRemoveAccount.confirm", surface: "Dialogs"),
+        A11yIDSpec(pattern: "overlay.confirmMoveSession", surface: "Dialogs"),
+        A11yIDSpec(pattern: "overlay.confirmMoveSession.cancel", surface: "Dialogs"),
+        A11yIDSpec(pattern: "overlay.confirmMoveSession.confirm", surface: "Dialogs"),
+        A11yIDSpec(pattern: "overlay.confirmAccountShell", surface: "Dialogs"),
+        A11yIDSpec(pattern: "overlay.confirmAccountShell.cancel", surface: "Dialogs"),
+        A11yIDSpec(pattern: "overlay.confirmAccountShell.confirm", surface: "Dialogs"),
         A11yIDSpec(pattern: "overlay.confirmDeleteComputer.confirm", surface: "Dialogs"),
         A11yIDSpec(pattern: "overlay.confirmDelete", surface: "Dialogs"),
         A11yIDSpec(pattern: "overlay.confirmDelete.keepBranch", surface: "Dialogs"),

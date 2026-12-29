@@ -16507,6 +16507,479 @@
           }
         }
       }
+    },
+    "%@ isn't signed in yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ isn't signed in yet."
+          }
+        }
+      }
+    },
+    "Account name, like Work": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account name, like Work"
+          }
+        }
+      }
+    },
+    "Add Lines": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Lines"
+          }
+        }
+      }
+    },
+    "Add a second Claude account first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add a second Claude account first."
+          }
+        }
+      }
+    },
+    "Add these lines to %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add these lines to %@?"
+          }
+        }
+      }
+    },
+    "Claude account": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude account"
+          }
+        }
+      }
+    },
+    "Claude account in %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude account in %@"
+          }
+        }
+      }
+    },
+    "Claude account: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude account: %@"
+          }
+        }
+      }
+    },
+    "Claude is still working. It stops, restarts in %@ and continues the same conversation.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude is still working. It stops, restarts in %@ and continues the same conversation."
+          }
+        }
+      }
+    },
+    "Claude opens in a terminal for you to sign in.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude opens in a terminal for you to sign in."
+          }
+        }
+      }
+    },
+    "Close its sessions first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close its sessions first."
+          }
+        }
+      }
+    },
+    "Couldn't write %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't write %@."
+          }
+        }
+      }
+    },
+    "Its folder goes to the Trash. Conversations, settings and skills stay in your other accounts. Claude keeps its sign-in in the Keychain unless you log out first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Its folder goes to the Trash. Conversations, settings and skills stay in your other accounts. Claude keeps its sign-in in the Keychain unless you log out first."
+          }
+        }
+      }
+    },
+    "Move Session": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Session"
+          }
+        }
+      }
+    },
+    "Move this session": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move this session"
+          }
+        }
+      }
+    },
+    "Move this session to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move this session to %@"
+          }
+        }
+      }
+    },
+    "Move this session to %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move this session to %@?"
+          }
+        }
+      }
+    },
+    "New sessions in %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New sessions in %@"
+          }
+        }
+      }
+    },
+    "No such account.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No such account."
+          }
+        }
+      }
+    },
+    "Not signed in": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not signed in"
+          }
+        }
+      }
+    },
+    "Only zsh and bash are supported.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only zsh and bash are supported."
+          }
+        }
+      }
+    },
+    "Open a new terminal to use it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open a new terminal to use it."
+          }
+        }
+      }
+    },
+    "Remove %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove %@?"
+          }
+        }
+      }
+    },
+    "Remove Account": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Account"
+          }
+        }
+      }
+    },
+    "Sign In": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign In"
+          }
+        }
+      }
+    },
+    "Sign in from Settings › Agents.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in from Settings › Agents."
+          }
+        }
+      }
+    },
+    "Sign in to %@ in the terminal.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in to %@ in the terminal."
+          }
+        }
+      }
+    },
+    "Signed in": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signed in"
+          }
+        }
+      }
+    },
+    "Signed in to %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signed in to %@."
+          }
+        }
+      }
+    },
+    "Some MCP servers were left out.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some MCP servers were left out."
+          }
+        }
+      }
+    },
+    "The first account is your normal Claude folder.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The first account is your normal Claude folder."
+          }
+        }
+      }
+    },
+    "The racky command isn't available in this build.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The racky command isn't available in this build."
+          }
+        }
+      }
+    },
+    "They carry a secret. Add them again in this account: %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "They carry a secret. Add them again in this account: %@."
+          }
+        }
+      }
+    },
+    "This session already uses it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This session already uses it."
+          }
+        }
+      }
+    },
+    "This session is in %@. It restarts in %@ and continues the conversation.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This session is in %1$@. It restarts in %2$@ and continues the conversation."
+          }
+        }
+      }
+    },
+    "Use %@ for Claude": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use %@ for Claude"
+          }
+        }
+      }
+    },
+    "Use in any terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use in any terminal"
+          }
+        }
+      }
+    },
+    "Use only in %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use only in %@"
+          }
+        }
+      }
+    },
+    "Your settings.json decides the sign-in of every account.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your settings.json decides the sign-in of every account."
+          }
+        }
+      }
+    },
+    "claude in any terminal then uses the account you chose.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "claude in any terminal then uses the account you chose."
+          }
+        }
+      }
+    },
+    "claude typed in any terminal uses the chosen account.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "claude typed in any terminal uses the chosen account."
+          }
+        }
+      }
+    },
+    "Show Lines…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Lines…"
+          }
+        }
+      }
+    },
+    "Add Account…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Account…"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

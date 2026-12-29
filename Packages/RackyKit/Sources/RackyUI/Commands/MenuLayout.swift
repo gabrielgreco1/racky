@@ -38,6 +38,8 @@ enum MenuLayout {
                     .separator,
                     .action(.appSettings, title: "Settings…"),
                     .action(.appSetup, title: "Set Up Racky…"),
+                    .action(.accountMenu, title: "Switch Claude Account…"),
+                    .action(.accountAdd, title: "Add Claude Account…"),
                     .separator,
                     .system(title: "Services", selector: "services"),
                     .separator,

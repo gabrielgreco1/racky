@@ -266,6 +266,7 @@ extension SettingsModel {
             }
         }
         try registry.register(.agentDetect) { [unowned self] arg in
+            Task { await accounts?.refreshStatuses() }
             if arg.kind == .select {
                 let p = try provider(arg, .agentDetect)
                 guard AgentCatalog.providers.contains(p) else { throw ActionError.failed(.agentDetect, message: "unknown agent") }

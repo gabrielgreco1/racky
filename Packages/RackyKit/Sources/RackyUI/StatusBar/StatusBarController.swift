@@ -60,6 +60,8 @@ final class StatusBarController {
     @ObservationIgnored var dockerStopped: @MainActor () -> Bool = { false }
     /// Resumo dos agentes (trabalhando / pedindo você), calculado na leitura a partir da fila de atenção; ligado no `AppEnvironment`.
     @ObservationIgnored var agentsSource: @MainActor () -> StatusBarAgents? = { nil }
+    /// Contas do Claude: o chip antes do uso e o uso da conta em uso. `nil` = sem contas (previews).
+    @ObservationIgnored var accounts: AccountsController?
     @ObservationIgnored var startDocker: @MainActor () -> Void = {}
     @ObservationIgnored var now: @MainActor () -> Date = { Date() }
     @ObservationIgnored var calendar = Calendar.current
@@ -96,11 +98,17 @@ final class StatusBarController {
     /// Lido direto da fila de atenção (observável), sem cópia: a barra acompanha o Inbox.
     var agents: StatusBarAgents? { agentsSource() }
 
+    /// O uso da conta em uso: o do Insights na principal, o que o Claude disse nas outras.
+    var claudeUsage: StatusBarUsage? {
+        if let other = accounts?.usageOverride { return other.statusBar }
+        return content.claude
+    }
+
     func isOn(_ segment: StatusBarSegment) -> Bool { !hiddenSegments.contains(segment.rawValue) }
 
     func hasData(_ segment: StatusBarSegment) -> Bool {
         switch segment {
-        case .claude: content.claude != nil
+        case .claude: claudeUsage != nil
         case .codex: content.codex != nil
         case .agents: agents != nil
         case .computers: content.computers != nil
@@ -216,6 +224,7 @@ final class StatusBarController {
             guard seg != .agents else { throw ActionError.failed(.statusBarOpenSegment, message: String(localized: "Agents opens the Inbox.", bundle: .module)) }
             guard shows(seg) else { throw ActionError.failed(.statusBarOpenSegment, message: String(localized: "Nothing to show yet.", bundle: .module)) }
             if seg == .computers { requestComputerSample() }
+            if seg == .claude { accounts?.refreshUsage() }
             return present(popover: seg) ? seg.rawValue : "busy"
         }
         try registry.register(.statusBarToggleSegment) { [unowned self] arg in

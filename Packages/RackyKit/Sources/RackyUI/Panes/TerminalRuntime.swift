@@ -408,7 +408,7 @@ final class TerminalRuntime {
                     return LaunchInjection(helperPath: helper)
                 },
                 prepareOrchestration: configuration.prepareOrchestration, endOrchestration: configuration.endOrchestration,
-                sessionLibrary: configuration.sessionLibrary))
+                sessionLibrary: configuration.sessionLibrary, accounts: AccountRegistry(home: configuration.userHome.url)))
     }()
 
     /// Lança o terminal pelo `LaunchCoordinator`: resolve o CLI, gera o plano, cria a sessão no daemon e anexa a view.
@@ -423,7 +423,8 @@ final class TerminalRuntime {
         let perf = Perf.begin(.launch, tags: ["provider": terminal.provider.rawValue])
         let job = LaunchJob(
             terminalID: terminal.id, spec: terminal.launchSpec, cwd: terminal.cwd, addDirs: terminal.addDirs, coldLog: terminal.coldLog,
-            cols: UInt16(clamping: dims.cols), rows: UInt16(clamping: dims.rows), catalog: catalog, mode: mode, subagent: subagent, sessionID: sessionID, workerOf: workerOf)
+            cols: UInt16(clamping: dims.cols), rows: UInt16(clamping: dims.rows), catalog: catalog, mode: mode, subagent: subagent, sessionID: sessionID, workerOf: workerOf,
+            continuesConversation: terminal.nativeConversationID != nil || mode != .automatic)
         do {
             return try await coordinator.launch(
                 job, onEvent: onEvent,

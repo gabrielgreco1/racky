@@ -21,6 +21,8 @@ struct SessionLaunchRequest: Codable, Equatable {
     /// `off`, `ask` ou `full` (F12); sem o campo vale o padrão de Settings › Computers.
     var subagentComputers: String?
     var subagentHarness: String?
+    /// Conta do Claude (`AccountRegistry`); sem o campo vale a da pasta. Usado pelo login de uma conta.
+    var accountID: String?
 }
 
 /// Cria uma sessão limpa com o agente escolhido já rodando (P9, M-501): linha pendente na sidebar, chip voando até ela,
@@ -127,7 +129,7 @@ final class SessionLauncher {
         flyChip(provider: provider, title: title, origin: request.origin, pendingID: pendingID)
 
         // 2. Sessão, tab e terminal no Store; o terminal é lançado quando o pane tem tamanho.
-        let spec = LaunchSpec(provider: provider, profileID: provider.isAgent ? settings?.defaultProfile(for: provider)?.id : nil, model: request.model, extraArgs: request.args ?? [], customArgv: request.argv, initialPrompt: prompt)
+        let spec = LaunchSpec(provider: provider, profileID: provider.isAgent ? settings?.defaultProfile(for: provider)?.id : nil, model: request.model, extraArgs: request.args ?? [], customArgv: request.argv, initialPrompt: prompt, accountID: request.accountID)
         var session = Session(id: sessionID, kind: .clean, folderPath: folder.path, title: title)
         session.managedFolder = managed
         if provider.supportsSubagentComputers {

@@ -18,6 +18,7 @@ struct StatusBarView: View {
 
     var body: some View {
         HStack(spacing: DS.Space.s4) {
+            if let accounts = controller.accounts, accounts.isVisible { AccountChip(accounts: accounts) }
             ForEach(StatusBarSegment.allCases.filter(\.onLeft), id: \.self) { segment($0) }
             Spacer(minLength: DS.Space.s4)
             ForEach(StatusBarSegment.allCases.filter { !$0.onLeft }, id: \.self) { segment($0) }
@@ -54,8 +55,9 @@ struct StatusBarSegmentLabel: View {
         HStack(spacing: DS.Space.s1_5) {
             switch segment {
             case .claude, .codex:
-                if let usage = segment == .claude ? controller.content.claude : controller.content.codex {
-                    DSAgentLogo(usage.provider.agentKind, size: StatusBarMetrics.logo)
+                if let usage = segment == .claude ? controller.claudeUsage : controller.content.codex {
+                    // Com o chip da conta ao lado, o logo do Claude já está nele.
+                    if segment != .claude || controller.accounts?.isVisible != true { DSAgentLogo(usage.provider.agentKind, size: StatusBarMetrics.logo) }
                     usageText(usage)
                 }
             case .agents:
@@ -124,7 +126,7 @@ struct StatusBarPopoverContent: View {
     var body: some View {
         Group {
             switch segment {
-            case .claude: usage(controller.content.claude)
+            case .claude: usage(controller.claudeUsage)
             case .codex: usage(controller.content.codex)
             case .agents: EmptyView()
             case .computers: StatusBarComputersPopover(content: controller.content.computers, dismiss: dismiss)

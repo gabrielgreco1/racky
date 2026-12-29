@@ -30,6 +30,8 @@ public struct ConfirmationModel {
     /// Botão padrão (↵): `Cancel` nos quits que param os agentes (03 §16.10), senão a confirmação.
     public var defaultsToCancel: Bool
     public var symbol: String?
+    /// Linhas exatas do que a confirmação grava (a função do shell), em mono sob o texto.
+    public var code: String?
     /// Estado dos controles que o registro altera (hoje: "Don't ask again").
     public var state = ConfirmationState()
 
@@ -164,6 +166,16 @@ struct ConfirmationOverlayContent: View {
                         .foregroundStyle(DS.Color.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+            }
+            if let code = model.code {
+                Text(verbatim: code)
+                    .dsFont(DS.Font.monoMicro)
+                    .foregroundStyle(DS.Color.textSecondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(DS.Space.s2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: DS.Radius.card).fill(DS.Color.fg5))
             }
             // Com três botões a linha não cabe no cartão de 448 pt: o checkbox sobe para a linha de cima (rótulos nunca truncam).
             if model.extraButton != nil, let dontAsk = model.dontAsk {
