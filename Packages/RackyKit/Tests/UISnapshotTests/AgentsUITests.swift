@@ -171,7 +171,7 @@ struct AgentsUITests {
     @Test func aFieldEditStillWaitingWhenASessionIsClickedIsNotLost() async throws {
         let f = try await AgentsFixture(); defer { f.remove() }
         var failures: [String] = []
-        f.registry.onUIFailure = { _, message in failures.append(message) }
+        f.registry.onUIFailure = { _, _, message in failures.append(message) }
         _ = try await f.registry.perform(.agentsOpen, .select("qa-engineer"))
         let save = AgentAutosave(delay: .seconds(30))
         let (action, argument) = AgentFieldEdit.argument("tone", agent: "qa-engineer", "Seco")

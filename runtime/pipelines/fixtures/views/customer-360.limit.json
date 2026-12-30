@@ -1,0 +1,1688 @@
+{
+ "rev": 1,
+ "name": "customer-360",
+ "client": {
+  "name": "Acme",
+  "letter": "A",
+  "color": "#5b5fd6"
+ },
+ "mode": "live",
+ "place": "aws",
+ "badge": {
+  "text": "Daily limit reached",
+  "tone": "warn"
+ },
+ "views": [
+  {
+   "id": "steps",
+   "label": "Steps"
+  },
+  {
+   "id": "where",
+   "label": "Where it runs"
+  }
+ ],
+ "view": "steps",
+ "places": null,
+ "actions": [
+  {
+   "id": "allow.today",
+   "label": "Allow more today",
+   "style": "primary"
+  },
+  {
+   "id": "ui.select",
+   "label": "Settings",
+   "style": "outline",
+   "args": {
+    "node": "pipeline",
+    "tab": "settings"
+   }
+  }
+ ],
+ "menu": [
+  {
+   "id": "pause",
+   "label": "Pause",
+   "style": "plain",
+   "icon": "pause",
+   "ask": "Pause customer-360? Nothing is lost. What arrives waits until you resume."
+  },
+  {
+   "id": "ui.select",
+   "label": "Versions",
+   "style": "plain",
+   "icon": "replay",
+   "args": {
+    "view": "steps",
+    "node": "pipeline",
+    "tab": "versions"
+   }
+  },
+  {
+   "id": "ui.select",
+   "label": "Settings",
+   "style": "plain",
+   "icon": "gear",
+   "args": {
+    "view": "steps",
+    "node": "pipeline",
+    "tab": "settings"
+   }
+  },
+  {
+   "id": "ui.open_web",
+   "label": "Open in browser",
+   "style": "plain",
+   "icon": "arrow"
+  },
+  {
+   "id": "remove",
+   "label": "Remove from AWS",
+   "style": "danger",
+   "icon": "cross"
+  }
+ ],
+ "strip": {
+  "kind": "live",
+  "on": false,
+  "mark": {
+   "logo": "shopify"
+  },
+  "title": "Shopify",
+  "text": "Order of R$ 249.90",
+  "count": "20,000 events today",
+  "action": {
+   "id": "ui.hold_view",
+   "label": "Freeze this line",
+   "style": "plain",
+   "icon": "pause"
+  }
+ },
+ "notice": {
+  "tone": "warn",
+  "text": "214 events are waiting. They run at midnight, or now if you allow more.",
+  "action": null
+ },
+ "canvas": {
+  "kind": "live",
+  "size": [
+   776,
+   420
+  ],
+  "fit": [
+   0.7,
+   1.25
+  ],
+  "dots": true,
+  "titles": [
+   {
+    "x": 18,
+    "y": 9,
+    "mark": {
+     "logo": "webhook"
+    },
+    "text": "Webhooks"
+   },
+   {
+    "x": 18,
+    "y": 153,
+    "mark": {
+     "icon": "clock"
+    },
+    "text": "APIs and databases"
+   },
+   {
+    "x": 18,
+    "y": 297,
+    "mark": {
+     "icon": "monitor"
+    },
+    "text": "No API"
+   }
+  ],
+  "lanes": [],
+  "nodes": [
+   {
+    "id": "shopify",
+    "shape": "tile",
+    "mark": {
+     "logo": "shopify"
+    },
+    "title": "Shopify",
+    "label": "Shopify",
+    "state": "ok",
+    "progress": null,
+    "by": null,
+    "drag": false,
+    "x": 19,
+    "y": 46,
+    "w": 48,
+    "h": 48
+   },
+   {
+    "id": "stripe",
+    "shape": "tile",
+    "mark": {
+     "logo": "stripe"
+    },
+    "title": "Stripe",
+    "label": "Stripe",
+    "state": "ok",
+    "progress": null,
+    "by": null,
+    "drag": false,
+    "x": 73,
+    "y": 46,
+    "w": 48,
+    "h": 48
+   },
+   {
+    "id": "whatsapp",
+    "shape": "tile",
+    "mark": {
+     "logo": "whatsapp"
+    },
+    "title": "WhatsApp",
+    "label": "WhatsApp",
+    "state": "ok",
+    "progress": null,
+    "by": null,
+    "drag": false,
+    "x": 127,
+    "y": 46,
+    "w": 48,
+    "h": 48
+   },
+   {
+    "id": "hubspot",
+    "shape": "tile",
+    "mark": {
+     "logo": "hubspot"
+    },
+    "title": "HubSpot",
+    "label": "HubSpot",
+    "state": "ok",
+    "progress": null,
+    "by": null,
+    "drag": false,
+    "x": 181,
+    "y": 46,
+    "w": 48,
+    "h": 48
+   },
+   {
+    "id": "calendar",
+    "shape": "tile",
+    "mark": {
+     "logo": "google_calendar"
+    },
+    "title": "Google Calendar",
+    "label": "Calendar",
+    "state": "ok",
+    "progress": null,
+    "by": null,
+    "drag": false,
+    "x": 235,
+    "y": 46,
+    "w": 48,
+    "h": 48
+   },
+   {
+    "id": "service:webhooks",
+    "shape": "service",
+    "state": "ok",
+    "drag": false,
+    "rows": [
+     {
+      "mark": {
+       "logo": "aws_lambda"
+      },
+      "title": "Lambda",
+      "text": "receives webhooks",
+      "tone": "neutral"
+     },
+     {
+      "mark": {
+       "logo": "aws_sqs"
+      },
+      "title": "SQS",
+      "text": "queue, none lost",
+      "tone": "neutral"
+     }
+    ],
+    "x": 320,
+    "y": 24,
+    "w": 178,
+    "h": 92
+   },
+   {
+    "id": "postgres",
+    "shape": "tile",
+    "mark": {
+     "logo": "postgres"
+    },
+    "title": "PostgreSQL",
+    "label": "Postgres",
+    "state": "building",
+    "progress": 0.5,
+    "by": "claude",
+    "drag": false,
+    "x": 19,
+    "y": 190,
+    "w": 48,
+    "h": 48
+   },
+   {
+    "id": "sheets",
+    "shape": "tile",
+    "mark": {
+     "logo": "google_sheets"
+    },
+    "title": "Google Sheets",
+    "label": "Sheets",
+    "state": "ok",
+    "progress": null,
+    "by": null,
+    "drag": false,
+    "x": 73,
+    "y": 190,
+    "w": 48,
+    "h": 48
+   },
+   {
+    "id": "mixpanel",
+    "shape": "tile",
+    "mark": {
+     "logo": "mixpanel"
+    },
+    "title": "Mixpanel",
+    "label": "Mixpanel",
+    "state": "building",
+    "progress": 0.85,
+    "by": "codex",
+    "drag": false,
+    "x": 127,
+    "y": 190,
+    "w": 48,
+    "h": 48
+   },
+   {
+    "id": "linkedin",
+    "shape": "tile",
+    "mark": {
+     "logo": "linkedin"
+    },
+    "title": "LinkedIn Ads",
+    "label": "LinkedIn",
+    "state": "needs_you",
+    "progress": null,
+    "by": null,
+    "drag": false,
+    "x": 181,
+    "y": 190,
+    "w": 48,
+    "h": 48
+   },
+   {
+    "id": "service:asked",
+    "shape": "service",
+    "state": "ok",
+    "drag": false,
+    "rows": [
+     {
+      "mark": {
+       "logo": "aws_eventbridge"
+      },
+      "title": "EventBridge",
+      "text": "every 15 minutes",
+      "tone": "neutral"
+     },
+     {
+      "mark": {
+       "logo": "aws_lambda"
+      },
+      "title": "Lambda",
+      "text": "asks for new data",
+      "tone": "neutral"
+     }
+    ],
+    "x": 320,
+    "y": 168,
+    "w": 178,
+    "h": 92
+   },
+   {
+    "id": "carrier",
+    "shape": "tile",
+    "mark": {
+     "logo": "@customer-360/carrier_portal"
+    },
+    "title": "Carrier",
+    "label": "Carrier",
+    "state": "ok",
+    "progress": null,
+    "by": null,
+    "drag": false,
+    "x": 19,
+    "y": 334,
+    "w": 48,
+    "h": 48
+   },
+   {
+    "id": "service:sites",
+    "shape": "service",
+    "state": "ok",
+    "drag": false,
+    "rows": [
+     {
+      "mark": {
+       "logo": "aws_fargate"
+      },
+      "title": "Fargate",
+      "text": "every morning",
+      "tone": "neutral"
+     },
+     {
+      "mark": {
+       "logo": "chromium"
+      },
+      "title": "Browser",
+      "text": "opens the site",
+      "tone": "neutral"
+     }
+    ],
+    "x": 320,
+    "y": 312,
+    "w": 178,
+    "h": 92
+   },
+   {
+    "id": "add",
+    "shape": "ghost",
+    "title": "Add an app",
+    "state": "idle",
+    "drag": false,
+    "action": {
+     "id": "ui.add",
+     "label": "Add an app",
+     "style": "plain",
+     "icon": "plus"
+    },
+    "x": 80,
+    "y": 334,
+    "w": 203,
+    "h": 48
+   },
+   {
+    "id": "clean",
+    "shape": "card",
+    "mark": {
+     "logo": "python"
+    },
+    "title": "Clean",
+    "text": "dates, money, repeats",
+    "mono": false,
+    "state": "ok",
+    "drag": false,
+    "body": [
+     {
+      "type": "changes",
+      "lines": [
+       {
+        "mark": {
+         "logo": "google_sheets"
+        },
+        "before": "R$ 249,90",
+        "after": "249.90"
+       },
+       {
+        "mark": {
+         "logo": "@customer-360/carrier_portal"
+        },
+        "before": "23/12/26",
+        "after": "2026-12-23"
+       }
+      ]
+     }
+    ],
+    "foot": null,
+    "x": 548,
+    "y": 24,
+    "w": 212,
+    "h": 99
+   },
+   {
+    "id": "join",
+    "shape": "card",
+    "mark": {
+     "logo": "python"
+    },
+    "title": "Join",
+    "text": "same person, one row",
+    "mono": false,
+    "state": "ok",
+    "drag": false,
+    "body": [
+     {
+      "type": "join",
+      "to": "Ana",
+      "marks": [
+       {
+        "logo": "shopify"
+       },
+       {
+        "logo": "stripe"
+       },
+       {
+        "logo": "whatsapp"
+       },
+       {
+        "logo": "google_sheets"
+       },
+       {
+        "logo": "@customer-360/carrier_portal"
+       }
+      ]
+     }
+    ],
+    "foot": null,
+    "x": 548,
+    "y": 144,
+    "w": 212,
+    "h": 85
+   },
+   {
+    "id": "customers",
+    "shape": "card",
+    "mark": {
+     "logo": "bigquery"
+    },
+    "title": "BigQuery",
+    "text": "updated just now",
+    "mono": false,
+    "state": "ok",
+    "drag": false,
+    "body": [
+     {
+      "type": "count",
+      "value": "48,214",
+      "label": "customers"
+     }
+    ],
+    "foot": null,
+    "text_tone": "good",
+    "x": 548,
+    "y": 250,
+    "w": 212,
+    "h": 83
+   },
+   {
+    "id": "slack",
+    "shape": "card",
+    "mark": {
+     "logo": "slack"
+    },
+    "title": "Slack",
+    "text": "alerts on big orders",
+    "mono": false,
+    "state": "ok",
+    "drag": false,
+    "body": [],
+    "foot": null,
+    "x": 548,
+    "y": 354,
+    "w": 212,
+    "h": 50
+   }
+  ],
+  "wires": [
+   {
+    "id": "webhooks:38",
+    "from": null,
+    "to": null,
+    "path": [
+     [
+      "M",
+      43,
+      38
+     ],
+     [
+      "L",
+      280,
+      38
+     ],
+     [
+      "C",
+      300,
+      38,
+      288,
+      70,
+      306,
+      70
+     ],
+     [
+      "L",
+      318,
+      70
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "dim",
+    "arrow": true,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "webhooks:38:up",
+    "from": null,
+    "to": null,
+    "path": [
+     [
+      "M",
+      43,
+      38
+     ],
+     [
+      "L",
+      43,
+      46
+     ],
+     [
+      "M",
+      97,
+      38
+     ],
+     [
+      "L",
+      97,
+      46
+     ],
+     [
+      "M",
+      151,
+      38
+     ],
+     [
+      "L",
+      151,
+      46
+     ],
+     [
+      "M",
+      205,
+      38
+     ],
+     [
+      "L",
+      205,
+      46
+     ],
+     [
+      "M",
+      259,
+      38
+     ],
+     [
+      "L",
+      259,
+      46
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "dim",
+    "arrow": false,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "webhooks:feeds",
+    "from": "service:webhooks",
+    "to": "clean",
+    "path": [
+     [
+      "M",
+      498,
+      70
+     ],
+     [
+      "L",
+      546,
+      70
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "normal",
+    "arrow": true,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "asked:182",
+    "from": null,
+    "to": null,
+    "path": [
+     [
+      "M",
+      97,
+      182
+     ],
+     [
+      "L",
+      280,
+      182
+     ],
+     [
+      "C",
+      300,
+      182,
+      288,
+      214,
+      306,
+      214
+     ],
+     [
+      "L",
+      318,
+      214
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "dim",
+    "arrow": true,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "asked:182:up",
+    "from": null,
+    "to": null,
+    "path": [
+     [
+      "M",
+      97,
+      182
+     ],
+     [
+      "L",
+      97,
+      190
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "dim",
+    "arrow": false,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "asked:182:soon",
+    "from": null,
+    "to": null,
+    "path": [
+     [
+      "M",
+      43,
+      182
+     ],
+     [
+      "L",
+      97,
+      182
+     ]
+    ],
+    "curve": null,
+    "style": "dots",
+    "tone": "normal",
+    "arrow": false,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "asked:182:soon:up",
+    "from": null,
+    "to": null,
+    "path": [
+     [
+      "M",
+      43,
+      182
+     ],
+     [
+      "L",
+      43,
+      190
+     ],
+     [
+      "M",
+      151,
+      182
+     ],
+     [
+      "L",
+      151,
+      190
+     ],
+     [
+      "M",
+      205,
+      182
+     ],
+     [
+      "L",
+      205,
+      190
+     ]
+    ],
+    "curve": null,
+    "style": "dots",
+    "tone": "normal",
+    "arrow": false,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "asked:feeds",
+    "from": "service:asked",
+    "to": "clean",
+    "path": [
+     [
+      "M",
+      498,
+      214
+     ],
+     [
+      "L",
+      512,
+      214
+     ],
+     [
+      "Q",
+      522,
+      214,
+      522,
+      204
+     ],
+     [
+      "L",
+      522,
+      80
+     ],
+     [
+      "Q",
+      522,
+      70,
+      532,
+      70
+     ],
+     [
+      "L",
+      546,
+      70
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "normal",
+    "arrow": true,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "sites:326",
+    "from": null,
+    "to": null,
+    "path": [
+     [
+      "M",
+      43,
+      326
+     ],
+     [
+      "L",
+      280,
+      326
+     ],
+     [
+      "C",
+      300,
+      326,
+      288,
+      358,
+      306,
+      358
+     ],
+     [
+      "L",
+      318,
+      358
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "dim",
+    "arrow": true,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "sites:326:up",
+    "from": null,
+    "to": null,
+    "path": [
+     [
+      "M",
+      43,
+      326
+     ],
+     [
+      "L",
+      43,
+      334
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "dim",
+    "arrow": false,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "sites:feeds",
+    "from": "service:sites",
+    "to": "clean",
+    "path": [
+     [
+      "M",
+      498,
+      358
+     ],
+     [
+      "L",
+      512,
+      358
+     ],
+     [
+      "Q",
+      522,
+      358,
+      522,
+      348
+     ],
+     [
+      "L",
+      522,
+      80
+     ],
+     [
+      "Q",
+      522,
+      70,
+      532,
+      70
+     ],
+     [
+      "L",
+      546,
+      70
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "normal",
+    "arrow": true,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "clean:join",
+    "from": "clean",
+    "to": "join",
+    "path": [
+     [
+      "M",
+      654,
+      123
+     ],
+     [
+      "L",
+      654,
+      141
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "normal",
+    "arrow": true,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "join:customers",
+    "from": "join",
+    "to": "customers",
+    "path": [
+     [
+      "M",
+      654,
+      229
+     ],
+     [
+      "L",
+      654,
+      247
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "normal",
+    "arrow": true,
+    "ports": false,
+    "flow": false
+   },
+   {
+    "id": "customers:slack",
+    "from": "customers",
+    "to": "slack",
+    "path": [
+     [
+      "M",
+      654,
+      333
+     ],
+     [
+      "L",
+      654,
+      351
+     ]
+    ],
+    "curve": null,
+    "style": "solid",
+    "tone": "normal",
+    "arrow": true,
+    "ports": false,
+    "flow": false
+   }
+  ],
+  "pulses": {
+   "shopify": {
+    "color": "#95BF47",
+    "ms": 774,
+    "path": [
+     [
+      "M",
+      43,
+      46
+     ],
+     [
+      "L",
+      43,
+      44
+     ],
+     [
+      "Q",
+      43,
+      38,
+      49,
+      38
+     ],
+     [
+      "L",
+      280,
+      38
+     ],
+     [
+      "C",
+      300,
+      38,
+      288,
+      70,
+      306,
+      70
+     ],
+     [
+      "L",
+      318,
+      70
+     ]
+    ]
+   },
+   "stripe": {
+    "color": "#8b84ff",
+    "ms": 715,
+    "path": [
+     [
+      "M",
+      97,
+      46
+     ],
+     [
+      "L",
+      97,
+      44
+     ],
+     [
+      "Q",
+      97,
+      38,
+      103,
+      38
+     ],
+     [
+      "L",
+      280,
+      38
+     ],
+     [
+      "C",
+      300,
+      38,
+      288,
+      70,
+      306,
+      70
+     ],
+     [
+      "L",
+      318,
+      70
+     ]
+    ]
+   },
+   "whatsapp": {
+    "color": "#25D366",
+    "ms": 656,
+    "path": [
+     [
+      "M",
+      151,
+      46
+     ],
+     [
+      "L",
+      151,
+      44
+     ],
+     [
+      "Q",
+      151,
+      38,
+      157,
+      38
+     ],
+     [
+      "L",
+      280,
+      38
+     ],
+     [
+      "C",
+      300,
+      38,
+      288,
+      70,
+      306,
+      70
+     ],
+     [
+      "L",
+      318,
+      70
+     ]
+    ]
+   },
+   "hubspot": {
+    "color": "#FF7A59",
+    "ms": 596,
+    "path": [
+     [
+      "M",
+      205,
+      46
+     ],
+     [
+      "L",
+      205,
+      44
+     ],
+     [
+      "Q",
+      205,
+      38,
+      211,
+      38
+     ],
+     [
+      "L",
+      280,
+      38
+     ],
+     [
+      "C",
+      300,
+      38,
+      288,
+      70,
+      306,
+      70
+     ],
+     [
+      "L",
+      318,
+      70
+     ]
+    ]
+   },
+   "calendar": {
+    "color": "#5b9bff",
+    "ms": 537,
+    "path": [
+     [
+      "M",
+      259,
+      46
+     ],
+     [
+      "L",
+      259,
+      44
+     ],
+     [
+      "Q",
+      259,
+      38,
+      265,
+      38
+     ],
+     [
+      "L",
+      280,
+      38
+     ],
+     [
+      "C",
+      300,
+      38,
+      288,
+      70,
+      306,
+      70
+     ],
+     [
+      "L",
+      318,
+      70
+     ]
+    ]
+   },
+   "postgres": {
+    "color": "#7f9cf5",
+    "ms": 774,
+    "path": [
+     [
+      "M",
+      43,
+      190
+     ],
+     [
+      "L",
+      43,
+      188
+     ],
+     [
+      "Q",
+      43,
+      182,
+      49,
+      182
+     ],
+     [
+      "L",
+      280,
+      182
+     ],
+     [
+      "C",
+      300,
+      182,
+      288,
+      214,
+      306,
+      214
+     ],
+     [
+      "L",
+      318,
+      214
+     ]
+    ]
+   },
+   "sheets": {
+    "color": "#34A853",
+    "ms": 715,
+    "path": [
+     [
+      "M",
+      97,
+      190
+     ],
+     [
+      "L",
+      97,
+      188
+     ],
+     [
+      "Q",
+      97,
+      182,
+      103,
+      182
+     ],
+     [
+      "L",
+      280,
+      182
+     ],
+     [
+      "C",
+      300,
+      182,
+      288,
+      214,
+      306,
+      214
+     ],
+     [
+      "L",
+      318,
+      214
+     ]
+    ]
+   },
+   "mixpanel": {
+    "color": "#9c82ff",
+    "ms": 656,
+    "path": [
+     [
+      "M",
+      151,
+      190
+     ],
+     [
+      "L",
+      151,
+      188
+     ],
+     [
+      "Q",
+      151,
+      182,
+      157,
+      182
+     ],
+     [
+      "L",
+      280,
+      182
+     ],
+     [
+      "C",
+      300,
+      182,
+      288,
+      214,
+      306,
+      214
+     ],
+     [
+      "L",
+      318,
+      214
+     ]
+    ]
+   },
+   "linkedin": {
+    "color": "#4a93e8",
+    "ms": 596,
+    "path": [
+     [
+      "M",
+      205,
+      190
+     ],
+     [
+      "L",
+      205,
+      188
+     ],
+     [
+      "Q",
+      205,
+      182,
+      211,
+      182
+     ],
+     [
+      "L",
+      280,
+      182
+     ],
+     [
+      "C",
+      300,
+      182,
+      288,
+      214,
+      306,
+      214
+     ],
+     [
+      "L",
+      318,
+      214
+     ]
+    ]
+   },
+   "carrier": {
+    "color": "#5b93f0",
+    "ms": 774,
+    "path": [
+     [
+      "M",
+      43,
+      334
+     ],
+     [
+      "L",
+      43,
+      332
+     ],
+     [
+      "Q",
+      43,
+      326,
+      49,
+      326
+     ],
+     [
+      "L",
+      280,
+      326
+     ],
+     [
+      "C",
+      300,
+      326,
+      288,
+      358,
+      306,
+      358
+     ],
+     [
+      "L",
+      318,
+      358
+     ]
+    ]
+   }
+  },
+  "flow": {
+   "service:webhooks": [
+    {
+     "path": [
+      [
+       "M",
+       498,
+       70
+      ],
+      [
+       "L",
+       546,
+       70
+      ]
+     ],
+     "ms": 420,
+     "flash": "clean"
+    },
+    {
+     "path": [
+      [
+       "M",
+       654,
+       123
+      ],
+      [
+       "L",
+       654,
+       141
+      ]
+     ],
+     "ms": 420,
+     "flash": "join"
+    },
+    {
+     "path": [
+      [
+       "M",
+       654,
+       229
+      ],
+      [
+       "L",
+       654,
+       247
+      ]
+     ],
+     "ms": 420,
+     "flash": "customers"
+    },
+    {
+     "path": [
+      [
+       "M",
+       654,
+       333
+      ],
+      [
+       "L",
+       654,
+       351
+      ]
+     ],
+     "ms": 420,
+     "flash": "slack"
+    }
+   ],
+   "service:asked": [
+    {
+     "path": [
+      [
+       "M",
+       498,
+       214
+      ],
+      [
+       "L",
+       512,
+       214
+      ],
+      [
+       "Q",
+       522,
+       214,
+       522,
+       204
+      ],
+      [
+       "L",
+       522,
+       80
+      ],
+      [
+       "Q",
+       522,
+       70,
+       532,
+       70
+      ],
+      [
+       "L",
+       546,
+       70
+      ]
+     ],
+     "ms": 620,
+     "flash": "clean"
+    },
+    {
+     "path": [
+      [
+       "M",
+       654,
+       123
+      ],
+      [
+       "L",
+       654,
+       141
+      ]
+     ],
+     "ms": 420,
+     "flash": "join"
+    },
+    {
+     "path": [
+      [
+       "M",
+       654,
+       229
+      ],
+      [
+       "L",
+       654,
+       247
+      ]
+     ],
+     "ms": 420,
+     "flash": "customers"
+    },
+    {
+     "path": [
+      [
+       "M",
+       654,
+       333
+      ],
+      [
+       "L",
+       654,
+       351
+      ]
+     ],
+     "ms": 420,
+     "flash": "slack"
+    }
+   ],
+   "service:sites": [
+    {
+     "path": [
+      [
+       "M",
+       498,
+       358
+      ],
+      [
+       "L",
+       512,
+       358
+      ],
+      [
+       "Q",
+       522,
+       358,
+       522,
+       348
+      ],
+      [
+       "L",
+       522,
+       80
+      ],
+      [
+       "Q",
+       522,
+       70,
+       532,
+       70
+      ],
+      [
+       "L",
+       546,
+       70
+      ]
+     ],
+     "ms": 620,
+     "flash": "clean"
+    },
+    {
+     "path": [
+      [
+       "M",
+       654,
+       123
+      ],
+      [
+       "L",
+       654,
+       141
+      ]
+     ],
+     "ms": 420,
+     "flash": "join"
+    },
+    {
+     "path": [
+      [
+       "M",
+       654,
+       229
+      ],
+      [
+       "L",
+       654,
+       247
+      ]
+     ],
+     "ms": 420,
+     "flash": "customers"
+    },
+    {
+     "path": [
+      [
+       "M",
+       654,
+       333
+      ],
+      [
+       "L",
+       654,
+       351
+      ]
+     ],
+     "ms": 420,
+     "flash": "slack"
+    }
+   ]
+  }
+ },
+ "select": {
+  "node": "shopify",
+  "tab": "arrives"
+ }
+}

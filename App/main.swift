@@ -10,7 +10,7 @@ FileDescriptorLimit.raise()
 
 // Casca AppKit (00 T5): sem cena SwiftUI; a janela é um NSWindow configurado à mão.
 MainActor.assumeIsolated {
-    let app = NSApplication.shared
+    let app = RackyApplication.shared
     let delegate = AppDelegate()
     app.delegate = delegate
     // RACKY_TEST_HEADLESS=1 (testes e evidência): sem Dock, sem janela à frente, sem item na barra de menus, sem notificações do sistema.

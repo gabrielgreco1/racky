@@ -1,0 +1,11 @@
+[
+ {
+  "id": "cus_RkAna4SouzaQ1z", "object": "customer",
+  "address": {"city": "Campinas", "country": "BR", "line1": "Avenida Norte, 45", "line2": null, "postal_code": "13010-000", "state": "SP"},
+  "balance": 0, "created": 1797789601, "currency": "brl", "default_source": null, "delinquent": false, "description": null,
+  "email": "ana.souza@example.com", "invoice_prefix": "ACMEANA1",
+  "invoice_settings": {"custom_fields": null, "default_payment_method": null, "footer": null, "rendering_options": null}, "livemode": true,
+  "metadata": {}, "name": "Ana Souza", "next_invoice_sequence": 1, "phone": "+5511987654321", "preferred_locales": ["pt-BR"],
+  "shipping": null, "tax_exempt": "none", "test_clock": null
+ }
+]

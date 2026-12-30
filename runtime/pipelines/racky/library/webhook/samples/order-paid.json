@@ -1,0 +1,34 @@
+{
+ "headers": {
+  "Content-Type": "application/json",
+  "webhook-id": "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W",
+  "webhook-timestamp": "1798027199",
+  "webhook-signature": "v1,0000000000000000000000000000000000000000000="
+ },
+ "body": {
+  "type": "order.paid",
+  "timestamp": "2026-12-23T11:59:58.120Z",
+  "data": {
+   "id": "ord_1042",
+   "customer": {
+    "name": "Ana Souza",
+    "email": "Ana@example.com"
+   },
+   "total": "249.90",
+   "currency": "BRL",
+   "paidAt": "2026-12-23T11:59:58Z",
+   "lines": [
+    {
+     "sku": "A-1",
+     "quantity": 2,
+     "price": "99.95"
+    },
+    {
+     "sku": "B-7",
+     "quantity": 1,
+     "price": "50.00"
+    }
+   ]
+  }
+ }
+}

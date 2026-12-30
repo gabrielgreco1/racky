@@ -127,6 +127,10 @@ public actor SecretVault {
     /// de ler um segredo: com `.notRead` a leitura pode abrir o diálogo de senha do macOS, e isso só deve vir de um gesto do usuário.
     public func keyAccess() async -> VaultKeyring.KeyAccess { await keyring.access }
 
+    /// Lê a chave do cofre, com o diálogo do macOS se for preciso: só a partir de um clique. Num Mac sem chave, cria: sem isto quem ainda não
+    /// guardou nada ficaria "trancado" para sempre.
+    public func unlock() async throws { _ = try await keyring.seal(Data(), secretID: "unlock", version: 1) }
+
     private func currentKeyVersion() async throws -> Int {
         max(1, try await store.setting(Self.keyVersionSetting, as: Int.self) ?? 1)
     }

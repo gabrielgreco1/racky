@@ -57,14 +57,10 @@ public actor VZAssetStore {
     /// Espaço livre no volume de uma pasta (`nil` = não deu para saber: o preparo segue). Trocado nos testes.
     private let freeSpace: @Sendable (URL) -> Int64?
 
-    public init(paths: VZPaths, downloader: AssetDownloader = AssetDownloader(), freeSpace: @escaping @Sendable (URL) -> Int64? = VZAssetStore.volumeFreeSpace) {
+    public init(paths: VZPaths, downloader: AssetDownloader = AssetDownloader(), freeSpace: @escaping @Sendable (URL) -> Int64? = DiskSpace.free) {
         self.paths = paths
         self.downloader = downloader
         self.freeSpace = freeSpace
-    }
-
-    public static func volumeFreeSpace(_ url: URL) -> Int64? {
-        (try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
     }
 
     /// Pico de disco do primeiro preparo, a partir do tamanho dos downloads: os arquivos baixados, a cópia extraída em `vz/tmp`, os blobs
@@ -73,16 +69,6 @@ public actor VZAssetStore {
     public static func diskSpaceNeeded(for manifest: VZManifest) -> Int64? {
         let total = manifest.totalSize
         return total > 0 ? total * 6 : nil
-    }
-
-    /// O erro é "disco cheio"? (Cocoa 640, `ENOSPC`, ou o texto do `tar`/da importação.)
-    static func isOutOfSpace(_ error: any Error) -> Bool {
-        let ns = error as NSError
-        if ns.domain == NSCocoaErrorDomain, ns.code == NSFileWriteOutOfSpaceError { return true }
-        if ns.domain == NSPOSIXErrorDomain, ns.code == Int(ENOSPC) { return true }
-        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError, isOutOfSpace(underlying) { return true }
-        let text = "\(error)".lowercased()
-        return text.contains("no space left") || text.contains("out of space")
     }
 
     /// Estado pronto gravado, se os arquivos ainda existem e batem com o manifesto.
@@ -116,7 +102,7 @@ public actor VZAssetStore {
         }
         do {
             return try await install(manifest: manifest, progress: progress)
-        } catch where Self.isOutOfSpace(error) {
+        } catch where DiskSpace.isFull(error) {
             throw VZAssetError.notEnoughDiskSpace(needed: needed ?? 0, available: freeSpace(paths.root) ?? 0)
         }
     }
@@ -138,8 +124,7 @@ public actor VZAssetStore {
         try JSONEncoder().encode(ready).write(to: paths.readyFile, options: .atomic)
         // Os OCI tar já estão no ImageStore; o disco de download não precisa deles (o kernel fica: é o próprio arquivo de boot).
         for archive in [vminit, computer] {
-            try? FileManager.default.removeItem(at: archive)
-            try? FileManager.default.removeItem(at: AssetDownloader.sidecar(archive))
+            downloader.remove(archive)
         }
         collectGarbage(keeping: ready)
         return ready

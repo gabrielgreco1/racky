@@ -1,0 +1,45 @@
+[
+  {
+    "method": "GET",
+    "url": "http://portal.andorim.localhost:47101/portal/api/envios?pagina=1&por_pagina=100",
+    "status": 200,
+    "body": {
+      "pagina": 1,
+      "por_pagina": 100,
+      "total": 3,
+      "paginas": 1,
+      "envios": [
+        {
+          "codigo": "AND833000102",
+          "pedido": "NW-005102",
+          "destinatario": "Rui Castro",
+          "cidade": "Niterói/RJ",
+          "postagem": "10/12/26",
+          "previsao": "16/12/26",
+          "entrega": null,
+          "situacao": "Atrasado"
+        },
+        {
+          "codigo": "AND833000101",
+          "pedido": "NW-005101",
+          "destinatario": "Helena Prado",
+          "cidade": "Campinas/SP",
+          "postagem": "09/12/26",
+          "previsao": "14/12/26",
+          "entrega": "12/12/26",
+          "situacao": "Entregue"
+        },
+        {
+          "codigo": "AND833000061",
+          "pedido": "NW-004580",
+          "destinatario": "Ivo Reis",
+          "cidade": "Santos/SP",
+          "postagem": "05/12/26",
+          "previsao": "09/12/26",
+          "entrega": "08/12/26",
+          "situacao": "Entregue"
+        }
+      ]
+    }
+  }
+]

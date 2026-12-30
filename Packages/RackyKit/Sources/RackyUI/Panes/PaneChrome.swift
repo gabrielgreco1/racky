@@ -248,7 +248,8 @@ struct PaneCardView: View {
                 HStack(spacing: DS.Space.s2) {
                     Spacer(minLength: 0)
                     if model.provider.isAgent {
-                        DSButton(.agentOpenSettings, "Open Agent Settings", variant: .outline, size: .sm, argument: .select(model.provider.rawValue))
+                        // Com "Open Agent Settings" os três saíam cortados ("Open Age…", "Copy Deta…").
+                        DSButton(.agentOpenSettings, "Settings", variant: .outline, size: .sm, argument: .select(model.provider.rawValue))
                     }
                     DSButton(.terminalCopyStartError, "Copy Details", variant: .outline, size: .sm, argument: arg)
                     DSButton(.terminalRetryStart, "Try Again", variant: .primary, size: .sm, argument: arg)

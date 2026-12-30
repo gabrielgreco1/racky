@@ -383,6 +383,9 @@ final class WorkspaceViewController: NSViewController {
             // Dataset aberto fora da sessão: vira uma tab da área Data.
             env.dataHub.open(.dataset(id))
             content = AnyView(DataPageView(hub: env.dataHub, shell: env.shell))
+        case .pipelines: content = AnyView(PipelineFrame { PipelinesHomeView(controller: env.pipelines) })
+        case .pipeline(let name): content = AnyView(PipelineFrame { PipelinePageView(controller: env.pipelines, page: env.pipelines.page(name)) })
+        case .connections: content = AnyView(PipelineFrame { PipelineConnectionsPageView(controller: env.pipelines) })
         case .viewer(let name):
             guard let viewer = controller.ensureViewer(name) else { return nil }
             let origin = env.sidebar.selectedSession.flatMap { env.sidebar.session($0)?.title }
@@ -392,9 +395,16 @@ final class WorkspaceViewController: NSViewController {
                 controller: viewer, computers: controller, backTitle: inSubTabs ? nil : origin ?? String(localized: "workspace", bundle: .module),
                 showsStrip: !inSubTabs, showsHeader: !inSubTabs))
         }
-        let host = ChromeHostingView(
-            content: PageInsetReader(rightPanel: env.rightPanel, content: content).environment(\.elementStore, env.elements)
-                .environment(\.actionRegistry, env.registry).environment(\.overlayRouter, env.overlays).environment(\.a11yParent, .windowMain))
+        let root = PageInsetReader(rightPanel: env.rightPanel, content: content).environment(\.elementStore, env.elements)
+            .environment(\.actionRegistry, env.registry).environment(\.overlayRouter, env.overlays).environment(\.a11yParent, .windowMain)
+        let host: ChromeHostingView
+        if case .pipeline(let name) = page {
+            let canvas = PipelinePageHost(content: root)
+            canvas.canvas = { [pipelines = env.pipelines] in pipelines.pages[name]?.canvas }
+            host = canvas
+        } else {
+            host = ChromeHostingView(content: root)
+        }
         host.inputBlocked = { [overlays = env.overlays] in overlays.blocksTerminalInput }
         return host
     }

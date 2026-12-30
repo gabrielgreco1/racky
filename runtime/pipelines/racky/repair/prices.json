@@ -1,0 +1,17 @@
+{
+  "model": "claude-opus-5-6",
+  "per": 1000000,
+  "bedrock": {
+    "input": 4.0, "cache_write": 5.0, "cache_read": 0.2, "output": 20.0, "regional": 1.1, "read_on": "2026-12-28",
+    "page": "https://platform.claude.com/docs/en/about-claude/pricing",
+    "note": "https://aws.amazon.com/bedrock/pricing/ gave no figure for this model on that day"
+  },
+  "vertex": {
+    "input": 4.0, "cache_write": 5.0, "cache_read": 0.2, "output": 20.0, "regional": 1.1, "read_on": "2026-12-28",
+    "page": "https://cloud.google.com/model-garden/partner-models/pricing"
+  },
+  "foundry": {
+    "input": 4.0, "cache_write": 5.0, "cache_read": 0.2, "output": 20.0, "regional": 1.1, "read_on": "2026-12-28",
+    "page": "https://platform.claude.com/docs/en/build-with-claude/claude-in-microsoft-foundry"
+  }
+}

@@ -1,0 +1,5 @@
+[
+  {"file": "exports/orders-2026-12-23.csv", "line": 2, "data": {"Order": "1001", "Customer": "ana@example.com", "Total": "129.90", "Paid at": "2026-12-23 09:14"}},
+  {"file": "exports/orders-2026-12-23.csv", "line": 3, "data": {"Order": "1002", "Customer": "joao@example.com", "Total": "58.00", "Paid at": null}},
+  {"file": "exports/events.jsonl", "line": 1, "data": {"event": "signed_up", "user": {"id": 42, "email": "ana@example.com"}, "plan": "pro"}}
+]

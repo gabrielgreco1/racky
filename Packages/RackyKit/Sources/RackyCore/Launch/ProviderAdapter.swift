@@ -164,4 +164,15 @@ public enum ClaudeTranscripts {
         for dir in dirs where FileManager.default.fileExists(atPath: "\(root)/\(dir)/\(id).jsonl") { return true }
         return false
     }
+
+    /// Só `true` com certeza: a pasta de conversas deste ambiente abriu e não tem essa. Sem poder olhar, quem decide é o Claude.
+    public static func neverStarted(id: String, environment: [String: String]) -> Bool {
+        let own = environment["CLAUDE_CONFIG_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+        guard !id.isEmpty, !id.contains("/"), let config = own ?? environment["HOME"].map({ $0 + "/.claude" }) else { return false }
+        let root = (config as NSString).appendingPathComponent("projects")
+        guard let folders = try? FileManager.default.contentsOfDirectory(atPath: root) else {
+            return FileManager.default.fileExists(atPath: config) && !FileManager.default.fileExists(atPath: root)   // ninguém conversou ainda neste Mac
+        }
+        return !folders.contains { FileManager.default.fileExists(atPath: "\(root)/\($0)/\(id).jsonl") }
+    }
 }

@@ -1,0 +1,28 @@
+{
+ "headers": {"Content-Type": "application/json; charset=utf-8", "User-Agent": "Stripe/1.0 (+https://stripe.com/docs/webhooks)"},
+ "body": {
+  "id": "evt_1QrSt19AcmeStoreEv0019Rk", "object": "event", "api_version": "2026-12-16.endive", "created": 1797966000,
+  "data": {
+   "object": {
+    "id": "re_3QrStAcmeAna001Rk0ReFu", "object": "refund", "amount": 9990, "balance_transaction": "txn_3QrStAcmeAna001Rk0TxRe",
+    "charge": "ch_3QrStAcmeAna001Rk0ChAr", "created": 1797960660, "currency": "brl",
+    "destination_details": {
+     "card": {
+      "reference": "123456789012", "reference_status": "available", "reference_type": "acquirer_reference_number", "type": "refund"
+     },
+     "type": "card"
+    },
+    "metadata": {}, "payment_intent": "pi_3QrStAcmeAna001Rk0PaIn", "reason": "requested_by_customer", "receipt_number": null,
+    "source_transfer_reversal": null, "status": "succeeded", "transfer_reversal": null
+   },
+   "previous_attributes": {
+    "balance_transaction": null,
+    "destination_details": {
+     "card": {"reference_status": "pending", "reference_type": "acquirer_reference_number", "type": "refund"}, "type": "card"
+    },
+    "status": "pending"
+   }
+  },
+  "livemode": true, "pending_webhooks": 1, "request": {"id": null, "idempotency_key": null}, "type": "refund.updated"
+ }
+}

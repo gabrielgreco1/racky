@@ -174,7 +174,7 @@ public final class SettingsModel {
         notificationAuthorization = await attention?.notificationCenter.authorization() ?? .notDetermined
     }
 
-    /// `notifications.request`: o único caminho que pede a permissão ao sistema, sempre por clique do usuário.
+    /// O único caminho que pede a permissão ao sistema, sempre por clique do usuário: `notifications.request`, ou o primeiro pipeline que ele liga ou aprova.
     @discardableResult
     func requestNotificationAuthorization() async -> NotificationAuthorization {
         guard let center = attention?.notificationCenter else { return notificationAuthorization }

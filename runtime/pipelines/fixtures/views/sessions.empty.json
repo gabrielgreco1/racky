@@ -1,0 +1,17 @@
+{
+ "rev": 1,
+ "title": "Sessions",
+ "text": "",
+ "off": null,
+ "empty": {
+  "title": "No sessions yet",
+  "text": "Start one in Racky, or create a pipeline.",
+  "action": {
+   "id": "ui.new",
+   "label": "New pipeline",
+   "style": "primary",
+   "icon": "plus"
+  }
+ },
+ "rows": []
+}

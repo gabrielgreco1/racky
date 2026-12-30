@@ -1,0 +1,130 @@
+{
+  "racky": 1,
+  "app": "whatsapp",
+  "title": "WhatsApp",
+  "logo": "whatsapp",
+  "kind": "app",
+  "about": "The messages your business gets, and whether the ones it sends are delivered and read. Old messages cannot be asked for.",
+  "hosts": ["graph.facebook.com"],
+  "auth": {
+    "provider": "meta",
+    "scopes": ["business_management", "whatsapp_business_management", "whatsapp_business_messaging"]
+  },
+  "settings": [
+    {"name": "account_id", "title": "WhatsApp Business Account ID", "needed": true, "on": "connection",
+     "hint": "In API Setup, near the phone number ID. Meta also calls it Messaging account ID."}
+  ],
+  "receives": {
+    "signature": {"scheme": "meta"},
+    "type": "body:entry[0].changes[0].value.messages[0].type | entry[0].changes[0].value.statuses[0].status | entry[0].changes[0].field",
+    "time": "body:entry[0].changes[0].value.messages[0].timestamp | entry[0].changes[0].value.statuses[0].timestamp",
+    "events": [
+      "text", "image", "video", "audio", "document", "sticker", "location", "contacts", "button", "interactive", "order", "reaction",
+      "system", "edit", "revoke", "unsupported", "sent", "delivered", "read", "played", "failed"
+    ],
+    "register": "api",
+    "limit": 3145728
+  },
+  "gives": {
+    "messages": {
+      "about": "One row per message people sent. An edit changes the row. A deleted message leaves.",
+      "key": ["message_id"],
+      "fields": {
+        "message_id": {"from": "id", "type": "id", "needed": true},
+        "type": {"type": "text"},
+        "text": {
+          "from": "inside.body | inside.text | inside.caption | inside.emoji | inside.title | inside.name | inside[0].name.formatted_name",
+          "type": "text"
+        },
+        "name": {"from": "contact.profile.name", "type": "name"},
+        "phone": {"from": "from", "type": "phone", "international": true},
+        "user_id": {"from": "from_user_id", "type": "id"},
+        "username": {"from": "contact.profile.username", "type": "text"},
+        "business_phone": {"from": "metadata.display_phone_number", "type": "text"},
+        "group_id": {"type": "id"},
+        "reply_to": {"from": "context.id | reaction.message_id", "type": "id"},
+        "choice_id": {"from": "button.payload | interactive.button_reply.id | interactive.list_reply.id", "type": "id"},
+        "form": {"from": "interactive.nfm_reply.response_json", "type": "json"},
+        "product_id": {"from": "interactive.product.retailer_id | context.referred_product.product_retailer_id", "type": "id"},
+        "order_items": {"from": "order.product_items", "type": "json"},
+        "shared_phone": {"from": "contacts[0].phones[0].wa_id | contacts[0].phones[0].phone", "type": "phone", "international": true},
+        "media_id": {"from": "image.id | video.id | audio.id | document.id | sticker.id", "type": "id"},
+        "media_type": {"from": "inside.mime_type", "type": "text"},
+        "file_name": {"from": "document.filename", "type": "text"},
+        "latitude": {"from": "location.latitude", "type": "number"},
+        "longitude": {"from": "location.longitude", "type": "number"},
+        "ad_id": {"from": "referral.source_id", "type": "id"},
+        "ad_click_id": {"from": "referral.ctwa_clid", "type": "id"},
+        "error": {"from": "errors[0].error_data.details | errors[0].title", "type": "text"},
+        "sent_at": {"from": "timestamp", "type": "time"},
+        "edited_at": {"type": "time"}
+      }
+    },
+    "statuses": {
+      "about": "One row per message you sent, with the time of each step. In a group, one row per person.",
+      "key": ["status_id"],
+      "fields": {
+        "status_id": {"type": "id", "needed": true},
+        "message_id": {"from": "id", "type": "id"},
+        "name": {"from": "contact.profile.name", "type": "name"},
+        "phone": {"from": "recipient_participant_id | recipient_id", "type": "phone", "international": true},
+        "user_id": {"from": "recipient_participant_user_id | recipient_user_id", "type": "id"},
+        "group_id": {"type": "id"},
+        "business_phone": {"from": "metadata.display_phone_number", "type": "text"},
+        "category": {"from": "pricing.category", "type": "text"},
+        "price_type": {"from": "pricing.type", "type": "text"},
+        "callback_data": {"from": "biz_opaque_callback_data", "type": "text"},
+        "sent_at": {"type": "time"},
+        "delivered_at": {"type": "time"},
+        "read_at": {"type": "time"},
+        "played_at": {"type": "time"},
+        "failed_at": {"type": "time"},
+        "error_code": {"from": "errors[0].code", "type": "id"},
+        "error": {"from": "errors[0].error_data.details | errors[0].title", "type": "text"}
+      }
+    }
+  },
+  "says": {
+    "messages": "{name}: {text}",
+    "image": "{name} sent a photo",
+    "video": "{name} sent a video",
+    "audio": "{name} sent an audio message",
+    "document": "{name} sent {file_name}",
+    "sticker": "{name} sent a sticker",
+    "location": "{name} sent a location",
+    "contacts": "{name} shared a contact",
+    "order": "{name} sent an order",
+    "reaction": "{name} reacted with {text}",
+    "system": "{text}",
+    "edit": "A message was changed: {text}",
+    "revoke": "A message was deleted",
+    "unsupported": "{name} sent a message WhatsApp does not pass on",
+    "sent": "Message sent to {name}",
+    "delivered": "Message delivered to {name}",
+    "read": "{name} read the message",
+    "played": "{name} played the voice message",
+    "failed": "Message to {phone} failed: {error}"
+  },
+  "docs": [
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/overview",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/create-webhook-endpoint",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/override",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/text",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/interactive",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/order",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/edit",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/revoke",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/group",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/errors",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/status",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/groups/webhooks",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/payments/payments-in/pg",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/flows/guides/flowswebhooks",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/reference/whatsapp-business-account/subscribed-apps-api",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/reference/whatsapp-business-account/whatsapp-business-account-api",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes"
+  ],
+  "built": {"by": "racky", "at": "2026-12-23", "tested": "sample"}
+}

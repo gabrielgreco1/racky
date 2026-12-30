@@ -28,11 +28,14 @@ public struct UserHome: Sendable, Equatable {
         return UserHome(url: URL(fileURLWithPath: path, isDirectory: true), isRedirected: true)
     }
 
-    /// Ambiente dos terminais e das sondas quando a home foi trocada: só os diretórios do sistema no `PATH` e a home trocada.
+    /// Os programas de mentira de uma home trocada (`claude`, `open`...), postos ali por quem testa. `nil` na home de verdade.
+    public var programs: URL? { isRedirected ? url.appendingPathComponent("bin", isDirectory: true) : nil }
+
+    /// Ambiente dos terminais e das sondas quando a home foi trocada: no `PATH`, os programas dela e os diretórios do sistema.
     /// Igual em qualquer Mac, com ou sem CLIs instalados.
     public var fixedEnvironment: [String: String] {
         var env = [
-            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": url.path, "SHELL": "/bin/zsh", "LANG": "en_US.UTF-8",
+            "PATH": "\(url.path)/bin:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": url.path, "SHELL": "/bin/zsh", "LANG": "en_US.UTF-8",
             "TMPDIR": NSTemporaryDirectory(),
         ]
         let user = NSUserName()
@@ -50,5 +53,7 @@ public struct UserHome: Sendable, Equatable {
     /// (dois ambientes de teste sobre o mesmo banco leem os segredos um do outro, como duas aberturas do app).
     public var keyring: VaultKeyring { isRedirected ? Self.memoryKeyring : .system }
 
-    private static let memoryKeyring = VaultKeyring(backend: InMemoryMasterKeyBackend())
+    /// `RACKY_REHEARSAL_KEY` (32 bytes em base64): quem ensaia fechar e abrir o app acha os segredos da vez passada.
+    private static let memoryKeyring = VaultKeyring(
+        backend: InMemoryMasterKeyBackend(key: ProcessInfo.processInfo.environment["RACKY_REHEARSAL_KEY"].flatMap { Data(base64Encoded: $0) }))
 }

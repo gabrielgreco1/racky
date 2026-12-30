@@ -1,0 +1,105 @@
+{
+ "rev": 1,
+ "title": "Library",
+ "text": "Connectors Racky already has. Missing one? An agent builds it.",
+ "items": [
+  {
+   "id": "shopify",
+   "mark": {
+    "logo": "shopify"
+   },
+   "title": "Shopify",
+   "text": "Orders, customers and refunds",
+   "kind": "webhook and API"
+  },
+  {
+   "id": "stripe",
+   "mark": {
+    "logo": "stripe"
+   },
+   "title": "Stripe",
+   "text": "Payments, invoices and customers",
+   "kind": "webhook and API"
+  },
+  {
+   "id": "whatsapp",
+   "mark": {
+    "logo": "whatsapp"
+   },
+   "title": "WhatsApp",
+   "text": "Messages from your business number",
+   "kind": "webhook"
+  },
+  {
+   "id": "gmail",
+   "mark": {
+    "logo": "gmail"
+   },
+   "title": "Gmail",
+   "text": "New e-mails and their spreadsheets",
+   "kind": "mailbox"
+  },
+  {
+   "id": "google_sheets",
+   "mark": {
+    "logo": "google_sheets"
+   },
+   "title": "Google Sheets",
+   "text": "Rows of a sheet, both ways",
+   "kind": "API"
+  },
+  {
+   "id": "bigquery",
+   "mark": {
+    "logo": "bigquery"
+   },
+   "title": "BigQuery",
+   "text": "Tables, both ways",
+   "kind": "database"
+  },
+  {
+   "id": "postgres",
+   "mark": {
+    "logo": "postgres"
+   },
+   "title": "PostgreSQL",
+   "text": "Tables, both ways",
+   "kind": "database"
+  },
+  {
+   "id": "slack",
+   "mark": {
+    "logo": "slack"
+   },
+   "title": "Slack",
+   "text": "Messages and alerts",
+   "kind": "webhook and API"
+  }
+ ],
+ "yours": [
+  {
+   "id": "@customer-360/carrier_portal",
+   "mark": {
+    "logo": "@customer-360/carrier_portal"
+   },
+   "title": "Carrier",
+   "text": "Shipments and delivery dates",
+   "kind": "site"
+  },
+  {
+   "id": "@hotel-prices/hotels_example",
+   "mark": {
+    "logo": "@hotel-prices/hotels_example"
+   },
+   "title": "hotels.example",
+   "text": "Room prices",
+   "kind": "site"
+  }
+ ],
+ "action": {
+  "id": "ui.build_connector",
+  "label": "Build a connector",
+  "style": "outline",
+  "icon": "plus"
+ }
+}

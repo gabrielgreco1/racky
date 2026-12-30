@@ -1,0 +1,39 @@
+{
+ "rev": 1,
+ "id": "si-1",
+ "mark": {
+  "logo": "aws"
+ },
+ "title": "Sign in to AWS",
+ "state": "install",
+ "text": "The AWS tool is not on this Mac yet.",
+ "steps": [
+  {
+   "text": "Install it from the official page",
+   "url": "https://aws.amazon.com/cli/"
+  }
+ ],
+ "url": null,
+ "code": null,
+ "fields": [],
+ "account": null,
+ "goes_to": null,
+ "actions": [
+  {
+   "id": "sign_in.cancel",
+   "label": "Cancel",
+   "style": "plain",
+   "args": {
+    "id": "si-1"
+   }
+  },
+  {
+   "id": "sign_in.again",
+   "label": "Check again",
+   "style": "primary",
+   "args": {
+    "id": "si-1"
+   }
+  }
+ ]
+}

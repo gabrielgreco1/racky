@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · {{brand}}</title>
+<link rel="icon" href="/assets/shop.svg">
+<link rel="stylesheet" href="/assets/shop.css">
+</head>
+<body class="gray">
+<form class="card" method="post">
+<img src="/assets/shop.svg" alt="" width="44" height="44">
+<h1>Sign in to {{brand}}</h1>
+<p>For the people who run the store.</p>
+<p class="wrong" role="alert">{{wrong}}</p>
+<input type="hidden" name="form" value="{{form}}">
+<label>E-mail<input type="email" name="email" value="{{email}}" autocomplete="username" required autofocus></label>
+<label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+<button type="submit">Sign in</button>
+</form>
+<style>.wrong:empty { display: none; }</style>
+</body>
+</html>

@@ -172,22 +172,23 @@ public actor AppComputerProvisioning: ComputerProvisioning {
             }
             return
         }
+        do { try await preflightOnThisMac() } catch {
+            if let setup = error as? ComputerSetupError { problem?(setup) }
+            throw error
+        }
+    }
+
+    public func preflightOnThisMac() async throws {
         if let native = await nativeTarget() {
             // Só confere que o Mac serve; o download acontece no primeiro `provision` (com progresso na linha do computador).
-            if let reason = native.unavailableReason {
-                let error = ComputerSetupError.nativeRuntime(reason)
-                problem?(error)
-                throw error
-            }
+            if let reason = native.unavailableReason { throw ComputerSetupError.nativeRuntime(reason) }
             return
         }
         do {
             try await client().ping()
         } catch {
             cachedClient = config.client
-            let cause = dockerUnreachable
-            problem?(cause)
-            throw cause
+            throw dockerUnreachable
         }
     }
 
@@ -195,6 +196,12 @@ public actor AppComputerProvisioning: ComputerProvisioning {
     public func vmCapacity() async -> VMCapacity {
         // Nuvem: a admissão é do pool (capacidade do host e `maxComputers`); a memória do Mac não conta, o scheduler não a limita.
         if await cloudTarget() != nil { return VMCapacity(memTotalBytes: 1 << 50, cpuCount: 1024) }
+        return await capacityHere()
+    }
+
+    public func thisMac() async -> (capacity: VMCapacity, shared: Bool)? { (await capacityHere(), await cloudTarget() == nil) }
+
+    private func capacityHere() async -> VMCapacity {
         if let native = await nativeTarget() { return await native.vmCapacity() }
         if let client = try? await client(), let info = try? await client.info() { return VMCapacity(memTotalBytes: info.memTotal, cpuCount: info.cpuCount) }
         return VMCapacity(memTotalBytes: 8 << 30, cpuCount: 4)
@@ -246,7 +253,7 @@ public actor AppComputerProvisioning: ComputerProvisioning {
     // MARK: ComputerProvisioning
 
     public func provision(_ spec: ComputerSpec) async throws -> ProvisionedHandle {
-        if let cloud = await cloudTarget() { return try await cloud.provision(spec) }
+        if !spec.onThisMac, let cloud = await cloudTarget() { return try await cloud.provision(spec) }
         observer?(state)
         if let native = await nativeTarget() { return try await provisionNative(native, spec) }
         let tag = try await ensureImages()

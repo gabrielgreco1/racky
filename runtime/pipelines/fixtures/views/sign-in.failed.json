@@ -1,0 +1,37 @@
+{
+ "rev": 1,
+ "id": "si-1",
+ "mark": {
+  "logo": "slack"
+ },
+ "title": "Sign in to Slack",
+ "state": "failed",
+ "text": "Slack said no: you chose Cancel on its page.",
+ "steps": [],
+ "url": null,
+ "code": null,
+ "fields": [],
+ "account": null,
+ "goes_to": {
+  "text": "Goes only to slack.com.",
+  "by": null
+ },
+ "actions": [
+  {
+   "id": "sign_in.cancel",
+   "label": "Cancel",
+   "style": "plain",
+   "args": {
+    "id": "si-1"
+   }
+  },
+  {
+   "id": "sign_in.again",
+   "label": "Try again",
+   "style": "primary",
+   "args": {
+    "id": "si-1"
+   }
+  }
+ ]
+}

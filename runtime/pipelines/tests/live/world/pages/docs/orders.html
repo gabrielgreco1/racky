@@ -1,0 +1,33 @@
+<p class="lead">An order is created when a customer finishes the checkout, and changes as it is paid, shipped or refunded.</p>
+<h2>The order</h2>
+{{order_fields}}
+<pre>{{order_json}}</pre>
+<h2>Status</h2>
+<table>
+<tr><th>Status</th><th>What it means</th></tr>
+<tr><td><code>pending</code></td><td>The customer has not paid yet. A boleto takes up to three days to be confirmed.</td></tr>
+<tr><td><code>paid</code></td><td>The payment is confirmed and we are preparing the delivery.</td></tr>
+<tr><td><code>shipped</code></td><td>The carrier has it. This is the last status of most orders: we do not know when a package arrives.</td></tr>
+<tr><td><code>refunded</code></td><td>The money was returned, before or after the delivery.</td></tr>
+</table>
+<h2>List orders</h2>
+<pre>GET /v1/orders</pre>
+<table>
+<tr><th>Parameter</th><th>What it does</th></tr>
+<tr><td><code>updated_at_min</code></td><td>Only orders that changed at this time or later. The time needs an offset: <code>2026-11-30T09:00:00-03:00</code> or <code>2026-11-30T12:00:00Z</code>.</td></tr>
+<tr><td><code>updated_at_max</code></td><td>Only orders that changed at this time or earlier.</td></tr>
+<tr><td><code>status</code></td><td><code>pending</code>, <code>paid</code>, <code>shipped</code> or <code>refunded</code>.</td></tr>
+<tr><td><code>include_deleted</code></td><td><code>true</code> also lists deleted orders. See below.</td></tr>
+<tr><td><code>limit</code></td><td>Orders per page, from 1 to 100. The default is 50.</td></tr>
+<tr><td><code>cursor</code></td><td>The next page. See <a href="/docs/pagination">Pagination</a>.</td></tr>
+</table>
+<p>Orders come sorted by <code>updated_at</code>, the oldest change first.</p>
+<h2>Get an order</h2>
+<pre>GET /v1/orders/5120</pre>
+<h2 id="deleted">Deleted orders</h2>
+<p>The store deletes orders that were never paid, and now and then an order made by mistake. A deleted order leaves the list and answers 404. To find out about it, list with
+<code>include_deleted=true</code>: the deleted ones come in short form, at the time they were deleted.</p>
+<pre>{{deleted_json}}</pre>
+<h2>Older orders</h2>
+<p>The first order here is number {{first}}, of {{since}}. The ones before it stayed in the old system of the store: the API does not have them,
+and answers 404.</p>

@@ -177,7 +177,12 @@ import Testing
                 try await Task.sleep(for: .milliseconds(25))
             }
             try await Task.sleep(for: .milliseconds(300))
-            let tree = await env.registry.uiTree(root: nil)
+            var tree = await env.registry.uiTree(root: nil)
+            // Num Mac cheio a tela desenha a lista depois de os itens existirem.
+            for _ in 0 ..< 200 where tree.find(.onboardingItem("ghFix")) == nil || tree.find(.onboardingItem("ghFix2")) == nil {
+                try await Task.sleep(for: .milliseconds(25))
+                tree = await env.registry.uiTree(root: nil)
+            }
             let overlay = try #require(tree.find(.onboarding)?.frame, "overlay do onboarding em \(size)")
             #expect(overlay.width <= min(640, Double(size.width) - 32) + 0.5)
             #expect(overlay.x >= 0 && overlay.x + overlay.width <= Double(size.width) + 0.5)

@@ -141,6 +141,30 @@ import Testing
         #expect(second.argv.profile.contains("opus"))
     }
 
+    /// "Restart to apply" numa sessão nova, antes da primeira mensagem: `--resume` saía com "No conversation found".
+    @Test func resumingAConversationNobodyStartedOpensItAgain() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("resume-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+        func identity(_ environment: [String: String]) throws -> [String] {
+            var input = LaunchSamples.input(LaunchSpec(provider: .claude, resumeOf: id), mode: .resume(nativeID: id))
+            input.loginEnvironment.merge(environment) { _, new in new }
+            let plan = try LaunchPlanner.plan(input)
+            #expect(plan.nativeConversationID == id)
+            return plan.argv.identity
+        }
+        #expect(try identity(["HOME": home.path]) == ["--resume", id], "a folder nobody can read proves nothing")
+        for (config, environment) in [(".claude", ["HOME": home.path]), ("other", ["HOME": "/nowhere", "CLAUDE_CONFIG_DIR": home.appendingPathComponent("other").path])] {
+            let folder = home.appendingPathComponent("\(config)/projects/-Users-example-work-repo", isDirectory: true)
+            try FileManager.default.createDirectory(at: home.appendingPathComponent(config), withIntermediateDirectories: true)
+            #expect(try identity(environment) == ["--session-id", id], "nobody ever talked on this Mac")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            #expect(try identity(environment) == ["--session-id", id])
+            try Data("{}\n".utf8).write(to: folder.appendingPathComponent("\(id).jsonl"))
+            #expect(try identity(environment) == ["--resume", id])
+        }
+    }
+
     @Test func bypassDefaultsAreAlwaysFlagged() throws {
         for (provider, flag) in [(TerminalProvider.claude, "--dangerously-skip-permissions"), (.codex, "--dangerously-bypass-approvals-and-sandbox")] {
             let plan = try LaunchSamples.plan(LaunchSpec(provider: provider, initialPrompt: "x"))

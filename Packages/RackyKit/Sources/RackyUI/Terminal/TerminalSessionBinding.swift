@@ -1,6 +1,7 @@
 import RackyCore
 import RackyPlatform
 import RackyProtocol
+import RackyTerminalCore
 import Foundation
 import Synchronization
 import SwiftTerm
@@ -33,6 +34,14 @@ nonisolated final class ResizeCounter: Sendable {
     func increment() { value.withLock { $0 += 1 } }
 }
 
+/// O rascunho de um terminal, anotado de qualquer thread por onde passa entrada.
+nonisolated final class DraftNote: Sendable {
+    private let draft: Mutex<InputDraft>
+    init(_ state: InputDraft.State) { draft = Mutex(InputDraft(state)) }
+    var now: InputDraft { draft.withLock { $0 } }
+    func note(_ bytes: [UInt8], origin: InputOrigin) { draft.withLock { $0.note(bytes, origin: origin) } }
+}
+
 /// Liga um `TerminalHostView` a uma sessão do daemon (06 §1, 08 AR-406/AR-709):
 /// - saída: uma `Task` fora do main consome `PTYAttachment.updates` e chama `feed` (seguro em qualquer thread na
 ///   SwiftTerm 1.99); o main só desenha. O backlog por pane (`PTYBacklogGauge`) é do `PTYClient`, que pede `snapshot`
@@ -46,6 +55,8 @@ public final class TerminalSessionBinding {
     public let sessionID: SessionID
     private let client: PTYClient
     private let host: TerminalHostView
+    /// O que a pessoa está escrevendo ali: o serviço dos pipelines nunca escreve por cima.
+    let draft: DraftNote
     private var pipe: PTYInputPipe?
     private var resizer: PTYResizeCoordinator?
     private var consumer: Task<Void, Never>?
@@ -56,7 +67,8 @@ public final class TerminalSessionBinding {
     private let resizeCounter = ResizeCounter()
     public var appliedResizeCount: Int { resizeCounter.count }
 
-    public init(client: PTYClient, sessionID: SessionID, host: TerminalHostView) {
+    public init(client: PTYClient, sessionID: SessionID, host: TerminalHostView, draft: InputDraft.State = .unknown) {
+        self.draft = DraftNote(draft)
         self.client = client
         self.sessionID = sessionID
         self.host = host
@@ -73,7 +85,10 @@ public final class TerminalSessionBinding {
 
         let pipe = PTYInputPipe(client: client, sessionID: sessionID)
         self.pipe = pipe
-        surface.setOutputSink { bytes, origin in pipe.send(bytes, origin: origin) }
+        surface.setOutputSink { [draft] bytes, origin in
+            draft.note(bytes, origin: origin)
+            pipe.send(bytes, origin: origin)
+        }
 
         let client = self.client
         let sessionID = self.sessionID
@@ -122,6 +137,7 @@ public final class TerminalSessionBinding {
 
     /// Escreve bytes no PTY como se fossem do usuário (testes e `Send` de ações do app, com a origem pedida).
     public func send(_ bytes: [UInt8], origin: InputOrigin) {
+        draft.note(bytes, origin: origin)
         pipe?.send(bytes, origin: origin)
     }
 

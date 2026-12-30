@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meus envios | Andorim Cargas</title>
+<link rel="icon" href="/static/logo.svg">
+<link rel="stylesheet" href="/static/portal.css?v=3.8.1">
+</head>
+<body>
+<div class="topo"><a class="marca" href="/envios"><img src="/static/logo.svg" alt="" width="38" height="38">Andorim <b>Cargas</b></a>
+<div class="menu"><a class="atual" href="/envios">Meus envios</a><span>{{user}}</span><a href="/sair">Sair</a></div></div>
+<div class="corpo">
+<h2>Meus envios</h2>
+<div class="filtros">
+<input type="text" id="busca" placeholder="Pedido, código ou destinatário">
+<select id="situacao"><option value="">Todas as situações</option><option>Aguardando coleta</option><option>Em trânsito</option><option>Saiu para entrega</option><option>Entregue</option><option>Atrasado</option></select>
+<select id="por_pagina"><option value="25">25 por página</option><option value="50">50 por página</option><option value="100">100 por página</option></select>
+<span id="total"></span>
+</div>
+<table class="tabela-envios" id="envios">
+<thead><tr><th>Código</th><th>Pedido</th><th>Destinatário</th><th>Cidade</th><th>Postagem</th><th>Previsão</th><th>Entrega</th><th>Situação</th></tr></thead>
+<tbody><tr><td colspan="8" class="vazio">Carregando...</td></tr></tbody>
+</table>
+<div class="paginas"><button id="anterior" disabled>Anterior</button><span id="pagina"></span><button id="proxima" disabled>Próxima</button></div>
+</div>
+<div class="rodape">Andorim Cargas Ltda. · atendimento@andorim.example</div>
+<script src="/static/envios.js?v=3.8.1"></script>
+</body>
+</html>

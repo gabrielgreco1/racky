@@ -1,0 +1,57 @@
+[
+ {
+  "record_id": "recOrder1042AAAAA",
+  "created_at": "2026-12-22T18:02:11Z",
+  "order": "1042",
+  "status": "Paid",
+  "order_total_r": "1249.90",
+  "discount": "12.5",
+  "items": 2,
+  "weight_kg": "1.35",
+  "due_date": "2026-12-28",
+  "paid_at": "2026-12-22T21:40:00Z",
+  "gift": true,
+  "email": "ana@example.com",
+  "notes": "Ring the bell.\nTwice.",
+  "tags": [
+   "Gift",
+   "Fragile"
+  ],
+  "customer": [
+   "recAnaAAAAAAAAAAA"
+  ],
+  "customer_city": [
+   "Recife"
+  ],
+  "seller": "ana@example.com",
+  "files": [
+   "label.pdf"
+  ],
+  "net": "1093.6625",
+  "price_of_each": "624.95",
+  "no": 1
+ },
+ {
+  "record_id": "recOrder1043AAAAA",
+  "created_at": "2026-12-23T09:14:02Z",
+  "order": "1043",
+  "status": null,
+  "order_total_r": "80.00",
+  "discount": null,
+  "items": 0,
+  "weight_kg": null,
+  "due_date": null,
+  "paid_at": null,
+  "gift": false,
+  "email": null,
+  "notes": null,
+  "tags": null,
+  "customer": null,
+  "customer_city": null,
+  "seller": null,
+  "files": null,
+  "net": "80.00",
+  "price_of_each": null,
+  "no": 2
+ }
+]

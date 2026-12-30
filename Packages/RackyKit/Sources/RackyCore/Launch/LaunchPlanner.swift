@@ -49,6 +49,10 @@ public struct LaunchPlanInput: Sendable {
     public var appSocketPath: String
     /// Conteúdo das injeções por lançamento. Só vale quando `slice >= .slice2` (feature flag de fatia).
     public var injection: LaunchInjection?
+    /// O `racky` deste app, para o fim do `PATH`.
+    public var helperPath: String?
+    /// Recado que acompanha uma retomada.
+    public var resumeMessage: String?
 
     public init(
         spec: LaunchSpec, terminalID: UUID, runID: UUID, cwd: String, projectID: UUID? = nil, terminalAddDirs: [String] = [],
@@ -71,7 +75,14 @@ public enum LaunchPlanner {
         let spec = input.spec
         let adapter = ProviderAdapters.adapter(for: spec.provider)
         let profile = input.catalog.resolve(provider: spec.provider, explicitID: spec.profileID, projectID: input.projectID)
-        let launch = merge(spec: spec, profile: profile, terminalAddDirs: input.terminalAddDirs)
+        var launch = merge(spec: spec, profile: profile, terminalAddDirs: input.terminalAddDirs)
+        launch.resumeMessage = input.resumeMessage
+        let pipeline = input.slice >= .slice2 ? input.injection?.pipeline : nil
+        if spec.pipeline?.mode == .repair {
+            // Sem as travas não há conserto: nem uma partida que as perdeu no caminho, nem o que o perfil soltaria.
+            guard pipeline?.mode == .repair else { throw PipelineInjection.Failure.cannotLock(adapter.displayName) }
+            launch.permissionMode = nil; launch.addDirs = []; launch.extraArgs = []
+        }
 
         var mode = input.mode
         if mode == .automatic, let resumeOf = spec.resumeOf, !resumeOf.isEmpty { mode = .resume(nativeID: resumeOf) }
@@ -91,10 +102,17 @@ public enum LaunchPlanner {
         let claudeInjection = (spec.provider == .claude && input.slice >= .slice2) ? input.injection : nil
         var captured = input.loginEnvironment
         for name in claudeInjection?.claudeUnsetEnvironment ?? [] { captured[name] = nil }
-        let composed = composer.compose(
+        var overrides = (claudeInjection?.claudeEnvironment ?? [:]).merging(output.environment) { _, new in new }
+        if let pipeline {
+            // O perfil também não devolve o login da nuvem.
+            for name in PipelineInjection.cloudSignIns { captured[name] = nil; launch.env[name] = nil }
+            overrides.merge(pipeline.environment(path: launch.env["PATH"] ?? captured["PATH"], launchDirectory: input.launchDirectory)) { _, new in new }
+        }
+        var composed = composer.compose(
             captured: captured, terminalID: input.terminalID, runID: input.runID,
-            profileEnv: launch.env, overrides: (claudeInjection?.claudeEnvironment ?? [:]).merging(output.environment) { _, new in new }
+            profileEnv: launch.env, overrides: overrides
         )
+        if let helper = input.helperPath { composed.env["PATH"] = composed.env["PATH"].map { withHelper($0, helper) } }
 
         var updated = spec
         updated.profileID = profile?.id ?? spec.profileID
@@ -109,6 +127,13 @@ public enum LaunchPlanner {
             warnings: output.warnings + composed.warnings, files: output.files,
             launchDirectory: input.launchDirectory, profile: profile, spec: updated
         )
+    }
+
+    /// No fim: um programa da pessoa com o mesmo nome continua sendo o dela.
+    private static func withHelper(_ path: String, _ helper: String) -> String {
+        let folder = (helper as NSString).deletingLastPathComponent
+        guard !path.isEmpty, folder.hasPrefix("/"), !folder.contains(":"), !path.split(separator: ":").contains(Substring(folder)) else { return path }
+        return path + ":" + folder
     }
 
     /// Campos do spec vencem os do perfil; `extraArgs` somam (perfil primeiro); env: perfil, depois `envOverrides`.

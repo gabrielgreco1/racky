@@ -1,0 +1,86 @@
+{
+ "resultType": "complete",
+ "ttlMs": 300000,
+ "cacheScope": "private",
+ "tools": [
+  {
+   "name": "issue_write",
+   "description": "Create a new or update an existing issue in a GitHub repository.",
+   "annotations": {
+    "idempotentHint": false,
+    "readOnlyHint": false,
+    "title": "Create or update issue/pull request"
+   },
+   "inputSchema": {
+    "type": "object",
+    "required": [
+     "method",
+     "owner",
+     "repo"
+    ],
+    "properties": {
+     "method": {
+      "type": "string",
+      "description": "Write operation to perform on a single issue.",
+      "enum": [
+       "create",
+       "update"
+      ]
+     },
+     "owner": {
+      "type": "string",
+      "description": "Repository owner"
+     },
+     "repo": {
+      "type": "string",
+      "description": "Repository name"
+     },
+     "title": {
+      "type": "string",
+      "description": "Issue title"
+     }
+    }
+   }
+  },
+  {
+   "name": "list_issues",
+   "description": "List issues in a GitHub repository. For pagination, use the 'endCursor' from the previous response's 'pageInfo' in the 'after' parameter.",
+   "annotations": {
+    "idempotentHint": false,
+    "readOnlyHint": true,
+    "title": "List issues"
+   },
+   "inputSchema": {
+    "type": "object",
+    "required": [
+     "owner",
+     "repo"
+    ],
+    "properties": {
+     "after": {
+      "type": "string",
+      "description": "Cursor for pagination. Use the cursor from the previous response."
+     },
+     "owner": {
+      "type": "string",
+      "description": "Repository owner"
+     },
+     "perPage": {
+      "type": "number",
+      "description": "Results per page for pagination (min 1, max 100)",
+      "minimum": 1,
+      "maximum": 100
+     },
+     "repo": {
+      "type": "string",
+      "description": "Repository name"
+     },
+     "since": {
+      "type": "string",
+      "description": "Filter by date (ISO 8601 timestamp)"
+     }
+    }
+   }
+  }
+ ]
+}

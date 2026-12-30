@@ -82,18 +82,19 @@ if [ "$WITH_FONTS" = 1 ]; then
   G_VER="$(get GEIST_VERSION)"
   download_checked "$(get GEIST_URL)" "$(get GEIST_SHA256)" "$TOOLS/downloads/geist-font-$G_VER.zip"
   ok "Geist $G_VER (SHA-256 conferido)"
-  # Embute no módulo RackyDesignSystem: Geist[wght].ttf (gitignored) e OFL.txt (versionado) em Resources/Fonts.
+  # Embute no módulo RackyDesignSystem: Geist[wght].ttf e GeistMono[wght].ttf (gitignored) e OFL.txt (versionado) em Resources/Fonts.
   FONT_DEST="$ROOT/Packages/RackyKit/Sources/RackyDesignSystem/Resources/Fonts"
   G_EXTRACT="$TOOLS/geist-font-$G_VER"
-  if [ ! -f "$G_EXTRACT/geist-font/Geist/variable/Geist[wght].ttf" ]; then
+  if [ ! -f "$G_EXTRACT/geist-font/Geist/variable/Geist[wght].ttf" ] || [ ! -f "$G_EXTRACT/geist-font/GeistMono/variable/GeistMono[wght].ttf" ]; then
     rm -rf "$G_EXTRACT"; mkdir -p "$G_EXTRACT"
     unzip -q "$TOOLS/downloads/geist-font-$G_VER.zip" -d "$G_EXTRACT"
   fi
   mkdir -p "$FONT_DEST"
   cp "$G_EXTRACT/geist-font/Geist/variable/Geist[wght].ttf" "$FONT_DEST/Geist[wght].ttf"
+  cp "$G_EXTRACT/geist-font/GeistMono/variable/GeistMono[wght].ttf" "$FONT_DEST/GeistMono[wght].ttf"
   cp "$G_EXTRACT/geist-font/OFL.txt" "$FONT_DEST/OFL.txt"
-  [ -s "$FONT_DEST/Geist[wght].ttf" ] && [ -s "$FONT_DEST/OFL.txt" ] || fail "Geist: arquivos ausentes após extração"
-  ok "Geist embutida em ${FONT_DEST#$ROOT/} (Geist[wght].ttf + OFL.txt)"
+  [ -s "$FONT_DEST/Geist[wght].ttf" ] && [ -s "$FONT_DEST/GeistMono[wght].ttf" ] && [ -s "$FONT_DEST/OFL.txt" ] || fail "Geist: arquivos ausentes após extração"
+  ok "Geist embutida em ${FONT_DEST#$ROOT/} (Geist[wght].ttf + GeistMono[wght].ttf + OFL.txt)"
 fi
 
 # 5. Pins de Package.resolved fora de legacy/

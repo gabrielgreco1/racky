@@ -1,0 +1,11 @@
+{
+ "headers": {"Content-Type": "application/json", "X-HubSpot-Request-Timestamp": "1797789606045"},
+ "body": [
+  {
+   "eventId": 3816279345, "subscriptionId": 30, "portalId": 62515, "appId": 1160452, "occurredAt": 1797789605433,
+   "subscriptionType": "object.associationChange", "attemptNumber": 0, "changeSource": "CRM_UI", "sourceId": "userId:910901",
+   "fromObjectTypeId": "0-1", "fromObjectId": 151, "toObjectTypeId": "0-2", "toObjectId": 5790939450, "associationTypeId": 1,
+   "associationCategory": "HUBSPOT_DEFINED", "associationRemoved": false, "isPrimaryAssociation": true
+  }
+ ]
+}

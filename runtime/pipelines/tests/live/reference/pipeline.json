@@ -1,0 +1,85 @@
+{
+  "racky": 1,
+  "name": "northwind-orders",
+  "about": "Every order of the shop, what it costs at the supplier today and where the delivery is, in one table.",
+  "place": "mac",
+  "zone": "America/Sao_Paulo",
+  "mode": "live",
+  "nodes": [
+    {
+      "id": "shop",
+      "kind": "source",
+      "connector": "northwind",
+      "connection": "northwind",
+      "start": {"every": "5m"},
+      "tables": ["orders"],
+      "keep": true
+    },
+    {
+      "id": "prices",
+      "kind": "source",
+      "connector": "imap",
+      "connection": "mail",
+      "start": {"every": "15m"},
+      "tables": ["attachments"],
+      "config": {"from": "tabela@rolamar.example", "attachments": ["csv", "xlsx"], "start_from": "7d"},
+      "add": {
+        "attachments": {
+          "code": {"from": "data.Código | data.CODIGO | data.Código do produto | data.Cód.", "type": "id"},
+          "cost": {"from": "data.Preço de custo | data.CUSTO UNIT. (R$) | data.Custo (R$) | data.Preço custo", "type": "money"}
+        }
+      },
+      "when": [{"rule": "matches", "field": "code", "pattern": "[A-Z]{2}-\\d{4}"}],
+      "keep": true,
+      "key": ["code"]
+    },
+    {
+      "id": "carrier",
+      "kind": "source",
+      "connector": "andorim",
+      "connection": "andorim",
+      "start": {"every": "1h"},
+      "tables": ["shipments"],
+      "keep": true
+    },
+    {
+      "id": "one-table",
+      "kind": "step",
+      "after": ["shop", "prices", "carrier"],
+      "code": "steps/one_table.py",
+      "text": "the cost and the delivery of each order"
+    },
+    {
+      "id": "looks-right",
+      "kind": "check",
+      "after": ["one-table"],
+      "rules": [
+        {"rule": "one_of", "field": "status", "values": ["pending", "paid", "shipped", "refunded"], "title": "a status we know"},
+        {"rule": "above", "field": "total", "value": 0, "title": "total above zero"},
+        {"rule": "above", "field": "cost", "value": 0, "or_empty": true, "title": "cost above zero"}
+      ]
+    },
+    {
+      "id": "orders",
+      "kind": "destination",
+      "after": ["looks-right"],
+      "connector": "postgres",
+      "connection": "database",
+      "config": {"table": "orders"},
+      "key": ["order_id"]
+    }
+  ],
+  "alerts": {
+    "late": {
+      "from": "orders",
+      "when": [
+        {"rule": "passed", "field": "promised_on"},
+        {"rule": "empty", "field": "delivered_on"},
+        {"rule": "not_one_of", "field": "status", "values": ["refunded"]}
+      ],
+      "every": "1h",
+      "to": ["notice"],
+      "text": "Order {order_id} of {customer} is late. It was promised for {promised_on:date}."
+    }
+  }
+}

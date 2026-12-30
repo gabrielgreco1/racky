@@ -1,0 +1,412 @@
+{
+ "rev": 1,
+ "status": {
+  "text": "1 cloud computer running"
+ },
+ "here": [
+  "orders-sync",
+  "ads-spend"
+ ],
+ "new": {
+  "id": "ui.new",
+  "label": "New pipeline",
+  "style": "primary",
+  "icon": "plus"
+ },
+ "needs": [],
+ "pipelines": [
+  {
+   "name": "customer-360",
+   "text": "10 apps, live",
+   "marks": [
+    {
+     "logo": "shopify"
+    },
+    {
+     "logo": "stripe"
+    },
+    {
+     "logo": "whatsapp"
+    }
+   ],
+   "bars": null,
+   "dot": null,
+   "menu": [
+    {
+     "id": "pause",
+     "label": "Pause",
+     "style": "plain",
+     "icon": "pause",
+     "ask": "Pause customer-360? Nothing is lost. What arrives waits until you resume."
+    },
+    {
+     "id": "ui.select",
+     "label": "Versions",
+     "style": "plain",
+     "icon": "replay",
+     "args": {
+      "view": "steps",
+      "node": "pipeline",
+      "tab": "versions"
+     }
+    },
+    {
+     "id": "ui.select",
+     "label": "Settings",
+     "style": "plain",
+     "icon": "gear",
+     "args": {
+      "view": "steps",
+      "node": "pipeline",
+      "tab": "settings"
+     }
+    },
+    {
+     "id": "ui.open_web",
+     "label": "Open in browser",
+     "style": "plain",
+     "icon": "arrow"
+    },
+    {
+     "id": "remove",
+     "label": "Remove from AWS",
+     "style": "danger",
+     "icon": "cross"
+    }
+   ]
+  },
+  {
+   "name": "hotel-prices",
+   "text": "Every day, 06:00",
+   "marks": null,
+   "bars": [
+    {
+     "h": 11,
+     "tone": "neutral"
+    },
+    {
+     "h": 12,
+     "tone": "neutral"
+    },
+    {
+     "h": 10,
+     "tone": "neutral"
+    },
+    {
+     "h": 13,
+     "tone": "neutral"
+    },
+    {
+     "h": 11,
+     "tone": "neutral"
+    },
+    {
+     "h": 12,
+     "tone": "neutral"
+    },
+    {
+     "h": 17,
+     "tone": "ai"
+    }
+   ],
+   "dot": null,
+   "menu": [
+    {
+     "id": "pause",
+     "label": "Pause",
+     "style": "plain",
+     "icon": "pause",
+     "ask": "Pause hotel-prices? Nothing is lost. What arrives waits until you resume."
+    },
+    {
+     "id": "ui.select",
+     "label": "Versions",
+     "style": "plain",
+     "icon": "replay",
+     "args": {
+      "view": "steps",
+      "node": "pipeline",
+      "tab": "versions"
+     }
+    },
+    {
+     "id": "ui.select",
+     "label": "Settings",
+     "style": "plain",
+     "icon": "gear",
+     "args": {
+      "view": "steps",
+      "node": "pipeline",
+      "tab": "settings"
+     }
+    },
+    {
+     "id": "ui.open_web",
+     "label": "Open in browser",
+     "style": "plain",
+     "icon": "arrow"
+    },
+    {
+     "id": "remove",
+     "label": "Remove from AWS",
+     "style": "danger",
+     "icon": "cross"
+    }
+   ]
+  },
+  {
+   "name": "orders-sync",
+   "text": "Every 5 minutes",
+   "marks": null,
+   "bars": [
+    {
+     "h": 9,
+     "tone": "neutral"
+    },
+    {
+     "h": 9,
+     "tone": "neutral"
+    },
+    {
+     "h": 10,
+     "tone": "neutral"
+    },
+    {
+     "h": 9,
+     "tone": "neutral"
+    },
+    {
+     "h": 11,
+     "tone": "neutral"
+    },
+    {
+     "h": 9,
+     "tone": "neutral"
+    },
+    {
+     "h": 10,
+     "tone": "neutral"
+    }
+   ],
+   "dot": null,
+   "menu": [
+    {
+     "id": "pause",
+     "label": "Pause",
+     "style": "plain",
+     "icon": "pause",
+     "ask": "Pause orders-sync? Nothing is lost. What arrives waits until you resume."
+    },
+    {
+     "id": "ui.select",
+     "label": "Versions",
+     "style": "plain",
+     "icon": "replay",
+     "args": {
+      "view": "steps",
+      "node": "pipeline",
+      "tab": "versions"
+     }
+    },
+    {
+     "id": "ui.select",
+     "label": "Settings",
+     "style": "plain",
+     "icon": "gear",
+     "args": {
+      "view": "steps",
+      "node": "pipeline",
+      "tab": "settings"
+     }
+    },
+    {
+     "id": "ui.open_web",
+     "label": "Open in browser",
+     "style": "plain",
+     "icon": "arrow"
+    },
+    {
+     "id": "remove",
+     "label": "Remove from this Mac",
+     "style": "danger",
+     "icon": "cross"
+    }
+   ]
+  },
+  {
+   "name": "supplier-catalog",
+   "text": "Mondays, 03:00",
+   "marks": null,
+   "bars": [
+    {
+     "h": 14,
+     "tone": "neutral"
+    },
+    {
+     "h": 13,
+     "tone": "neutral"
+    },
+    {
+     "h": 16,
+     "tone": "neutral"
+    },
+    {
+     "h": 14,
+     "tone": "neutral"
+    },
+    {
+     "h": 15,
+     "tone": "neutral"
+    },
+    {
+     "h": 13,
+     "tone": "neutral"
+    },
+    {
+     "h": 14,
+     "tone": "neutral"
+    }
+   ],
+   "dot": null,
+   "menu": [
+    {
+     "id": "pause",
+     "label": "Pause",
+     "style": "plain",
+     "icon": "pause",
+     "ask": "Pause supplier-catalog? Nothing is lost. What arrives waits until you resume."
+    },
+    {
+     "id": "ui.select",
+     "label": "Versions",
+     "style": "plain",
+     "icon": "replay",
+     "args": {
+      "view": "steps",
+      "node": "pipeline",
+      "tab": "versions"
+     }
+    },
+    {
+     "id": "ui.select",
+     "label": "Settings",
+     "style": "plain",
+     "icon": "gear",
+     "args": {
+      "view": "steps",
+      "node": "pipeline",
+      "tab": "settings"
+     }
+    },
+    {
+     "id": "ui.open_web",
+     "label": "Open in browser",
+     "style": "plain",
+     "icon": "arrow"
+    },
+    {
+     "id": "remove",
+     "label": "Remove from AWS",
+     "style": "danger",
+     "icon": "cross"
+    }
+   ]
+  },
+  {
+   "name": "ads-spend",
+   "text": "Every day, 07:30",
+   "marks": null,
+   "bars": [
+    {
+     "h": 8,
+     "tone": "neutral"
+    },
+    {
+     "h": 10,
+     "tone": "neutral"
+    },
+    {
+     "h": 9,
+     "tone": "neutral"
+    },
+    {
+     "h": 8,
+     "tone": "neutral"
+    },
+    {
+     "h": 11,
+     "tone": "neutral"
+    },
+    {
+     "h": 9,
+     "tone": "neutral"
+    },
+    {
+     "h": 9,
+     "tone": "neutral"
+    }
+   ],
+   "dot": null,
+   "menu": [
+    {
+     "id": "pause",
+     "label": "Pause",
+     "style": "plain",
+     "icon": "pause",
+     "ask": "Pause ads-spend? Nothing is lost. What arrives waits until you resume."
+    },
+    {
+     "id": "ui.select",
+     "label": "Versions",
+     "style": "plain",
+     "icon": "replay",
+     "args": {
+      "view": "steps",
+      "node": "pipeline",
+      "tab": "versions"
+     }
+    },
+    {
+     "id": "ui.select",
+     "label": "Settings",
+     "style": "plain",
+     "icon": "gear",
+     "args": {
+      "view": "steps",
+      "node": "pipeline",
+      "tab": "settings"
+     }
+    },
+    {
+     "id": "ui.open_web",
+     "label": "Open in browser",
+     "style": "plain",
+     "icon": "arrow"
+    },
+    {
+     "id": "remove",
+     "label": "Remove from this Mac",
+     "style": "danger",
+     "icon": "cross"
+    }
+   ]
+  }
+ ],
+ "agents": [
+  {
+   "id": "price-watcher",
+   "mark": {
+    "logo": "claude"
+   },
+   "title": "price-watcher"
+  },
+  {
+   "id": "schema-keeper",
+   "mark": {
+    "logo": "codex"
+   },
+   "title": "schema-keeper"
+  }
+ ],
+ "empty": null
+}

@@ -1,0 +1,36 @@
+{
+ "headers": {"Content-Type": "application/json; charset=utf-8", "User-Agent": "Stripe/1.0 (+https://stripe.com/docs/webhooks)"},
+ "body": {
+  "id": "evt_1QrSt14AcmeStoreEv0014Rk", "object": "event", "api_version": "2026-12-16.endive", "created": 1797861601,
+  "data": {
+   "object": {
+    "id": "py_3QrStAcmeBen003Rk0ChAr", "object": "charge", "amount": 25000, "amount_captured": 25000, "amount_refunded": 0,
+    "application": null, "application_fee": null, "application_fee_amount": null, "balance_transaction": null,
+    "billing_details": {
+     "address": {"city": null, "country": null, "line1": null, "line2": null, "postal_code": null, "state": null},
+     "email": "ben.carter@example.com", "name": "Ben Carter", "phone": null
+    },
+    "calculated_statement_descriptor": null, "captured": true, "created": 1797861600, "currency": "usd", "customer": "cus_RkBen7CarterW8x",
+    "description": "Order 1044", "disputed": false, "failure_balance_transaction": null, "failure_code": null, "failure_message": null,
+    "fraud_details": {}, "livemode": true, "metadata": {}, "on_behalf_of": null,
+    "outcome": {
+     "network_status": "approved_by_network", "reason": null, "risk_level": "not_assessed", "seller_message": "Payment complete.",
+     "type": "authorized"
+    },
+    "paid": false, "payment_intent": "pi_3QrStAcmeBen003Rk0PaIn", "payment_method": "pm_1QrStAcmeBen003RkBankPm",
+    "payment_method_details": {
+     "us_bank_account": {
+      "account_holder_type": "individual", "account_type": "checking", "bank_name": "STRIPE TEST BANK", "expected_debit_date": null,
+      "fingerprint": "RkInventedBankFp", "last4": "6789", "mandate": "mandate_1QrStAcmeBen003Rk", "payment_reference": null,
+      "routing_number": "110000000"
+     },
+     "type": "us_bank_account"
+    },
+    "receipt_email": null, "receipt_number": null, "receipt_url": null, "refunded": false, "review": null, "shipping": null,
+    "source_transfer": null, "statement_descriptor": null, "statement_descriptor_suffix": null, "status": "pending", "transfer_data": null,
+    "transfer_group": null
+   }
+  },
+  "livemode": true, "pending_webhooks": 1, "request": {"id": null, "idempotency_key": null}, "type": "charge.pending"
+ }
+}

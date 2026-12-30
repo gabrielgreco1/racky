@@ -90,6 +90,7 @@ public final class AppLifecycleCoordinator {
     /// Até quando o desligamento em curso pode ir (`nil` = nenhum em curso). Lido fora do main actor pela saída forçada do sinal.
     private let teardownHold = TeardownHold()
     private var cleanExitMarked = false
+    private var isDeciding = false
     /// Aplica a política de activation do AppKit; trocado nos testes (não mexer na política do processo de teste).
     var applyActivationPolicy: (NSApplication.ActivationPolicy) -> Void = { NSApp.setActivationPolicy($0) }
 
@@ -108,7 +109,16 @@ public final class AppLifecycleCoordinator {
 
     /// Chamado a cada snapshot do banco com os terminais de todas as sessões.
     public func update(terminals: [Terminal]) {
+        let pipelines = cachedCounts.pipelines
         cachedCounts = LiveProcessCounts(counting: terminals)
+        cachedCounts.pipelines = pipelines
+        refreshMenuBar()
+    }
+
+    /// Os pipelines que rodam neste Mac agora.
+    func update(pipelines: [String]) {
+        guard cachedCounts.pipelines != pipelines else { return }
+        cachedCounts.pipelines = pipelines
         refreshMenuBar()
     }
 
@@ -121,8 +131,8 @@ public final class AppLifecycleCoordinator {
 
     // MARK: Modo accessory
 
-    /// Há agente vivo? Fechar a última janela então não sai do app (06 §1.6).
-    public var shouldStayAfterLastWindowClosed: Bool { cachedCounts.agents > 0 }
+    /// Há agente vivo ou pipeline neste Mac? Fechar a última janela então não sai do app (06 §1.6).
+    public var shouldStayAfterLastWindowClosed: Bool { cachedCounts.needsRacky }
 
     /// Keep Running ou janela fechada com agentes vivos: sem Dock, sem janela; o ícone da barra de menus é a porta de volta.
     public func enterBackground() {
@@ -143,10 +153,11 @@ public final class AppLifecycleCoordinator {
 
     // MARK: Encerrar
 
-    /// `Quit Racky Completely`: encerra o processo e tira o ícone; os agentes seguem no daemon.
+    /// `Quit Racky Completely`: encerra o processo e tira o ícone; os agentes seguem no daemon. Com pipelines neste Mac pergunta antes, e o ícone fica.
     public func quitCompletely() {
+        guard !isDeciding else { return }
         pendingReason = .completely
-        quittingCompletely = true
+        quittingCompletely = cachedCounts.pipelines.isEmpty
         refreshMenuBar()
         dependencies.terminate()
     }
@@ -285,13 +296,21 @@ public final class AppLifecycleCoordinator {
     }
 
     /// `applicationShouldTerminate`: decide e responde por `reply(true)` (sai) ou `reply(false)` (fica).
-    public func shouldTerminate(reply: @escaping (Bool) -> Void) {
+    /// `false`: já há um pedido esperando resposta, e a dele é a que vale. Um sinal, logout ou desligamento passa na frente da pergunta.
+    public var mayTerminate: Bool { !isDeciding || (pendingReason ?? Self.reason(fromAppleEvent: NSAppleEventManager.shared().currentAppleEvent)) == .system }
+
+    public func shouldTerminate(reply answer: @escaping (Bool) -> Void) {
         let reason = pendingReason ?? Self.reason(fromAppleEvent: NSAppleEventManager.shared().currentAppleEvent)
         pendingReason = nil
+        isDeciding = true
+        let reply = { [weak self] (quits: Bool) in
+            self?.isDeciding = false
+            answer(quits)
+        }
         Task { @MainActor in
-            // Sinal, logout ou "Quit Completely" nunca perguntam: não consulta o banco (cada consulta pode esperar o busy timeout).
+            // Sinal, logout ou "Quit Completely" não esperam o banco (cada consulta pode levar o busy timeout): os pipelines já estão na memória.
             if reason != .user {
-                await carryOut(.quitNow, reply: reply)
+                await carryOut(QuitPolicy.decide(reason: reason, counts: cachedCounts, preferences: dependencies.preferences()), reply: reply)
                 return
             }
             let counts = await dependencies.countLive()
@@ -324,14 +343,14 @@ public final class AppLifecycleCoordinator {
 
     private func present(_ prompt: QuitPrompt, reply: @escaping (Bool) -> Void) {
         if isBackgroundOnly { leaveBackground() } else { dependencies.showWindow() }
-        let model = ConfirmationModel.quitWithAgents(prompt: prompt)
+        let model = !prompt.counts.pipelines.isEmpty ? ConfirmationModel.quitWithPipelines(prompt: prompt) : .quitWithAgents(prompt: prompt)
         pending = Pending(prompt: prompt, model: model, reply: reply)
         guard overlays.present(.confirmation(model), from: nil) else {
             pending = nil
             reply(false)
             return
         }
-        dependencies.markPromptShown()
+        if model.dontAsk != nil { dependencies.markPromptShown() }
     }
 
     /// Botão do overlay (também `ctl ui action dialog.quit.*`).
@@ -356,6 +375,10 @@ public final class AppLifecycleCoordinator {
             } else {
                 finishStopAll()
             }
+        case .quit:
+            overlays.dismiss(.action)
+            self.pending = nil
+            Task { await carryOut(effect.decision ?? .quitNow, reply: pending.reply) }
         case .keepRunning:
             overlays.dismiss(.action)
             self.pending = nil
@@ -382,7 +405,7 @@ public final class AppLifecycleCoordinator {
             if let reply {
                 reply(true)
             } else {
-                pendingReason = .completely
+                pendingReason = .system  // a pessoa já respondeu
                 quittingCompletely = true
                 dependencies.terminate()
             }

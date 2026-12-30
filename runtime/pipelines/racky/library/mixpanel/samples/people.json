@@ -1,0 +1,17 @@
+[
+  {
+    "$distinct_id": "91304156-cafc-4673-a237-623d1129c801",
+    "$properties": {
+      "$created": "2026-11-02T11:20:47",
+      "$email": "ana@example.com",
+      "$first_name": "Ana",
+      "$last_name": "Souza",
+      "$last_seen": "2026-12-23T09:08:40",
+      "$city": "Sao Paulo",
+      "$region": "Sao Paulo",
+      "$country_code": "BR",
+      "plan": "Pro"
+    }
+  },
+  {"$distinct_id": "4", "$properties": {"$name": "Rui Lima", "$phone": "+5511987654321", "$last_seen": "2026-12-20T23:08:40"}}
+]

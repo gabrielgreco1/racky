@@ -395,7 +395,7 @@ struct SessionCardView: View {
             DSAgentIndicator(data.glyph, size: .lg)
                 .frame(width: SidebarMetrics.statusColumn, height: SidebarMetrics.line1Height)
                 .a11y(.sidebarSessionStatus(data.id.uuidString), kind: "image", label: data.stateLabel)
-            if data.unread {
+            if data.unread, !data.glyph.isTurning {
                 Circle().fill(DS.Color.unread)
                     .frame(width: SidebarMetrics.unreadDot, height: SidebarMetrics.unreadDot)
             }

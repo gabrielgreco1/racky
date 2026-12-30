@@ -61,12 +61,18 @@ struct SidebarView: View {
             if let registry, registry.isRendered(.sidebarSearch) {
                 SidebarSearchField(model: model)
             }
+            NavItemRow(
+                action: .pagePipelines, id: .sidebarNavPipelines, title: String(localized: "Pipelines", bundle: .module), glyph: .pipelines, hideKey: "pipelines",
+                selected: model.pipelines?.isOpen == true)
             // "Sessions" no lugar do Inbox: leva às sessões; o número diz quantas coisas pedem você (estão no topo da lista).
             NavItemRow(
                 action: .pageSessions, id: .sidebarNavSessions, title: String(localized: "Sessions", bundle: .module), symbol: "rectangle.stack",
                 hideKey: "inbox", badge: (model.attention?.center.badgeCount ?? 0) + (model.helpInbox?.attentionCount ?? 0))
             NavItemRow(action: .pageComputers, id: .sidebarNavComputers, title: String(localized: "Computers", bundle: .module), symbol: "display", hideKey: "computers")
             NavItemRow(action: .pageDatasets, id: .sidebarNavDatasets, title: String(localized: "Data", bundle: .module), symbol: "cylinder.split.1x2", hideKey: "datasets")
+            NavItemRow(
+                action: .pageConnections, id: .sidebarNavConnections, title: String(localized: "Connections", bundle: .module), glyph: .connections, hideKey: "connections",
+                selected: model.pipelines?.place == .connections)
             NavItemRow(action: .pageLibrary, id: .sidebarNavLibrary, title: String(localized: "Library", bundle: .module), symbol: "books.vertical", hideKey: "library")
         }
         .padding(.horizontal, SidebarMetrics.paddingH)
@@ -87,10 +93,13 @@ struct SidebarView: View {
     @ViewBuilder private func sessionsContent(_ projection: SidebarProjection) -> some View {
         switch projection.empty {
         case .workspace:
+            needsYou
+            pipelinesSection
             agentsSection
             emptyWorkspace(archived: projection.archivedHidden)
         default:
             needsYou
+            pipelinesSection
             agentsSection
             Section {
                 if !model.isCollapsed(section: "projects") {
@@ -127,8 +136,10 @@ struct SidebarView: View {
     @ViewBuilder private var needsYou: some View {
         let help = model.helpItems
         let approvals = model.approvalItems
-        if !help.isEmpty || !approvals.isEmpty {
+        let pipelines = model.pipelines?.home?.needs ?? []
+        if !help.isEmpty || !approvals.isEmpty || !pipelines.isEmpty {
             Section {
+                if let controller = model.pipelines { ForEach(pipelines) { SidebarPipelineNeedRow(controller: controller, need: $0) } }
                 ForEach(approvals) { ComputerApprovalRowView(request: $0) }
                 ForEach(help) { HelpRequestRowView(item: $0) }
             } header: {
@@ -136,7 +147,8 @@ struct SidebarView: View {
                     .dsFont(DS.Font.sectionLabel)
                     .foregroundStyle(DS.Color.warning)
                     .padding(.horizontal, SidebarMetrics.sectionPaddingH)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: SidebarMetrics.sectionHeaderHeight, alignment: .leading)
+                    .background(DS.Color.sidebar)
             }
             .a11y(.sidebarNeedsYou, kind: "container")
         }
@@ -198,6 +210,32 @@ struct SidebarView: View {
         }
         .padding(.leading, SidebarMetrics.cardMarginLeading + SidebarMetrics.cardPaddingH + SidebarMetrics.statusColumn + SidebarMetrics.statusGap)
         .frame(maxWidth: .infinity, minHeight: SidebarMetrics.agentRowHeight, alignment: .leading)
+    }
+
+    // MARK: Pipelines (03 §2.4)
+
+    @ViewBuilder private var pipelinesSection: some View {
+        if let controller = model.pipelines, let home = controller.home, !home.pipelines.isEmpty {
+            Section {
+                if !model.isCollapsed(section: "pipelines") {
+                    ForEach(home.pipelines) { SidebarPipelineRow(controller: controller, pipeline: $0) }
+                }
+            } header: {
+                SectionHeader(
+                    title: String(localized: "Pipelines", bundle: .module), tooltip: nil,
+                    toggle: SectionToggle(key: "pipelines", collapsed: model.isCollapsed(section: "pipelines"), id: .sidebarPipelinesToggle)
+                ) {
+                    if let new = home.new {
+                        HeaderHoverGroup {
+                            DSIconButton(
+                                .pipelinesDo, id: .sidebarPipelinesNew, symbol: "plus", name: new.label, variant: .header,
+                                argument: PipelineCommand(new, on: .none).argument)
+                        }
+                    }
+                }
+                .a11y(.sidebarPipelines, kind: "container")
+            }
+        }
     }
 
     // MARK: Agents (backlog 25 a)
@@ -525,7 +563,9 @@ struct NavItemRow: View {
     let action: ActionID
     let id: A11yID
     let title: String
-    let symbol: String
+    var symbol = ""
+    /// Um desenho do Racky no lugar do símbolo do sistema.
+    var glyph: PipelineGlyph?
     let hideKey: String
     /// Contagem de atenção (prioridade 1–2): `sidebar.nav.inbox.badge`, laranja (M-701).
     var badge = 0
@@ -537,8 +577,11 @@ struct NavItemRow: View {
         if let registry, registry.isRendered(action) {
             ActionButton(action, id: id) {
                 HStack(spacing: SidebarMetrics.navGapContent) {
-                    Image(systemName: symbol)
-                        .font(.system(size: SidebarMetrics.navIcon - 1, weight: .light))
+                    Group {
+                        if let glyph { PipelineIcon(glyph, size: SidebarMetrics.navIcon) } else {
+                            Image(systemName: symbol).font(.system(size: SidebarMetrics.navIcon - 1, weight: .light))
+                        }
+                    }
                         .foregroundStyle(selected ? DS.Color.textSecondary : DS.Color.textTertiary)
                         .frame(width: SidebarMetrics.navIcon, height: SidebarMetrics.navIcon)
                     Text(verbatim: title).dsFont(DS.Font.nav).foregroundStyle(selected ? DS.Color.textPrimary : DS.Color.textSecondary)

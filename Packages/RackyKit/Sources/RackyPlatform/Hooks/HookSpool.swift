@@ -65,7 +65,8 @@ public enum HookSpool {
         payload.removeAll { $0 == 0x0A }  // uma linha por evento
         payload.append(0x0A)
 
-        for _ in 0..<8 {
+        // Cada volta é o app ter recolhido o arquivo entre o `open` e a trava. Desistir perde o evento; o teto só existe para o agente nunca ficar preso.
+        for _ in 0..<200 {
             let fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o600)
             guard fd >= 0 else { throw Failure.system(op: "open", errno: errno) }
             defer { close(fd) }

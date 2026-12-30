@@ -1,0 +1,10 @@
+#!/bin/bash -p
+# A `aws` (e o `uv`, pelo atalho) dos testes: leva os argumentos ao processo do teste (`fakes/aws/cli.py`) e devolve o que ele responder.
+# Em bash porque abre em 10 ms, contra 40 do Python. Fica pronta na pasta porque o macOS demora para abrir um programa que acabou de nascer.
+exec 3<>"/dev/tcp/127.0.0.1/$RACKY_FAKE_PORT" || exit 99
+printf '%s\0' "$#" "${0##*/}" "$@" >&3
+IFS= read -r -d '' code <&3
+IFS= read -r -d '' error <&3
+cat <&3
+printf '%s' "$error" >&2
+exit "$code"

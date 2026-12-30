@@ -66,8 +66,22 @@ cleanup() {
   done
   return 0
 }
-trap 'cleanup; exit 130' INT TERM
-trap cleanup EXIT
+# Pastas de teste que esta rodada deixou em /tmp: o app do teste recria `run/app.sock` depois que o teste apaga a pasta. Só sai a que é
+# desta rodada e não tem mais nada dentro; uma pasta com banco ou processo de outra rodada fica.
+sweep_tmp() {
+  [ -f "${SWEEP_MARK:-}" ] || return 0
+  find /private/tmp -maxdepth 1 -type d \( -name 'ab[a-z]-[0-9]*' -o -name 'abbin-[0-9]*' \) -newer "$SWEEP_MARK" -print 2>/dev/null | while IFS= read -r dir; do
+    case "$dir" in
+      */abbin-*) [ -z "$(find "$dir" -type f ! -name claude ! -name codex ! -name opencode -print -quit)" ] || continue ;;
+      *) [ -z "$(find "$dir" ! -type d ! -name app.sock -print -quit)" ] || continue ;;
+    esac
+    rm -rf "${dir:?}"
+  done
+  rm -f "$SWEEP_MARK"
+}
+SWEEP_MARK="$(mktemp "${TMPDIR:-/tmp}/racky-test.XXXXXX")"
+trap 'cleanup; sweep_tmp; exit 130' INT TERM
+trap 'cleanup; sweep_tmp' EXIT
 
 # run_phase <nome> <limite-s> <args do swift test...>: roda com teto de relógio; devolve o exit do swift test (124 = estourou).
 run_phase() {

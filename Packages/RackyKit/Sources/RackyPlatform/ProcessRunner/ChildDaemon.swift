@@ -25,6 +25,9 @@ public final class ChildDaemon: Sendable {
         executable?.resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("rackyd")
     }
 
+    /// Uma cópia do meio de um build ou um download cortado não traz o `rackyd`.
+    public static func isThere(_ executable: URL?) -> Bool { executable.map { FileManager.default.isExecutableFile(atPath: $0.path) } ?? false }
+
     /// Launcher do LaunchAgent (`rackyd-launch`, ver `Sources/rackyd-launch/main.c`): é o binário a que o launchd prende o job.
     public static func launcherExecutable(relativeTo executable: URL? = Bundle.main.executableURL) -> URL? {
         executable?.resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("rackyd-launch")

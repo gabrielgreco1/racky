@@ -55,6 +55,8 @@ public enum LaunchEvent: Sendable, Equatable {
 /// Falhas do lançamento mostradas no estado "Couldn't start" (03 §4.6).
 public enum LaunchFailure: Error, Sendable, Equatable {
     case daemonUnavailable
+    /// O `rackyd` não está dentro deste app: tentar de novo não resolve.
+    case incompleteApp
     case cliNotFound(String)
     case plan(String)
     case workspace(String)
@@ -66,6 +68,7 @@ extension LaunchFailure: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .daemonUnavailable: "The background service isn't running."
+        case .incompleteApp: "This copy of Racky is incomplete. Quit it, download Racky again and open the one in Applications."
         case .cliNotFound(let name): "\(name) isn't installed or isn't on your PATH."
         case .plan(let detail), .workspace(let detail), .spawn(let detail): detail
         case .cancelled: "Launch cancelled."
@@ -76,7 +79,7 @@ extension LaunchFailure: LocalizedError {
     public var step: LaunchStepKey {
         switch self {
         case .cliNotFound: .cliResolve
-        case .daemonUnavailable, .spawn, .cancelled: .ptySpawn
+        case .daemonUnavailable, .incompleteApp, .spawn, .cancelled: .ptySpawn
         case .plan: .launchConfig
         case .workspace: .gitWorktree
         }
@@ -133,6 +136,8 @@ public struct LaunchJob: Sendable {
     public var sessionID: UUID?
     /// Terminal de um worker de app (spec subagent-harness): pula a orquestração de pai e injeta só o MCP do próprio filho.
     public var workerOf: WorkerLaunch?
+    /// Recado que acompanha uma retomada (`session.tell` com o terminal fechado).
+    public var resumeMessage: String?
 
     public init(
         terminalID: UUID, spec: LaunchSpec, cwd: String, addDirs: [String] = [], projectID: UUID? = nil, coldLog: Bool = true,
@@ -196,6 +201,12 @@ public actor LaunchCoordinator {
         public var endOrchestration: (@Sendable @concurrent (String) async -> Void)?
         /// T4-02: plugin e agentes que a Library ligou só nesta sessão (regerado a cada start e resume). `nil` = sem Library.
         public var sessionLibrary: (@Sendable @concurrent (UUID) async -> SessionLibraryInjection?)?
+        /// O que a sessão de um pipeline leva (`PipelineAgentFiles.injection`). Erro = a sessão não parte.
+        public var pipeline: (@Sendable @concurrent (PipelineLaunch, TerminalProvider, _ login: [String: String]) async throws -> PipelineInjection)?
+        /// O `racky` deste app: a pasta dele entra no fim do `PATH` de todo terminal.
+        public var helperPath: String?
+        /// Falta o `rackyd` neste app (uma cópia do meio de um build, um download cortado).
+        public var isIncomplete: @Sendable () -> Bool = { false }
 
         public init(
             launchRoot: URL, appSocketPath: String, appVersion: String = "0.1.0",
@@ -296,7 +307,8 @@ public actor LaunchCoordinator {
                 var injection = configuration.injection(job.spec.provider)
                 // Itens da Library ligados só nesta sessão (Claude): plugin `plugin-session/` e agentes em `--agents`.
                 var sessionAgents: [RackyGeneratedAgent] = []
-                if let session = job.sessionID, let library = configuration.sessionLibrary {
+                let repairing = job.spec.pipeline?.mode == .repair
+                if let session = job.sessionID, let library = configuration.sessionLibrary, !repairing {
                     if job.spec.provider == .claude {
                         if injection != nil { injection?.claudeSessionLibrary = await library(session) }
                     } else if job.workerOf == nil, job.spec.provider == .codex || job.spec.provider == .opencode {
@@ -310,7 +322,7 @@ public actor LaunchCoordinator {
                 if let worker = job.workerOf {
                     // Worker de app: nada de orquestração de pai (`subagent` é ignorado); só o MCP do próprio filho.
                     injection = worker.applied(to: injection)
-                } else if job.spec.provider.supportsSubagentComputers, let sub = job.subagent, sub.mode.isOn, injection != nil || job.spec.provider != .claude,
+                } else if !repairing, job.spec.provider.supportsSubagentComputers, let sub = job.subagent, sub.mode.isOn, injection != nil || job.spec.provider != .claude,
                    let prepare = configuration.prepareOrchestration {
                     let info = ParentInfo(
                         parentID: runID.uuidString.lowercased(), sessionID: sub.sessionID, sessionTitle: sub.sessionTitle, mode: sub.mode, provider: job.spec.provider,
@@ -327,14 +339,25 @@ public actor LaunchCoordinator {
                     base.rackyAgents = sessionAgents
                     injection = base
                 }
-                plan = try LaunchPlanner.plan(
-                    LaunchPlanInput(
-                        spec: job.spec, terminalID: job.terminalID, runID: runID, cwd: job.cwd, projectID: job.projectID,
-                        terminalAddDirs: job.addDirs, catalog: job.catalog, executablePath: executable, capabilities: capabilities,
-                        loginEnvironment: login, launchDirectory: launchDirectory, mode: job.mode, slice: configuration.slice,
-                        appVersion: configuration.appVersion, appSocketPath: configuration.appSocketPath,
-                        injection: injection))
+                if let pipeline = job.spec.pipeline {
+                    guard let make = configuration.pipeline else { throw PipelineInjection.Failure.notFound }
+                    let made = try await make(pipeline, job.spec.provider, login)
+                    var base = injection ?? LaunchInjection(helperPath: made.helperPath, codexActivityHooks: false)
+                    base.pipeline = made
+                    injection = base
+                }
+                var input = LaunchPlanInput(
+                    spec: job.spec, terminalID: job.terminalID, runID: runID, cwd: job.spec.pipeline?.folder ?? job.cwd, projectID: job.projectID,
+                    terminalAddDirs: job.addDirs, catalog: job.catalog, executablePath: executable, capabilities: capabilities,
+                    loginEnvironment: login, launchDirectory: launchDirectory, mode: job.mode, slice: configuration.slice,
+                    appVersion: configuration.appVersion, appSocketPath: configuration.appSocketPath,
+                    injection: injection)
+                input.resumeMessage = job.resumeMessage
+                input.helperPath = configuration.helperPath
+                plan = try LaunchPlanner.plan(input)
                 try LaunchFileWriter.materialize(plan)
+            } catch let failure as PipelineInjection.Failure {
+                throw LaunchFailure.plan(failure.localizedDescription)
             } catch {
                 throw LaunchFailure.plan("\(error)")
             }
@@ -343,7 +366,7 @@ public actor LaunchCoordinator {
 
             // Daemon.
             emit(.ptySpawn, .running)
-            guard await daemon.connect() else { throw LaunchFailure.daemonUnavailable }
+            guard await daemon.connect() else { throw configuration.isIncomplete() ? LaunchFailure.incompleteApp : .daemonUnavailable }
             var openCodeBefore: [OpenCodeSession] = []
             if case .openCodeSessionList(let cwd) = plan.capture {
                 openCodeBefore = await configuration.capturer.snapshotOpenCode(executable: executable, environment: plan.environment, cwd: cwd)

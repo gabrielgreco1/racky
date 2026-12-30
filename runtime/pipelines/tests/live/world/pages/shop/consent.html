@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect {{app}} · {{brand}}</title>
+<link rel="icon" href="/assets/shop.svg">
+<link rel="stylesheet" href="/assets/shop.css">
+</head>
+<body class="gray">
+<form class="card" method="post">
+<div class="pair"><i>{{letter}}</i><span></span><img src="/assets/shop.svg" alt="" width="46" height="46"></div>
+<h1>Connect {{app}} to {{brand}}?</h1>
+<p>{{app}} will be able to:</p>
+<ul class="allow">{{items}}</ul>
+<p class="small">It cannot change orders, take payments or see your password. You can disconnect it at any time.</p>
+<input type="hidden" name="form" value="{{form}}">
+<button type="submit" name="choice" value="allow">Allow</button>
+<button type="submit" name="choice" value="cancel" class="plain">Cancel</button>
+<p class="small">Signed in as {{email}}</p>
+</form>
+</body>
+</html>

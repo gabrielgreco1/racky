@@ -54,6 +54,17 @@ import Testing
         }
     }
 
+    /// Quem constrói um pipeline abre sites pelo serviço: os cinco tipos passam, e nada parecido com eles.
+    @Test func onlyTheFivePipelineTypesPassWithWebWork() {
+        func decide(_ type: String) -> SubagentSpawnGuard.Decision {
+            SubagentSpawnGuard.decide(mode: .full, .init(subagentType: type, prompt: "read https://shop.example/docs and write the connector"))
+        }
+        for type in ["connector", "scraper", "steps", "cloud", "tester"] { #expect(decide("racky-pipeline-\(type)") == .allow, "\(type)") }
+        for type in ["racky-pipeline", "racky-pipeline-", "racky-pipeline-hacker", "racky-pipeline-connector-2", "Racky-Pipeline-Connector", "my-racky-pipeline-steps"] {
+            #expect(decide(type) != .allow, "\(type)")
+        }
+    }
+
     @Test func denyOutputIsAPreToolUseDeny() throws {
         let text = SubagentSpawnGuard.denyOutput(reason: "use boxes_reserve")
         let object = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])

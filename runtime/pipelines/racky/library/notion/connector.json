@@ -1,0 +1,65 @@
+{
+  "racky": 1,
+  "app": "notion",
+  "title": "Notion",
+  "logo": "notion",
+  "kind": "app",
+  "about": "The pages of a database, with each property in its own type. Or a database that receives the rows.",
+  "hosts": ["api.notion.com"],
+  "auth": {"provider": "notion"},
+  "settings": [
+    {"name": "database", "title": "Address", "hint": "Open the database as a page in Notion and copy the address.", "needed": true},
+    {"name": "source", "title": "Data source", "hint": "Its name, like Orders, when the database has more than one."},
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings every page.", "on": "read"}
+  ],
+  "receives": {
+    "signature": {"scheme": "notion"},
+    "id": "body:id",
+    "type": "body:type",
+    "time": "body:timestamp",
+    "events": ["page.created", "page.properties_updated", "page.moved", "page.deleted", "page.undeleted"],
+    "register": "hand",
+    "where": "https://app.notion.com/developers/connections"
+  },
+  "asks": {
+    "every": "15m",
+    "overlap": "5m",
+    "about": "The pages edited since the last time. Deleted ones only come with the webhook."
+  },
+  "gives": {
+    "pages": {"about": "One row per page: page_id, url, created_at, edited_at and the properties of the database.", "key": [], "fields": {}}
+  },
+  "writes": {
+    "how": ["merge"],
+    "every": "1m",
+    "about": "Finds the page by the key and creates the properties that are missing. One page at a time, about 150 a minute."
+  },
+  "says": {
+    "page.created": "New page",
+    "page.properties_updated": "Page changed",
+    "page.moved": "Page moved",
+    "page.deleted": "Page deleted",
+    "page.undeleted": "Page restored"
+  },
+  "docs": [
+    "https://developers.notion.com/reference/query-a-data-source",
+    "https://developers.notion.com/guides/data-apis/query-large-data-sources",
+    "https://developers.notion.com/reference/filter-data-source-entries",
+    "https://developers.notion.com/reference/page-property-values",
+    "https://developers.notion.com/reference/property-object",
+    "https://developers.notion.com/reference/retrieve-database",
+    "https://developers.notion.com/reference/retrieve-a-data-source",
+    "https://developers.notion.com/reference/update-data-source-properties",
+    "https://developers.notion.com/reference/retrieve-a-page",
+    "https://developers.notion.com/reference/retrieve-a-page-property",
+    "https://developers.notion.com/reference/post-page",
+    "https://developers.notion.com/reference/patch-page",
+    "https://developers.notion.com/reference/request-limits",
+    "https://developers.notion.com/reference/status-codes",
+    "https://developers.notion.com/reference/versioning",
+    "https://developers.notion.com/reference/webhooks",
+    "https://developers.notion.com/reference/webhooks-events-delivery",
+    "https://developers.notion.com/reference/get-self"
+  ],
+  "built": {"by": "racky", "at": "2026-12-24", "tested": "sample"}
+}

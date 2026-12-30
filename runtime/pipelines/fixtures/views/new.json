@@ -1,0 +1,77 @@
+{
+ "title": "New pipeline",
+ "ask": {
+  "placeholder": "Every order from the shop, in one clean table"
+ },
+ "name": {
+  "label": "Name",
+  "help": "Optional. Racky makes one from what you write."
+ },
+ "clients": [
+  {
+   "name": "Acme",
+   "letter": "A",
+   "color": "#5b5fd6"
+  },
+  {
+   "name": "Globex",
+   "letter": "G",
+   "color": "#2f8f6b"
+  }
+ ],
+ "places": [
+  {
+   "id": "aws",
+   "label": "AWS",
+   "logo": "aws",
+   "text": "Signed in",
+   "selected": true,
+   "off": null
+  },
+  {
+   "id": "gcp",
+   "label": "Google Cloud",
+   "logo": "gcp",
+   "text": "Sign in first",
+   "selected": false,
+   "off": null
+  },
+  {
+   "id": "azure",
+   "label": "Azure",
+   "logo": "azure",
+   "text": "Sign in first",
+   "selected": false,
+   "off": null
+  },
+  {
+   "id": "mac",
+   "label": "This Mac",
+   "logo": "mac",
+   "text": "Works while this Mac is on",
+   "selected": false,
+   "off": null
+  }
+ ],
+ "agents": [
+  {
+   "id": "claude",
+   "label": "Claude Code",
+   "logo": "claude",
+   "selected": true,
+   "off": null
+  },
+  {
+   "id": "codex",
+   "label": "Codex",
+   "logo": "codex",
+   "selected": false,
+   "off": null
+  }
+ ],
+ "action": {
+  "id": "create",
+  "label": "Create",
+  "style": "primary"
+ }
+}

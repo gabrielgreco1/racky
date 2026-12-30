@@ -101,6 +101,69 @@ extension DS {
         public static let dataValid = DSRGBA(hex: 0x3ecf8e)
         public static let dataKey = DSRGBA(hex: 0x6f9bf5)
         public static let dataString = DSRGBA(hex: 0xa5d6a7)
+        // pipelines
+        public static let pipelineHalo = DSRGBA(hex: 0xffffff, alphaByte: 0x1f)
+        public static let pipelineHaloTile = DSRGBA(hex: 0xffffff, alphaByte: 0x24)
+        public static let pipelineLit = DSRGBA(hex: 0xffffff, alphaByte: 0x12)
+        public static let pipelineShadow = DSRGBA(hex: 0x000000, alphaByte: 0x99)
+        public static let pipelineRule = DSRGBA(hex: 0x222429)
+        public static let pipelineOutline = DSRGBA(hex: 0x44474e)
+        public static let pipelineSegment = DSRGBA(hex: 0x3a3c42)
+        public static let pipelineHover = DSRGBA(hex: 0x26282d)
+        public static let pipelineLane = DSRGBA(hex: 0x121316)
+        public static let pipelineTile = DSRGBA(hex: 0x17181b)
+        public static let pipelineSoft = DSRGBA(hex: 0xd6d8dc)
+        public static let pipelineSecond = DSRGBA(hex: 0xb4b7be)
+        public static let pipelineFourth = DSRGBA(hex: 0x9a9da5)
+        public static let pipelineOff = DSRGBA(hex: 0x8b8f98)
+        public static let pipelineFaint = DSRGBA(hex: 0x80848d)
+        public static let pipelineWireDim = DSRGBA(hex: 0x3a3d44)
+        public static let pipelineWire = DSRGBA(hex: 0x555962)
+        public static let pipelineWireStrong = DSRGBA(hex: 0x6b6f78)
+        public static let pipelineDots = DSRGBA(hex: 0x2a2c32)
+        public static let pipelineDotsLive = DSRGBA(hex: 0x24262b)
+        public static let pipelineTrack = DSRGBA(hex: 0x34363c)
+        public static let pipelineBar = DSRGBA(hex: 0x565a64)
+        public static let pipelineBuildTrack = DSRGBA(hex: 0x3a3150)
+        public static let pipelineNew = DSRGBA(hex: 0x7a63bd)
+        public static let pipelineDraft = DSRGBA(hex: 0x8f78d6)
+        public static let pipelineGoodText = DSRGBA(hex: 0x8fe3b4)
+        public static let pipelineGoodBack = DSRGBA(hex: 0x17301f)
+        public static let pipelineInfoText = DSRGBA(hex: 0xa9c8ff)
+        public static let pipelineInfoBack = DSRGBA(hex: 0x1d2a40)
+        public static let pipelineInfoInk = DSRGBA(hex: 0x0f1b30)
+        public static let pipelineAIText = DSRGBA(hex: 0xc9b6ff)
+        public static let pipelineAIBack = DSRGBA(hex: 0x2b2342)
+        public static let pipelineAIInk = DSRGBA(hex: 0x1d1233)
+        public static let pipelineWarnText = DSRGBA(hex: 0xf2d38a)
+        public static let pipelineWarnBack = DSRGBA(hex: 0x332a14)
+        public static let pipelineBadText = DSRGBA(hex: 0xffb0b1)
+        public static let pipelineBadSoft = DSRGBA(hex: 0xff9a9c)
+        public static let pipelineBadBack = DSRGBA(hex: 0x3d1e20)
+        public static let pipelineBadLine = DSRGBA(hex: 0x6b2f32)
+        public static let pipelinePage = DSRGBA(hex: 0xf4f5f7)
+        public static let pipelinePageBar = DSRGBA(hex: 0xdfe2e7)
+        public static let pipelinePageAddress = DSRGBA(hex: 0x3b3e45)
+        public static let pipelinePageText = DSRGBA(hex: 0x2a2d33)
+        public static let pipelinePageValue = DSRGBA(hex: 0x14161a)
+        public static let pipelinePageThumb = DSRGBA(hex: 0xc2c9d4)
+        public static let pipelinePageLost = DSRGBA(hex: 0xd33a3d)
+        public static let pipelinePageLostText = DSRGBA(hex: 0xb3261e)
+        public static let pipelinePageBadBack = DSRGBA(hex: 0x5a1f20)
+        public static let pipelinePageBadText = DSRGBA(hex: 0xffd3d3)
+        public static let pipelineUsed = DSRGBA(hex: 0x142019)
+        public static let pipelineAddBack = DSRGBA(hex: 0x1c2f24)
+        public static let pipelineAddText = DSRGBA(hex: 0xb6e3c0)
+        public static let pipelineCutBack = DSRGBA(hex: 0x3a1f1d)
+        public static let pipelineCutText = DSRGBA(hex: 0xf6b9ae)
+        public static let pipelineLost = DSRGBA(hex: 0x2b1718)
+        public static let pipelineSwitch = DSRGBA(hex: 0x7c5cd6)
+        public static let pipelineGoodLine = DSRGBA(hex: 0x24472f)
+        public static let pipelineWarnLine = DSRGBA(hex: 0x57461a)
+        public static let pipelineInfoLine = DSRGBA(hex: 0x3a5480)
+        public static let pipelineFound = DSRGBA(hex: 0x131417)
+        public static let pipelineBuilding = DSRGBA(hex: 0x101113)
+        public static let pipelineLog = DSRGBA(hex: 0xc3c6cc)
 
         public static let all: [String: DSRGBA] = [
             "canvas": canvas,
@@ -190,6 +253,68 @@ extension DS {
             "dataValid": dataValid,
             "dataKey": dataKey,
             "dataString": dataString,
+            "pipelineHalo": pipelineHalo,
+            "pipelineHaloTile": pipelineHaloTile,
+            "pipelineLit": pipelineLit,
+            "pipelineShadow": pipelineShadow,
+            "pipelineRule": pipelineRule,
+            "pipelineOutline": pipelineOutline,
+            "pipelineSegment": pipelineSegment,
+            "pipelineHover": pipelineHover,
+            "pipelineLane": pipelineLane,
+            "pipelineTile": pipelineTile,
+            "pipelineSoft": pipelineSoft,
+            "pipelineSecond": pipelineSecond,
+            "pipelineFourth": pipelineFourth,
+            "pipelineOff": pipelineOff,
+            "pipelineFaint": pipelineFaint,
+            "pipelineWireDim": pipelineWireDim,
+            "pipelineWire": pipelineWire,
+            "pipelineWireStrong": pipelineWireStrong,
+            "pipelineDots": pipelineDots,
+            "pipelineDotsLive": pipelineDotsLive,
+            "pipelineTrack": pipelineTrack,
+            "pipelineBar": pipelineBar,
+            "pipelineBuildTrack": pipelineBuildTrack,
+            "pipelineNew": pipelineNew,
+            "pipelineDraft": pipelineDraft,
+            "pipelineGoodText": pipelineGoodText,
+            "pipelineGoodBack": pipelineGoodBack,
+            "pipelineInfoText": pipelineInfoText,
+            "pipelineInfoBack": pipelineInfoBack,
+            "pipelineInfoInk": pipelineInfoInk,
+            "pipelineAIText": pipelineAIText,
+            "pipelineAIBack": pipelineAIBack,
+            "pipelineAIInk": pipelineAIInk,
+            "pipelineWarnText": pipelineWarnText,
+            "pipelineWarnBack": pipelineWarnBack,
+            "pipelineBadText": pipelineBadText,
+            "pipelineBadSoft": pipelineBadSoft,
+            "pipelineBadBack": pipelineBadBack,
+            "pipelineBadLine": pipelineBadLine,
+            "pipelinePage": pipelinePage,
+            "pipelinePageBar": pipelinePageBar,
+            "pipelinePageAddress": pipelinePageAddress,
+            "pipelinePageText": pipelinePageText,
+            "pipelinePageValue": pipelinePageValue,
+            "pipelinePageThumb": pipelinePageThumb,
+            "pipelinePageLost": pipelinePageLost,
+            "pipelinePageLostText": pipelinePageLostText,
+            "pipelinePageBadBack": pipelinePageBadBack,
+            "pipelinePageBadText": pipelinePageBadText,
+            "pipelineUsed": pipelineUsed,
+            "pipelineAddBack": pipelineAddBack,
+            "pipelineAddText": pipelineAddText,
+            "pipelineCutBack": pipelineCutBack,
+            "pipelineCutText": pipelineCutText,
+            "pipelineLost": pipelineLost,
+            "pipelineSwitch": pipelineSwitch,
+            "pipelineGoodLine": pipelineGoodLine,
+            "pipelineWarnLine": pipelineWarnLine,
+            "pipelineInfoLine": pipelineInfoLine,
+            "pipelineFound": pipelineFound,
+            "pipelineBuilding": pipelineBuilding,
+            "pipelineLog": pipelineLog,
         ]
     }
 
@@ -282,6 +407,68 @@ extension DS {
         public static let dataValid = ColorSpec.dataValid.color
         public static let dataKey = ColorSpec.dataKey.color
         public static let dataString = ColorSpec.dataString.color
+        public static let pipelineHalo = ColorSpec.pipelineHalo.color
+        public static let pipelineHaloTile = ColorSpec.pipelineHaloTile.color
+        public static let pipelineLit = ColorSpec.pipelineLit.color
+        public static let pipelineShadow = ColorSpec.pipelineShadow.color
+        public static let pipelineRule = ColorSpec.pipelineRule.color
+        public static let pipelineOutline = ColorSpec.pipelineOutline.color
+        public static let pipelineSegment = ColorSpec.pipelineSegment.color
+        public static let pipelineHover = ColorSpec.pipelineHover.color
+        public static let pipelineLane = ColorSpec.pipelineLane.color
+        public static let pipelineTile = ColorSpec.pipelineTile.color
+        public static let pipelineSoft = ColorSpec.pipelineSoft.color
+        public static let pipelineSecond = ColorSpec.pipelineSecond.color
+        public static let pipelineFourth = ColorSpec.pipelineFourth.color
+        public static let pipelineOff = ColorSpec.pipelineOff.color
+        public static let pipelineFaint = ColorSpec.pipelineFaint.color
+        public static let pipelineWireDim = ColorSpec.pipelineWireDim.color
+        public static let pipelineWire = ColorSpec.pipelineWire.color
+        public static let pipelineWireStrong = ColorSpec.pipelineWireStrong.color
+        public static let pipelineDots = ColorSpec.pipelineDots.color
+        public static let pipelineDotsLive = ColorSpec.pipelineDotsLive.color
+        public static let pipelineTrack = ColorSpec.pipelineTrack.color
+        public static let pipelineBar = ColorSpec.pipelineBar.color
+        public static let pipelineBuildTrack = ColorSpec.pipelineBuildTrack.color
+        public static let pipelineNew = ColorSpec.pipelineNew.color
+        public static let pipelineDraft = ColorSpec.pipelineDraft.color
+        public static let pipelineGoodText = ColorSpec.pipelineGoodText.color
+        public static let pipelineGoodBack = ColorSpec.pipelineGoodBack.color
+        public static let pipelineInfoText = ColorSpec.pipelineInfoText.color
+        public static let pipelineInfoBack = ColorSpec.pipelineInfoBack.color
+        public static let pipelineInfoInk = ColorSpec.pipelineInfoInk.color
+        public static let pipelineAIText = ColorSpec.pipelineAIText.color
+        public static let pipelineAIBack = ColorSpec.pipelineAIBack.color
+        public static let pipelineAIInk = ColorSpec.pipelineAIInk.color
+        public static let pipelineWarnText = ColorSpec.pipelineWarnText.color
+        public static let pipelineWarnBack = ColorSpec.pipelineWarnBack.color
+        public static let pipelineBadText = ColorSpec.pipelineBadText.color
+        public static let pipelineBadSoft = ColorSpec.pipelineBadSoft.color
+        public static let pipelineBadBack = ColorSpec.pipelineBadBack.color
+        public static let pipelineBadLine = ColorSpec.pipelineBadLine.color
+        public static let pipelinePage = ColorSpec.pipelinePage.color
+        public static let pipelinePageBar = ColorSpec.pipelinePageBar.color
+        public static let pipelinePageAddress = ColorSpec.pipelinePageAddress.color
+        public static let pipelinePageText = ColorSpec.pipelinePageText.color
+        public static let pipelinePageValue = ColorSpec.pipelinePageValue.color
+        public static let pipelinePageThumb = ColorSpec.pipelinePageThumb.color
+        public static let pipelinePageLost = ColorSpec.pipelinePageLost.color
+        public static let pipelinePageLostText = ColorSpec.pipelinePageLostText.color
+        public static let pipelinePageBadBack = ColorSpec.pipelinePageBadBack.color
+        public static let pipelinePageBadText = ColorSpec.pipelinePageBadText.color
+        public static let pipelineUsed = ColorSpec.pipelineUsed.color
+        public static let pipelineAddBack = ColorSpec.pipelineAddBack.color
+        public static let pipelineAddText = ColorSpec.pipelineAddText.color
+        public static let pipelineCutBack = ColorSpec.pipelineCutBack.color
+        public static let pipelineCutText = ColorSpec.pipelineCutText.color
+        public static let pipelineLost = ColorSpec.pipelineLost.color
+        public static let pipelineSwitch = ColorSpec.pipelineSwitch.color
+        public static let pipelineGoodLine = ColorSpec.pipelineGoodLine.color
+        public static let pipelineWarnLine = ColorSpec.pipelineWarnLine.color
+        public static let pipelineInfoLine = ColorSpec.pipelineInfoLine.color
+        public static let pipelineFound = ColorSpec.pipelineFound.color
+        public static let pipelineBuilding = ColorSpec.pipelineBuilding.color
+        public static let pipelineLog = ColorSpec.pipelineLog.color
     }
 
     /// AppKit / SwiftTerm.
@@ -373,6 +560,68 @@ extension DS {
         public static var dataValid: AppKit.NSColor { ColorSpec.dataValid.nsColor }
         public static var dataKey: AppKit.NSColor { ColorSpec.dataKey.nsColor }
         public static var dataString: AppKit.NSColor { ColorSpec.dataString.nsColor }
+        public static var pipelineHalo: AppKit.NSColor { ColorSpec.pipelineHalo.nsColor }
+        public static var pipelineHaloTile: AppKit.NSColor { ColorSpec.pipelineHaloTile.nsColor }
+        public static var pipelineLit: AppKit.NSColor { ColorSpec.pipelineLit.nsColor }
+        public static var pipelineShadow: AppKit.NSColor { ColorSpec.pipelineShadow.nsColor }
+        public static var pipelineRule: AppKit.NSColor { ColorSpec.pipelineRule.nsColor }
+        public static var pipelineOutline: AppKit.NSColor { ColorSpec.pipelineOutline.nsColor }
+        public static var pipelineSegment: AppKit.NSColor { ColorSpec.pipelineSegment.nsColor }
+        public static var pipelineHover: AppKit.NSColor { ColorSpec.pipelineHover.nsColor }
+        public static var pipelineLane: AppKit.NSColor { ColorSpec.pipelineLane.nsColor }
+        public static var pipelineTile: AppKit.NSColor { ColorSpec.pipelineTile.nsColor }
+        public static var pipelineSoft: AppKit.NSColor { ColorSpec.pipelineSoft.nsColor }
+        public static var pipelineSecond: AppKit.NSColor { ColorSpec.pipelineSecond.nsColor }
+        public static var pipelineFourth: AppKit.NSColor { ColorSpec.pipelineFourth.nsColor }
+        public static var pipelineOff: AppKit.NSColor { ColorSpec.pipelineOff.nsColor }
+        public static var pipelineFaint: AppKit.NSColor { ColorSpec.pipelineFaint.nsColor }
+        public static var pipelineWireDim: AppKit.NSColor { ColorSpec.pipelineWireDim.nsColor }
+        public static var pipelineWire: AppKit.NSColor { ColorSpec.pipelineWire.nsColor }
+        public static var pipelineWireStrong: AppKit.NSColor { ColorSpec.pipelineWireStrong.nsColor }
+        public static var pipelineDots: AppKit.NSColor { ColorSpec.pipelineDots.nsColor }
+        public static var pipelineDotsLive: AppKit.NSColor { ColorSpec.pipelineDotsLive.nsColor }
+        public static var pipelineTrack: AppKit.NSColor { ColorSpec.pipelineTrack.nsColor }
+        public static var pipelineBar: AppKit.NSColor { ColorSpec.pipelineBar.nsColor }
+        public static var pipelineBuildTrack: AppKit.NSColor { ColorSpec.pipelineBuildTrack.nsColor }
+        public static var pipelineNew: AppKit.NSColor { ColorSpec.pipelineNew.nsColor }
+        public static var pipelineDraft: AppKit.NSColor { ColorSpec.pipelineDraft.nsColor }
+        public static var pipelineGoodText: AppKit.NSColor { ColorSpec.pipelineGoodText.nsColor }
+        public static var pipelineGoodBack: AppKit.NSColor { ColorSpec.pipelineGoodBack.nsColor }
+        public static var pipelineInfoText: AppKit.NSColor { ColorSpec.pipelineInfoText.nsColor }
+        public static var pipelineInfoBack: AppKit.NSColor { ColorSpec.pipelineInfoBack.nsColor }
+        public static var pipelineInfoInk: AppKit.NSColor { ColorSpec.pipelineInfoInk.nsColor }
+        public static var pipelineAIText: AppKit.NSColor { ColorSpec.pipelineAIText.nsColor }
+        public static var pipelineAIBack: AppKit.NSColor { ColorSpec.pipelineAIBack.nsColor }
+        public static var pipelineAIInk: AppKit.NSColor { ColorSpec.pipelineAIInk.nsColor }
+        public static var pipelineWarnText: AppKit.NSColor { ColorSpec.pipelineWarnText.nsColor }
+        public static var pipelineWarnBack: AppKit.NSColor { ColorSpec.pipelineWarnBack.nsColor }
+        public static var pipelineBadText: AppKit.NSColor { ColorSpec.pipelineBadText.nsColor }
+        public static var pipelineBadSoft: AppKit.NSColor { ColorSpec.pipelineBadSoft.nsColor }
+        public static var pipelineBadBack: AppKit.NSColor { ColorSpec.pipelineBadBack.nsColor }
+        public static var pipelineBadLine: AppKit.NSColor { ColorSpec.pipelineBadLine.nsColor }
+        public static var pipelinePage: AppKit.NSColor { ColorSpec.pipelinePage.nsColor }
+        public static var pipelinePageBar: AppKit.NSColor { ColorSpec.pipelinePageBar.nsColor }
+        public static var pipelinePageAddress: AppKit.NSColor { ColorSpec.pipelinePageAddress.nsColor }
+        public static var pipelinePageText: AppKit.NSColor { ColorSpec.pipelinePageText.nsColor }
+        public static var pipelinePageValue: AppKit.NSColor { ColorSpec.pipelinePageValue.nsColor }
+        public static var pipelinePageThumb: AppKit.NSColor { ColorSpec.pipelinePageThumb.nsColor }
+        public static var pipelinePageLost: AppKit.NSColor { ColorSpec.pipelinePageLost.nsColor }
+        public static var pipelinePageLostText: AppKit.NSColor { ColorSpec.pipelinePageLostText.nsColor }
+        public static var pipelinePageBadBack: AppKit.NSColor { ColorSpec.pipelinePageBadBack.nsColor }
+        public static var pipelinePageBadText: AppKit.NSColor { ColorSpec.pipelinePageBadText.nsColor }
+        public static var pipelineUsed: AppKit.NSColor { ColorSpec.pipelineUsed.nsColor }
+        public static var pipelineAddBack: AppKit.NSColor { ColorSpec.pipelineAddBack.nsColor }
+        public static var pipelineAddText: AppKit.NSColor { ColorSpec.pipelineAddText.nsColor }
+        public static var pipelineCutBack: AppKit.NSColor { ColorSpec.pipelineCutBack.nsColor }
+        public static var pipelineCutText: AppKit.NSColor { ColorSpec.pipelineCutText.nsColor }
+        public static var pipelineLost: AppKit.NSColor { ColorSpec.pipelineLost.nsColor }
+        public static var pipelineSwitch: AppKit.NSColor { ColorSpec.pipelineSwitch.nsColor }
+        public static var pipelineGoodLine: AppKit.NSColor { ColorSpec.pipelineGoodLine.nsColor }
+        public static var pipelineWarnLine: AppKit.NSColor { ColorSpec.pipelineWarnLine.nsColor }
+        public static var pipelineInfoLine: AppKit.NSColor { ColorSpec.pipelineInfoLine.nsColor }
+        public static var pipelineFound: AppKit.NSColor { ColorSpec.pipelineFound.nsColor }
+        public static var pipelineBuilding: AppKit.NSColor { ColorSpec.pipelineBuilding.nsColor }
+        public static var pipelineLog: AppKit.NSColor { ColorSpec.pipelineLog.nsColor }
     }
 
     /// Tema do terminal (02 §3).

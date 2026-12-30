@@ -238,12 +238,12 @@ extension WorkspaceModel {
         // Terminal
         try reg(.terminalRestart, enablement: hasTab) { [unowned self] arg in
             guard let id = uuid(arg) ?? focusedTerminalID, terminal(id) != nil else { throw ActionError.failed(.terminalRestart, message: "Terminal not found") }
-            restart(id)
+            replaceProcess(of: id) { [weak self] in self?.restart(id) }
             return id.uuidString
         }
         try reg(.terminalResume, enablement: hasTab) { [unowned self] arg in
             guard let id = uuid(arg) ?? focusedTerminalID, terminal(id) != nil else { throw ActionError.failed(.terminalResume, message: "Terminal not found") }
-            resume(id)
+            replaceProcess(of: id) { [weak self] in self?.resume(id) }
             return id.uuidString
         }
         try reg(.sessionResumeStopped, enablement: { [unowned self] in
@@ -254,7 +254,7 @@ extension WorkspaceModel {
         }
         try reg(.terminalStartFresh, enablement: hasTab) { [unowned self] arg in
             guard let id = uuid(arg) ?? focusedTerminalID, terminal(id) != nil else { throw ActionError.failed(.terminalStartFresh, message: "Terminal not found") }
-            startFresh(id)
+            replaceProcess(of: id) { [weak self] in self?.startFresh(id) }
             return id.uuidString
         }
         try reg(.terminalRetryStart, enablement: hasTab) { [unowned self] arg in

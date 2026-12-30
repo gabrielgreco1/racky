@@ -1,0 +1,49 @@
+{
+  "racky": 1,
+  "app": "northwind",
+  "title": "Northwind Bikes",
+  "short": "Northwind",
+  "kind": "app",
+  "about": "The orders of the shop, with items and customer. It only reads.",
+  "hosts": ["northwindbikes.localhost:47100"],
+  "auth": {
+    "oauth": {
+      "authorize": "http://northwindbikes.localhost:47100/oauth/authorize",
+      "token": "http://northwindbikes.localhost:47100/oauth/token",
+      "scopes": ["read_orders"],
+      "where": "http://northwindbikes.localhost:47100/admin/apps",
+      "rotates": true
+    }
+  },
+  "asks": {"every": "5m", "about": "Each check asks only for the orders that changed after the last one."},
+  "gives": {
+    "orders": {
+      "about": "One row per order.",
+      "key": ["order_id"],
+      "fields": {
+        "order_id": {"from": "id", "type": "id", "needed": true},
+        "status": {"type": "text", "needed": true},
+        "channel": {"type": "text"},
+        "ordered_at": {"from": "created_at", "type": "time", "needed": true},
+        "paid_at": {"type": "time"},
+        "shipped_at": {"type": "time"},
+        "refunded_at": {"type": "time"},
+        "customer": {"from": "customer.name", "type": "name"},
+        "email": {"from": "customer.email", "type": "email"},
+        "phone": {"from": "customer.phone", "type": "phone", "country": "BR"},
+        "city": {"from": "shipping_address.city", "type": "text"},
+        "state": {"from": "shipping_address.state", "type": "text"},
+        "payment_method": {"type": "text"},
+        "total": {"type": "money", "decimal": ",", "needed": true},
+        "items": {"from": "line_items", "type": "json", "needed": true}
+      }
+    }
+  },
+  "says": {"orders": "Order {order_id} is {status}, {total:money}"},
+  "docs": [
+    "http://northwindbikes.localhost:47100/docs/authentication",
+    "http://northwindbikes.localhost:47100/docs/orders",
+    "http://northwindbikes.localhost:47100/docs/pagination",
+    "http://northwindbikes.localhost:47100/docs/rate-limits"
+  ]
+}

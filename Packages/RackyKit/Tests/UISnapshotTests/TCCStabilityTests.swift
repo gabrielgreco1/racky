@@ -30,8 +30,9 @@ import UserNotifications
         }.map { ($0.path as NSString).lastPathComponent })
     }
 
-    @Test func onlyTheSettingsButtonAsksForNotificationPermission() {
-        // `requestAuthorization(` só existe no protocolo, no centro do sistema e na chamada do botão Allow do Settings.
+    @Test func onlyTheSettingsButtonAndAnApprovedPipelineAskForNotificationPermission() {
+        // `requestAuthorization(` só existe no protocolo, no centro do sistema e no modelo do Settings; quem o chama é o botão Allow e o primeiro pipeline aprovado.
+        #expect(Self.users(of: "await requestNotificationAuthorization(").union(Self.users(of: "settings.requestNotificationAuthorization(")) == ["SettingsActions.swift", "PipelinesWiring.swift"])
         #expect(Self.users(of: "requestAuthorization(") == ["SystemNotifications.swift", "SystemNotificationCenter.swift", "SettingsModel.swift"])
         #expect(Self.users(of: "requestAuthorization(options").isSubset(of: ["SystemNotificationCenter.swift"]))
     }

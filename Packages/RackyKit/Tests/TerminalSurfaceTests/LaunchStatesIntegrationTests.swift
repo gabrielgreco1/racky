@@ -138,11 +138,31 @@ import Testing
         let id = rig.launch(["/bin/sh", "-c", "echo hi; exit 2"])
         try await eventually("exited", timeout: .seconds(30)) { if case .exited(2, nil) = rig.model.paneState(id) { true } else { false } }
         #expect(rig.model.terminal(id)?.state == .exited)
+        #expect(rig.runtime.existingEntry(for: id)?.printedBeforeExit == true, "a ordem vem do PTY, não de quando o aviso do primeiro byte chega")
         let first = rig.model.terminal(id)?.currentRunID
         rig.model.restart(id)
         try await eventually("exited again", timeout: .seconds(30)) {
             if case .exited(2, nil) = rig.model.paneState(id), let run = rig.model.terminal(id)?.currentRunID { run != first } else { false }
         }
+        await rig.finish()
+    }
+
+    /// O Restart soltava o processo antigo sem encerrar: dois agentes vivos na mesma conversa, e o primeiro sem pane nenhum.
+    @Test(arguments: ["echo hi; exec cat", "trap '' HUP TERM; echo hi; while :; do sleep 0.2; done"])
+    func restartEndsTheProcessItReplaces(script: String) async throws {
+        let rig = try await Rig()
+        let id = rig.launch(["/bin/sh", "-c", script])
+        try await eventually("running", timeout: .seconds(30)) { rig.model.paneState(id) == .running && rig.model.terminal(id)?.ptySessionID != nil }
+        let first = try #require(rig.model.terminal(id)?.ptySessionID)
+        let pid = try #require(await rig.runtime.summary(of: rig.model.terminal(id)!)?.pid)
+        rig.model.restart(id)
+        rig.model.restart(id)  // dois cliques seguidos abrem um só
+        try await eventually("running again", timeout: .seconds(30)) {
+            guard let now = rig.model.terminal(id)?.ptySessionID else { return false }
+            return now != first && rig.model.paneState(id) == .running
+        }
+        #expect(kill(pid, 0) != 0, "o processo antigo continua vivo")
+        #expect(try await rig.runtime.client.list().map(\.sessionID.description) == [rig.model.terminal(id)?.ptySessionID])
         await rig.finish()
     }
 

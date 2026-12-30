@@ -19,7 +19,13 @@ extension AppEnvironment {
         }
         let note: () -> Void = { [weak self] in self?.noteNavigation() }
         sidebar.onNavigate = note
-        computers.onNavigate = note
+        computers.onNavigate = { [weak self] in
+            guard let self else { return }
+            // Só a página aberta recebe documentos do serviço.
+            pipelines.visit(PipelinesController.Place(computers.page))
+            rightPanel.giveWay(pipelines.place != nil)
+            note()
+        }
         workspace.addListener(note)
     }
 
@@ -34,6 +40,9 @@ extension AppEnvironment {
         case .agentCreate: return nil
         case .datasets: return .datasets
         case .dataset(let id): return .dataset(id)
+        case .pipelines: return .pipelines
+        case .pipeline(let name): return .pipeline(name)
+        case .connections: return .connections
         case .workspace: break
         }
         if sidebar.inboxOpen { return .inbox }
@@ -52,7 +61,8 @@ extension AppEnvironment {
         case .inbox: attention != nil
         case .library: true
         case .agent(let name): agents.agent(name) != nil
-        case .datasets: true
+        case .datasets, .pipelines, .connections: true
+        case .pipeline(let name): pipelines.home?.pipelines.contains { $0.name == name } ?? true
         case .dataset(let id): datasets.summaries.contains { $0.dataset.id == id } || datasets.currentID == id
         }
     }
@@ -80,7 +90,7 @@ extension AppEnvironment {
         apply(destination)
         navigating = false
         // A lista da sidebar pede o foco ao selecionar; ir e voltar pelo histórico devolve o teclado ao terminal.
-        if case .viewer = destination {} else if destination != .computers, destination != .inbox, destination != .datasets {
+        if case .viewer = destination {} else if case .pipeline = destination {} else if ![.computers, .inbox, .datasets, .pipelines, .connections].contains(destination) {
             DispatchQueue.main.async { [workspace] in workspace.focusTerminalOfActiveTab() }
         }
         refreshNavigationState()
@@ -119,6 +129,9 @@ extension AppEnvironment {
         case .dataset(let id):
             sidebar.setInbox(open: false)
             Task { _ = await datasets.open(id) }
+        case .pipelines: pipelines.showPage(.pipelines)
+        case .pipeline(let name): pipelines.open(name)
+        case .connections: pipelines.showPage(.connections)
         }
     }
 }

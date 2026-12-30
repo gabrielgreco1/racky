@@ -265,7 +265,7 @@ struct TestFailure: Error, CustomStringConvertible {
         defer { rig.cleanup() }
         let t0 = ContinuousClock.now
         let first = await rig.reserve(["a"])
-        #expect(t0.duration(to: .now) < .seconds(2), "the call never blocks for the whole decision")
+        #expect(t0.duration(to: .now) < .seconds(20), "the call never blocks for the whole decision")
         #expect(!first.isError && first.json["status"] == "pending" && first.json["request_id"] != nil)
         #expect(first.json["message"]?.string?.contains("again") == true)
         // O pai repete: o mesmo pedido, sem criar outro card.

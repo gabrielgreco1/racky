@@ -1,0 +1,908 @@
+{
+ "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
+ "languageVersion": "2.0",
+ "contentVersion": "1.0.0.0",
+ "metadata": {
+  "_generator": {
+   "name": "bicep",
+   "version": "0.50.24.23643",
+   "templateHash": "12182529972591634163"
+  }
+ },
+ "definitions": {
+  "Functions": {
+   "type": "object",
+   "properties": {
+    "memory": {
+     "type": "int",
+     "allowedValues": [
+      2048,
+      4096,
+      512
+     ]
+    },
+    "instances": {
+     "type": "int",
+     "metadata": {
+      "description": "Vale para cada função em separado, não para a soma."
+     }
+    }
+   },
+   "metadata": {
+    "__bicep_imported_from!": {
+     "sourceTemplate": "main.bicep"
+    }
+   }
+  },
+  "Job": {
+   "type": "object",
+   "properties": {
+    "timeout": {
+     "type": "int"
+    },
+    "playwright": {
+     "type": "string"
+    },
+    "browser": {
+     "type": "bool"
+    }
+   },
+   "metadata": {
+    "__bicep_imported_from!": {
+     "sourceTemplate": "main.bicep"
+    }
+   }
+  },
+  "Names": {
+   "type": "object",
+   "properties": {
+    "group": {
+     "type": "string"
+    },
+    "identity": {
+     "type": "string"
+    },
+    "storage": {
+     "type": "string"
+    },
+    "vault": {
+     "type": "string"
+    },
+    "logs": {
+     "type": "string"
+    },
+    "insights": {
+     "type": "string"
+    },
+    "plan": {
+     "type": "string"
+    },
+    "app": {
+     "type": "string"
+    },
+    "environment": {
+     "type": "string"
+    },
+    "job": {
+     "type": "string"
+    }
+   },
+   "metadata": {
+    "__bicep_imported_from!": {
+     "sourceTemplate": "main.bicep"
+    }
+   }
+  },
+  "Person": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "type": {
+     "type": "string",
+     "allowedValues": [
+      "ServicePrincipal",
+      "User"
+     ]
+    }
+   },
+   "metadata": {
+    "description": "Quem cria. Ganha acesso de leitura e escrita aos dados: é com o login dela que o Racky lê o pipeline daqui do Mac.",
+    "__bicep_imported_from!": {
+     "sourceTemplate": "main.bicep"
+    }
+   }
+  }
+ },
+ "parameters": {
+  "location": {
+   "type": "string"
+  },
+  "pipeline": {
+   "type": "string"
+  },
+  "names": {
+   "$ref": "#/definitions/Names"
+  },
+  "person": {
+   "$ref": "#/definitions/Person"
+  },
+  "python": {
+   "type": "string"
+  },
+  "functions": {
+   "$ref": "#/definitions/Functions"
+  },
+  "job": {
+   "$ref": "#/definitions/Job",
+   "nullable": true
+  }
+ },
+ "variables": {
+  "tags": {
+   "racky-managed": "true",
+   "racky-pipeline": "[parameters('pipeline')]"
+  }
+ },
+ "resources": {
+  "group": {
+   "type": "Microsoft.Resources/resourceGroups",
+   "apiVersion": "2024-03-01",
+   "name": "[parameters('names').group]",
+   "location": "[parameters('location')]",
+   "tags": "[variables('tags')]"
+  },
+  "main": {
+   "type": "Microsoft.Resources/deployments",
+   "apiVersion": "2025-04-01",
+   "name": "racky",
+   "resourceGroup": "[parameters('names').group]",
+   "properties": {
+    "expressionEvaluationOptions": {
+     "scope": "inner"
+    },
+    "mode": "Incremental",
+    "parameters": {
+     "location": {
+      "value": "[parameters('location')]"
+     },
+     "pipeline": {
+      "value": "[parameters('pipeline')]"
+     },
+     "tags": {
+      "value": "[variables('tags')]"
+     },
+     "names": {
+      "value": "[parameters('names')]"
+     },
+     "person": {
+      "value": "[parameters('person')]"
+     },
+     "python": {
+      "value": "[parameters('python')]"
+     },
+     "functions": {
+      "value": "[parameters('functions')]"
+     },
+     "job": {
+      "value": "[parameters('job')]"
+     }
+    },
+    "template": {
+     "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+     "languageVersion": "2.0",
+     "contentVersion": "1.0.0.0",
+     "metadata": {
+      "_generator": {
+       "name": "bicep",
+       "version": "0.50.24.23643",
+       "templateHash": "10257770794341242479"
+      }
+     },
+     "definitions": {
+      "Names": {
+       "type": "object",
+       "properties": {
+        "group": {
+         "type": "string"
+        },
+        "identity": {
+         "type": "string"
+        },
+        "storage": {
+         "type": "string"
+        },
+        "vault": {
+         "type": "string"
+        },
+        "logs": {
+         "type": "string"
+        },
+        "insights": {
+         "type": "string"
+        },
+        "plan": {
+         "type": "string"
+        },
+        "app": {
+         "type": "string"
+        },
+        "environment": {
+         "type": "string"
+        },
+        "job": {
+         "type": "string"
+        }
+       },
+       "metadata": {
+        "__bicep_export!": true
+       }
+      },
+      "Person": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "type": {
+         "type": "string",
+         "allowedValues": [
+          "ServicePrincipal",
+          "User"
+         ]
+        }
+       },
+       "metadata": {
+        "__bicep_export!": true,
+        "description": "Quem cria. Ganha acesso de leitura e escrita aos dados: é com o login dela que o Racky lê o pipeline daqui do Mac."
+       }
+      },
+      "Functions": {
+       "type": "object",
+       "properties": {
+        "memory": {
+         "type": "int",
+         "allowedValues": [
+          2048,
+          4096,
+          512
+         ]
+        },
+        "instances": {
+         "type": "int",
+         "metadata": {
+          "description": "Vale para cada função em separado, não para a soma."
+         }
+        }
+       },
+       "metadata": {
+        "__bicep_export!": true
+       }
+      },
+      "Job": {
+       "type": "object",
+       "properties": {
+        "timeout": {
+         "type": "int"
+        },
+        "playwright": {
+         "type": "string"
+        },
+        "browser": {
+         "type": "bool"
+        }
+       },
+       "metadata": {
+        "__bicep_export!": true
+       }
+      }
+     },
+     "parameters": {
+      "location": {
+       "type": "string"
+      },
+      "pipeline": {
+       "type": "string"
+      },
+      "tags": {
+       "type": "object"
+      },
+      "names": {
+       "$ref": "#/definitions/Names"
+      },
+      "person": {
+       "$ref": "#/definitions/Person"
+      },
+      "python": {
+       "type": "string",
+       "metadata": {
+        "description": "A versão nas funções e no contêiner sem navegador: os pacotes do pipeline já vêm prontos para ela."
+       }
+      },
+      "functions": {
+       "$ref": "#/definitions/Functions"
+      },
+      "job": {
+       "$ref": "#/definitions/Job",
+       "nullable": true
+      }
+     },
+     "variables": {
+      "$fxv#0": "\"\"\"O começo de um nó longo ou com navegador. Roda numa imagem pública, a do Python ou a do Playwright, onde ainda não existe nenhum código\nnosso: espera o pedido, baixa o código da versão que ele diz e começa. Vai inteiro dentro do molde, então só usa biblioteca padrão.\"\"\"\n\nimport email.utils\nimport io\nimport json\nimport os\nimport shutil\nimport subprocess\nimport sys\nimport time\nimport urllib.error\nimport urllib.parse\nimport urllib.request\nimport zipfile\n\nHOME = \"/tmp/racky\"\nSTORAGE = \"https://{}.blob.core.windows.net/files/\"\n\n\ndef fetch(url, headers):\n    \"\"\"O conteúdo, ou None quando não existe. Tropeço do Azure tenta de novo.\"\"\"\n    for attempt in range(6):\n        try:\n            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120) as answer:\n                return answer.read()\n        except urllib.error.HTTPError as error:\n            error.close()\n            if error.code == 404:\n                return None\n            if error.code < 500 and error.code != 429 or attempt == 5:\n                raise\n        except OSError:\n            if attempt == 5:\n                raise\n        time.sleep(2 ** attempt)\n\n\ndef token():\n    query = {\"resource\": \"https://storage.azure.com/\", \"api-version\": \"2019-08-01\", \"client_id\": os.environ[\"AZURE_CLIENT_ID\"]}\n    address = os.environ[\"IDENTITY_ENDPOINT\"] + \"?\" + urllib.parse.urlencode(query)\n    return json.loads(fetch(address, {\"x-identity-header\": os.environ[\"IDENTITY_HEADER\"]}))[\"access_token\"]\n\n\ndef main():\n    headers = {\"authorization\": \"Bearer \" + token(), \"x-ms-version\": \"2023-11-03\", \"x-ms-date\": email.utils.formatdate(usegmt=True)}\n    files = STORAGE.format(os.environ[\"RACKY_STORAGE\"])\n    order = None\n    for _ in range(60):  # quem começou este contêiner grava o pedido logo depois de saber o nome dele\n        order = fetch(files + \"jobs/\" + os.environ[\"CONTAINER_APP_JOB_EXECUTION_NAME\"] + \".json\", headers)\n        if order:\n            break\n        time.sleep(2)\n    if not order:\n        sys.exit(\"No order came for this job.\")\n    version = json.loads(order)[\"version\"]\n    code = fetch(files + \"code/\" + version + \".zip\", headers)\n    if not code:\n        sys.exit(\"The code \" + version + \" is gone. Publish the pipeline again.\")\n    app = HOME + \"/app\"\n    packages = app + \"/pipeline/packages\"\n    zipfile.ZipFile(io.BytesIO(code)).extractall(app)\n    if os.environ.get(\"PLAYWRIGHT\"):\n        # A imagem do navegador traz outro Python, e nem o pacote do Playwright nem os fusos: os que vieram no código não servem nela.\n        shutil.rmtree(packages, ignore_errors=True)\n        wanted = [\"playwright==\" + os.environ[\"PLAYWRIGHT\"], \"tzdata\"]\n        if os.path.exists(app + \"/pipeline/requirements.txt\"):\n            wanted += [\"-r\", app + \"/pipeline/requirements.txt\"]\n        install = [sys.executable, \"-m\", \"pip\", \"install\", \"--quiet\", \"--no-cache-dir\", \"--only-binary\", \":all:\", \"--target\", packages]\n        subprocess.run(install + wanted, check=True)\n    os.environ.update(PYTHONPATH=app + \":\" + packages, RACKY_VERSION=version)\n    os.execv(sys.executable, [sys.executable, \"-m\", \"racky.places.azure.entry\", \"job\"])\n\n\nif __name__ == \"__main__\":\n    main()\n",
+      "roles": {
+       "blobOwner": "b7e6dc6d-f1e8-4753-8033-0f276bb0955b",
+       "blobContributor": "ba92f5b4-2d11-453d-a403-e96b0029c9fe",
+       "queueContributor": "974c5e8b-45b9-4653-ba55-5f855dd0fb88",
+       "tableContributor": "0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3",
+       "secretsOfficer": "b86a8fe4-44ce-4948-aee5-eccb2c155cd7",
+       "metricsPublisher": "3913510d-42f4-4e42-8a64-420c390055eb",
+       "jobsOperator": "b9a307c4-5aa3-4b52-ba60-2b17c136cd7b"
+      }
+     },
+     "resources": {
+      "storage::blobs::files": {
+       "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+       "apiVersion": "2023-05-01",
+       "name": "[format('{0}/{1}/{2}', parameters('names').storage, 'default', 'files')]",
+       "properties": {
+        "publicAccess": "None"
+       },
+       "dependsOn": [
+        "storage::blobs"
+       ]
+      },
+      "storage::blobs::deploy": {
+       "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+       "apiVersion": "2023-05-01",
+       "name": "[format('{0}/{1}/{2}', parameters('names').storage, 'default', 'deploy')]",
+       "properties": {
+        "publicAccess": "None"
+       },
+       "dependsOn": [
+        "storage::blobs"
+       ]
+      },
+      "storage::queues::work": {
+       "type": "Microsoft.Storage/storageAccounts/queueServices/queues",
+       "apiVersion": "2023-05-01",
+       "name": "[format('{0}/{1}/{2}', parameters('names').storage, 'default', 'work')]",
+       "dependsOn": [
+        "storage::queues"
+       ]
+      },
+      "storage::queues::poison": {
+       "type": "Microsoft.Storage/storageAccounts/queueServices/queues",
+       "apiVersion": "2023-05-01",
+       "name": "[format('{0}/{1}/{2}', parameters('names').storage, 'default', 'work-poison')]",
+       "dependsOn": [
+        "storage::queues"
+       ]
+      },
+      "storage::tables::state": {
+       "type": "Microsoft.Storage/storageAccounts/tableServices/tables",
+       "apiVersion": "2023-05-01",
+       "name": "[format('{0}/{1}/{2}', parameters('names').storage, 'default', 'state')]",
+       "dependsOn": [
+        "storage::tables"
+       ]
+      },
+      "storage::blobs": {
+       "type": "Microsoft.Storage/storageAccounts/blobServices",
+       "apiVersion": "2023-05-01",
+       "name": "[format('{0}/{1}', parameters('names').storage, 'default')]",
+       "dependsOn": [
+        "storage"
+       ]
+      },
+      "storage::queues": {
+       "type": "Microsoft.Storage/storageAccounts/queueServices",
+       "apiVersion": "2023-05-01",
+       "name": "[format('{0}/{1}', parameters('names').storage, 'default')]",
+       "dependsOn": [
+        "storage"
+       ]
+      },
+      "storage::tables": {
+       "type": "Microsoft.Storage/storageAccounts/tableServices",
+       "apiVersion": "2023-05-01",
+       "name": "[format('{0}/{1}', parameters('names').storage, 'default')]",
+       "dependsOn": [
+        "storage"
+       ]
+      },
+      "storage::cleanup": {
+       "type": "Microsoft.Storage/storageAccounts/managementPolicies",
+       "apiVersion": "2023-05-01",
+       "name": "[format('{0}/{1}', parameters('names').storage, 'default')]",
+       "properties": {
+        "policy": {
+         "copy": [
+          {
+           "name": "rules",
+           "count": "[length(items(createObject('jobs', 7, 'logs', 30, 'raw', 90, 'runs', 90)))]",
+           "input": {
+            "name": "[items(createObject('jobs', 7, 'logs', 30, 'raw', 90, 'runs', 90))[copyIndex('rules')].key]",
+            "enabled": true,
+            "type": "Lifecycle",
+            "definition": {
+             "filters": {
+              "blobTypes": [
+               "blockBlob"
+              ],
+              "prefixMatch": [
+               "[format('files/{0}/', items(createObject('jobs', 7, 'logs', 30, 'raw', 90, 'runs', 90))[copyIndex('rules')].key)]"
+              ]
+             },
+             "actions": {
+              "baseBlob": {
+               "delete": {
+                "daysAfterModificationGreaterThan": "[items(createObject('jobs', 7, 'logs', 30, 'raw', 90, 'runs', 90))[copyIndex('rules')].value]"
+               }
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       },
+       "dependsOn": [
+        "storage",
+        "storage::blobs"
+       ]
+      },
+      "app::scm": {
+       "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
+       "apiVersion": "2024-04-01",
+       "name": "[format('{0}/{1}', parameters('names').app, 'scm')]",
+       "properties": {
+        "allow": false
+       },
+       "dependsOn": [
+        "app"
+       ]
+      },
+      "app::ftp": {
+       "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
+       "apiVersion": "2024-04-01",
+       "name": "[format('{0}/{1}', parameters('names').app, 'ftp')]",
+       "properties": {
+        "allow": false
+       },
+       "dependsOn": [
+        "app"
+       ]
+      },
+      "identity": {
+       "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+       "apiVersion": "2023-01-31",
+       "name": "[parameters('names').identity]",
+       "location": "[parameters('location')]",
+       "tags": "[parameters('tags')]"
+      },
+      "storage": {
+       "type": "Microsoft.Storage/storageAccounts",
+       "apiVersion": "2023-05-01",
+       "name": "[parameters('names').storage]",
+       "location": "[parameters('location')]",
+       "tags": "[parameters('tags')]",
+       "kind": "StorageV2",
+       "sku": {
+        "name": "Standard_LRS"
+       },
+       "properties": {
+        "accessTier": "Hot",
+        "allowBlobPublicAccess": false,
+        "allowCrossTenantReplication": false,
+        "allowSharedKeyAccess": false,
+        "defaultToOAuthAuthentication": true,
+        "minimumTlsVersion": "TLS1_2",
+        "supportsHttpsTrafficOnly": true
+       }
+      },
+      "vault": {
+       "type": "Microsoft.KeyVault/vaults",
+       "apiVersion": "2023-07-01",
+       "name": "[parameters('names').vault]",
+       "location": "[parameters('location')]",
+       "tags": "[parameters('tags')]",
+       "properties": {
+        "tenantId": "[tenant().tenantId]",
+        "sku": {
+         "family": "A",
+         "name": "standard"
+        },
+        "enableRbacAuthorization": true,
+        "enableSoftDelete": true,
+        "softDeleteRetentionInDays": 7
+       }
+      },
+      "logs": {
+       "type": "Microsoft.OperationalInsights/workspaces",
+       "apiVersion": "2023-09-01",
+       "name": "[parameters('names').logs]",
+       "location": "[parameters('location')]",
+       "tags": "[parameters('tags')]",
+       "properties": {
+        "sku": {
+         "name": "PerGB2018"
+        },
+        "retentionInDays": 30,
+        "workspaceCapping": {
+         "dailyQuotaGb": 1
+        }
+       }
+      },
+      "insights": {
+       "type": "Microsoft.Insights/components",
+       "apiVersion": "2020-02-02",
+       "name": "[parameters('names').insights]",
+       "location": "[parameters('location')]",
+       "tags": "[parameters('tags')]",
+       "kind": "web",
+       "properties": {
+        "Application_Type": "web",
+        "WorkspaceResourceId": "[resourceId('Microsoft.OperationalInsights/workspaces', parameters('names').logs)]",
+        "DisableLocalAuth": true
+       },
+       "dependsOn": [
+        "logs"
+       ]
+      },
+      "plan": {
+       "type": "Microsoft.Web/serverfarms",
+       "apiVersion": "2024-04-01",
+       "name": "[parameters('names').plan]",
+       "location": "[parameters('location')]",
+       "tags": "[parameters('tags')]",
+       "kind": "functionapp",
+       "sku": {
+        "tier": "FlexConsumption",
+        "name": "FC1"
+       },
+       "properties": {
+        "reserved": true
+       }
+      },
+      "app": {
+       "type": "Microsoft.Web/sites",
+       "apiVersion": "2024-04-01",
+       "name": "[parameters('names').app]",
+       "location": "[parameters('location')]",
+       "tags": "[parameters('tags')]",
+       "kind": "functionapp,linux",
+       "identity": {
+        "type": "UserAssigned",
+        "userAssignedIdentities": {
+         "[format('{0}', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('names').identity))]": {}
+        }
+       },
+       "properties": {
+        "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', parameters('names').plan)]",
+        "httpsOnly": true,
+        "siteConfig": {
+         "minTlsVersion": "1.2",
+         "appSettings": [
+          {
+           "name": "AzureWebJobsStorage__accountName",
+           "value": "[parameters('names').storage]"
+          },
+          {
+           "name": "AzureWebJobsStorage__credential",
+           "value": "managedidentity"
+          },
+          {
+           "name": "AzureWebJobsStorage__clientId",
+           "value": "[reference('identity').clientId]"
+          },
+          {
+           "name": "APPLICATIONINSIGHTS_CONNECTION_STRING",
+           "value": "[reference('insights').ConnectionString]"
+          },
+          {
+           "name": "APPLICATIONINSIGHTS_AUTHENTICATION_STRING",
+           "value": "[format('ClientId={0};Authorization=AAD', reference('identity').clientId)]"
+          },
+          {
+           "name": "AZURE_CLIENT_ID",
+           "value": "[reference('identity').clientId]"
+          },
+          {
+           "name": "AzureWebJobsDisableHomepage",
+           "value": "true"
+          },
+          {
+           "name": "PYTHON_THREADPOOL_THREAD_COUNT",
+           "value": "16"
+          },
+          {
+           "name": "RACKY_PLACE",
+           "value": "azure"
+          },
+          {
+           "name": "RACKY_PIPELINE",
+           "value": "[parameters('pipeline')]"
+          },
+          {
+           "name": "RACKY_STORAGE",
+           "value": "[parameters('names').storage]"
+          },
+          {
+           "name": "RACKY_VAULT",
+           "value": "[parameters('names').vault]"
+          },
+          {
+           "name": "RACKY_JOB",
+           "value": "[if(equals(parameters('job'), null()), '', resourceId('Microsoft.App/jobs', parameters('names').job))]"
+          }
+         ]
+        },
+        "functionAppConfig": {
+         "deployment": {
+          "storage": {
+           "type": "blobContainer",
+           "value": "[format('{0}{1}', reference('storage').primaryEndpoints.blob, 'deploy')]",
+           "authentication": {
+            "type": "UserAssignedIdentity",
+            "userAssignedIdentityResourceId": "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('names').identity)]"
+           }
+          }
+         },
+         "scaleAndConcurrency": {
+          "instanceMemoryMB": "[parameters('functions').memory]",
+          "maximumInstanceCount": "[parameters('functions').instances]",
+          "triggers": {
+           "http": {
+            "perInstanceConcurrency": 16
+           }
+          }
+         },
+         "runtime": {
+          "name": "python",
+          "version": "[parameters('python')]"
+         }
+        }
+       },
+       "dependsOn": [
+        "appOnStorage",
+        "identity",
+        "insights",
+        "plan",
+        "storage",
+        "storage::blobs::deploy",
+        "vault"
+       ]
+      },
+      "appOnStorage": {
+       "copy": {
+        "name": "appOnStorage",
+        "count": "[length(createArray(variables('roles').blobOwner, variables('roles').queueContributor, variables('roles').tableContributor))]"
+       },
+       "type": "Microsoft.Authorization/roleAssignments",
+       "apiVersion": "2022-04-01",
+       "scope": "[resourceId('Microsoft.Storage/storageAccounts', parameters('names').storage)]",
+       "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', parameters('names').storage), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('names').identity), createArray(variables('roles').blobOwner, variables('roles').queueContributor, variables('roles').tableContributor)[copyIndex()])]",
+       "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', createArray(variables('roles').blobOwner, variables('roles').queueContributor, variables('roles').tableContributor)[copyIndex()])]",
+        "principalId": "[reference('identity').principalId]",
+        "principalType": "ServicePrincipal"
+       },
+       "dependsOn": [
+        "identity",
+        "storage"
+       ]
+      },
+      "personOnStorage": {
+       "copy": {
+        "name": "personOnStorage",
+        "count": "[length(createArray(variables('roles').blobContributor, variables('roles').queueContributor, variables('roles').tableContributor))]"
+       },
+       "type": "Microsoft.Authorization/roleAssignments",
+       "apiVersion": "2022-04-01",
+       "scope": "[resourceId('Microsoft.Storage/storageAccounts', parameters('names').storage)]",
+       "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', parameters('names').storage), parameters('person').id, createArray(variables('roles').blobContributor, variables('roles').queueContributor, variables('roles').tableContributor)[copyIndex()])]",
+       "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', createArray(variables('roles').blobContributor, variables('roles').queueContributor, variables('roles').tableContributor)[copyIndex()])]",
+        "principalId": "[parameters('person').id]",
+        "principalType": "[parameters('person').type]"
+       },
+       "dependsOn": [
+        "storage"
+       ]
+      },
+      "appOnVault": {
+       "type": "Microsoft.Authorization/roleAssignments",
+       "apiVersion": "2022-04-01",
+       "scope": "[resourceId('Microsoft.KeyVault/vaults', parameters('names').vault)]",
+       "name": "[guid(resourceId('Microsoft.KeyVault/vaults', parameters('names').vault), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('names').identity), variables('roles').secretsOfficer)]",
+       "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roles').secretsOfficer)]",
+        "principalId": "[reference('identity').principalId]",
+        "principalType": "ServicePrincipal"
+       },
+       "dependsOn": [
+        "identity",
+        "vault"
+       ]
+      },
+      "personOnVault": {
+       "type": "Microsoft.Authorization/roleAssignments",
+       "apiVersion": "2022-04-01",
+       "scope": "[resourceId('Microsoft.KeyVault/vaults', parameters('names').vault)]",
+       "name": "[guid(resourceId('Microsoft.KeyVault/vaults', parameters('names').vault), parameters('person').id, variables('roles').secretsOfficer)]",
+       "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roles').secretsOfficer)]",
+        "principalId": "[parameters('person').id]",
+        "principalType": "[parameters('person').type]"
+       },
+       "dependsOn": [
+        "vault"
+       ]
+      },
+      "appOnInsights": {
+       "type": "Microsoft.Authorization/roleAssignments",
+       "apiVersion": "2022-04-01",
+       "scope": "[resourceId('Microsoft.Insights/components', parameters('names').insights)]",
+       "name": "[guid(resourceId('Microsoft.Insights/components', parameters('names').insights), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('names').identity), variables('roles').metricsPublisher)]",
+       "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roles').metricsPublisher)]",
+        "principalId": "[reference('identity').principalId]",
+        "principalType": "ServicePrincipal"
+       },
+       "dependsOn": [
+        "identity",
+        "insights"
+       ]
+      },
+      "environment": {
+       "condition": "[not(equals(parameters('job'), null()))]",
+       "type": "Microsoft.App/managedEnvironments",
+       "apiVersion": "2025-01-01",
+       "name": "[parameters('names').environment]",
+       "location": "[parameters('location')]",
+       "tags": "[parameters('tags')]",
+       "properties": {
+        "appLogsConfiguration": {
+         "destination": "log-analytics",
+         "logAnalyticsConfiguration": {
+          "customerId": "[reference('logs').customerId]",
+          "sharedKey": "[listKeys('logs', '2023-09-01').primarySharedKey]"
+         }
+        },
+        "workloadProfiles": [
+         {
+          "name": "Consumption",
+          "workloadProfileType": "Consumption"
+         }
+        ]
+       },
+       "dependsOn": [
+        "logs"
+       ]
+      },
+      "container": {
+       "condition": "[not(equals(parameters('job'), null()))]",
+       "type": "Microsoft.App/jobs",
+       "apiVersion": "2025-01-01",
+       "name": "[parameters('names').job]",
+       "location": "[parameters('location')]",
+       "tags": "[parameters('tags')]",
+       "identity": {
+        "type": "UserAssigned",
+        "userAssignedIdentities": {
+         "[format('{0}', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('names').identity))]": {}
+        }
+       },
+       "properties": {
+        "environmentId": "[resourceId('Microsoft.App/managedEnvironments', parameters('names').environment)]",
+        "workloadProfileName": "Consumption",
+        "configuration": {
+         "triggerType": "Manual",
+         "manualTriggerConfig": {
+          "parallelism": 1,
+          "replicaCompletionCount": 1
+         },
+         "replicaTimeout": "[coalesce(tryGet(parameters('job'), 'timeout'), 1)]",
+         "replicaRetryLimit": 0
+        },
+        "template": {
+         "containers": [
+          {
+           "name": "step",
+           "image": "[if(coalesce(tryGet(parameters('job'), 'browser'), false()), format('mcr.microsoft.com/playwright/python:v{0}-noble', tryGet(parameters('job'), 'playwright')), format('docker.io/library/python:{0}-slim', parameters('python')))]",
+           "command": [
+            "python3",
+            "-c"
+           ],
+           "args": [
+            "[variables('$fxv#0')]"
+           ],
+           "resources": {
+            "cpu": "[json('1.0')]",
+            "memory": "2Gi"
+           },
+           "env": [
+            {
+             "name": "AZURE_CLIENT_ID",
+             "value": "[reference('identity').clientId]"
+            },
+            {
+             "name": "PLAYWRIGHT",
+             "value": "[if(coalesce(tryGet(parameters('job'), 'browser'), false()), tryGet(parameters('job'), 'playwright'), '')]"
+            },
+            {
+             "name": "RACKY_PLACE",
+             "value": "azure"
+            },
+            {
+             "name": "RACKY_PIPELINE",
+             "value": "[parameters('pipeline')]"
+            },
+            {
+             "name": "RACKY_STORAGE",
+             "value": "[parameters('names').storage]"
+            },
+            {
+             "name": "RACKY_VAULT",
+             "value": "[parameters('names').vault]"
+            }
+           ]
+          }
+         ]
+        }
+       },
+       "dependsOn": [
+        "appOnStorage",
+        "appOnVault",
+        "environment",
+        "identity",
+        "storage",
+        "vault"
+       ]
+      },
+      "appOnJob": {
+       "condition": "[not(equals(parameters('job'), null()))]",
+       "type": "Microsoft.Authorization/roleAssignments",
+       "apiVersion": "2022-04-01",
+       "scope": "[resourceId('Microsoft.App/jobs', parameters('names').job)]",
+       "name": "[guid(resourceId('Microsoft.App/jobs', parameters('names').job), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('names').identity), variables('roles').jobsOperator)]",
+       "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roles').jobsOperator)]",
+        "principalId": "[reference('identity').principalId]",
+        "principalType": "ServicePrincipal"
+       },
+       "dependsOn": [
+        "container",
+        "identity"
+       ]
+      }
+     },
+     "outputs": {
+      "host": {
+       "type": "string",
+       "value": "[reference('app').defaultHostName]"
+      },
+      "workspace": {
+       "type": "string",
+       "value": "[reference('logs').customerId]"
+      }
+     }
+    }
+   },
+   "dependsOn": [
+    "group"
+   ]
+  }
+ },
+ "outputs": {
+  "host": {
+   "type": "string",
+   "value": "[reference('main').outputs.host.value]"
+  },
+  "workspace": {
+   "type": "string",
+   "value": "[reference('main').outputs.workspace.value]"
+  }
+ }
+}

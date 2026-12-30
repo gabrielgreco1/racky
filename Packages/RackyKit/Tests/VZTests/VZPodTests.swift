@@ -58,6 +58,13 @@ private let image = VZBootImage(reference: "racky-computer:vz", digest: "sha256:
         try #require((handle.backend as? VZPodComputerBackend)?.computer)
     }
 
+    /// Quem conversa com a VM solta a conexão depois da resposta, e quem liga é aceito depois do `connect`: num Mac ocupado, bem depois.
+    private static func connections(_ count: Int, of handle: ProvisionedHandle) async throws {
+        let computer = try computer(handle), end = ContinuousClock.now + .seconds(30)
+        while await computer.openConnections != count, .now < end { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(await computer.openConnections == count)
+    }
+
     private static func podctl(_ vm: FakeVM, _ verb: String) -> [VZExecRequest] {
         vm.processes.map(\.request).filter { $0.command.count > 2 && $0.command[1] == VZPodScript.path && $0.command[2] == verb }
     }
@@ -225,6 +232,7 @@ private let image = VZBootImage(reference: "racky-computer:vz", digest: "sha256:
         defer { rig.cleanup() }
         let handle = try await rig.provisioning.provision(rig.spec("a1"))
         let vm = rig.backend.vms[0]
+        try await Self.connections(0, of: handle)
         // Antes do prazo nada acontece.
         #expect(await rig.placement.sweepIdle(now: .now + .seconds(30)).isEmpty)
         let slept = await rig.placement.sweepIdle(now: .now + .seconds(61))
@@ -241,7 +249,7 @@ private let image = VZBootImage(reference: "racky-computer:vz", digest: "sha256:
         // O próximo comando acorda: a VM sobe de novo (mesmo id, mesmo disco) e o computador volta com a camada gravável dele.
         let outcome = try await handle.backend.execRun(BackendExec(argv: ["echo", "hi"], cwd: "/work"), timeout: .seconds(5))
         #expect(outcome.exitCode == 0)
-        #expect(rig.backend.vms.count == 2)
+        try #require(rig.backend.vms.count == 2)
         #expect(rig.backend.plans[1].vmID == vm.vmID)
         #expect(rig.backend.plans[1].persistentRootfs == rig.backend.plans[0].persistentRootfs)
         let add = try #require(Self.podctl(rig.backend.vms[1], "add").first)
@@ -259,6 +267,7 @@ private let image = VZBootImage(reference: "racky-computer:vz", digest: "sha256:
         let handle = try await rig.provisioning.provision(rig.spec("a1", keepAwake: { hold.value }))
         #expect(await rig.placement.sweepIdle(now: .now + .seconds(3600)).isEmpty)
         hold.set(false)
+        try await Self.connections(0, of: handle)
         #expect(await rig.placement.sweepIdle(now: .now + .seconds(3600)).count == 1)
         await handle.teardown()
     }
@@ -278,6 +287,7 @@ private let image = VZBootImage(reference: "racky-computer:vz", digest: "sha256:
         let job = try await handle.backend.execStart(BackendExec(argv: ["hang-forever"], cwd: "/work"))
         #expect(await rig.placement.sweepIdle(now: .now + .seconds(3600)).isEmpty)
         _ = try await handle.backend.execCancel(jobID: job)
+        try await Self.connections(0, of: handle)
         #expect(await rig.placement.sweepIdle(now: .now + .seconds(3600)).count == 1)
         await handle.teardown()
     }
@@ -287,6 +297,7 @@ private let image = VZBootImage(reference: "racky-computer:vz", digest: "sha256:
         defer { rig.cleanup() }
         let handle = try await rig.provisioning.provision(rig.spec("a1"))
         let target = try await handle.backend.adminTunnel(port: 5432)
+        try await Self.connections(0, of: handle)
         // Um viewer ou túnel aberto: conexão TCP na porta da admin no Mac, sem nada trafegando.
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         defer { close(fd) }
@@ -296,7 +307,7 @@ private let image = VZBootImage(reference: "racky-computer:vz", digest: "sha256:
         address.sin_addr.s_addr = inet_addr("127.0.0.1")
         let connected = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
         #expect(connected == 0)
-        try await Task.sleep(for: .milliseconds(200))
+        try await Self.connections(1, of: handle)
         #expect(await rig.placement.sweepIdle(now: .now + .seconds(3600)).isEmpty)
         await handle.teardown()
     }

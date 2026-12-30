@@ -45,6 +45,33 @@ struct QuitPolicyTests {
         #expect(QuitPolicy.decide(reason: .user, counts: LiveProcessCounts(), preferences: preferences) == .quitNow)
     }
 
+    /// Os terminais continuam no serviço de fundo; um pipeline deste Mac para. Por isso sair pergunta sempre.
+    @Test func pipelinesOfThisMacNeverStopInSilence() {
+        let here = LiveProcessCounts(pipelines: ["orders-sync", "ads-spend"])
+        #expect(QuitPolicy.decide(reason: .user, counts: here, preferences: QuitPreferences()) == .askUser(QuitPrompt(counts: here, keepAgentsRunning: true, dontAskPreChecked: false)))
+        #expect(QuitPolicy.decide(reason: .user, counts: here, preferences: QuitPreferences(askBeforeQuit: false)) == .keepRunning)
+        #expect(QuitPolicy.decide(reason: .user, counts: here, preferences: QuitPreferences(keepAgentsRunning: false, askBeforeQuit: false))
+            == .askUser(QuitPrompt(counts: here, keepAgentsRunning: false, dontAskPreChecked: false)))
+        #expect(QuitPolicy.decide(reason: .system, counts: here, preferences: QuitPreferences()) == .quitNow)
+        #expect(QuitPolicy.decide(reason: .completely, counts: here, preferences: QuitPreferences(keepAgentsRunning: false, askBeforeQuit: false))
+            == .askUser(QuitPrompt(counts: here, keepAgentsRunning: true, dontAskPreChecked: false)))
+
+        func quit(_ counts: LiveProcessCounts, keep: Bool) -> QuitDecision? {
+            QuitPolicy.apply(.quit, prompt: QuitPrompt(counts: counts, keepAgentsRunning: keep, dontAskPreChecked: false)).decision
+        }
+        #expect(quit(here, keep: false) == .quitNow)
+        #expect(quit(LiveProcessCounts(agents: 1, pipelines: ["orders-sync"]), keep: true) == .quitNow, "the agents go on without the app")
+        #expect(quit(LiveProcessCounts(agents: 1, pipelines: ["orders-sync"]), keep: false) == .stopAllAndQuit)
+        let prompt = QuitPrompt(counts: here, keepAgentsRunning: false, dontAskPreChecked: false)
+        #expect(QuitPolicy.apply(.keepRunning(dontAskAgain: false), prompt: prompt).decision == .keepRunning)
+    }
+
+    @Test func theMenuBarShowsPipelinesOfThisMac() {
+        #expect(MenuBarState(counts: LiveProcessCounts(pipelines: ["orders-sync", "ads-spend"])).isVisible)
+        #expect(MenuBarState(counts: LiveProcessCounts(pipelines: ["orders-sync"])).headerText == "1 pipeline on this Mac")
+        #expect(MenuBarState(counts: LiveProcessCounts(agents: 1, pipelines: ["orders-sync", "ads-spend"])).headerText == "1 agent running, 2 pipelines on this Mac")
+    }
+
     @Test func systemShutdownAndQuitCompletelyNeverBlock() {
         for reason in [QuitRequestReason.system, .completely] {
             #expect(QuitPolicy.decide(reason: reason, counts: busy, preferences: QuitPreferences()) == .quitNow)

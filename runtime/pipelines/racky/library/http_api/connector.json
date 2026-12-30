@@ -1,0 +1,49 @@
+{
+  "racky": 1,
+  "app": "http_api",
+  "title": "HTTP API",
+  "logo": "app",
+  "kind": "app",
+  "about": "Any API that answers in JSON. Say where the list is and how the pages go on.",
+  "hosts": ["{host}"],
+  "auth": {
+    "optional": true,
+    "fields": [
+      {"name": "host", "title": "Address", "hint": "The key only goes to this address, like api.example.com."},
+      {"name": "header", "title": "Header", "hint": "Authorization or X-Api-Key, as the API asks."},
+      {"name": "key", "title": "Key", "hint": "Everything that goes after the header name, like Bearer abc.", "secret": true}
+    ],
+    "send": {"headers": {"{header}": "{key}"}}
+  },
+  "settings": [
+    {"name": "host", "title": "Address", "hint": "Only the name, like api.example.com.", "needed": true},
+    {"name": "path", "title": "Path", "hint": "Like /v1/orders. {date} becomes the day, like 2026-01-31.", "needed": true},
+    {"name": "method", "title": "Method", "type": "choice", "options": ["GET", "POST"], "hint": "How the API wants to be asked. Empty is GET."},
+    {"name": "params", "title": "Parameters", "type": "object", "hint": "What always goes in the address, like status=paid."},
+    {"name": "body", "title": "Body", "type": "object", "hint": "What always goes in a POST."},
+    {"name": "headers", "title": "Headers", "type": "object", "hint": "Never a key: keys go in the connection."},
+    {"name": "list", "title": "Where the list is", "hint": "Like data.items. Empty when the answer is the list."},
+    {"name": "paging", "title": "Pages", "type": "choice", "options": ["next", "page", "offset", "cursor"],
+     "hint": "next (a link), page (a number), offset or cursor. Choose cursor when the API has it. Empty when there is only one."},
+    {"name": "page_param", "title": "Page parameter", "hint": "Like page, offset or starting_after."},
+    {"name": "page_at", "title": "Where the next page is", "hint": "Like links.next or meta.cursor. item.id is the last item. Empty reads the Link header."},
+    {"name": "more_at", "title": "Where it says there is more", "hint": "Like has_more, when the API has it."},
+    {"name": "first_page", "title": "First page", "type": "number", "hint": "1, or 0 when the API counts from zero."},
+    {"name": "size_param", "title": "Page size parameter", "hint": "Like limit or per_page."},
+    {"name": "page_size", "title": "Page size", "type": "number", "hint": "Like 100."},
+    {"name": "since_param", "title": "Changed since parameter", "hint": "Like updated_since. Empty reads everything each time."},
+    {"name": "since_at", "title": "When an item changed", "hint": "The field of each item, like updated_at. Empty uses the time of the last reading."},
+    {"name": "since_as", "title": "How the API writes time", "type": "choice", "options": ["iso", "date", "seconds", "ms", "id"],
+     "hint": "iso is like 2026-01-31T12:00:00Z. Use id for a number that grows. Empty is iso."},
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Needs the parameter above. Empty brings everything the API has."},
+    {"name": "key", "title": "Key", "type": "list", "hint": "The columns that identify one row, like id."},
+    {"name": "fields", "title": "Columns", "type": "object", "hint": "Which field becomes which column. Racky proposes it from the first rows."}
+  ],
+  "asks": {"every": "15m", "overlap": "5m", "about": "With a changed since parameter, asks only for what is new. Without it, reads up to 15,000 items and sends on what changed."},
+  "gives": {"items": {"about": "One row per item of the list.", "key": [], "fields": {}}},
+  "docs": [
+    "https://www.rfc-editor.org/rfc/rfc8288",
+    "https://www.rfc-editor.org/rfc/rfc9110"
+  ],
+  "built": {"by": "racky", "at": "2026-12-23", "tested": "sample"}
+}

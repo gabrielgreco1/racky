@@ -1,0 +1,98 @@
+{
+ "rev": 1,
+ "agent": {
+  "id": "claude",
+  "title": "Claude Code",
+  "text": "On your Claude plan",
+  "session": "s-1"
+ },
+ "state": {
+  "text": "Building 2 apps",
+  "tone": "ai"
+ },
+ "building": [
+  {
+   "node": "postgres",
+   "mark": {
+    "logo": "postgres"
+   },
+   "title": "PostgreSQL",
+   "stage": "sign-in",
+   "progress": 0.5,
+   "by": "claude"
+  },
+  {
+   "node": "mixpanel",
+   "mark": {
+    "logo": "mixpanel"
+   },
+   "title": "Mixpanel",
+   "stage": "real test",
+   "progress": 0.85,
+   "by": "codex"
+  }
+ ],
+ "messages": [
+  {
+   "id": "m1",
+   "kind": "user",
+   "title": null,
+   "text": "Connect every app Acme uses into one customer table.",
+   "tone": "neutral",
+   "mark": null
+  },
+  {
+   "id": "m2",
+   "kind": "step",
+   "title": "Found 10 apps",
+   "text": "5 webhooks, 4 APIs and databases, 1 site without an API.",
+   "tone": "ai",
+   "mark": null
+  },
+  {
+   "id": "m3",
+   "kind": "step",
+   "title": "Split the work between 3 agents",
+   "text": "Two on Claude Code and one on Codex.",
+   "tone": "ai",
+   "mark": null
+  },
+  {
+   "id": "m4",
+   "kind": "step",
+   "title": "7 apps connected",
+   "text": "Each one was tested with real data.",
+   "tone": "good",
+   "mark": null
+  }
+ ],
+ "questions": [],
+ "needs": [
+  {
+   "id": "sign-in:linkedin",
+   "mark": {
+    "logo": "linkedin"
+   },
+   "text": "LinkedIn Ads needs you",
+   "action": {
+    "id": "sign_in",
+    "label": "Sign in",
+    "style": "primary",
+    "args": {
+     "node": "linkedin"
+    }
+   }
+  }
+ ],
+ "auto_fix": null,
+ "suggestion": {
+  "mark": {
+   "logo": "shopify"
+  },
+  "text": "What if Shopify renames a field?"
+ },
+ "ask": {
+  "placeholder": "Ask for a change",
+  "off": null
+ }
+}

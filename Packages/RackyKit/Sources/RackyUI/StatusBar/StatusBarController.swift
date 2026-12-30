@@ -58,6 +58,8 @@ final class StatusBarController {
     @ObservationIgnored private let elements: UIElementStore
     @ObservationIgnored private let flags: SliceFlags
     @ObservationIgnored var dockerStopped: @MainActor () -> Bool = { false }
+    /// A frase dos pipelines, pronta; lida no desenho, então acompanha o documento.
+    @ObservationIgnored var pipelines: @MainActor () -> String? = { nil }
     /// Resumo dos agentes (trabalhando / pedindo você), calculado na leitura a partir da fila de atenção; ligado no `AppEnvironment`.
     @ObservationIgnored var agentsSource: @MainActor () -> StatusBarAgents? = { nil }
     @ObservationIgnored var startDocker: @MainActor () -> Void = {}

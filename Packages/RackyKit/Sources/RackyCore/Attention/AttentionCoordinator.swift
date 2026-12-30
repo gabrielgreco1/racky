@@ -29,12 +29,15 @@ public final class AttentionCoordinator {
     @ObservationIgnored public var extraBadgeCount: () -> Int = { 0 }
     /// Abre o painel `Batch` (clique na notificação ou no item do Inbox de "lote concluído").
     @ObservationIgnored public var openBatch: (String) -> Void = { _ in }
+    /// Abre a tela de um pipeline (clique na notificação dele).
+    @ObservationIgnored public var openPipeline: (PipelineTopic) -> Void = { _ in }
     @ObservationIgnored public var clock: () -> Date = { Date() }
     /// Quanto o pane precisa ficar visível com a janela key para contar como visto (06 §3.6).
     @ObservationIgnored public var viewDwell: Duration = .seconds(1)
 
     @ObservationIgnored private let notifier: any NotificationCentering
     @ObservationIgnored private var store: RackyStore?
+    @ObservationIgnored private var listeners: [() -> Void] = []
     @ObservationIgnored private var consumer: Task<Void, Never>?
     @ObservationIgnored private var dwellTask: Task<Void, Never>?
     @ObservationIgnored private var dwellSet: Set<UUID> = []
@@ -67,6 +70,9 @@ public final class AttentionCoordinator {
         }
     }
 
+    /// Chamado a cada mudança de estado de um terminal.
+    public func addListener(_ listener: @escaping () -> Void) { listeners.append(listener) }
+
     public func stop() {
         consumer?.cancel(); consumer = nil
         dwellTask?.cancel(); dwellTask = nil
@@ -86,6 +92,7 @@ public final class AttentionCoordinator {
                 terminalID: terminalID, runID: run.id, activity: run.activity, lastMessage: nil, reason: run.statusReason,
                 subtitle: run.subtitle, liveChildren: 0, estimated: run.estimated, changedAt: run.lastEventAt ?? run.startedAt)
             var enriched = status
+            enriched.conversation = run.providerSessionID
             if let terminal = try? await store.terminal(id: terminalID) { enriched.lastMessage = terminal.lastMessage }
             center.apply(
                 enriched, context: context, now: now, seeding: true, unreadHint: context.map { unreadSessions.contains($0.sessionID) } ?? false)
@@ -113,9 +120,11 @@ public final class AttentionCoordinator {
 
     private func apply(_ update: ActivityService.Update, terminalID: UUID, context: AttentionContext?) {
         let now = clock()
-        let status = TerminalActivity(
+        var status = TerminalActivity(
             terminalID: terminalID, runID: update.runID, activity: update.activity, lastMessage: update.lastMessage,
             reason: update.statusReason, subtitle: update.subtitle, liveChildren: update.liveChildren, changedAt: now, children: update.children)
+        status.conversation = update.conversation
+        status.transcript = update.transcript
         let item = center.apply(status, context: context, now: now)
         if let item {
             persistUnread(sessionID: item.sessionID, kind: item.kind)
@@ -123,6 +132,7 @@ public final class AttentionCoordinator {
         }
         refreshDock()
         scheduleViewCheck()
+        for one in listeners { one() }
     }
 
     /// "Lote concluído" (07 CS-326, AC-429): **um** item na fila e **uma** notificação, sem uma por filho. O terminal é o do pai.
@@ -174,6 +184,16 @@ public final class AttentionCoordinator {
             center.markNotified(itemID: item.id)
             await notifier.post(notification)
         }
+    }
+
+    /// Aviso de um pipeline. Sem permissão ele não sai: "Needs you" continua mostrando.
+    public func notifyPipeline(title: String, text: String, open: PipelineTopic?) async {
+        let prefs = preferences()
+        guard prefs.failed, await notifier.authorization() == .authorized else { return }
+        let topic = open ?? .home
+        await notifier.post(SystemNotification(
+            id: "pipeline.\(UUID().uuidString.lowercased())", title: title, body: text, threadID: "pipeline.\(topic.pipeline ?? "")",
+            target: NotificationTarget(pipeline: topic), kind: .failed, sound: prefs.sound == .system))
     }
 
     /// "Send Test Notification" (Settings › Notifications). Devolve o estado da permissão.
@@ -261,6 +281,7 @@ public final class AttentionCoordinator {
 
     /// Clique numa notificação ou numa linha do Inbox: leva ao pane e marca como lido.
     public func open(_ target: NotificationTarget, source: AttentionNavigation = .notification) {
+        if let topic = target.pipeline { return openPipeline(PipelineTopic(topic) ?? .home) }
         if let batch = target.batchID {
             center.resolveBatch(batch, now: clock())
             refreshDock()

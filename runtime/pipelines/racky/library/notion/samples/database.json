@@ -1,0 +1,42 @@
+{
+ "object": "database",
+ "id": "1a44be12-0953-4631-b498-9e5817518db8",
+ "title": [
+  {
+   "type": "text",
+   "text": {
+    "content": "Orders",
+    "link": null
+   },
+   "annotations": {
+    "bold": false,
+    "italic": false,
+    "strikethrough": false,
+    "underline": false,
+    "code": false,
+    "color": "default"
+   },
+   "plain_text": "Orders",
+   "href": null
+  }
+ ],
+ "description": [],
+ "parent": {
+  "type": "workspace",
+  "workspace": true
+ },
+ "is_inline": false,
+ "in_trash": false,
+ "created_time": "2026-11-03T12:00:00.000Z",
+ "last_edited_time": "2026-12-01T09:30:00.000Z",
+ "data_sources": [
+  {
+   "id": "2f26ee68-df30-4251-aad4-8ddc420cba3d",
+   "name": "Orders"
+  }
+ ],
+ "icon": null,
+ "cover": null,
+ "url": "https://app.notion.com/p/1a44be1209534631b4989e5817518db8",
+ "public_url": null
+}

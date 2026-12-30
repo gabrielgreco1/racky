@@ -1,0 +1,27 @@
+[
+  {
+    "pivotValues": ["urn:li:sponsoredCampaign:145282384"],
+    "dateRange": {"start": {"year": 2026, "month": 12, "day": 22}, "end": {"year": 2026, "month": 12, "day": 22}},
+    "impressions": 5449,
+    "clicks": 177,
+    "landingPageClicks": 151,
+    "costInLocalCurrency": "191.91833",
+    "costInUsd": "33.87",
+    "externalWebsiteConversions": 6,
+    "externalWebsitePostClickConversions": 5,
+    "externalWebsitePostViewConversions": 1,
+    "conversionValueInLocalCurrency": "1249.90",
+    "oneClickLeads": 0,
+    "oneClickLeadFormOpens": 0,
+    "totalEngagements": 214,
+    "reactions": 19,
+    "comments": 2,
+    "shares": 1,
+    "follows": 0,
+    "videoViews": 0,
+    "videoCompletions": 0,
+    "day": "2026-12-22",
+    "campaign": "145282384",
+    "ad_account": {"id": 506333826, "name": "Acme Brazil", "currency": "BRL"}
+  }
+]

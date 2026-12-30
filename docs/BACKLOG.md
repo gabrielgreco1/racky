@@ -8,6 +8,7 @@ Em ordem do mais fácil pro mais difícil (pedido 03/11).
 
 | # | Tarefa | Estado |
 |---|--------|--------|
+| 33 | **Pipelines de dados** (pedido 23/12): o Racky monta e roda pipelines inteiros na AWS, no Google Cloud, na Azure ou só no Mac. App em Swift, página web, comando `racky pipeline`, orquestrador com subagentes que criam conectores, raspadores, filas, funções, limpeza e gatilhos. Plano em `docs/pipelines/PLANO.md`. | em andamento (`gabrielgreco1/pipelines`) |
 | 26 | **Landing nova** (pedido 04/11): a atual está fraca. Algo "wow" com identidade própria, misturando referências (nossamentoria.com.br, relem.com.br, onorca.dev, pitombas.com.br) sem copiar; transições ao clicar em abas como a do Orca, mas mostrando a interface do Racky feita em HTML em vez de vídeo; features na cara: cada agente com seu computador, tráfego monitorado, dados, envio direto pro Supabase. Sem botão de baixar por enquanto: lista de espera gravada no storage da Vercel. Pode subir. | em andamento (subagente) |
 | 28 | **App mais leve** (pedido 04/11): medir e reduzir o tamanho do app instalado, memória e CPU parados; o ajudante de bancos (Go) só roda quando uma conexão é usada e fecha depois. | a fazer |
 | 29 | **Bilhões de linhas sem travar** (pedido 04/11): testar com bancos públicos grandes (Ensembl e UCSC em MySQL, sem senha) e 100 mi de linhas geradas no Postgres local; medir abrir, rolar, pular página, filtrar e ordenar. Trocar OFFSET por keyset nas páginas fundas, prazo e aviso ao ordenar coluna sem índice; o mesmo nos datasets locais (SQLite). | a fazer |

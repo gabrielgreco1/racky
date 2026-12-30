@@ -818,6 +818,30 @@ final class WorkspaceModel {
         }
     }
 
+    /// Restart, Resume e Start Fresh pelo menu: com algo rodando, avisa que o processo termina (03 §24), com a mesma regra de fechar.
+    func replaceProcess(of id: UUID, _ perform: @escaping @MainActor () -> Void) {
+        guard let t = terminal(id), liveSession(of: t) != nil else { return perform() }
+        Task { @MainActor in
+            guard await runtime.isBusy(t), await confirmClose, let overlays else { return perform() }
+            var command = ProviderAdapters.adapter(for: t.provider).displayName
+            if !t.provider.isAgent {
+                command = t.title
+                if let pid = await runtime.summary(of: t)?.pid, let name = ProcessTree.firstChildName(of: pid) { command = name }
+            }
+            confirmationState.dontAsk = false
+            var model = ConfirmationModel.closeTerminal(message: String(localized: "\"\(command)\" is still running. Restarting ends it.", bundle: .module))
+            model.title = String(localized: "Restart this terminal?", bundle: .module)
+            model.confirmTitle = "Restart"
+            model.symbol = "arrow.clockwise"
+            model.state = confirmationState
+            pendingClose = PendingClose(terminalIDs: [id], perform: perform)
+            if !overlays.present(.confirmation(model), from: nil) {
+                pendingClose = nil
+                perform()
+            }
+        }
+    }
+
     func confirmPendingClose() {
         overlays?.dismiss(.action)
         let pending = pendingClose
@@ -1097,7 +1121,8 @@ final class WorkspaceModel {
     /// Duração máxima sem primeiro byte antes de mostrar o terminal mesmo assim (comando silencioso).
     static let silentLaunchFallback: Duration = .seconds(10)
 
-    private func launch(_ terminal: Terminal, mode: LaunchMode = .automatic) {
+    /// `replacing`: o processo que ainda roda neste pane. O novo só abre depois que ele saiu, senão os dois ficam vivos e dividem a conversa.
+    private func launch(_ terminal: Terminal, mode: LaunchMode = .automatic, message: String? = nil, replacing: SessionID? = nil) {
         let id = terminal.id
         launching.insert(id)
         runStates[id] = .starting
@@ -1120,32 +1145,37 @@ final class WorkspaceModel {
         save(terminal: id)
         Task { @MainActor in
             defer { launching.remove(id) }
+            if let replacing { await runtime.end(replacing) }
             guard let current = self.terminal(id) else { return }
             let subagent = self.subagentLaunch(for: current)
             let sessionID = self.sessionID(of: current)
             do {
                 let result = try await runtime.launch(
                     current, mode: mode, catalog: ProfileCatalog(userProfiles: self.snapshot.profiles), subagent: subagent, sessionID: sessionID,
-                    workerOf: self.workerLaunches[id]) { [weak self] event in
+                    workerOf: self.workerLaunches[id], resumeMessage: message) { [weak self] event in
                     Task { @MainActor in self?.apply(launchEvent: event, terminalID: id) }
                 }
                 guard self.terminal(id) != nil else { return }
                 currentRuns[id] = result.runID
                 if current.provider.supportsSubagentComputers { self.subagent?.noteLaunched(terminal: id, mode: subagent?.mode ?? .off) }
                 launchDirectories[id] = result.plan.launchDirectory
+                // Um programa curto pode ter terminado antes de esta resposta chegar aqui: o fim dele é o que vale.
+                let isOver = switch paneState(id) { case .exited, .failed: true; default: false }
                 update(terminal: id) { t in
-                    t.state = .running
                     t.ptySessionID = result.summary.sessionID.description
                     t.resolvedArgv = result.plan.argv
                     t.envKeys = result.plan.envKeys
                     t.launchSpec = result.plan.spec
                     t.nativeConversationID = result.plan.nativeConversationID ?? t.nativeConversationID
                     t.currentRunID = result.runID
-                    t.startedAt = Date()
+                    t.startedAt = isOver ? t.endedAt : Date()
+                    guard !isOver else { return }
+                    t.state = .running
                     t.endedAt = nil
                     t.exitCode = nil
                     t.exitSignal = nil
                 }
+                if isOver { retire(run: id) }
                 // Continua `.starting` até o primeiro byte (`apply(launchEvent:)` → `.running`).
                 save(terminal: id)
             } catch let failure as LaunchFailure {
@@ -1271,10 +1301,37 @@ final class WorkspaceModel {
     }
 
     /// Resume (06 §2.6): relança com o ID nativo e flags regeneradas, sem o prompt inicial. Sem ID: "Continue Last".
-    func resume(_ terminalID: UUID) {
+    /// `message`: um recado que vai junto, uma vez.
+    func resume(_ terminalID: UUID, with message: String? = nil) {
         guard let t = terminal(terminalID), t.provider.isAgent, !launching.contains(terminalID) else { return }
         let plan = RestorePlanner.resume(t)
-        relaunch(terminalID, spec: plan.spec, mode: plan.mode, freshConversation: false)
+        relaunch(terminalID, spec: plan.spec, mode: plan.mode, freshConversation: false, message: message)
+    }
+
+    // MARK: Sessões que o serviço dos pipelines abre
+
+    /// Lança o terminal de uma sessão recém-gravada sem mostrá-la: a pessoa continua onde está. `false` = a sessão não chegou a existir aqui.
+    func startInBackground(_ terminalID: UUID, session sid: UUID) async -> Bool {
+        for _ in 0 ..< 500 {
+            if load(sessionOf: terminalID, sid) != nil { break }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        guard let t = terminal(terminalID) else { return false }
+        if t.state == .notStarted, !launching.contains(terminalID) { launch(t) }
+        return true
+    }
+
+    /// Todos os terminais de agente, também os de sessões que ninguém abriu desde que o app subiu.
+    var agentTerminals: [Terminal] {
+        var all = Dictionary(snapshot.terminals.filter { $0.provider.isAgent && !removedTerminalIDs.contains($0.id) }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for state in states.values { for t in state.terminals.values where t.provider.isAgent { all[t.id] = t } }
+        return Array(all.values)
+    }
+
+    /// O terminal, com a sessão dele carregada.
+    func load(sessionOf terminalID: UUID, _ known: UUID? = nil) -> Terminal? {
+        if let sid = known ?? snapshot.terminals.first(where: { $0.id == terminalID }).flatMap(sessionID(of:)) { load(session: sid) }
+        return terminal(terminalID)
     }
 
     // MARK: Retomada de agentes parados (P25)
@@ -1381,9 +1438,10 @@ final class WorkspaceModel {
         relaunch(terminalID, spec: RestorePlanner.startFresh(t), mode: .automatic, freshConversation: true)
     }
 
-    private func relaunch(_ id: UUID, spec: LaunchSpec, mode: LaunchMode, freshConversation: Bool) {
+    private func relaunch(_ id: UUID, spec: LaunchSpec, mode: LaunchMode, freshConversation: Bool, message: String? = nil) {
         guard let old = terminal(id) else { return }
         let oldSession = old.ptySessionID.flatMap { SessionID(string: $0) }
+        let replacing = liveSession(of: old)
         runtime.existingEntry(for: id)?.unbind()
         retire(run: id)
         interruptionReasons[id] = nil
@@ -1396,13 +1454,20 @@ final class WorkspaceModel {
             if freshConversation { t.nativeConversationID = nil }
         }
         runStates[id] = .starting
-        if let oldSession { Task { try? await runtime.client.forget(sessionID: oldSession) } }
-        if let fresh = terminal(id) { launch(fresh, mode: mode) }
+        if replacing == nil, let oldSession { Task { try? await runtime.client.forget(sessionID: oldSession) } }
+        if let fresh = terminal(id) { launch(fresh, mode: mode, message: message, replacing: replacing) }
+    }
+
+    /// A sessão do processo que ainda roda no terminal (`nil` = já terminou ou nunca abriu).
+    private func liveSession(of terminal: Terminal) -> SessionID? {
+        guard terminal.state == .running || terminal.state == .launching else { return nil }
+        return terminal.ptySessionID.flatMap { SessionID(string: $0) }
     }
 
     /// Reinicia o terminal no mesmo cwd e no mesmo pane (sem resume).
     func restart(_ terminalID: UUID) {
-        guard let t = terminal(terminalID) else { return }
+        guard let t = terminal(terminalID), !launching.contains(terminalID) else { return }
+        let replacing = liveSession(of: t)
         runtime.existingEntry(for: terminalID)?.unbind()
         retire(run: terminalID)
         update(terminal: terminalID) { t in
@@ -1411,7 +1476,7 @@ final class WorkspaceModel {
             t.exitCode = nil; t.exitSignal = nil; t.endedAt = nil
         }
         runStates[terminalID] = .starting
-        if let fresh = terminal(terminalID) { launch(fresh) } else { launch(t) }
+        launch(terminal(terminalID) ?? t, replacing: replacing)
     }
 
     // MARK: Títulos (aviso agrupado)
@@ -1487,7 +1552,8 @@ final class WorkspaceModel {
         if let t = terminal(id), case .starting = paneState(id) {
             // Saída com erro antes de qualquer byte: o processo nunca chegou a funcionar ("Couldn't start", M-505).
             let verdict = LaunchExitClassifier.classify(
-                firstOutputSeen: timeline?.hasSeenFirstOutput ?? false, code: info?.code.map(Int.init), signal: info?.signal.map(Int.init),
+                firstOutputSeen: timeline?.hasSeenFirstOutput == true || runtime.existingEntry(for: id)?.printedBeforeExit == true,
+                code: info?.code.map(Int.init), signal: info?.signal.map(Int.init),
                 agent: ProviderAdapters.name(t.provider))
             if case .failedToStart(let detail) = verdict {
                 retire(run: id)

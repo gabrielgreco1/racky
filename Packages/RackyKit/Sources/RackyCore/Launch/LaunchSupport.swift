@@ -96,6 +96,8 @@ public struct EffectiveLaunch: Sendable, Equatable {
     public var initialPromptFile: String?
     public var nativeSessionID: String?
     public var profile: LaunchProfile?
+    /// Recado para uma conversa que está sendo retomada. O pedido do começo nunca se repete; este vai uma vez.
+    public var resumeMessage: String?
 }
 
 public enum PromptDelivery: Sendable, Equatable {
@@ -115,6 +117,12 @@ public enum PromptDelivery: Sendable, Equatable {
 
     public var files: [LaunchFile] {
         if case .file(let file?, _) = self { [file] } else { [] }
+    }
+
+    /// Um conserto não lê fora da pasta dele, então o texto vai inteiro como argumento, por maior que seja (o macOS aceita 1 MB; o serviço manda até 20 mil letras).
+    public static func inline(_ text: String?) -> PromptDelivery {
+        guard let clean = text?.replacingOccurrences(of: "\0", with: ""), !clean.isEmpty else { return .none }
+        return .argument(clean)
     }
 
     /// Regra de 06 §2.4: mais de 16 KiB (UTF-8), começa com `-` (o CLI leria como flag) ou tem NUL (argv não carrega NUL).

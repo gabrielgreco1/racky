@@ -1,0 +1,149 @@
+[
+  {
+    "kind": "calendar#event",
+    "etag": "\"3596054400000000\"",
+    "id": "4kq8v2m1c7n3t9s5r6d0b8f2hj",
+    "status": "confirmed",
+    "htmlLink": "https://www.google.com/calendar/event?eid=4kq8v2m1c7n3t9s5r6d0b8f2hjexample",
+    "created": "2026-12-18T14:02:11.000Z",
+    "updated": "2026-12-23T11:58:40.512Z",
+    "summary": "Review the December orders",
+    "creator": {
+      "email": "ana@example.com",
+      "self": true
+    },
+    "organizer": {
+      "email": "ana@example.com",
+      "self": true
+    },
+    "description": "Totals by store.\nBring the refunds.",
+    "location": "Room 2",
+    "start": {
+      "dateTime": "2026-12-23T22:30:00-03:00",
+      "timeZone": "America/Sao_Paulo"
+    },
+    "end": {
+      "dateTime": "2026-12-23T23:00:00-03:00",
+      "timeZone": "America/Sao_Paulo"
+    },
+    "iCalUID": "4kq8v2m1c7n3t9s5r6d0b8f2hj@example.com",
+    "sequence": 1,
+    "attendees": [
+      {
+        "email": "ana@example.com",
+        "displayName": "Ana Souza",
+        "organizer": true,
+        "self": true,
+        "responseStatus": "accepted"
+      },
+      {
+        "email": "bruno@example.com",
+        "displayName": "Bruno Lima",
+        "responseStatus": "needsAction"
+      }
+    ],
+    "hangoutLink": "https://meet.google.com/abc-defg-hij",
+    "conferenceData": {
+      "entryPoints": [
+        {
+          "entryPointType": "video",
+          "uri": "https://meet.google.com/abc-defg-hij",
+          "label": "meet.google.com/abc-defg-hij"
+        }
+      ],
+      "conferenceSolution": {
+        "key": {
+          "type": "hangoutsMeet"
+        },
+        "name": "Google Meet"
+      },
+      "conferenceId": "abc-defg-hij"
+    },
+    "reminders": {
+      "useDefault": true
+    },
+    "eventType": "default"
+  },
+  {
+    "kind": "calendar#event",
+    "etag": "\"3596054400000000\"",
+    "id": "7p2x9w4z6y1u3i5o8a0s2d4f6g",
+    "status": "confirmed",
+    "htmlLink": "https://www.google.com/calendar/event?eid=7p2x9w4z6y1u3i5o8a0s2d4f6gexample",
+    "created": "2026-12-18T14:02:11.000Z",
+    "updated": "2026-12-23T11:58:40.512Z",
+    "summary": "Store closed",
+    "creator": {
+      "email": "ana@example.com",
+      "self": true
+    },
+    "organizer": {
+      "email": "ana@example.com",
+      "self": true
+    },
+    "start": {
+      "date": "2026-12-25"
+    },
+    "end": {
+      "date": "2026-12-26"
+    },
+    "transparency": "transparent",
+    "iCalUID": "7p2x9w4z6y1u3i5o8a0s2d4f6g@example.com",
+    "sequence": 0,
+    "reminders": {
+      "useDefault": false
+    },
+    "eventType": "default"
+  },
+  {
+    "kind": "calendar#event",
+    "etag": "\"3596054400000000\"",
+    "id": "5h3j1k9l7m2n4b6v8c0x3z5q7w_20261228T130000Z",
+    "status": "confirmed",
+    "htmlLink": "https://www.google.com/calendar/event?eid=5h3j1k9l7m2n4b6v8c0x3z5q7w_20261228T130000Zexample",
+    "created": "2026-12-18T14:02:11.000Z",
+    "updated": "2026-12-23T11:58:40.512Z",
+    "summary": "Daily numbers",
+    "creator": {
+      "email": "ana@example.com",
+      "self": true
+    },
+    "organizer": {
+      "email": "ana@example.com",
+      "self": true
+    },
+    "recurringEventId": "5h3j1k9l7m2n4b6v8c0x3z5q7w",
+    "originalStartTime": {
+      "dateTime": "2026-12-28T10:00:00-03:00",
+      "timeZone": "America/Sao_Paulo"
+    },
+    "start": {
+      "dateTime": "2026-12-28T10:00:00-03:00",
+      "timeZone": "America/Sao_Paulo"
+    },
+    "end": {
+      "dateTime": "2026-12-28T10:15:00-03:00",
+      "timeZone": "America/Sao_Paulo"
+    },
+    "conferenceData": {
+      "entryPoints": [
+        {
+          "entryPointType": "video",
+          "uri": "https://calls.example.com/j/8001"
+        }
+      ]
+    },
+    "iCalUID": "5h3j1k9l7m2n4b6v8c0x3z5q7w@example.com",
+    "sequence": 0,
+    "reminders": {
+      "useDefault": true
+    },
+    "eventType": "default"
+  },
+  {
+    "kind": "calendar#event",
+    "etag": "\"3596054400000000\"",
+    "id": "2r4t6y8u0i1o3p5a7s9d1f3g5h",
+    "status": "cancelled"
+  }
+]

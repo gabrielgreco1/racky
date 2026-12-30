@@ -151,8 +151,19 @@ struct ComputerDatabaseTests {
         #expect(admin.lastHead().contains("GET /v1/tcp?port=5432"))
     }
 
+    /// Um computador que já fechou: quem ligou recebe o fim, não uma espera sem fim.
+    @Test(.timeLimit(.minutes(4))) func aComputerThatIsGoneEndsTheConnection() async throws {
+        let admin = try FakeAdmin(), port = try await admin.start()
+        admin.stop()
+        try await Task.sleep(for: .milliseconds(200))
+        let forward = try ComputerPortForward(target: { AdminTunnelTarget(adminPort: port, request: Data("GET".utf8)) })
+        defer { forward.stop() }
+        #expect(try await roundTrip(port: await forward.start(), send: Data("hello".utf8)).isEmpty)
+    }
+
     private func roundTrip(port: Int, send: Data) async throws -> Data {
         let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(port))!, using: .tcp)
+        connection.stateUpdateHandler = { [weak connection] state in if case .waiting = state { connection?.restart() } }
         connection.start(queue: .global())
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in connection.send(content: send, completion: .contentProcessed { _ in c.resume() }) }
         let data: Data? = await withCheckedContinuation { c in

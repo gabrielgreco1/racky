@@ -128,6 +128,8 @@ extension A11yID {
     public static let statusBarAgents = A11yID(unchecked: "statusBar.agents")
     /// `statusBar.computers`
     public static let statusBarComputers = A11yID(unchecked: "statusBar.computers")
+    /// `statusBar.pipelines`
+    public static let statusBarPipelines = A11yID(unchecked: "statusBar.pipelines")
     /// `statusBar.proxyUsage`
     public static let statusBarProxyUsage = A11yID(unchecked: "statusBar.proxyUsage")
     /// `statusBar.docker`
@@ -706,6 +708,24 @@ extension A11yID {
     public static let overlayConfirmStopComputerCancel = A11yID(unchecked: "overlay.confirmStopComputer.cancel")
     /// `overlay.confirmStopComputer.confirm`
     public static let overlayConfirmStopComputerConfirm = A11yID(unchecked: "overlay.confirmStopComputer.confirm")
+    /// `overlay.confirmOnMac`
+    public static let overlayConfirmOnMac = A11yID(unchecked: "overlay.confirmOnMac")
+    /// `overlay.confirmOnMac.cancel`
+    public static let overlayConfirmOnMacCancel = A11yID(unchecked: "overlay.confirmOnMac.cancel")
+    /// `overlay.confirmOnMac.confirm`
+    public static let overlayConfirmOnMacConfirm = A11yID(unchecked: "overlay.confirmOnMac.confirm")
+    /// `signIn`
+    public static let signIn = A11yID(unchecked: "signIn")
+    /// `signIn.address`
+    public static let signInAddress = A11yID(unchecked: "signIn.address")
+    /// `signIn.back`
+    public static let signInBack = A11yID(unchecked: "signIn.back")
+    /// `signIn.reload`
+    public static let signInReload = A11yID(unchecked: "signIn.reload")
+    /// `signIn.cancel`
+    public static let signInCancel = A11yID(unchecked: "signIn.cancel")
+    /// `signIn.done`
+    public static let signInDone = A11yID(unchecked: "signIn.done")
     /// `overlay.confirmRestartAgents`
     public static let overlayConfirmRestartAgents = A11yID(unchecked: "overlay.confirmRestartAgents")
     /// `overlay.confirmRestartAgents.cancel`
@@ -810,10 +830,18 @@ extension A11yID {
     public static let overlayConfirmQuitStopAll = A11yID(unchecked: "overlay.confirmQuit.stopAll")
     /// `overlay.confirmQuit.stopAllConfirm`
     public static let overlayConfirmQuitStopAllConfirm = A11yID(unchecked: "overlay.confirmQuit.stopAllConfirm")
+    /// `overlay.confirmQuit.quit`
+    public static let overlayConfirmQuitQuit = A11yID(unchecked: "overlay.confirmQuit.quit")
     /// `overlay.confirmQuit.cancel`
     public static let overlayConfirmQuitCancel = A11yID(unchecked: "overlay.confirmQuit.cancel")
     /// `overlay.confirmQuit.dontAsk`
     public static let overlayConfirmQuitDontAsk = A11yID(unchecked: "overlay.confirmQuit.dontAsk")
+    /// `overlay.openAtLogin`
+    public static let overlayOpenAtLogin = A11yID(unchecked: "overlay.openAtLogin")
+    /// `overlay.openAtLogin.cancel`
+    public static let overlayOpenAtLoginCancel = A11yID(unchecked: "overlay.openAtLogin.cancel")
+    /// `overlay.openAtLogin.confirm`
+    public static let overlayOpenAtLoginConfirm = A11yID(unchecked: "overlay.openAtLogin.confirm")
     /// `overlay.confirmSkipPermissions.confirm`
     public static let overlayConfirmSkipPermissionsConfirm = A11yID(unchecked: "overlay.confirmSkipPermissions.confirm")
     /// `overlay.renameBranch`
@@ -894,6 +922,104 @@ extension A11yID {
     public static let overlayUpdateSkip = A11yID(unchecked: "overlay.update.skip")
     /// `overlay.update.close`
     public static let overlayUpdateClose = A11yID(unchecked: "overlay.update.close")
+    /// `sidebar.nav.pipelines`
+    public static let sidebarNavPipelines = A11yID(unchecked: "sidebar.nav.pipelines")
+    /// `sidebar.nav.connections`
+    public static let sidebarNavConnections = A11yID(unchecked: "sidebar.nav.connections")
+    /// `sidebar.pipelines`
+    public static let sidebarPipelines = A11yID(unchecked: "sidebar.pipelines")
+    /// `sidebar.pipelines.toggle`
+    public static let sidebarPipelinesToggle = A11yID(unchecked: "sidebar.pipelines.toggle")
+    /// `sidebar.pipelines.new`
+    public static let sidebarPipelinesNew = A11yID(unchecked: "sidebar.pipelines.new")
+    /// `pipelines.page`
+    public static let pipelinesPage = A11yID(unchecked: "pipelines.page")
+    /// `pipelines.empty`
+    public static let pipelinesEmpty = A11yID(unchecked: "pipelines.empty")
+    /// `pipelines.new`
+    public static let pipelinesNew = A11yID(unchecked: "pipelines.new")
+    /// `pipelines.header`
+    public static let pipelinesHeader = A11yID(unchecked: "pipelines.header")
+    /// `pipelines.menu`
+    public static let pipelinesMenu = A11yID(unchecked: "pipelines.menu")
+    /// `pipelines.strip`
+    public static let pipelinesStrip = A11yID(unchecked: "pipelines.strip")
+    /// `pipelines.notice`
+    public static let pipelinesNotice = A11yID(unchecked: "pipelines.notice")
+    /// `pipelines.canvas`
+    public static let pipelinesCanvas = A11yID(unchecked: "pipelines.canvas")
+    /// `pipelines.fit`
+    public static let pipelinesFit = A11yID(unchecked: "pipelines.fit")
+    /// `pipelines.panel`
+    public static let pipelinesPanel = A11yID(unchecked: "pipelines.panel")
+    /// `pipelines.panel.toggle`
+    public static let pipelinesPanelToggle = A11yID(unchecked: "pipelines.panel.toggle")
+    /// `pipelines.agent`
+    public static let pipelinesAgent = A11yID(unchecked: "pipelines.agent")
+    /// `pipelines.agent.toggle`
+    public static let pipelinesAgentToggle = A11yID(unchecked: "pipelines.agent.toggle")
+    /// `pipelines.retry`
+    public static let pipelinesRetry = A11yID(unchecked: "pipelines.retry")
+    /// `pipelines.openLog`
+    public static let pipelinesOpenLog = A11yID(unchecked: "pipelines.openLog")
+    /// `connections.page`
+    public static let connectionsPage = A11yID(unchecked: "connections.page")
+    /// `overlay.pipelineAsk`
+    public static let overlayPipelineAsk = A11yID(unchecked: "overlay.pipelineAsk")
+    /// `overlay.pipelineAsk.cancel`
+    public static let overlayPipelineAskCancel = A11yID(unchecked: "overlay.pipelineAsk.cancel")
+    /// `overlay.pipelineAsk.confirm`
+    public static let overlayPipelineAskConfirm = A11yID(unchecked: "overlay.pipelineAsk.confirm")
+    /// `pipelines.more`
+    public static let pipelinesMore = A11yID(unchecked: "pipelines.more")
+    /// `pipelines.text`
+    public static let pipelinesText = A11yID(unchecked: "pipelines.text")
+    /// `pipelines.account`
+    public static let pipelinesAccount = A11yID(unchecked: "pipelines.account")
+    /// `pipelines.keepData`
+    public static let pipelinesKeepData = A11yID(unchecked: "pipelines.keepData")
+    /// `pipelines.agent.field`
+    public static let pipelinesAgentField = A11yID(unchecked: "pipelines.agent.field")
+    /// `pipelines.agent.send`
+    public static let pipelinesAgentSend = A11yID(unchecked: "pipelines.agent.send")
+    /// `pipelines.agent.autoFix`
+    public static let pipelinesAgentAutoFix = A11yID(unchecked: "pipelines.agent.autoFix")
+    /// `pipelines.agent.suggestion`
+    public static let pipelinesAgentSuggestion = A11yID(unchecked: "pipelines.agent.suggestion")
+    /// `overlay.pipelineNew`
+    public static let overlayPipelineNew = A11yID(unchecked: "overlay.pipelineNew")
+    /// `overlay.pipelineNew.ask`
+    public static let overlayPipelineNewAsk = A11yID(unchecked: "overlay.pipelineNew.ask")
+    /// `overlay.pipelineNew.name`
+    public static let overlayPipelineNewName = A11yID(unchecked: "overlay.pipelineNew.name")
+    /// `overlay.pipelineNew.client`
+    public static let overlayPipelineNewClient = A11yID(unchecked: "overlay.pipelineNew.client")
+    /// `overlay.pipelineNew.create`
+    public static let overlayPipelineNewCreate = A11yID(unchecked: "overlay.pipelineNew.create")
+    /// `overlay.pipelineNew.close`
+    public static let overlayPipelineNewClose = A11yID(unchecked: "overlay.pipelineNew.close")
+    /// `overlay.pipelineAdd`
+    public static let overlayPipelineAdd = A11yID(unchecked: "overlay.pipelineAdd")
+    /// `overlay.pipelineAdd.search`
+    public static let overlayPipelineAddSearch = A11yID(unchecked: "overlay.pipelineAdd.search")
+    /// `overlay.pipelineAdd.close`
+    public static let overlayPipelineAddClose = A11yID(unchecked: "overlay.pipelineAdd.close")
+    /// `overlay.pipelineConnector`
+    public static let overlayPipelineConnector = A11yID(unchecked: "overlay.pipelineConnector")
+    /// `overlay.pipelineConnector.app`
+    public static let overlayPipelineConnectorApp = A11yID(unchecked: "overlay.pipelineConnector.app")
+    /// `overlay.pipelineConnector.pipeline`
+    public static let overlayPipelineConnectorPipeline = A11yID(unchecked: "overlay.pipelineConnector.pipeline")
+    /// `overlay.pipelineConnector.build`
+    public static let overlayPipelineConnectorBuild = A11yID(unchecked: "overlay.pipelineConnector.build")
+    /// `overlay.pipelineConnector.close`
+    public static let overlayPipelineConnectorClose = A11yID(unchecked: "overlay.pipelineConnector.close")
+    /// `overlay.pipelineSignIn`
+    public static let overlayPipelineSignIn = A11yID(unchecked: "overlay.pipelineSignIn")
+    /// `overlay.pipelineSignIn.close`
+    public static let overlayPipelineSignInClose = A11yID(unchecked: "overlay.pipelineSignIn.close")
+    /// `overlay.pipelineSignIn.copy`
+    public static let overlayPipelineSignInCopy = A11yID(unchecked: "overlay.pipelineSignIn.copy")
     /// `overlay.composer.agents`
     public static let overlayComposerAgents = A11yID(unchecked: "overlay.composer.agents")
     /// `sidebar.agents`
@@ -2285,6 +2411,146 @@ extension A11yID {
         A11yID(unchecked: "toast.\(A11yID.segment(kind)).action")
     }
 
+    /// `sidebar.pipeline.<name>`
+    public static func sidebarPipeline(_ name: String) -> A11yID {
+        A11yID(unchecked: "sidebar.pipeline.\(A11yID.segment(name))")
+    }
+
+    /// `sidebar.need.<need>`
+    public static func sidebarNeed(_ need: String) -> A11yID {
+        A11yID(unchecked: "sidebar.need.\(A11yID.segment(need))")
+    }
+
+    /// `pipelines.row.<name>`
+    public static func pipelinesRow(_ name: String) -> A11yID {
+        A11yID(unchecked: "pipelines.row.\(A11yID.segment(name))")
+    }
+
+    /// `pipelines.view.<view>`
+    public static func pipelinesView(_ view: String) -> A11yID {
+        A11yID(unchecked: "pipelines.view.\(A11yID.segment(view))")
+    }
+
+    /// `pipelines.place.<place>`
+    public static func pipelinesPlace(_ place: String) -> A11yID {
+        A11yID(unchecked: "pipelines.place.\(A11yID.segment(place))")
+    }
+
+    /// `pipelines.strip.option.<option>`
+    public static func pipelinesStripOption(_ option: String) -> A11yID {
+        A11yID(unchecked: "pipelines.strip.option.\(A11yID.segment(option))")
+    }
+
+    /// `pipelines.strip.run.<run>`
+    public static func pipelinesStripRun(_ run: String) -> A11yID {
+        A11yID(unchecked: "pipelines.strip.run.\(A11yID.segment(run))")
+    }
+
+    /// `pipelines.node.<node>`
+    public static func pipelinesNode(_ node: String) -> A11yID {
+        A11yID(unchecked: "pipelines.node.\(A11yID.segment(node))")
+    }
+
+    /// `pipelines.action.<name>`
+    public static func pipelinesAction(_ name: String) -> A11yID {
+        A11yID(unchecked: "pipelines.action.\(A11yID.segment(name))")
+    }
+
+    /// `pipelines.tab.<tab>`
+    public static func pipelinesTab(_ tab: String) -> A11yID {
+        A11yID(unchecked: "pipelines.tab.\(A11yID.segment(tab))")
+    }
+
+    /// `pipelines.data.<row>`
+    public static func pipelinesData(_ row: String) -> A11yID {
+        A11yID(unchecked: "pipelines.data.\(A11yID.segment(row))")
+    }
+
+    /// `pipelines.file.<file>`
+    public static func pipelinesFile(_ file: String) -> A11yID {
+        A11yID(unchecked: "pipelines.file.\(A11yID.segment(file))")
+    }
+
+    /// `pipelines.option.<option>`
+    public static func pipelinesOption(_ option: String) -> A11yID {
+        A11yID(unchecked: "pipelines.option.\(A11yID.segment(option))")
+    }
+
+    /// `pipelines.setting.<field>`
+    public static func pipelinesSetting(_ field: String) -> A11yID {
+        A11yID(unchecked: "pipelines.setting.\(A11yID.segment(field))")
+    }
+
+    /// `pipelines.setting.<field>.<option>`
+    public static func pipelinesSettingWithFieldOption(_ field: String, _ option: String) -> A11yID {
+        A11yID(unchecked: "pipelines.setting.\(A11yID.segment(field)).\(A11yID.segment(option))")
+    }
+
+    /// `pipelines.agent.job.<node>`
+    public static func pipelinesAgentJob(_ node: String) -> A11yID {
+        A11yID(unchecked: "pipelines.agent.job.\(A11yID.segment(node))")
+    }
+
+    /// `pipelines.agent.others.<list>`
+    public static func pipelinesAgentOthers(_ list: String) -> A11yID {
+        A11yID(unchecked: "pipelines.agent.others.\(A11yID.segment(list))")
+    }
+
+    /// `pipelines.agent.option.<question>.<option>`
+    public static func pipelinesAgentOption(_ question: String, _ option: String) -> A11yID {
+        A11yID(unchecked: "pipelines.agent.option.\(A11yID.segment(question)).\(A11yID.segment(option))")
+    }
+
+    /// `pipelines.agent.answer.<question>`
+    public static func pipelinesAgentAnswer(_ question: String) -> A11yID {
+        A11yID(unchecked: "pipelines.agent.answer.\(A11yID.segment(question))")
+    }
+
+    /// `pipelines.agent.answer.<question>.send`
+    public static func pipelinesAgentAnswerSend(_ question: String) -> A11yID {
+        A11yID(unchecked: "pipelines.agent.answer.\(A11yID.segment(question)).send")
+    }
+
+    /// `connections.card.<card>`
+    public static func connectionsCard(_ card: String) -> A11yID {
+        A11yID(unchecked: "connections.card.\(A11yID.segment(card))")
+    }
+
+    /// `connections.status.<card>`
+    public static func connectionsStatus(_ card: String) -> A11yID {
+        A11yID(unchecked: "connections.status.\(A11yID.segment(card))")
+    }
+
+    /// `overlay.pipelineNew.clients.<option>`
+    public static func overlayPipelineNewClients(_ option: String) -> A11yID {
+        A11yID(unchecked: "overlay.pipelineNew.clients.\(A11yID.segment(option))")
+    }
+
+    /// `overlay.pipelineNew.places.<option>`
+    public static func overlayPipelineNewPlaces(_ option: String) -> A11yID {
+        A11yID(unchecked: "overlay.pipelineNew.places.\(A11yID.segment(option))")
+    }
+
+    /// `overlay.pipelineNew.agents.<option>`
+    public static func overlayPipelineNewAgents(_ option: String) -> A11yID {
+        A11yID(unchecked: "overlay.pipelineNew.agents.\(A11yID.segment(option))")
+    }
+
+    /// `overlay.pipelineAdd.item.<item>`
+    public static func overlayPipelineAddItem(_ item: String) -> A11yID {
+        A11yID(unchecked: "overlay.pipelineAdd.item.\(A11yID.segment(item))")
+    }
+
+    /// `overlay.pipelineSignIn.field.<field>`
+    public static func overlayPipelineSignInField(_ field: String) -> A11yID {
+        A11yID(unchecked: "overlay.pipelineSignIn.field.\(A11yID.segment(field))")
+    }
+
+    /// `overlay.pipelineSignIn.step.<n>`
+    public static func overlayPipelineSignInStep(_ n: String) -> A11yID {
+        A11yID(unchecked: "overlay.pipelineSignIn.step.\(A11yID.segment(n))")
+    }
+
     /// `sidebar.agent.<id>`
     public static func sidebarAgent(_ id: String) -> A11yID {
         A11yID(unchecked: "sidebar.agent.\(A11yID.segment(id))")
@@ -2537,6 +2803,7 @@ extension A11yID {
         A11yIDSpec(pattern: "statusBar.usage.codex", surface: "Status bar"),
         A11yIDSpec(pattern: "statusBar.agents", surface: "Status bar"),
         A11yIDSpec(pattern: "statusBar.computers", surface: "Status bar"),
+        A11yIDSpec(pattern: "statusBar.pipelines", surface: "Status bar"),
         A11yIDSpec(pattern: "statusBar.proxyUsage", surface: "Status bar"),
         A11yIDSpec(pattern: "statusBar.docker", surface: "Status bar"),
         A11yIDSpec(pattern: "statusBar.background", surface: "Status bar"),
@@ -2963,6 +3230,15 @@ extension A11yID {
         A11yIDSpec(pattern: "overlay.confirmStopComputer", surface: "Dialogs"),
         A11yIDSpec(pattern: "overlay.confirmStopComputer.cancel", surface: "Dialogs"),
         A11yIDSpec(pattern: "overlay.confirmStopComputer.confirm", surface: "Dialogs"),
+        A11yIDSpec(pattern: "overlay.confirmOnMac", surface: "Dialogs"),
+        A11yIDSpec(pattern: "overlay.confirmOnMac.cancel", surface: "Dialogs"),
+        A11yIDSpec(pattern: "overlay.confirmOnMac.confirm", surface: "Dialogs"),
+        A11yIDSpec(pattern: "signIn", surface: "Dialogs"),
+        A11yIDSpec(pattern: "signIn.address", surface: "Dialogs"),
+        A11yIDSpec(pattern: "signIn.back", surface: "Dialogs"),
+        A11yIDSpec(pattern: "signIn.reload", surface: "Dialogs"),
+        A11yIDSpec(pattern: "signIn.cancel", surface: "Dialogs"),
+        A11yIDSpec(pattern: "signIn.done", surface: "Dialogs"),
         A11yIDSpec(pattern: "overlay.confirmRestartAgents", surface: "Dialogs"),
         A11yIDSpec(pattern: "overlay.confirmRestartAgents.cancel", surface: "Dialogs"),
         A11yIDSpec(pattern: "overlay.confirmRestartAgents.confirm", surface: "Dialogs"),
@@ -3017,8 +3293,12 @@ extension A11yID {
         A11yIDSpec(pattern: "overlay.confirmQuit.keepRunning", surface: "Dialogs"),
         A11yIDSpec(pattern: "overlay.confirmQuit.stopAll", surface: "Dialogs"),
         A11yIDSpec(pattern: "overlay.confirmQuit.stopAllConfirm", surface: "Dialogs"),
+        A11yIDSpec(pattern: "overlay.confirmQuit.quit", surface: "Dialogs"),
         A11yIDSpec(pattern: "overlay.confirmQuit.cancel", surface: "Dialogs"),
         A11yIDSpec(pattern: "overlay.confirmQuit.dontAsk", surface: "Dialogs"),
+        A11yIDSpec(pattern: "overlay.openAtLogin", surface: "Dialogs"),
+        A11yIDSpec(pattern: "overlay.openAtLogin.cancel", surface: "Dialogs"),
+        A11yIDSpec(pattern: "overlay.openAtLogin.confirm", surface: "Dialogs"),
         A11yIDSpec(pattern: "overlay.confirmSkipPermissions.confirm", surface: "Dialogs"),
         A11yIDSpec(pattern: "overlay.renameBranch", surface: "Dialogs"),
         A11yIDSpec(pattern: "overlay.renameBranch.name", surface: "Dialogs"),
@@ -3066,6 +3346,83 @@ extension A11yID {
         A11yIDSpec(pattern: "overlay.update.openRelease", surface: "Aviso de versão nova"),
         A11yIDSpec(pattern: "overlay.update.skip", surface: "Aviso de versão nova"),
         A11yIDSpec(pattern: "overlay.update.close", surface: "Aviso de versão nova"),
+        A11yIDSpec(pattern: "sidebar.nav.pipelines", surface: "Pipelines"),
+        A11yIDSpec(pattern: "sidebar.nav.connections", surface: "Pipelines"),
+        A11yIDSpec(pattern: "sidebar.pipelines", surface: "Pipelines"),
+        A11yIDSpec(pattern: "sidebar.pipelines.toggle", surface: "Pipelines"),
+        A11yIDSpec(pattern: "sidebar.pipelines.new", surface: "Pipelines"),
+        A11yIDSpec(pattern: "sidebar.pipeline.<name>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "sidebar.need.<need>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.page", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.empty", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.new", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.row.<name>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.header", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.menu", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.view.<view>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.place.<place>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.strip", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.strip.option.<option>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.strip.run.<run>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.notice", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.canvas", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.fit", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.node.<node>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.action.<name>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.panel", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.panel.toggle", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.agent", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.agent.toggle", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.retry", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.openLog", surface: "Pipelines"),
+        A11yIDSpec(pattern: "connections.page", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineAsk", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineAsk.cancel", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineAsk.confirm", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.tab.<tab>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.more", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.data.<row>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.file.<file>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.text", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.account", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.option.<option>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.keepData", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.setting.<field>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.setting.<field>.<option>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.agent.field", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.agent.send", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.agent.autoFix", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.agent.suggestion", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.agent.job.<node>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.agent.others.<list>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.agent.option.<question>.<option>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.agent.answer.<question>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "pipelines.agent.answer.<question>.send", surface: "Pipelines"),
+        A11yIDSpec(pattern: "connections.card.<card>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "connections.status.<card>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineNew", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineNew.ask", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineNew.name", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineNew.client", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineNew.create", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineNew.close", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineNew.clients.<option>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineNew.places.<option>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineNew.agents.<option>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineAdd", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineAdd.search", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineAdd.close", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineAdd.item.<item>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineConnector", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineConnector.app", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineConnector.pipeline", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineConnector.build", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineConnector.close", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineSignIn", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineSignIn.close", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineSignIn.copy", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineSignIn.field.<field>", surface: "Pipelines"),
+        A11yIDSpec(pattern: "overlay.pipelineSignIn.step.<n>", surface: "Pipelines"),
         A11yIDSpec(pattern: "overlay.composer.agents", surface: "Agents"),
         A11yIDSpec(pattern: "sidebar.agents", surface: "Agents"),
         A11yIDSpec(pattern: "sidebar.agents.toggle", surface: "Agents"),

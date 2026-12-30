@@ -1,0 +1,36 @@
+{
+ "headers": {"Content-Type": "application/json; charset=utf-8", "User-Agent": "Stripe/1.0 (+https://stripe.com/docs/webhooks)"},
+ "body": {
+  "id": "evt_1QrSt16AcmeStoreEv0016Rk", "object": "event", "api_version": "2026-12-16.endive", "created": 1797957600,
+  "data": {
+   "object": {
+    "id": "ch_3QrStAcmeBen005Rk1ChAr", "object": "charge", "amount": 12050, "amount_captured": 0, "amount_refunded": 12050,
+    "application": null, "application_fee": null, "application_fee_amount": null, "balance_transaction": null,
+    "billing_details": {
+     "address": {"city": "Denver", "country": "US", "line1": null, "line2": null, "postal_code": null, "state": null},
+     "email": "ben.carter@example.com", "name": "Ben Carter", "phone": null
+    },
+    "calculated_statement_descriptor": "ACME", "captured": false, "created": 1797352800, "currency": "usd",
+    "customer": "cus_RkBen7CarterW8x", "description": "Rental deposit", "disputed": false, "failure_balance_transaction": null,
+    "failure_code": null, "failure_message": null, "fraud_details": {}, "livemode": true, "metadata": {}, "on_behalf_of": null,
+    "outcome": {
+     "network_status": "approved_by_network", "reason": null, "risk_level": "normal", "risk_score": 32,
+     "seller_message": "Payment complete.", "type": "authorized"
+    },
+    "paid": true, "payment_intent": "pi_3QrStAcmeBen005Rk1PaIn", "payment_method": "pm_1QrStAcmeBen004RkCardPm",
+    "payment_method_details": {
+     "card": {
+      "brand": "visa", "checks": {"address_line1_check": null, "address_postal_code_check": null, "cvc_check": null}, "country": "US",
+      "exp_month": 8, "exp_year": 2029, "fingerprint": "Rk0077InventedFp0", "funding": "credit", "installments": null, "last4": "0077",
+      "mandate": null, "network": "visa", "three_d_secure": null, "wallet": null
+     },
+     "type": "card"
+    },
+    "receipt_email": null, "receipt_number": null, "receipt_url": "https://pay.stripe.com/receipts/payment/invented-ben", "refunded": true,
+    "review": null, "shipping": null, "source_transfer": null, "statement_descriptor": null, "statement_descriptor_suffix": null,
+    "status": "succeeded", "transfer_data": null, "transfer_group": null
+   }
+  },
+  "livemode": true, "pending_webhooks": 1, "request": {"id": null, "idempotency_key": null}, "type": "charge.expired"
+ }
+}

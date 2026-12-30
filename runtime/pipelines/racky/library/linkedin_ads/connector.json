@@ -1,0 +1,80 @@
+{
+  "racky": 1,
+  "app": "linkedin_ads",
+  "title": "LinkedIn Ads", "short": "LinkedIn",
+  "logo": "linkedin",
+  "kind": "app",
+  "about": "Campaigns, and what each one spent and brought every day.",
+  "hosts": ["api.linkedin.com"],
+  "auth": {"provider": "linkedin", "scopes": {"campaigns": ["r_ads"], "daily_results": ["r_ads", "r_ads_reporting"]}},
+  "settings": [
+    {"name": "account", "title": "Ad accounts", "type": "list",
+     "hint": "The number in the address of Campaign Manager, like 502840441. Empty brings every account you can see."},
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings the last 30 days."}
+  ],
+  "asks": {"every": "6h", "overlap": "30d", "about": "Conversions of a day still change for weeks, so the last 30 days are read again."},
+  "gives": {
+    "campaigns": {
+      "about": "One row per campaign.",
+      "key": ["campaign_id"],
+      "fields": {
+        "campaign_id": {"from": "id", "type": "id", "needed": true},
+        "name": {"type": "text"},
+        "status": {"type": "text"},
+        "account_id": {"from": "ad_account.id", "type": "id"},
+        "account_name": {"from": "ad_account.name", "type": "text"},
+        "group_id": {"from": "group", "type": "id"},
+        "kind": {"from": "type", "type": "text"},
+        "objective": {"from": "objectiveType", "type": "text"},
+        "format": {"type": "text"},
+        "cost_type": {"from": "costType", "type": "text"},
+        "currency": {"from": "dailyBudget.currencyCode | totalBudget.currencyCode | unitCost.currencyCode | ad_account.currency", "type": "currency"},
+        "daily_budget": {"from": "dailyBudget.amount", "type": "money", "decimal": "."},
+        "total_budget": {"from": "totalBudget.amount", "type": "money", "decimal": "."},
+        "bid": {"from": "unitCost.amount", "type": "money", "decimal": "."},
+        "starts_at": {"from": "runSchedule.start", "type": "time"},
+        "ends_at": {"from": "runSchedule.end", "type": "time"},
+        "created_at": {"from": "changeAuditStamps.created.time", "type": "time"},
+        "updated_at": {"from": "changeAuditStamps.lastModified.time", "type": "time"},
+        "test": {"type": "boolean"}
+      }
+    },
+    "daily_results": {
+      "about": "One row per campaign and day, in UTC. Cost is in the currency of the account.",
+      "key": ["day", "campaign_id"],
+      "fields": {
+        "day": {"type": "date", "needed": true},
+        "campaign_id": {"from": "campaign", "type": "id", "needed": true},
+        "account_id": {"from": "ad_account.id", "type": "id"},
+        "currency": {"from": "ad_account.currency", "type": "currency"},
+        "impressions": {"type": "integer"},
+        "clicks": {"type": "integer"},
+        "landing_page_clicks": {"from": "landingPageClicks", "type": "integer"},
+        "cost": {"from": "costInLocalCurrency", "type": "money", "decimal": "."},
+        "cost_usd": {"from": "costInUsd", "type": "money", "decimal": "."},
+        "conversions": {"from": "externalWebsiteConversions", "type": "integer"},
+        "conversions_after_click": {"from": "externalWebsitePostClickConversions", "type": "integer"},
+        "conversions_after_view": {"from": "externalWebsitePostViewConversions", "type": "integer"},
+        "conversion_value": {"from": "conversionValueInLocalCurrency", "type": "money", "decimal": "."},
+        "leads": {"from": "oneClickLeads", "type": "integer"},
+        "lead_form_opens": {"from": "oneClickLeadFormOpens", "type": "integer"},
+        "engagements": {"from": "totalEngagements", "type": "integer"},
+        "reactions": {"type": "integer"},
+        "comments": {"type": "integer"},
+        "shares": {"type": "integer"},
+        "follows": {"type": "integer"},
+        "video_views": {"from": "videoViews", "type": "integer"},
+        "video_completions": {"from": "videoCompletions", "type": "integer"}
+      }
+    }
+  },
+  "docs": [
+    "https://learn.microsoft.com/en-us/linkedin/marketing/integrations/ads-reporting/ads-reporting",
+    "https://learn.microsoft.com/en-us/linkedin/marketing/integrations/ads-reporting/ads-reporting-schema",
+    "https://learn.microsoft.com/en-us/linkedin/marketing/integrations/ads/account-structure/create-and-manage-campaigns",
+    "https://learn.microsoft.com/en-us/linkedin/marketing/integrations/ads/account-structure/create-and-manage-accounts",
+    "https://learn.microsoft.com/en-us/linkedin/marketing/versioning",
+    "https://learn.microsoft.com/en-us/linkedin/marketing/increasing-access"
+  ],
+  "built": {"by": "racky", "at": "2026-12-23", "tested": "sample"}
+}

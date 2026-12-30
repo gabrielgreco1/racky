@@ -1,0 +1,4 @@
+[
+  {"id": 1042, "email": "ana@example.com", "total": "249.90", "paid": true, "items": [{"sku": "A-1", "qty": 2}], "updated_at": "2026-12-23T09:14:02.518204Z"},
+  {"id": 1043, "email": null, "total": "18.00", "paid": false, "items": [], "updated_at": "2026-12-23T09:14:02.518204Z"}
+]

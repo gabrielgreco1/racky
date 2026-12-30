@@ -242,7 +242,7 @@ public struct ConversationHistory: Sendable {
                 cwd = payload?["cwd"] as? String
                 branch = ((payload?["git"] as? [String: Any])?["branch"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             case "event_msg" where title.isEmpty:
-                if (payload?["type"] as? String) == "user_message", let m = payload?["message"] as? String { title = Self.oneLine(m) }
+                if let (mine, said) = payload.flatMap(ConversationParser.codexSaid), mine, let typed = ConversationParser.typed(said) { title = Self.oneLine(typed.text) }
             default: break
             }
             if id != nil, !title.isEmpty { break }
@@ -260,7 +260,7 @@ public struct ConversationHistory: Sendable {
             break
         }
         let count = size <= Self.countLimitBytes
-            ? Self.count(url, needles: [Array("\"type\":\"user_message\"".utf8), Array("\"type\":\"agent_message\"".utf8)]) : 0
+            ? Self.count(url, needles: ["user_message", "agent_message", "UserMessage", "AgentMessage"].map { Array("\"type\":\"\($0)\"".utf8) }) : 0
         return ConversationSummary(
             nativeID: nativeID, provider: .codex, title: title, cwd: cwd, branch: branch, messageCount: count, updatedAt: mtime,
             path: url.path, sizeBytes: size, contextTokens: context)
@@ -288,8 +288,7 @@ public struct ConversationHistory: Sendable {
             if summary.provider == .codex {
                 let payload = object["payload"] as? [String: Any]
                 guard (object["type"] as? String) == "event_msg" else { continue }
-                if (payload?["type"] as? String) == "user_message" { add("You", payload?["message"] as? String ?? "") }
-                if (payload?["type"] as? String) == "agent_message" { add("Codex", payload?["message"] as? String ?? "") }
+                if let (mine, said) = payload.flatMap(ConversationParser.codexSaid), let text = mine ? ConversationParser.typed(said)?.text : said { add(mine ? "You" : "Codex", text) }
                 continue
             }
             let message = object["message"] as? [String: Any]

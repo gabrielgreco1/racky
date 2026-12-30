@@ -1,0 +1,17 @@
+[
+  {
+    "message_id": "19b4c2f0a1d3e5b7",
+    "from_email": "reports@supplier.example",
+    "from_name": "José from Supplier",
+    "subject": "Daily stock, Dec 23",
+    "received_at": "2026-12-23T09:31:07Z",
+    "text": "Hi Ana,\n\nHere is the stock of today. T-shirt L is sold out.\n\nJosé\nSupplier",
+    "attachments": [
+      {
+        "file": "stock-2026-12-23.csv",
+        "size": 97,
+        "rows": 3
+      }
+    ]
+  }
+]

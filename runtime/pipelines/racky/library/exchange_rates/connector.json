@@ -1,0 +1,34 @@
+{
+  "racky": 1,
+  "app": "exchange_rates",
+  "title": "Exchange rates", "short": "Rates",
+  "logo": "exchange_rates",
+  "kind": "app",
+  "about": "Daily reference rates from central banks. No sign-in needed.",
+  "hosts": ["api.frankfurter.dev"],
+  "settings": [
+    {"name": "base", "title": "From", "hint": "The currency you have, like USD.", "needed": true},
+    {"name": "currencies", "title": "To", "type": "list", "hint": "The currencies you want, like BRL, EUR.", "needed": true},
+    {"name": "bank", "title": "Central bank", "hint": "Empty mixes all of them. Use ecb or bcb for the official rate of one bank."},
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings the last 7 days."}
+  ],
+  "asks": {"every": "6h", "overlap": "5d", "about": "Banks publish once a day and may correct the last days."},
+  "gives": {
+    "rates": {
+      "about": "One row per day and currency: what one unit of the base is worth in it.",
+      "key": ["date", "base", "currency"],
+      "fields": {
+        "date": {"from": "date", "type": "date", "needed": true},
+        "base": {"from": "base", "type": "currency", "needed": true},
+        "currency": {"from": "quote", "type": "currency", "needed": true},
+        "rate": {"from": "rate", "type": "number", "decimal": ".", "needed": true}
+      }
+    }
+  },
+  "docs": [
+    "https://frankfurter.dev/",
+    "https://frankfurter.dev/methodology/",
+    "https://api.frankfurter.dev/v2/openapi.json"
+  ],
+  "built": {"by": "racky", "at": "2026-12-23", "tested": "sample"}
+}

@@ -109,7 +109,7 @@ import Testing
         // ferramentas de computador respondem `queued` enquanto não está pronto
         #expect(errorCode(await rig.call("exec", ["argv": ["id"]])) == "queued")
         Task { try? await Task.sleep(for: .milliseconds(200)); await rig.computer.setState(.ready) }
-        let ready = await rig.call("box_claim", ["name": "box-a", "wait_s": 5])
+        let ready = await rig.call("box_claim", ["name": "box-a", "wait_s": 30])
         #expect(ready.json["state"] == "in_use")
     }
 

@@ -18,6 +18,8 @@ public final class RightPanelController {
     public private(set) var modules: [any RightPanelModule] = []
     /// Painel visível agora: aberto, cabendo na janela, e não recolhido sozinho por falta de largura.
     public private(set) var isShown = false
+    /// A página do centro traz a própria coluna da direita: o painel sai da frente sem mudar o que a pessoa deixou aberto, e volta com o botão dele.
+    @ObservationIgnored private(set) var givesWay = false
     /// O conteúdo do painel está montado (do início da abertura ao fim do recolhimento); recolhido não deixa controles na árvore.
     public var isContentVisible = false
     /// Fração provisória do divisor enquanto o usuário arrasta (só em memória; vai para o layout ao soltar).
@@ -145,7 +147,7 @@ public final class RightPanelController {
         body(&layout)
         if !layout.isOpen {
             forcedOpenWhenNarrow = false
-        } else if opening, RightPanelGeometry.autoCollapses(windowWidth: Double(windowWidth)) {
+        } else if opening, givesWay || RightPanelGeometry.autoCollapses(windowWidth: Double(windowWidth)) {
             forcedOpenWhenNarrow = true
         }
         refresh()
@@ -158,8 +160,15 @@ public final class RightPanelController {
         toasts?.show(kind: .info, title: String(localized: "The window is too narrow for the right panel.", bundle: .module))
     }
 
+    public func giveWay(_ on: Bool) {
+        guard givesWay != on else { return }
+        givesWay = on
+        forcedOpenWhenNarrow = false
+        refresh()
+    }
+
     private func refresh() {
-        let narrow = RightPanelGeometry.autoCollapses(windowWidth: Double(windowWidth))
+        let narrow = givesWay || RightPanelGeometry.autoCollapses(windowWidth: Double(windowWidth))
         let fits = effectiveWidth != nil
         let shown = layout.isOpen && fits && (!narrow || forcedOpenWhenNarrow)
         let signature = Signature(shown: shown, width: effectiveWidth.map(Double.init) ?? 0)

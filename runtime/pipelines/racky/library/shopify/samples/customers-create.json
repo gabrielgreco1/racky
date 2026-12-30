@@ -1,0 +1,28 @@
+{
+ "headers": {
+  "Content-Type": "application/json", "User-Agent": "Shopify-Captain-Hook", "X-Shopify-Topic": "customers/create",
+  "X-Shopify-Shop-Domain": "acme.myshopify.com", "X-Shopify-API-Version": "2026-10",
+  "X-Shopify-Webhook-Id": "1f7e3c60-9e14-4c56-8b0f-2f6a5b3f8a01", "X-Shopify-Triggered-At": "2026-12-20T17:58:03.551000000Z",
+  "X-Shopify-Event-Id": "c2a7f1d4-2b39-4b61-8d0e-6d1f0a9b8c7d"
+ },
+ "body": {
+  "id": 7309412532403, "created_at": "2026-12-20T14:58:03-03:00", "updated_at": "2026-12-20T14:58:03-03:00", "first_name": "Ana",
+  "last_name": "Souza", "state": "disabled", "note": null, "verified_email": true, "multipass_identifier": null, "tax_exempt": false,
+  "email": "ana.souza@example.com", "phone": "+5511987654321", "currency": "BRL",
+  "addresses": [
+   {
+    "id": 9412345678003, "customer_id": 7309412532403, "first_name": "Ana", "last_name": "Souza", "company": null,
+    "address1": "Rua das Flores, 120", "address2": null, "city": "São Paulo", "province": "São Paulo", "country": "Brazil",
+    "zip": "01310-100", "phone": "+55 11 98765-4321", "name": "Ana Souza", "province_code": "SP", "country_code": "BR",
+    "country_name": "Brazil", "default": true
+   }
+  ],
+  "tax_exemptions": [], "admin_graphql_api_id": "gid://shopify/Customer/7309412532403",
+  "default_address": {
+   "id": 9412345678003, "customer_id": 7309412532403, "first_name": "Ana", "last_name": "Souza", "company": null,
+   "address1": "Rua das Flores, 120", "address2": null, "city": "São Paulo", "province": "São Paulo", "country": "Brazil",
+   "zip": "01310-100", "phone": "+55 11 98765-4321", "name": "Ana Souza", "province_code": "SP", "country_code": "BR",
+   "country_name": "Brazil", "default": true
+  }
+ }
+}

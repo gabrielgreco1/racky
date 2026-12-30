@@ -1,0 +1,29 @@
+{
+ "rev": 1,
+ "id": "si-1",
+ "mark": {
+  "logo": "site"
+ },
+ "title": "Sign in to portal.example",
+ "state": "window",
+ "text": "Sign in on the window that opened. Racky never sees the password.",
+ "steps": [],
+ "url": null,
+ "code": null,
+ "fields": [],
+ "account": null,
+ "goes_to": {
+  "text": "Goes only to portal.example.",
+  "by": "Connector written by Claude."
+ },
+ "actions": [
+  {
+   "id": "sign_in.cancel",
+   "label": "Cancel",
+   "style": "plain",
+   "args": {
+    "id": "si-1"
+   }
+  }
+ ]
+}

@@ -1,0 +1,122 @@
+[
+ {
+  "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+  "node_id": "C_6dcb09b5",
+  "commit": {
+   "author": {
+    "name": "Bruno Lima",
+    "email": "bruno@example.com",
+    "date": "2026-12-23T11:40:02Z"
+   },
+   "committer": {
+    "name": "GitHub",
+    "email": "noreply@example.com",
+    "date": "2026-12-23T11:40:02Z"
+   },
+   "message": "Count each coupon once (#1350)",
+   "tree": {
+    "sha": "e5bd3914e2e596debea16f433f57875b5b90bcd6",
+    "url": "https://api.github.com/repos/acme/shop/git/trees/e5bd3914e2e596debea16f433f57875b5b90bcd6"
+   },
+   "url": "https://api.github.com/repos/acme/shop/git/commits/6dcb09b5b57875f334f61aebed695e2e4193db5e",
+   "comment_count": 0,
+   "verification": {
+    "verified": false,
+    "reason": "unsigned",
+    "signature": null,
+    "payload": null,
+    "verified_at": null
+   }
+  },
+  "url": "https://api.github.com/repos/acme/shop/commits/6dcb09b5b57875f334f61aebed695e2e4193db5e",
+  "html_url": "https://github.com/acme/shop/commit/6dcb09b5b57875f334f61aebed695e2e4193db5e",
+  "comments_url": "https://api.github.com/repos/acme/shop/commits/6dcb09b5b57875f334f61aebed695e2e4193db5e/comments",
+  "author": {
+   "login": "bruno-example",
+   "id": 9002,
+   "node_id": "U_9002",
+   "avatar_url": "https://avatars.githubusercontent.com/u/9002?v=4",
+   "gravatar_id": "",
+   "url": "https://api.github.com/users/bruno-example",
+   "html_url": "https://github.com/bruno-example",
+   "followers_url": "https://api.github.com/users/bruno-example/followers",
+   "following_url": "https://api.github.com/users/bruno-example/following{/other_user}",
+   "gists_url": "https://api.github.com/users/bruno-example/gists{/gist_id}",
+   "starred_url": "https://api.github.com/users/bruno-example/starred{/owner}{/repo}",
+   "subscriptions_url": "https://api.github.com/users/bruno-example/subscriptions",
+   "organizations_url": "https://api.github.com/users/bruno-example/orgs",
+   "repos_url": "https://api.github.com/users/bruno-example/repos",
+   "events_url": "https://api.github.com/users/bruno-example/events{/privacy}",
+   "received_events_url": "https://api.github.com/users/bruno-example/received_events",
+   "type": "User",
+   "user_view_type": "public",
+   "site_admin": false
+  },
+  "committer": {
+   "login": "bruno-example",
+   "id": 9002,
+   "node_id": "U_9002",
+   "avatar_url": "https://avatars.githubusercontent.com/u/9002?v=4",
+   "gravatar_id": "",
+   "url": "https://api.github.com/users/bruno-example",
+   "html_url": "https://github.com/bruno-example",
+   "followers_url": "https://api.github.com/users/bruno-example/followers",
+   "following_url": "https://api.github.com/users/bruno-example/following{/other_user}",
+   "gists_url": "https://api.github.com/users/bruno-example/gists{/gist_id}",
+   "starred_url": "https://api.github.com/users/bruno-example/starred{/owner}{/repo}",
+   "subscriptions_url": "https://api.github.com/users/bruno-example/subscriptions",
+   "organizations_url": "https://api.github.com/users/bruno-example/orgs",
+   "repos_url": "https://api.github.com/users/bruno-example/repos",
+   "events_url": "https://api.github.com/users/bruno-example/events{/privacy}",
+   "received_events_url": "https://api.github.com/users/bruno-example/received_events",
+   "type": "User",
+   "user_view_type": "public",
+   "site_admin": false
+  },
+  "parents": [
+   {
+    "sha": "9c1185a5c5e9fc54612808977ee8f548b2258d31",
+    "url": "https://api.github.com/repos/acme/shop/commits/9c1185a5c5e9fc54612808977ee8f548b2258d31",
+    "html_url": "https://github.com/acme/shop/commit/9c1185a5c5e9fc54612808977ee8f548b2258d31"
+   }
+  ],
+  "repository": "acme/shop"
+ },
+ {
+  "sha": "9c1185a5c5e9fc54612808977ee8f548b2258d31",
+  "node_id": "C_9c1185a5",
+  "commit": {
+   "author": {
+    "name": "Migration",
+    "email": "migration@example.com",
+    "date": "2026-12-22T08:30:00Z"
+   },
+   "committer": {
+    "name": "GitHub",
+    "email": "noreply@example.com",
+    "date": "2026-12-22T08:30:00Z"
+   },
+   "message": "Import of the old store",
+   "tree": {
+    "sha": "13d8522b845f8ee77980821645cf9e5c5a5811c9",
+    "url": "https://api.github.com/repos/acme/shop/git/trees/13d8522b845f8ee77980821645cf9e5c5a5811c9"
+   },
+   "url": "https://api.github.com/repos/acme/shop/git/commits/9c1185a5c5e9fc54612808977ee8f548b2258d31",
+   "comment_count": 0,
+   "verification": {
+    "verified": false,
+    "reason": "unsigned",
+    "signature": null,
+    "payload": null,
+    "verified_at": null
+   }
+  },
+  "url": "https://api.github.com/repos/acme/shop/commits/9c1185a5c5e9fc54612808977ee8f548b2258d31",
+  "html_url": "https://github.com/acme/shop/commit/9c1185a5c5e9fc54612808977ee8f548b2258d31",
+  "comments_url": "https://api.github.com/repos/acme/shop/commits/9c1185a5c5e9fc54612808977ee8f548b2258d31/comments",
+  "author": null,
+  "committer": null,
+  "parents": [],
+  "repository": "acme/shop"
+ }
+]

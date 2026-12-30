@@ -11,6 +11,8 @@ public final class WindowAutomation: AutomationSurface {
     private let fixture: String?
     private let automationEnabled: Bool
     private let recorder = WindowRecorder()
+    /// Só no ensaio: a foto é da janela da frente do app, com as páginas da web que ela mostra.
+    var hands: RehearsalHands?
 
     public init(store: UIElementStore, flags: SliceFlags, fixture: String?, automationEnabled: Bool) {
         self.store = store
@@ -44,10 +46,12 @@ public final class WindowAutomation: AutomationSurface {
     }
 
     public func screenshot(_ target: ScreenshotTarget) async throws -> ScreenshotResult {
-        guard let window = store.window else { throw CtlError(code: "screenshot_failed", message: "the app has no window yet") }
+        var front = store.window
+        if hands != nil, case .window = target { front = RehearsalHands.front(front) }
+        guard let window = front else { throw CtlError(code: "screenshot_failed", message: "the app has no window yet") }
         // Janela aberta em segundo plano pode estar minimizada no Dock: traz de volta sem ativar o app.
         if window.isMiniaturized { window.deminiaturize(nil) }
-        if case .window(let size?) = target {
+        if case .window(let size?) = target, window === store.window {
             window.setContentSize(NSSize(width: size.width, height: size.height))
             window.contentView?.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
@@ -68,6 +72,7 @@ public final class WindowAutomation: AutomationSurface {
             }
             image = cropped
         }
+        if hands != nil, elementFrame == nil, capture.fidelity == "appkit" { image = await RehearsalHands.picture(of: window, image) }
         guard let png = WindowCapture.png(image) else { throw CtlError(code: "screenshot_failed", message: "PNG encoding failed") }
         return ScreenshotResult(
             fidelity: capture.fidelity, pixelWidth: image.width, pixelHeight: image.height,

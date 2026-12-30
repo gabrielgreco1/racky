@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Incoming webhooks · Birdsong</title>
+<link rel="icon" href="data:,">
+<style>
+body { margin: 0; font: 16px/1.6 "Helvetica Neue", Arial, sans-serif; color: #2a2140; background: #faf8ff; }
+header { background: #4b2e83; color: #fff; padding: 16px 32px; font-size: 20px; font-weight: 700; }
+main { max-width: 720px; margin: 0 auto; padding: 36px 28px 70px; }
+h1 { font-size: 30px; } h2 { font-size: 20px; margin-top: 32px; }
+pre { background: #fff; border: 1px solid #e2daf3; border-left: 4px solid #8b5cf6; border-radius: 6px; padding: 14px 18px; overflow-x: auto; font: 13.5px/1.6 Menlo, monospace; }
+code { font: 14px Menlo, monospace; color: #5b34a8; } table { border-collapse: collapse; } td, th { text-align: left; padding: 7px 22px 7px 0; border-bottom: 1px solid #e2daf3; }
+</style>
+</head>
+<body>
+<header>Birdsong</header>
+<main>
+<h1>Incoming webhooks</h1>
+<p>Send a message to a channel from any program. Each webhook has its own address and always posts to the same channel. Keep the address private: whoever has it can post.</p>
+<pre>curl {{base}}/services/T.../B.../... \
+  -H "Content-Type: application/json" \
+  -d '{"text": "The backup is done."}'</pre>
+<p>The answer is status 200 with the text <code>ok</code>.</p>
+<h2>What you can send</h2>
+<table><tr><th>Field</th><th>What it is</th></tr>
+<tr><td><code>text</code></td><td>The message. Required. Use <code>\n</code> for a new line and <code>*bold*</code> for bold.</td></tr></table>
+<h2>Errors</h2>
+<table><tr><th>Status</th><th>Answer</th><th>What to do</th></tr>
+<tr><td>400</td><td><code>invalid_payload</code></td><td>Send valid JSON.</td></tr>
+<tr><td>400</td><td><code>no_text</code></td><td>Write something in <code>text</code>.</td></tr>
+<tr><td>403</td><td><code>invalid_token</code></td><td>The address is wrong or was turned off.</td></tr></table>
+<p>Every request posts a new message. If you send the same text twice, the channel gets it twice.</p>
+</main>
+</body>
+</html>

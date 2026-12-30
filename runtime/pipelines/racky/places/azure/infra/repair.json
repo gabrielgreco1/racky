@@ -1,0 +1,405 @@
+{
+ "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+ "languageVersion": "2.0",
+ "contentVersion": "1.0.0.0",
+ "definitions": {
+  "Fix": {
+   "type": "object",
+   "properties": {
+    "does": {
+     "type": "string",
+     "metadata": {
+      "description": "O que `entry.py` recebe, e o nome da fila: think ou judge."
+     }
+    },
+    "job": {
+     "type": "string"
+    },
+    "identity": {
+     "type": "string"
+    },
+    "condition": {
+     "type": "string",
+     "metadata": {
+      "description": "Que pastas ele lê e em quais cria arquivo. Quem escreve é `fix.py`."
+     }
+    },
+    "timeout": {
+     "type": "int"
+    },
+    "cpu": {
+     "type": "string"
+    },
+    "memory": {
+     "type": "string"
+    },
+    "claude": {
+     "type": "string",
+     "metadata": {
+      "description": "O nome do recurso do Foundry na internet. Vazio para quem não chama modelo nenhum."
+     }
+    }
+   }
+  },
+  "Names": {
+   "type": "object",
+   "properties": {
+    "engine": {
+     "type": "string"
+    },
+    "storage": {
+     "type": "string"
+    },
+    "queues": {
+     "type": "string"
+    },
+    "logs": {
+     "type": "string"
+    },
+    "environment": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ "parameters": {
+  "location": {
+   "type": "string"
+  },
+  "pipeline": {
+   "type": "string"
+  },
+  "tags": {
+   "type": "object"
+  },
+  "python": {
+   "type": "string"
+  },
+  "names": {
+   "$ref": "#/definitions/Names"
+  },
+  "role": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    }
+   },
+   "metadata": {
+    "description": "O papel dos dois: um GUID e o nome que aparece no portal."
+   }
+  },
+  "fixes": {
+   "type": "array",
+   "items": {
+    "$ref": "#/definitions/Fix"
+   }
+  }
+ },
+ "variables": {
+  "roles": {
+   "sender": "c6a89b2d-59bc-44d0-9896-0f6e12d7b80a",
+   "processor": "8a0f0c08-91a1-4084-bc3d-661d67233fed",
+   "reader": "19e7f393-937e-4f77-808e-94535e297925"
+  }
+ },
+ "resources": {
+  "engine": {
+   "existing": true,
+   "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+   "apiVersion": "2023-01-31",
+   "name": "[parameters('names').engine]"
+  },
+  "files": {
+   "existing": true,
+   "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+   "apiVersion": "2023-05-01",
+   "name": "[format('{0}/default/files', parameters('names').storage)]"
+  },
+  "logs": {
+   "existing": true,
+   "type": "Microsoft.OperationalInsights/workspaces",
+   "apiVersion": "2023-09-01",
+   "name": "[parameters('names').logs]"
+  },
+  "access": {
+   "type": "Microsoft.Authorization/roleDefinitions",
+   "apiVersion": "2022-04-01",
+   "name": "[parameters('role').id]",
+   "properties": {
+    "roleName": "[parameters('role').name]",
+    "description": "Reads files and adds new ones. Made by Racky for one pipeline.",
+    "type": "CustomRole",
+    "assignableScopes": [
+     "[resourceGroup().id]"
+    ],
+    "permissions": [
+     {
+      "actions": [],
+      "notActions": [],
+      "dataActions": [
+       "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read",
+       "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action"
+      ],
+      "notDataActions": []
+     }
+    ]
+   }
+  },
+  "identities": {
+   "copy": {
+    "name": "identities",
+    "count": "[length(parameters('fixes'))]"
+   },
+   "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+   "apiVersion": "2023-01-31",
+   "name": "[parameters('fixes')[copyIndex()].identity]",
+   "location": "[parameters('location')]",
+   "tags": "[parameters('tags')]"
+  },
+  "reaches": {
+   "copy": {
+    "name": "reaches",
+    "count": "[length(parameters('fixes'))]"
+   },
+   "type": "Microsoft.Authorization/roleAssignments",
+   "apiVersion": "2022-04-01",
+   "scope": "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', split(format('{0}/default/files', parameters('names').storage), '/')[0], split(format('{0}/default/files', parameters('names').storage), '/')[1], split(format('{0}/default/files', parameters('names').storage), '/')[2])]",
+   "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', split(format('{0}/default/files', parameters('names').storage), '/')[0], split(format('{0}/default/files', parameters('names').storage), '/')[1], split(format('{0}/default/files', parameters('names').storage), '/')[2]), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('fixes')[copyIndex()].identity), parameters('role').id)]",
+   "properties": {
+    "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', parameters('role').id)]",
+    "principalId": "[reference(format('identities[{0}]', copyIndex())).principalId]",
+    "principalType": "ServicePrincipal",
+    "conditionVersion": "2.0",
+    "condition": "[parameters('fixes')[copyIndex()].condition]"
+   },
+   "dependsOn": [
+    "access",
+    "[format('identities[{0}]', copyIndex())]"
+   ]
+  },
+  "account": {
+   "type": "Microsoft.Storage/storageAccounts",
+   "apiVersion": "2023-05-01",
+   "name": "[parameters('names').queues]",
+   "location": "[parameters('location')]",
+   "tags": "[parameters('tags')]",
+   "kind": "StorageV2",
+   "sku": {
+    "name": "Standard_LRS"
+   },
+   "properties": {
+    "accessTier": "Hot",
+    "allowBlobPublicAccess": false,
+    "allowCrossTenantReplication": false,
+    "allowSharedKeyAccess": false,
+    "defaultToOAuthAuthentication": true,
+    "minimumTlsVersion": "TLS1_2",
+    "supportsHttpsTrafficOnly": true
+   }
+  },
+  "service": {
+   "type": "Microsoft.Storage/storageAccounts/queueServices",
+   "apiVersion": "2023-05-01",
+   "name": "[format('{0}/{1}', parameters('names').queues, 'default')]",
+   "dependsOn": [
+    "account"
+   ]
+  },
+  "queues": {
+   "copy": {
+    "name": "queues",
+    "count": "[length(parameters('fixes'))]"
+   },
+   "type": "Microsoft.Storage/storageAccounts/queueServices/queues",
+   "apiVersion": "2023-05-01",
+   "name": "[format('{0}/{1}/{2}', parameters('names').queues, 'default', parameters('fixes')[copyIndex()].does)]",
+   "dependsOn": [
+    "service"
+   ]
+  },
+  "takes": {
+   "copy": {
+    "name": "takes",
+    "count": "[length(parameters('fixes'))]"
+   },
+   "type": "Microsoft.Authorization/roleAssignments",
+   "apiVersion": "2022-04-01",
+   "scope": "[resourceId('Microsoft.Storage/storageAccounts/queueServices/queues', parameters('names').queues, 'default', parameters('fixes')[copyIndex()].does)]",
+   "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/queueServices/queues', parameters('names').queues, 'default', parameters('fixes')[copyIndex()].does), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('fixes')[copyIndex()].identity), variables('roles').processor)]",
+   "properties": {
+    "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roles').processor)]",
+    "principalId": "[reference(format('identities[{0}]', copyIndex())).principalId]",
+    "principalType": "ServicePrincipal"
+   },
+   "dependsOn": [
+    "[format('identities[{0}]', copyIndex())]",
+    "[format('queues[{0}]', copyIndex())]"
+   ]
+  },
+  "counts": {
+   "copy": {
+    "name": "counts",
+    "count": "[length(parameters('fixes'))]"
+   },
+   "type": "Microsoft.Authorization/roleAssignments",
+   "apiVersion": "2022-04-01",
+   "scope": "[resourceId('Microsoft.Storage/storageAccounts/queueServices/queues', parameters('names').queues, 'default', parameters('fixes')[copyIndex()].does)]",
+   "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/queueServices/queues', parameters('names').queues, 'default', parameters('fixes')[copyIndex()].does), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('fixes')[copyIndex()].identity), variables('roles').reader)]",
+   "properties": {
+    "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roles').reader)]",
+    "principalId": "[reference(format('identities[{0}]', copyIndex())).principalId]",
+    "principalType": "ServicePrincipal"
+   },
+   "dependsOn": [
+    "[format('identities[{0}]', copyIndex())]",
+    "[format('queues[{0}]', copyIndex())]"
+   ]
+  },
+  "asks": {
+   "copy": {
+    "name": "asks",
+    "count": "[length(parameters('fixes'))]"
+   },
+   "type": "Microsoft.Authorization/roleAssignments",
+   "apiVersion": "2022-04-01",
+   "scope": "[resourceId('Microsoft.Storage/storageAccounts/queueServices/queues', parameters('names').queues, 'default', parameters('fixes')[copyIndex()].does)]",
+   "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/queueServices/queues', parameters('names').queues, 'default', parameters('fixes')[copyIndex()].does), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('names').engine), variables('roles').sender)]",
+   "properties": {
+    "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roles').sender)]",
+    "principalId": "[reference('engine').principalId]",
+    "principalType": "ServicePrincipal"
+   },
+   "dependsOn": [
+    "[format('queues[{0}]', copyIndex())]"
+   ]
+  },
+  "environment": {
+   "type": "Microsoft.App/managedEnvironments",
+   "apiVersion": "2025-01-01",
+   "name": "[parameters('names').environment]",
+   "location": "[parameters('location')]",
+   "tags": "[parameters('tags')]",
+   "properties": {
+    "appLogsConfiguration": {
+     "destination": "log-analytics",
+     "logAnalyticsConfiguration": {
+      "customerId": "[reference('logs').customerId]",
+      "sharedKey": "[listKeys('logs', '2023-09-01').primarySharedKey]"
+     }
+    },
+    "workloadProfiles": [
+     {
+      "name": "Consumption",
+      "workloadProfileType": "Consumption"
+     }
+    ]
+   }
+  },
+  "jobs": {
+   "copy": {
+    "name": "jobs",
+    "count": "[length(parameters('fixes'))]"
+   },
+   "type": "Microsoft.App/jobs",
+   "apiVersion": "2025-01-01",
+   "name": "[parameters('fixes')[copyIndex()].job]",
+   "location": "[parameters('location')]",
+   "tags": "[parameters('tags')]",
+   "identity": {
+    "type": "UserAssigned",
+    "userAssignedIdentities": {
+     "[format('{0}', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('fixes')[copyIndex()].identity))]": {}
+    }
+   },
+   "properties": {
+    "environmentId": "[resourceId('Microsoft.App/managedEnvironments', parameters('names').environment)]",
+    "workloadProfileName": "Consumption",
+    "configuration": {
+     "triggerType": "Event",
+     "eventTriggerConfig": {
+      "parallelism": 1,
+      "replicaCompletionCount": 1,
+      "scale": {
+       "minExecutions": 0,
+       "maxExecutions": 1,
+       "pollingInterval": 30,
+       "rules": [
+        {
+         "name": "order",
+         "type": "azure-queue",
+         "metadata": {
+          "accountName": "[parameters('names').queues]",
+          "queueName": "[parameters('fixes')[copyIndex()].does]",
+          "queueLength": "1",
+          "queueLengthStrategy": "visibleonly"
+         },
+         "identity": "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('fixes')[copyIndex()].identity)]"
+        }
+       ]
+      }
+     },
+     "replicaTimeout": "[parameters('fixes')[copyIndex()].timeout]",
+     "replicaRetryLimit": 0
+    },
+    "template": {
+     "containers": [
+      {
+       "name": "fix",
+       "image": "[format('docker.io/library/python:{0}-slim', parameters('python'))]",
+       "command": [
+        "python3",
+        "-c"
+       ],
+       "args": [
+        "\"\"\"O começo de quem conserta com o Mac fechado, numa imagem pública do Python. O Azure abre este contêiner porque há uma mensagem na fila\ndele: tira a mensagem, baixa o Racky e começa. Vai inteiro dentro do molde, então só usa biblioteca padrão. Aqui não entra código do\npipeline: o juiz o tira do pedido, e roda à parte.\"\"\"\n\nimport base64\nimport email.utils\nimport io\nimport json\nimport os\nimport re\nimport sys\nimport time\nimport urllib.error\nimport urllib.parse\nimport urllib.request\nimport xml.etree.ElementTree as xml\nimport zipfile\n\nHOME = \"/tmp/racky\"\nSTORAGE = \"https://{}.blob.core.windows.net/files/\"\nQUEUES = \"https://{}.queue.core.windows.net/\"\nHOLD = 120  # segundos que a mensagem fica comigo: o bastante para baixar o Racky\nTRIES = 3   # vezes que um pedido pode falhar antes de começar\n\n\ndef fetch(url, headers, missing=(), method=\"GET\"):\n    \"\"\"O conteúdo, ou None quando o Azure responde um dos status de `missing`. Tropeço do Azure tenta de novo.\"\"\"\n    for attempt in range(6):\n        try:\n            with urllib.request.urlopen(urllib.request.Request(url, headers=headers, method=method), timeout=120) as answer:\n                return answer.read()\n        except urllib.error.HTTPError as error:\n            error.close()\n            if error.code in missing:\n                return None\n            if error.code < 500 and error.code != 429 or attempt == 5:\n                raise\n        except OSError:\n            if attempt == 5:\n                raise\n        time.sleep(2 ** attempt)\n\n\ndef token():\n    query = {\"resource\": \"https://storage.azure.com/\", \"api-version\": \"2019-08-01\", \"client_id\": os.environ[\"AZURE_CLIENT_ID\"]}\n    address = os.environ[\"IDENTITY_ENDPOINT\"] + \"?\" + urllib.parse.urlencode(query)\n    return json.loads(fetch(address, {\"x-identity-header\": os.environ[\"IDENTITY_HEADER\"]}))[\"access_token\"]\n\n\ndef take(queue, headers):\n    \"\"\"(o número do pedido, quantas vezes já foi entregue, por onde apagar), ou None sem mensagem. O que não é um número vira \"\".\"\"\"\n    said = xml.fromstring(fetch(queue + \"?numofmessages=1&visibilitytimeout=\" + str(HOLD), headers)).find(\"QueueMessage\")\n    if said is None:\n        return None\n    try:\n        order = json.loads(base64.b64decode(said.findtext(\"MessageText\") or \"\"))[\"order\"]\n    except (ValueError, KeyError, TypeError):\n        order = \"\"\n    where = queue + \"/\" + said.findtext(\"MessageId\") + \"?\" + urllib.parse.urlencode({\"popreceipt\": said.findtext(\"PopReceipt\")})\n    good = isinstance(order, str) and re.fullmatch(\"[0-9a-f]{32}\", order)\n    return order if good else \"\", int(said.findtext(\"DequeueCount\")), where\n\n\ndef main():\n    headers = {\"authorization\": \"Bearer \" + token(), \"x-ms-version\": \"2023-11-03\", \"x-ms-date\": email.utils.formatdate(usegmt=True)}\n    files = STORAGE.format(os.environ[\"RACKY_STORAGE\"])\n    taken = take(QUEUES.format(os.environ[\"RACKY_QUEUES\"]) + os.environ[\"RACKY_FIX\"] + \"/messages\", headers)\n    if taken is None:\n        return print(\"There is no order.\")\n    order, count, message = taken\n    if count > TRIES or not order or fetch(files + \"repair/in/jobs/\" + order + \".json\", headers, (404,)) is None:\n        fetch(message, headers, (400, 404), \"DELETE\")\n        return print(\"This order was dropped: it cannot be read, or it did not start in \" + str(TRIES) + \" tries.\")\n    code = fetch(files + \"boot/racky.zip\", headers, (404,))\n    if not code:\n        sys.exit(\"The code of Racky is gone. Publish the pipeline again.\")\n    zipfile.ZipFile(io.BytesIO(code)).extractall(HOME + \"/app\")\n    # Até aqui, quem morre deixa a mensagem voltar. Daqui em diante o pedido não se repete: recomeçar pagaria o mesmo conserto duas vezes.\n    if fetch(message, headers, (400, 404), \"DELETE\") is None:\n        return print(\"Another one has this order.\")\n    os.environ.update(PYTHONPATH=HOME + \"/app\", RACKY_ORDER=order)\n    os.execv(sys.executable, [sys.executable, \"-m\", \"racky.places.azure.entry\", os.environ[\"RACKY_FIX\"]])\n\n\nif __name__ == \"__main__\":\n    main()\n"
+       ],
+       "resources": {
+        "cpu": "[json(parameters('fixes')[copyIndex()].cpu)]",
+        "memory": "[parameters('fixes')[copyIndex()].memory]"
+       },
+       "env": [
+        {
+         "name": "AZURE_CLIENT_ID",
+         "value": "[reference(format('identities[{0}]', copyIndex())).clientId]"
+        },
+        {
+         "name": "RACKY_PIPELINE",
+         "value": "[parameters('pipeline')]"
+        },
+        {
+         "name": "RACKY_STORAGE",
+         "value": "[parameters('names').storage]"
+        },
+        {
+         "name": "RACKY_QUEUES",
+         "value": "[parameters('names').queues]"
+        },
+        {
+         "name": "RACKY_FIX",
+         "value": "[parameters('fixes')[copyIndex()].does]"
+        },
+        {
+         "name": "RACKY_CLAUDE",
+         "value": "[parameters('fixes')[copyIndex()].claude]"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "dependsOn": [
+    "account",
+    "counts",
+    "environment",
+    "[format('identities[{0}]', copyIndex())]",
+    "queues",
+    "reaches",
+    "takes"
+   ]
+  }
+ }
+}

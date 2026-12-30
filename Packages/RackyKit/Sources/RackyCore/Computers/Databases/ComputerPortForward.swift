@@ -56,6 +56,8 @@ public final class ComputerPortForward: Sendable {
             return
         }
         let admin = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+        // Neste Mac ninguém "espera a rede voltar": sem quem atenda, a ligação acaba, e quem pediu recebe o fim em vez de esperar para sempre.
+        admin.stateUpdateHandler = { [weak admin] state in if case .waiting = state { admin?.cancel() } }
         admin.start(queue: queue)
         await send(tunnel.request, on: admin)
         // Cabeçalho da resposta: só segue com 101; o que vier depois do cabeçalho já é do serviço.

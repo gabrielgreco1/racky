@@ -1,0 +1,13 @@
+{
+  "headers": {
+    "X-Goog-Channel-ID": "9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f7a",
+    "X-Goog-Channel-Token": "the-token-we-made-for-this-channel",
+    "X-Goog-Channel-Expiration": "Wed, 30 Dec 2026 12:00:00 GMT",
+    "X-Goog-Resource-ID": "o3hgv1538sdjfhexample",
+    "X-Goog-Resource-URI": "https://www.googleapis.com/calendar/v3/calendars/primary/events?alt=json",
+    "X-Goog-Resource-State": "exists",
+    "X-Goog-Message-Number": "10",
+    "Content-Length": "0"
+  },
+  "body": null
+}

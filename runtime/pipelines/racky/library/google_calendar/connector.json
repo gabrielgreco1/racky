@@ -1,0 +1,61 @@
+{
+  "racky": 1,
+  "app": "google_calendar",
+  "title": "Google Calendar", "short": "Calendar",
+  "logo": "google_calendar",
+  "kind": "app",
+  "about": "The events of a calendar, with the ones that repeat as one row each time they happen.",
+  "hosts": ["www.googleapis.com"],
+  "auth": {"provider": "google", "scopes": ["https://www.googleapis.com/auth/calendar.events.readonly"]},
+  "settings": [
+    {"name": "calendar", "title": "Calendar", "hint": "Its ID, in the settings of the calendar, like team@example.com. Empty reads your main one."},
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings the last 30 days and what comes next."}
+  ],
+  "receives": {
+    "signature": {"scheme": "google_channel"},
+    "id": "header:x-goog-channel-id + header:x-goog-message-number",
+    "type": "header:x-goog-resource-state",
+    "events": ["exists"],
+    "register": "api"
+  },
+  "asks": {"every": "15m", "about": "Only what changed since the last time. Cancelled events are deleted."},
+  "gives": {
+    "events": {
+      "about": "One row per event. An event that repeats has one row for each time, all with the same series_id.",
+      "key": ["event_id"],
+      "fields": {
+        "event_id": {"from": "id", "type": "id", "needed": true},
+        "title": {"from": "summary", "type": "text"},
+        "date": {"from": "start.date | start.dateTime", "type": "date"},
+        "starts_at": {"from": "start.dateTime", "type": "time"},
+        "ends_at": {"from": "end.dateTime", "type": "time"},
+        "all_day": {"type": "boolean"},
+        "status": {"type": "text"},
+        "organizer_email": {"from": "organizer.email", "type": "email"},
+        "organizer_name": {"from": "organizer.displayName", "type": "name"},
+        "guests": {"from": "attendees", "type": "json"},
+        "location": {"type": "text"},
+        "description": {"type": "text"},
+        "link": {"from": "htmlLink", "type": "url"},
+        "meeting_link": {"from": "hangoutLink | conferenceData.entryPoints[0].uri", "type": "url"},
+        "kind": {"from": "eventType", "type": "text"},
+        "series_id": {"from": "recurringEventId", "type": "id"},
+        "calendar": {"type": "text"},
+        "created_at": {"from": "created", "type": "time"},
+        "updated_at": {"from": "updated", "type": "time"}
+      }
+    }
+  },
+  "says": {"exists": "{title} on {date:date}"},
+  "docs": [
+    "https://developers.google.com/workspace/calendar/api/v3/reference/events",
+    "https://developers.google.com/workspace/calendar/api/v3/reference/events/list",
+    "https://developers.google.com/workspace/calendar/api/v3/reference/events/watch",
+    "https://developers.google.com/workspace/calendar/api/v3/reference/channels/stop",
+    "https://developers.google.com/workspace/calendar/api/guides/sync",
+    "https://developers.google.com/workspace/calendar/api/guides/push",
+    "https://developers.google.com/workspace/calendar/api/guides/errors",
+    "https://developers.google.com/workspace/calendar/api/guides/quota"
+  ],
+  "built": {"by": "racky", "at": "2026-12-23", "tested": "sample"}
+}

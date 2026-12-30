@@ -1,0 +1,15 @@
+{
+ "headers": {
+  "Content-Type": "application/json",
+  "webhook-id": "msg_2KWPBgLlAfxdpx2AI54pPJ85f4X",
+  "webhook-timestamp": "1798029001",
+  "webhook-signature": "v1,0000000000000000000000000000000000000000000="
+ },
+ "body": {
+  "type": "order.deleted",
+  "timestamp": "2026-12-23T12:30:00.004Z",
+  "data": {
+   "id": "ord_1042"
+  }
+ }
+}

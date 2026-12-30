@@ -1,0 +1,61 @@
+[
+ {
+  "page_id": "be633bf1-dfa0-436d-b259-571129a590e5",
+  "url": "https://app.notion.com/p/Order-1042-be633bf1dfa0436db259571129a590e5",
+  "created_at": "2026-12-22T18:02:00Z",
+  "edited_at": "2026-12-23T09:40:00Z",
+  "order": "Order 1042",
+  "customer": [
+   "0c1f7cb2-8090-4f18-924e-d92965055e32"
+  ],
+  "customer_city": [
+   "Recife"
+  ],
+  "discount": "12.5",
+  "due_date": "2026-12-28",
+  "due_date_end": "2026-12-30",
+  "email": "ana@example.com",
+  "files": [
+   "label.pdf"
+  ],
+  "gift": true,
+  "items": "2",
+  "net": "1093.6625",
+  "notes": "Ring the bell. Twice.",
+  "number": "ORD-1",
+  "order_total_r": "1249.90",
+  "owner": [
+   "ana@example.com"
+  ],
+  "phone": "+5511987654321",
+  "status": "Paid",
+  "tags": [
+   "Gift",
+   "Fragile"
+  ]
+ },
+ {
+  "page_id": "d093f1d2-0046-4ce7-8b36-e58a3f0d8043",
+  "url": "https://app.notion.com/p/Order-1043-d093f1d200464ce78b36e58a3f0d8043",
+  "created_at": "2026-12-23T09:14:00Z",
+  "edited_at": "2026-12-23T09:14:00Z",
+  "order": "Order 1043",
+  "customer": null,
+  "customer_city": null,
+  "discount": null,
+  "due_date": "2026-12-24T18:00:00Z",
+  "due_date_end": null,
+  "email": null,
+  "files": null,
+  "gift": false,
+  "items": null,
+  "net": null,
+  "notes": null,
+  "number": "ORD-2",
+  "order_total_r": "80.00",
+  "owner": null,
+  "phone": null,
+  "status": "Waiting",
+  "tags": null
+ }
+]

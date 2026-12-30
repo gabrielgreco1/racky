@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Área do cliente | Andorim Cargas</title>
+<link rel="icon" href="/static/logo.svg">
+<link rel="stylesheet" href="/static/portal.css?v=3.8.1">
+</head>
+<body class="fundo">
+<form class="entrada" method="post" action="/entrar">
+<a class="marca" href="/"><img src="/static/logo.svg" alt="" width="38" height="38">Andorim <b>Cargas</b></a>
+<h2>Área do cliente</h2>
+<p class="erro" role="alert">{{wrong}}</p>
+<input type="hidden" name="_token" value="{{form}}">
+<label for="usuario">Usuário</label>
+<input type="text" id="usuario" name="usuario" value="{{user}}" autocomplete="username" required autofocus>
+<label for="senha">Senha</label>
+<input type="password" id="senha" name="senha" autocomplete="current-password" required>
+<input type="submit" class="botao" value="Entrar">
+<p class="ajuda">Esqueceu a senha? Fale com atendimento@andorim.example</p>
+</form>
+</body>
+</html>

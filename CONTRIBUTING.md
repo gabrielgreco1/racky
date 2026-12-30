@@ -36,6 +36,7 @@ scripts/test.sh unit                                            # unit tests, in
 scripts/test.sh all                                             # unit, then the integration suites one at a time
 swift test --package-path Packages/RackyKit --skip-build --filter '<SuiteOrTestName>'
 (cd helpers/racky-db && go test ./...)                          # the database helper
+(cd runtime/pipelines && python3.12 -m tests.run)               # pipelines: the engine, the connectors and the local service
 ```
 
 ## Lint
@@ -75,6 +76,8 @@ issues and pull requests.
 | `Packages/RackyKit/Sources/rackyd` | The background agent that keeps terminals running |
 | `Packages/RackyKit/Sources/RackyPlatform` | Processes, sockets, the vault, peer checks and other system code |
 | `runtime/computer` | The Linux computer image: Chrome, supervisor, firewall and traffic recording |
+| `runtime/pipelines` | Pipelines in Python 3.11 or newer, standard library only: the engine, the connectors and the local service |
+| `runtime/pipelines/python.json` | The pinned Python that the app downloads for them; change its version, address, SHA-256 and size together |
 | `helpers/racky-db` | Read-only connections to MySQL, MariaDB, SQL Server and Oracle (Go) |
 | `site/` | The website and `install.sh` |
 | `docs/` | Specs, the backlog and the generated shortcut and automation ID tables |

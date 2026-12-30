@@ -1,0 +1,56 @@
+{
+ "headers": {
+  "Content-Type": "application/json",
+  "User-Agent": "Slackbot 1.0 (+https://api.slack.com/robots)",
+  "X-Slack-Request-Timestamp": "1798027196"
+ },
+ "body": {
+  "token": "one-long-verification-token",
+  "team_id": "T0ACME00001",
+  "context_team_id": "T0ACME00001",
+  "context_enterprise_id": null,
+  "api_app_id": "A0ACME00001",
+  "event": {
+   "type": "message",
+   "user": "U0ACMEANA1",
+   "client_msg_id": "0d9c2b0c-91f4-4b43-8f3d-6a7e6f0b1c2d",
+   "ts": "1798027195.412559",
+   "team": "T0ACME00001",
+   "channel": "C0ACME00001",
+   "text": "Ana &amp; Bruno closed the &lt;big&gt; order",
+   "blocks": [
+    {
+     "type": "rich_text",
+     "block_id": "b1Xy",
+     "elements": [
+      {
+       "type": "rich_text_section",
+       "elements": [
+        {
+         "type": "text",
+         "text": "Ana & Bruno closed the <big> order"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "event_ts": "1798027195.412559",
+   "channel_type": "channel"
+  },
+  "type": "event_callback",
+  "event_id": "Ev0ACME00001",
+  "event_time": 1798027195,
+  "authorizations": [
+   {
+    "enterprise_id": null,
+    "team_id": "T0ACME00001",
+    "user_id": "U0ACMEBOT1",
+    "is_bot": true,
+    "is_enterprise_install": false
+   }
+  ],
+  "is_ext_shared_channel": false,
+  "event_context": "4-eyJldCI6Im1lc3NhZ2UifQ"
+ }
+}

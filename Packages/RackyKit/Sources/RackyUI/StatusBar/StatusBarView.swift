@@ -20,6 +20,16 @@ struct StatusBarView: View {
         HStack(spacing: DS.Space.s4) {
             ForEach(StatusBarSegment.allCases.filter(\.onLeft), id: \.self) { segment($0) }
             Spacer(minLength: DS.Space.s4)
+            if let text = controller.pipelines() {
+                ActionButton(.pagePipelines, id: .statusBarPipelines) {
+                    HStack(spacing: DS.Space.s1_5) {
+                        PipelineIcon(.pipelines, size: StatusBarMetrics.logo)
+                        Text(verbatim: text).dsFont(DS.Font.label)
+                    }
+                    .foregroundStyle(DS.Color.textSecondary).lineLimit(1).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
             ForEach(StatusBarSegment.allCases.filter { !$0.onLeft }, id: \.self) { segment($0) }
         }
         .padding(.horizontal, DS.Space.s3)

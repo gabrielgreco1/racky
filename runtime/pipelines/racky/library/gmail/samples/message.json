@@ -1,0 +1,135 @@
+{
+  "id": "19b4c2f0a1d3e5b7",
+  "threadId": "19b4c2f0a1d3e5b7",
+  "labelIds": [
+    "UNREAD",
+    "IMPORTANT",
+    "Label_7",
+    "INBOX"
+  ],
+  "snippet": "Hi Ana, Here is the stock of today. T-shirt L is sold out. José Supplier",
+  "historyId": "9845177",
+  "internalDate": "1798018267000",
+  "payload": {
+    "partId": "",
+    "mimeType": "multipart/mixed",
+    "filename": "",
+    "headers": [
+      {
+        "name": "Received",
+        "value": "from mail.supplier.example (mail.supplier.example [192.0.2.25]) by mx.example.com with ESMTPS id q7si1184402 for <ana@example.com>; Wed, 23 Dec 2026 01:31:07 -0800 (PST)"
+      },
+      {
+        "name": "Date",
+        "value": "Wed, 23 Dec 2026 06:31:05 -0300"
+      },
+      {
+        "name": "From",
+        "value": "José from Supplier <reports@supplier.example>"
+      },
+      {
+        "name": "To",
+        "value": "Ana Souza <ana@example.com>"
+      },
+      {
+        "name": "Subject",
+        "value": "Daily stock, Dec 23"
+      },
+      {
+        "name": "Message-ID",
+        "value": "<20261223063105.4411@supplier.example>"
+      },
+      {
+        "name": "MIME-Version",
+        "value": "1.0"
+      },
+      {
+        "name": "Content-Type",
+        "value": "multipart/mixed; boundary=\"outer\""
+      }
+    ],
+    "body": {
+      "size": 0
+    },
+    "parts": [
+      {
+        "partId": "0",
+        "mimeType": "multipart/alternative",
+        "filename": "",
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "multipart/alternative; boundary=\"inner\""
+          }
+        ],
+        "body": {
+          "size": 0
+        },
+        "parts": [
+          {
+            "partId": "0.0",
+            "mimeType": "text/plain",
+            "filename": "",
+            "headers": [
+              {
+                "name": "Content-Type",
+                "value": "text/plain; charset=\"utf-8\""
+              },
+              {
+                "name": "Content-Transfer-Encoding",
+                "value": "quoted-printable"
+              }
+            ],
+            "body": {
+              "size": 82,
+              "data": "SGkgQW5hLA0KDQpIZXJlIGlzIHRoZSBzdG9jayBvZiB0b2RheS4gVC1zaGlydCBMIGlzIHNvbGQgb3V0Lg0KDQpKb3PDqQ0KU3VwcGxpZXINCg=="
+            }
+          },
+          {
+            "partId": "0.1",
+            "mimeType": "text/html",
+            "filename": "",
+            "headers": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=\"utf-8\""
+              },
+              {
+                "name": "Content-Transfer-Encoding",
+                "value": "quoted-printable"
+              }
+            ],
+            "body": {
+              "size": 223,
+              "data": "PGh0bWw-DQo8aGVhZD4NCjxtZXRhIGh0dHAtZXF1aXY9IkNvbnRlbnQtVHlwZSIgY29udGVudD0idGV4dC9odG1sOyBjaGFyc2V0PXV0Zi04Ij4NCjwvaGVhZD4NCjxib2R5Pg0KPHA-SGkgQW5hLDwvcD4NCjxwPkhlcmUgaXMgdGhlIHN0b2NrIG9mIHRvZGF5LiBULXNoaXJ0IEwgaXMgc29sZCBvdXQuPC9wPg0KPHA-Sm9zw6k8YnI-DQpTdXBwbGllcjwvcD4NCjwvYm9keT4NCjwvaHRtbD4NCg=="
+            }
+          }
+        ]
+      },
+      {
+        "partId": "1",
+        "mimeType": "text/csv",
+        "filename": "stock-2026-12-23.csv",
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "text/csv; name=\"stock-2026-12-23.csv\""
+          },
+          {
+            "name": "Content-Disposition",
+            "value": "attachment; filename=\"stock-2026-12-23.csv\""
+          },
+          {
+            "name": "Content-Transfer-Encoding",
+            "value": "base64"
+          }
+        ],
+        "body": {
+          "attachmentId": "ANGjdJ8xQ2mS4kV7tPz0bYw3nRc6LhEf",
+          "size": 97
+        }
+      }
+    ]
+  },
+  "sizeEstimate": 2716
+}

@@ -11,6 +11,7 @@ import SwiftUI
 public enum DSFonts {
     public static let familyName = DS.Font.uiFamilyName
     public static let fontFileName = "Geist[wght]"
+    public static let monoFileName = "GeistMono[wght]"
     public static let licenseFileName = "OFL"
 
     /// Eixo `wght` (tag 'wght').
@@ -33,11 +34,23 @@ public enum DSFonts {
     }
 
     private static func register() -> Bool {
-        guard let url = fontURL else { return false }
-        var error: Unmanaged<CFError>?
-        if CTFontManagerRegisterFontsForURL(url as CFURL, .process, &error) { return true }
+        for file in [fontFileName, monoFileName] {
+            guard let url = Bundle.module.url(forResource: file, withExtension: "ttf", subdirectory: "Fonts") else { continue }
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
         // Já registrada (segunda carga no mesmo processo) conta como disponível.
         return NSFont(name: familyName, size: 12) != nil
+    }
+
+    /// Geist ou Geist Mono pelo nome, no peso pedido: as telas de Pipelines seguem as imagens aprovadas letra por letra, e só elas.
+    /// Sem o arquivo no bundle, a fonte do Mac no mesmo peso.
+    public static func geist(size: CGFloat, weight: Double, mono: Bool = false) -> NSFont {
+        registerIfNeeded()
+        guard let font = NSFont(name: mono ? "Geist Mono" : familyName, size: size) else {
+            return mono ? monoFont(size: size, weight: weight) : uiFont(size: size, weight: weight)
+        }
+        let heavier = font.fontDescriptor.addingAttributes([.variation: [weightAxisTag: weight]])
+        return NSFont(descriptor: heavier, size: size) ?? font
     }
 
     /// `NSFont` da UI: SF Pro do sistema, com o peso interpolado (inclui 450). A Geist era a fonte anterior; desde a identidade v5

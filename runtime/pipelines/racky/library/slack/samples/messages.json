@@ -1,0 +1,74 @@
+[
+ {
+  "type": "message",
+  "user": "U0ACMEANA1",
+  "text": "Order 1042 needs a new label & a call to Bruno",
+  "ts": "1798020300.000219",
+  "client_msg_id": "4c2f7f0e-3b0e-4e53-9a55-2f5a6b7c8d90",
+  "team": "T0ACME00001",
+  "blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1Xy",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "Order 1042 needs a new label & a call to Bruno"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "edited": {
+   "user": "U0ACMEANA1",
+   "ts": "1798020360.000000"
+  },
+  "thread_ts": "1798020300.000219",
+  "reply_count": 2,
+  "reply_users_count": 1,
+  "latest_reply": "1798021000.000100",
+  "reply_users": [
+   "U0ACMEBRU1"
+  ],
+  "is_locked": false,
+  "subscribed": false,
+  "channel": "C0ACME00001",
+  "files": []
+ },
+ {
+  "type": "message",
+  "subtype": "bot_message",
+  "bot_id": "B0ACMESTAT",
+  "username": "Status",
+  "text": "Checkout is up again",
+  "ts": "1798017000.000100",
+  "icons": {},
+  "channel": "C0ACME00001",
+  "files": []
+ },
+ {
+  "type": "message",
+  "user": "U0ACMEBRU1",
+  "text": "Yesterday's numbers",
+  "ts": "1798016400.000099",
+  "team": "T0ACME00001",
+  "upload": false,
+  "channel": "C0ACME00001",
+  "files": [
+   "orders.csv"
+  ]
+ },
+ {
+  "type": "message",
+  "subtype": "channel_join",
+  "user": "U0ACMEBRU1",
+  "text": "<@U0ACMEBRU1> has joined the channel",
+  "ts": "1797930000.000019",
+  "channel": "C0ACME00001",
+  "files": []
+ }
+]

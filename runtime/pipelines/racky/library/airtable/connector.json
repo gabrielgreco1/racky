@@ -1,0 +1,57 @@
+{
+  "racky": 1,
+  "app": "airtable",
+  "title": "Airtable",
+  "logo": "airtable",
+  "kind": "app",
+  "about": "The records of a table, with each column in its own type. Or a table that receives the rows.",
+  "hosts": ["api.airtable.com"],
+  "auth": {
+    "provider": "airtable",
+    "scopes": {
+      "*": ["data.records:read", "schema.bases:read"], "records": ["webhook:manage"], "write": ["data.records:write", "schema.bases:write"]
+    }
+  },
+  "settings": [
+    {"name": "base", "title": "Address", "hint": "Open the table in Airtable and copy the address.", "needed": true},
+    {"name": "table", "title": "Table", "hint": "Its name, like Orders. Empty uses the one in the address. To write, a new name creates it."},
+    {"name": "start_from", "title": "Start from", "hint": "Like 60d, or a date like 2026-01-31. Empty brings every record.", "on": "read"}
+  ],
+  "receives": {
+    "signature": {"scheme": "hmac", "header": "x-airtable-content-mac", "prefix": "hmac-sha256=", "key": "base64"},
+    "time": "body:timestamp",
+    "events": ["change"],
+    "register": "api",
+    "answer_in": 25
+  },
+  "asks": {
+    "every": "1h",
+    "overlap": "5m",
+    "about": "The records that someone changed: a new result of a formula or a lookup alone does not count. Deleted ones only come with the webhook. A Free workspace has 1,000 requests a month."
+  },
+  "gives": {
+    "records": {"about": "One row per record: record_id, created_at and the columns of the table.", "key": [], "fields": {}}
+  },
+  "writes": {
+    "how": ["merge"],
+    "every": "5m",
+    "about": "Finds the record by the key, up to 3 columns. Creates the table and the columns that are missing. Never drops one."
+  },
+  "docs": [
+    "https://airtable.com/developers/web/api/list-records",
+    "https://airtable.com/developers/web/api/field-model",
+    "https://airtable.com/developers/web/api/update-multiple-records",
+    "https://airtable.com/developers/web/api/delete-multiple-records",
+    "https://airtable.com/developers/web/api/get-base-schema",
+    "https://airtable.com/developers/web/api/create-table",
+    "https://airtable.com/developers/web/api/create-field",
+    "https://airtable.com/developers/web/api/webhooks-overview",
+    "https://airtable.com/developers/web/api/create-a-webhook",
+    "https://airtable.com/developers/web/api/list-webhook-payloads",
+    "https://airtable.com/developers/web/api/rate-limits",
+    "https://airtable.com/developers/web/api/errors",
+    "https://support.airtable.com/docs/formula-field-reference",
+    "https://support.airtable.com/docs/managing-api-call-limits-in-airtable"
+  ],
+  "built": {"by": "racky", "at": "2026-12-24", "tested": "sample"}
+}

@@ -1,0 +1,22 @@
+<p class="lead">An error has a status outside 200 to 299 and says what to do.</p>
+<pre>{
+  "error": {
+    "code": "invalid_parameter",
+    "message": "limit must be a number from 1 to 100."
+  }
+}</pre>
+<p>Use <code>code</code> in your program and <code>message</code> for people: we improve the wording from time to time.</p>
+<table>
+<tr><th>Status</th><th>Code</th><th>What to do</th></tr>
+<tr><td>400</td><td><code>invalid_parameter</code>, <code>invalid_cursor</code>, <code>invalid_body</code>, <code>invalid_url</code>, <code>invalid_events</code></td><td>Fix the request. Trying again does not help.</td></tr>
+<tr><td>401</td><td><code>token_expired</code></td><td><a href="/docs/authentication">Refresh</a> the access token and send the request again.</td></tr>
+<tr><td>401</td><td><code>missing_token</code>, <code>invalid_token</code></td><td>Send a token we gave you. If it was revoked, the person has to connect the app again.</td></tr>
+<tr><td>403</td><td><code>insufficient_scope</code></td><td>Ask for the scope when the person connects the app.</td></tr>
+<tr><td>404</td><td><code>not_found</code></td><td>It does not exist, or it was deleted.</td></tr>
+<tr><td>405</td><td><code>method_not_allowed</code></td><td>The <code>Allow</code> header has the ones that work.</td></tr>
+<tr><td>409</td><td><code>webhook_exists</code></td><td>There is already a webhook for that url.</td></tr>
+<tr><td>429</td><td><code>rate_limited</code></td><td>Wait for <code>Retry-After</code> seconds. See <a href="/docs/rate-limits">Rate limits</a>.</td></tr>
+<tr><td>500</td><td><code>server_error</code></td><td>It is our fault. Try again in a minute.</td></tr>
+</table>
+<p>Every answer has a header <code>X-Request-Id</code>. Send it to us when you ask for help.</p>
+<p>The address that gives tokens uses the <a href="/docs/authentication">OAuth format</a> instead of this one.</p>

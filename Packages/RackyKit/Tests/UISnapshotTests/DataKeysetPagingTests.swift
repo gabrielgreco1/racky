@@ -266,7 +266,7 @@ import Testing
         let clock = ContinuousClock()
         let started = clock.now
         let run = Task { try await rig.registry.perform(.dataQueryRun, .press) }
-        for _ in 0..<200 where !rig.hub.queryBusy.contains(query) { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<2_000 where !rig.hub.queryBusy.contains(query) || rig.database.queries < 2 { try await Task.sleep(for: .milliseconds(5)) }  // até chegar ao banco
         #expect(rig.hub.queryRunningNote(query)?.contains("stops by itself after 15 seconds") == true)
         #expect(try await rig.registry.perform(.dataQueryRun, .select("stop")).message == "stopped")
         _ = try await run.value
@@ -308,7 +308,7 @@ import Testing
         let query = try await openQuery(rig)
         rig.database.queryDelay = .seconds(30)
         let run = Task { try await rig.registry.perform(.dataQueryRun, .press) }
-        for _ in 0..<200 where !rig.hub.queryBusy.contains(query) { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<2_000 where !rig.hub.queryBusy.contains(query) || rig.database.queries < 2 { try await Task.sleep(for: .milliseconds(5)) }  // até chegar ao banco
         let elements = UIElementStore()
         let view = VStack { DataObjectActions(hub: rig.hub, object: query); QueryObjectView(hub: rig.hub, object: query) }
             .environment(\.actionRegistry, rig.registry).environment(\.elementStore, elements)

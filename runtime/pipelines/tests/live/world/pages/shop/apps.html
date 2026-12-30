@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your apps · {{brand}}</title>
+<link rel="icon" href="/assets/shop.svg">
+<link rel="stylesheet" href="/assets/shop.css">
+</head>
+<body>
+<header><a class="brand" href="/"><img src="/assets/shop.svg" alt="" width="28" height="28">{{brand}} <span>Admin</span></a>
+<nav><a href="/docs">Documentation</a><span class="small">{{email}}</span></nav></header>
+<main class="wide">
+<h1>Your apps</h1>
+<p class="lead">Apps that can ask to read this store.</p>
+<p class="wrong" role="alert">{{wrong}}</p>
+{{note}}
+<table><tr><th>Name</th><th>Client ID</th><th>Return addresses</th></tr>{{rows}}</table>
+<form class="panel" method="post">
+<h2>Create an app</h2>
+<input type="hidden" name="form" value="{{form}}">
+<label>Name<input name="name" maxlength="60" placeholder="Order reports" required></label>
+<label>Return addresses, separated by spaces<input name="returns" placeholder="https://example.com/callback" required></label>
+<button type="submit">Create app</button>
+</form>
+</main>
+<style>.wrong:empty { display: none; }</style>
+</body>
+</html>

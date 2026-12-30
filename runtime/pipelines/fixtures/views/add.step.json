@@ -1,0 +1,101 @@
+{
+ "title": "Add a step",
+ "items": [
+  {
+   "id": "alert-price-drop",
+   "mark": {
+    "icon": "bolt"
+   },
+   "title": "Price drop alert",
+   "text": "Claude's idea",
+   "action": {
+    "id": "add",
+    "label": "Add",
+    "style": "outline",
+    "args": {
+     "idea": "alert-price-drop",
+     "after": "prices-look-right"
+    }
+   }
+  },
+  {
+   "id": "bigquery",
+   "mark": {
+    "logo": "bigquery"
+   },
+   "title": "BigQuery table",
+   "text": "Signed in with Google",
+   "action": {
+    "id": "add",
+    "label": "Add",
+    "style": "outline",
+    "args": {
+     "app": "bigquery",
+     "after": "prices-look-right"
+    }
+   }
+  },
+  {
+   "id": "slack",
+   "mark": {
+    "logo": "slack"
+   },
+   "title": "Slack message",
+   "text": "Signed in as Ana",
+   "action": {
+    "id": "add",
+    "label": "Add",
+    "style": "outline",
+    "args": {
+     "app": "slack",
+     "after": "prices-look-right"
+    }
+   }
+  },
+  {
+   "id": "google_sheets",
+   "mark": {
+    "logo": "google_sheets"
+   },
+   "title": "Google Sheets",
+   "text": "Signed in with Google",
+   "action": {
+    "id": "add",
+    "label": "Add",
+    "style": "outline",
+    "args": {
+     "app": "google_sheets",
+     "after": "prices-look-right"
+    }
+   }
+  },
+  {
+   "id": "describe",
+   "mark": {
+    "icon": "pencil"
+   },
+   "title": "Describe it",
+   "text": "Claude writes the step",
+   "action": {
+    "id": "ui.write",
+    "label": "Write",
+    "style": "outline",
+    "args": {
+     "text": "After Prices look right, "
+    }
+   }
+  }
+ ],
+ "more": {
+  "text": "All connectors",
+  "action": {
+   "id": "ui.open",
+   "label": "Open",
+   "style": "outline",
+   "args": {
+    "topic": "library"
+   }
+  }
+ },
+ "ask": null
+}

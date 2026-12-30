@@ -2,7 +2,7 @@ import Foundation
 
 // Mensagens do serviço `ctl` de `app.sock` (08 AR-106, AR-806). Framing `u32 len | JSON` (big-endian).
 
-public enum AppSockService: String, Codable, Sendable { case mcp, hook, ctl }
+public enum AppSockService: String, Codable, Sendable { case mcp, hook, ctl, pipelines }
 
 /// Primeiro frame de toda conexão: escolhe o serviço (multiplexado por handshake, AR-106).
 public struct AppSockHello: Codable, Sendable, Equatable {
