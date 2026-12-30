@@ -40,13 +40,16 @@ public struct LaunchSpec: Codable, Hashable, Sendable {
     public var workerChildID: String?
     /// Terminal do agente que pediu o worker: a sidebar pendura o worker embaixo dele, como subagente.
     public var workerParentTerminalID: UUID?
+    /// Conta do agente com que a conversa começou (`AccountRegistry`): reabrir o app nunca a troca. `nil` = não havia escolha a fazer.
+    public var accountID: String?
 
     public init(
         provider: TerminalProvider, profileID: UUID? = nil, model: String? = nil, permissionMode: String? = nil,
         effort: String? = nil, extraArgs: [String] = [], envOverrides: [String: String] = [:],
         customArgv: [String]? = nil, initialPrompt: String? = nil, initialPromptFile: String? = nil,
-        nativeSessionID: String? = nil, resumeOf: String? = nil, workerChildID: String? = nil
+        nativeSessionID: String? = nil, resumeOf: String? = nil, workerChildID: String? = nil, accountID: String? = nil
     ) {
+        self.accountID = accountID
         self.workerChildID = workerChildID
         self.provider = provider; self.profileID = profileID; self.model = model
         self.permissionMode = permissionMode; self.effort = effort; self.extraArgs = extraArgs

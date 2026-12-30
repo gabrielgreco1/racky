@@ -204,6 +204,8 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 ### Status bar
 
 - `statusBar`
+- `statusBar.account`
+- `statusBar.account.move`
 - `statusBar.usage.claude`
 - `statusBar.usage.codex`
 - `statusBar.agents`
@@ -676,6 +678,15 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 - `overlay.confirmRestartAgents`
 - `overlay.confirmRestartAgents.cancel`
 - `overlay.confirmRestartAgents.confirm`
+- `overlay.confirmRemoveAccount`
+- `overlay.confirmRemoveAccount.cancel`
+- `overlay.confirmRemoveAccount.confirm`
+- `overlay.confirmMoveSession`
+- `overlay.confirmMoveSession.cancel`
+- `overlay.confirmMoveSession.confirm`
+- `overlay.confirmAccountShell`
+- `overlay.confirmAccountShell.cancel`
+- `overlay.confirmAccountShell.confirm`
 - `overlay.confirmDeleteComputer.confirm`
 - `overlay.confirmDelete`
 - `overlay.confirmDelete.keepBranch`
@@ -885,6 +896,17 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 | `view.toggleStatusBar` | Show Status Bar | — | slice1 |
 | `statusBar.openSegment` | Status bar: abrir | — | slice4 |
 | `statusBar.toggleSegment` | mostrar-esconder segmento | — | slice4 |
+| `account.menu` | Switch Claude Account… | — | slice2 |
+| `account.use` | Use Account | — | slice2 |
+| `account.useOnlyHere` | Use only in this folder | — | slice2 |
+| `account.moveSession` | Move This Session | — | slice2 |
+| `account.add` | Add Claude Account… | — | slice2 |
+| `account.cancelAdd` | Cancel (conta nova) | — | slice2 |
+| `account.signIn` | Log In (conta) | — | slice2 |
+| `account.edit` | Rename (conta) | — | slice2 |
+| `account.rename` | Account name | — | slice2 |
+| `account.remove` | Remove… (conta) | — | slice2 |
+| `account.shell` | Use in Any Terminal… | — | slice2 |
 | `nav.back` | Back | ⌥⌘← | slice1 |
 | `nav.forward` | Forward | ⌥⌘→ | slice1 |
 | `terminal.fontBigger` | Bigger | ⌘= | slice1 |
@@ -1358,6 +1380,12 @@ Gerado por `scripts/gen-automation-ids.py` a partir de `docs/rebuild/spec/03-scr
 | `dialog.stopComputer.cancel` | Cancel (§16.3) | Esc | slice3 |
 | `dialog.restartAgents.confirm` | Restart Agents | — | slice4 |
 | `dialog.restartAgents.cancel` | Cancel (aba Context, §10.6) | Esc | slice4 |
+| `dialog.removeAccount.confirm` | Remove Account | — | slice1 |
+| `dialog.removeAccount.cancel` | Cancel (§5.1) | Esc | slice1 |
+| `dialog.moveSession.confirm` | Move Session | — | slice1 |
+| `dialog.moveSession.cancel` | Cancel (§5.1) | Esc | slice1 |
+| `dialog.accountShell.confirm` | Add Lines | — | slice1 |
+| `dialog.accountShell.cancel` | Cancel (§5.1) | Esc | slice1 |
 | `dialog.deleteComputer.confirm` | Delete Computer (§16.4) | — | slice3 |
 | `dialog.deleteSession.confirm` | Delete Session (§16.5) | — | slice1 |
 | `dialog.deleteSession.cancel` | Cancel (§16.5) | Esc | slice1 |

@@ -64,6 +64,7 @@ final class PaletteController {
     private let sidebar: SidebarModel
     private let workspace: WorkspaceModel
     private let registry: () -> ActionRegistry?
+    var accounts: AccountsController?
 
     init(inserter: PromptInsertController, overlays: OverlayRouter, sidebar: SidebarModel, workspace: WorkspaceModel, registry: @escaping () -> ActionRegistry?) {
         self.inserter = inserter
@@ -82,6 +83,9 @@ final class PaletteController {
         (.promptInsertSkillOrAgent, "Insert Skill or Agent…", "text.insert"),
         (.pageLibrary, "Library", "books.vertical"),
         (.pageComputers, "Computers", "display"),
+        (.accountMenu, "Switch Claude Account…", "person.2"),
+        (.accountMoveSession, "Move This Session to the Current Claude Account", "arrow.right.arrow.left"),
+        (.accountAdd, "Add Claude Account…", "person.badge.plus"),
         (.appSettings, "Settings", "gearshape"),
     ]
 
@@ -112,10 +116,27 @@ final class PaletteController {
             }
         }
         let registry = registry()
-        for command in Self.commands where matches(command.title) && (registry?.isOffered(command.action) ?? true) {
+        for account in accounts?.isVisible == true ? accounts?.snapshot.accounts ?? [] : [] {
+            let title = String(localized: "Use \(account.name) for Claude", bundle: .module)
+            guard matches(title) else { continue }
+            let current = accounts?.inUse.account.id == account.id
+            out.append(PaletteRow(
+                group: "Commands", kind: "account", itemID: account.id, title: title, context: current ? String(localized: "In use", bundle: .module) : nil, logo: .claude))
+        }
+        for command in Self.commands where matches(command.title) && (registry?.isOffered(command.action) ?? true) && isUseful(command.action) {
             out.append(PaletteRow(group: "Commands", kind: "command", itemID: command.action.rawValue, title: command.title, context: nil, symbol: command.symbol))
         }
         return out
+    }
+
+    /// Trocar e mover só aparecem quando há o que trocar ou mover.
+    private func isUseful(_ action: ActionID) -> Bool {
+        switch action {
+        case .accountMenu: accounts?.isVisible ?? false
+        case .accountMoveSession: accounts?.movable != nil
+        case .accountAdd: accounts != nil
+        default: true
+        }
     }
 
     // MARK: Abrir e agir
@@ -173,6 +194,10 @@ final class PaletteController {
         case "terminal":
             if let id = UUID(uuidString: row.itemID) { workspace.show(terminalID: id) }
             return "terminal"
+        case "account":
+            guard let registry = registry() else { return "account" }
+            Task { await registry.performFromUI(.accountUse, .select(row.itemID), explainingRefusal: true) }
+            return "account"
         case "command":
             guard let action = ActionID(rawValue: row.itemID), let registry = registry() else { return "command" }
             if action == .promptInsertSkillOrAgent {

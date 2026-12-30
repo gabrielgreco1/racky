@@ -133,12 +133,16 @@ public struct LaunchJob: Sendable {
     public var sessionID: UUID?
     /// Terminal de um worker de app (spec subagent-harness): pula a orquestração de pai e injeta só o MCP do próprio filho.
     public var workerOf: WorkerLaunch?
+    /// O lançamento continua uma conversa que já existe (Resume, Restart, reabrir): ela fica na conta em que começou.
+    public var continuesConversation: Bool
 
     public init(
         terminalID: UUID, spec: LaunchSpec, cwd: String, addDirs: [String] = [], projectID: UUID? = nil, coldLog: Bool = true,
         cols: UInt16 = 100, rows: UInt16 = 30, catalog: ProfileCatalog = ProfileCatalog(), workspace: LaunchWorkspaceStep? = nil,
-        mode: LaunchMode = .automatic, subagent: SubagentLaunch? = nil, sessionID: UUID? = nil, workerOf: WorkerLaunch? = nil
+        mode: LaunchMode = .automatic, subagent: SubagentLaunch? = nil, sessionID: UUID? = nil, workerOf: WorkerLaunch? = nil,
+        continuesConversation: Bool = false
     ) {
+        self.continuesConversation = continuesConversation
         self.workerOf = workerOf
         self.sessionID = sessionID
         self.subagent = subagent
@@ -196,6 +200,8 @@ public actor LaunchCoordinator {
         public var endOrchestration: (@Sendable @concurrent (String) async -> Void)?
         /// T4-02: plugin e agentes que a Library ligou só nesta sessão (regerado a cada start e resume). `nil` = sem Library.
         public var sessionLibrary: (@Sendable @concurrent (UUID) async -> SessionLibraryInjection?)?
+        /// Contas do Claude: a pasta que cada lançamento usa. `nil` = sem contas.
+        public var accounts: AccountRegistry?
 
         public init(
             launchRoot: URL, appSocketPath: String, appVersion: String = "0.1.0",
@@ -207,8 +213,9 @@ public actor LaunchCoordinator {
             injection: @escaping @Sendable (TerminalProvider) -> LaunchInjection? = { _ in nil },
             prepareOrchestration: (@Sendable @concurrent (ParentInfo) async -> OrchestrationBundle?)? = nil,
             endOrchestration: (@Sendable @concurrent (String) async -> Void)? = nil,
-            sessionLibrary: (@Sendable @concurrent (UUID) async -> SessionLibraryInjection?)? = nil
+            sessionLibrary: (@Sendable @concurrent (UUID) async -> SessionLibraryInjection?)? = nil, accounts: AccountRegistry? = nil
         ) {
+            self.accounts = accounts
             self.sessionLibrary = sessionLibrary
             self.prepareOrchestration = prepareOrchestration; self.endOrchestration = endOrchestration
             self.slice = slice; self.injection = injection
@@ -333,7 +340,8 @@ public actor LaunchCoordinator {
                         terminalAddDirs: job.addDirs, catalog: job.catalog, executablePath: executable, capabilities: capabilities,
                         loginEnvironment: login, launchDirectory: launchDirectory, mode: job.mode, slice: configuration.slice,
                         appVersion: configuration.appVersion, appSocketPath: configuration.appSocketPath,
-                        injection: injection))
+                        injection: injection,
+                        account: configuration.accounts?.launchAccount(for: job.spec, cwd: job.cwd, continues: job.continuesConversation)))
                 try LaunchFileWriter.materialize(plan)
             } catch {
                 throw LaunchFailure.plan("\(error)")

@@ -284,7 +284,22 @@ final class WorkspaceModel {
 
     /// `Restart to apply`: mata o Claude com calma e o relança com Resume, para o lançamento levar o modo novo.
     func relaunchApplyingSettings(_ id: UUID) async {
-        guard let t = terminal(id), t.provider.supportsSubagentComputers else { return }
+        guard await stopForRelaunch(id) else { return }
+        resume(id)
+    }
+
+    /// `Move this session`: o mesmo caminho do Restart to apply, com a conta trocada. Uma conversa que ainda não foi gravada (nenhuma
+    /// mensagem enviada) recomeça com o mesmo ID em vez de falhar no `--resume`.
+    func move(_ id: UUID, toAccount accountID: String) async {
+        guard terminal(id)?.provider == .claude, await stopForRelaunch(id), let t = terminal(id), !launching.contains(id) else { return }
+        var spec = RestorePlanner.startFresh(t)
+        spec.nativeSessionID = RestorePlanner.nativeID(of: t)
+        spec.accountID = accountID
+        relaunch(id, spec: spec, mode: .automatic, freshConversation: false)
+    }
+
+    private func stopForRelaunch(_ id: UUID) async -> Bool {
+        guard let t = terminal(id), t.provider.supportsSubagentComputers else { return false }
         await runtime.kill(t, mode: .graceful)
         for _ in 0 ..< 80 {
             guard let current = terminal(id), current.state == .running || current.state == .launching else { break }
@@ -294,7 +309,7 @@ final class WorkspaceModel {
             await runtime.kill(current, mode: .force)
             try? await Task.sleep(for: .seconds(1))
         }
-        resume(id)
+        return true
     }
 
     /// A tab (de qualquer sessão carregada) que contém o terminal.
@@ -452,7 +467,8 @@ final class WorkspaceModel {
     /// Nova tab com um terminal (⌘T shell, ⌥⌘T agente, Quick Launch). Entra à direita da ativa (M-301).
     @discardableResult
     func newTab(
-        provider: TerminalProvider, profileID: UUID? = nil, prompt: String? = nil, customArgv: [String]? = nil, resumeOf: String? = nil
+        provider: TerminalProvider, profileID: UUID? = nil, prompt: String? = nil, customArgv: [String]? = nil, resumeOf: String? = nil,
+        accountID: String? = nil
     ) -> UUID? {
         guard let session, let sid = currentSessionID, states[sid] != nil else { return nil }
         let tabID = UUID.v7()
@@ -460,6 +476,7 @@ final class WorkspaceModel {
         spec.initialPrompt = prompt
         spec.resumeOf = resumeOf
         spec.customArgv = customArgv
+        spec.accountID = accountID
         let terminal = makeTerminal(tabID: tabID, spec: spec, cwd: session.folderPath, folder: session.folderPath)
         let pane = Pane(content: .terminal(terminal.id))
         let position = nextSortIndex(after: activeTabID)
@@ -662,7 +679,7 @@ final class WorkspaceModel {
         // Mesmo agente e perfil (⌥: shell). Sem prompt e sem ID nativo: o pane novo começa uma conversa nova.
         var spec = origin.launchSpec
         if shell { spec = LaunchSpec(provider: .shell) }
-        if let explicit { spec = explicit } else { spec.initialPrompt = nil; spec.initialPromptFile = nil; spec.nativeSessionID = nil; spec.resumeOf = nil }
+        if let explicit { spec = explicit } else { spec.initialPrompt = nil; spec.initialPromptFile = nil; spec.nativeSessionID = nil; spec.resumeOf = nil; spec.accountID = nil }
         var terminal = makeTerminal(tabID: tab.id, spec: spec, cwd: origin.cwd, folder: origin.cwd)
         terminal.title = spec.provider.isAgent ? ProviderAdapters.adapter(for: spec.provider).displayName : URL(fileURLWithPath: origin.cwd).lastPathComponent
         let pane = Pane(content: .terminal(terminal.id))
@@ -951,6 +968,7 @@ final class WorkspaceModel {
         var spec = baseSpec
         spec.workerChildID = worker.childID
         spec.workerParentTerminalID = parentTerminal
+        if spec.provider == .claude { spec.accountID = parentTerminal.flatMap(terminal)?.launchSpec.accountID }
         let parentTab = parentTerminal.flatMap { locate(terminal: $0) }.flatMap { $0.sid == sid ? $0.tab : nil }
         let cwd = parentTerminal.flatMap(terminal)?.cwd ?? session.folderPath
         let tabID = parentTab?.id ?? UUID.v7()

@@ -86,6 +86,8 @@ public final class AppEnvironment {
     private var catalogWatch: Task<Void, Never>?
     /// Status bar (03 §5): lê o Insights e os computadores; nada de polling próprio.
     let statusBar: StatusBarController
+    /// Contas do Claude (03 §5.1): chip da status bar, Settings › Agents e mover a sessão.
+    let accounts: AccountsController
     /// Aviso de versão nova: rodapé da sidebar, sheet e `Check for Updates…` (`UpdatesWiring.swift`).
     let updates: UpdateController
     /// "Subagent computers" por sessão (F12): ícone, menu, `Restart to apply`.
@@ -236,10 +238,19 @@ public final class AppEnvironment {
         github = GitHubController(
             service: GitHubService(runner: Self.makeGitHubRunner(userHome: userHome), policy: githubPolicy), source: Self.makeGitHubSource(sidebar: sidebar), overlays: overlays,
             toasts: toasts, openURL: { NSWorkspace.shared.open($0) })
-        // Limites exatos (Keychain + rede) só no produto; testes e execuções fora do bundle ficam offline.
-        let limits: ClaudeLimitsClient = Bundle.main.bundleURL.pathExtension == "app" ? ClaudeLimitsClient() : .offline
+        // Limites exatos (Keychain + rede) só no produto; testes, execuções fora do bundle e home trocada ficam offline.
+        let limits: ClaudeLimitsClient = Bundle.main.bundleURL.pathExtension == "app" && !userHome.isRedirected ? ClaudeLimitsClient() : .offline
         insights = InsightsModel(service: Self.makeInsightsService(supportDirectory: storeRoot, userHome: userHome, limits: limits))
         statusBar = StatusBarController(insights: insights, computers: computers, overlays: overlays, elements: elements, flags: flags)
+        accounts = AccountsController(
+            // Telas de fixture não mostram as contas de quem as abre: outra pasta, nenhum `claude` a perguntar e um login de exemplo.
+            probe: fixture == nil
+                ? AccountProbe(registry: AccountRegistry(home: userHome.url), searchHome: userHome.cliSearchHome, loginEnvironment: loginEnvironment)
+                : AccountProbe(
+                    registry: AccountRegistry(home: userHome.url.appendingPathComponent(".racky-fixture")), searchHome: nil,
+                    loginEnvironment: { ["PATH": "/nonexistent"] }),
+            overlays: overlays, elements: elements, toasts: toasts)
+        if fixture != nil { accounts.statuses[AgentAccount.mainID] = AccountStatus(loggedIn: true, email: "me@example.com", plan: "Max") }
         updates = Self.makeUpdates(environment: environment, storeRoot: storeRoot, overlays: overlays, toasts: toasts)
         // Ícone real na barra de menus só no produto (`.app`): testes e execuções fora do bundle usam o item de mentira.
         let menuBarItem: any StatusBarProviding = Bundle.main.bundleURL.pathExtension == "app" ? SystemStatusBar() : InMemoryStatusBar()
@@ -265,6 +276,7 @@ public final class AppEnvironment {
         wireAgents()
         wireRightPanel()
         wireStatusBar()
+        wireAccounts()
         wireUpdates()
         wireGitHub(slice2: slice2, environment: environment)
     }
@@ -696,33 +708,41 @@ public final class AppEnvironment {
             // Abrir o Settings (Review Profiles, ⌘,) tira o onboarding da frente sem registrá-lo como concluído.
             if open { onboarding.hide() }
         }
-        onboarding.loginLauncher = { [weak self] provider, argv in try await self?.openLoginTerminal(provider, argv) }
+        onboarding.loginLauncher = { [weak self] provider, argv in _ = try await self?.openLoginTerminal(provider, argv) }
     }
 
     /// `Log In` (onboarding e Settings › Agents): o comando oficial de login num terminal do app. Com uma sessão aberta, uma tab
     /// nela; na primeira abertura não existe sessão nenhuma, então nasce uma sessão limpa só para o login. O onboarding (sem ficar
     /// registrado como concluído), o Settings e a página do centro saem da frente para o terminal aparecer.
-    func openLoginTerminal(_ provider: TerminalProvider, _ argv: [String]) async throws {
+    @discardableResult
+    func openLoginTerminal(_ provider: TerminalProvider, _ argv: [String], account: AgentAccount? = nil) async throws -> UUID? {
         let name = provider.isAgent ? AgentInfo.displayName(provider) : "GitHub"
+        var terminal: UUID?
         if workspace.isLoaded {
-            guard workspace.newTab(provider: .custom, customArgv: argv) != nil else {
+            guard let tab = workspace.newTab(provider: .custom, customArgv: argv, accountID: account?.id) else {
                 throw ActionError.failed(.accountLogIn, message: "Couldn't open a terminal.")
             }
+            terminal = workspace.tab(tab)?.focusedTerminalID
         } else {
             guard let launcher else { throw ActionError.failed(.accountLogIn, message: "Couldn't open a terminal.") }
             var request = SessionLaunchRequest()
             request.provider = TerminalProvider.custom.rawValue
             request.argv = argv
+            request.accountID = account?.id
             request.name = String(localized: "Log in to \(name)", bundle: .module)
-            _ = try await launcher.launch(request)
+            let opened = try await launcher.launch(request)
+            let ids = (try? JSONSerialization.jsonObject(with: Data(opened.utf8))) as? [String: String]
+            terminal = ids?["terminalID"].flatMap(UUID.init(uuidString:))
         }
         let fromSetup = onboarding.isVisible
         onboarding.hide()
         if settings.isOpen { settings.close() }
         if computers.page != .workspace { computers.closePage() }
         toasts.show(
-            kind: .info, title: String(localized: "Finish logging in to \(name) in the terminal.", bundle: .module),
+            kind: .info, title: account.map { String(localized: "Sign in to \($0.name) in the terminal.", bundle: .module) }
+                ?? String(localized: "Finish logging in to \(name) in the terminal.", bundle: .module),
             detail: fromSetup ? String(localized: "Open setup again from Racky › Set Up Racky…", bundle: .module) : nil)
+        return terminal
     }
 
     /// Diagnostics (T4-04): estado do daemon, versão e modos do app, e as ações `app.checkProblems`, `help.exportDiagnostics` etc.

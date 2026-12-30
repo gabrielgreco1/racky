@@ -35,6 +35,9 @@ public struct UserHome: Sendable, Equatable {
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": url.path, "SHELL": "/bin/zsh", "LANG": "en_US.UTF-8",
             "TMPDIR": NSTemporaryDirectory(),
         ]
+        // CLIs de mentira do teste (`<home>/.local/bin/claude`): só quando a pasta existe.
+        let own = url.appendingPathComponent(".local/bin", isDirectory: true).path
+        if FileManager.default.fileExists(atPath: own) { env["PATH"] = own + ":" + (env["PATH"] ?? "") }
         let user = NSUserName()
         if !user.isEmpty {
             env["USER"] = user

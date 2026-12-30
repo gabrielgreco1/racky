@@ -18,6 +18,17 @@ extension ActionID {
     public static let viewToggleStatusBar = ActionID(unchecked: "view.toggleStatusBar")
     public static let statusBarOpenSegment = ActionID(unchecked: "statusBar.openSegment")
     public static let statusBarToggleSegment = ActionID(unchecked: "statusBar.toggleSegment")
+    public static let accountMenu = ActionID(unchecked: "account.menu")
+    public static let accountUse = ActionID(unchecked: "account.use")
+    public static let accountUseOnlyHere = ActionID(unchecked: "account.useOnlyHere")
+    public static let accountMoveSession = ActionID(unchecked: "account.moveSession")
+    public static let accountAdd = ActionID(unchecked: "account.add")
+    public static let accountCancelAdd = ActionID(unchecked: "account.cancelAdd")
+    public static let accountSignIn = ActionID(unchecked: "account.signIn")
+    public static let accountEdit = ActionID(unchecked: "account.edit")
+    public static let accountRename = ActionID(unchecked: "account.rename")
+    public static let accountRemove = ActionID(unchecked: "account.remove")
+    public static let accountShell = ActionID(unchecked: "account.shell")
     public static let navBack = ActionID(unchecked: "nav.back")
     public static let navForward = ActionID(unchecked: "nav.forward")
     public static let terminalFontBigger = ActionID(unchecked: "terminal.fontBigger")
@@ -491,6 +502,12 @@ extension ActionID {
     public static let dialogStopComputerCancel = ActionID(unchecked: "dialog.stopComputer.cancel")
     public static let dialogRestartAgentsConfirm = ActionID(unchecked: "dialog.restartAgents.confirm")
     public static let dialogRestartAgentsCancel = ActionID(unchecked: "dialog.restartAgents.cancel")
+    public static let dialogRemoveAccountConfirm = ActionID(unchecked: "dialog.removeAccount.confirm")
+    public static let dialogRemoveAccountCancel = ActionID(unchecked: "dialog.removeAccount.cancel")
+    public static let dialogMoveSessionConfirm = ActionID(unchecked: "dialog.moveSession.confirm")
+    public static let dialogMoveSessionCancel = ActionID(unchecked: "dialog.moveSession.cancel")
+    public static let dialogAccountShellConfirm = ActionID(unchecked: "dialog.accountShell.confirm")
+    public static let dialogAccountShellCancel = ActionID(unchecked: "dialog.accountShell.cancel")
     public static let dialogDeleteComputerConfirm = ActionID(unchecked: "dialog.deleteComputer.confirm")
     public static let dialogDeleteSessionConfirm = ActionID(unchecked: "dialog.deleteSession.confirm")
     public static let dialogDeleteSessionCancel = ActionID(unchecked: "dialog.deleteSession.cancel")
@@ -598,6 +615,17 @@ extension ActionID {
         ActionSpec(id: ActionID(unchecked: "view.toggleStatusBar"), label: "Show Status Bar", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "statusBar.openSegment"), label: "Status bar: abrir", shortcut: "", slice: .slice4),
         ActionSpec(id: ActionID(unchecked: "statusBar.toggleSegment"), label: "mostrar-esconder segmento", shortcut: "", slice: .slice4),
+        ActionSpec(id: ActionID(unchecked: "account.menu"), label: "Switch Claude Account…", shortcut: "", slice: .slice2),
+        ActionSpec(id: ActionID(unchecked: "account.use"), label: "Use Account", shortcut: "", slice: .slice2),
+        ActionSpec(id: ActionID(unchecked: "account.useOnlyHere"), label: "Use only in this folder", shortcut: "", slice: .slice2),
+        ActionSpec(id: ActionID(unchecked: "account.moveSession"), label: "Move This Session", shortcut: "", slice: .slice2),
+        ActionSpec(id: ActionID(unchecked: "account.add"), label: "Add Claude Account…", shortcut: "", slice: .slice2),
+        ActionSpec(id: ActionID(unchecked: "account.cancelAdd"), label: "Cancel (conta nova)", shortcut: "", slice: .slice2),
+        ActionSpec(id: ActionID(unchecked: "account.signIn"), label: "Log In (conta)", shortcut: "", slice: .slice2),
+        ActionSpec(id: ActionID(unchecked: "account.edit"), label: "Rename (conta)", shortcut: "", slice: .slice2),
+        ActionSpec(id: ActionID(unchecked: "account.rename"), label: "Account name", shortcut: "", slice: .slice2),
+        ActionSpec(id: ActionID(unchecked: "account.remove"), label: "Remove… (conta)", shortcut: "", slice: .slice2),
+        ActionSpec(id: ActionID(unchecked: "account.shell"), label: "Use in Any Terminal…", shortcut: "", slice: .slice2),
         ActionSpec(id: ActionID(unchecked: "nav.back"), label: "Back", shortcut: "⌥⌘←", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "nav.forward"), label: "Forward", shortcut: "⌥⌘→", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "terminal.fontBigger"), label: "Bigger", shortcut: "⌘=", slice: .slice1),
@@ -1071,6 +1099,12 @@ extension ActionID {
         ActionSpec(id: ActionID(unchecked: "dialog.stopComputer.cancel"), label: "Cancel (§16.3)", shortcut: "Esc", slice: .slice3),
         ActionSpec(id: ActionID(unchecked: "dialog.restartAgents.confirm"), label: "Restart Agents", shortcut: "", slice: .slice4),
         ActionSpec(id: ActionID(unchecked: "dialog.restartAgents.cancel"), label: "Cancel (aba Context, §10.6)", shortcut: "Esc", slice: .slice4),
+        ActionSpec(id: ActionID(unchecked: "dialog.removeAccount.confirm"), label: "Remove Account", shortcut: "", slice: .slice1),
+        ActionSpec(id: ActionID(unchecked: "dialog.removeAccount.cancel"), label: "Cancel (§5.1)", shortcut: "Esc", slice: .slice1),
+        ActionSpec(id: ActionID(unchecked: "dialog.moveSession.confirm"), label: "Move Session", shortcut: "", slice: .slice1),
+        ActionSpec(id: ActionID(unchecked: "dialog.moveSession.cancel"), label: "Cancel (§5.1)", shortcut: "Esc", slice: .slice1),
+        ActionSpec(id: ActionID(unchecked: "dialog.accountShell.confirm"), label: "Add Lines", shortcut: "", slice: .slice1),
+        ActionSpec(id: ActionID(unchecked: "dialog.accountShell.cancel"), label: "Cancel (§5.1)", shortcut: "Esc", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "dialog.deleteComputer.confirm"), label: "Delete Computer (§16.4)", shortcut: "", slice: .slice3),
         ActionSpec(id: ActionID(unchecked: "dialog.deleteSession.confirm"), label: "Delete Session (§16.5)", shortcut: "", slice: .slice1),
         ActionSpec(id: ActionID(unchecked: "dialog.deleteSession.cancel"), label: "Cancel (§16.5)", shortcut: "Esc", slice: .slice1),

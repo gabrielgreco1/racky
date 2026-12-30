@@ -75,6 +75,7 @@ private struct AgentBlock: View {
                 DSButton(.agentDetect, id: key("Check"), "Check Again", variant: .outline, argument: .select(provider.rawValue))
                 Spacer(minLength: 0)
             }
+            if provider == .claude, info.isInstalled, let accounts = model.accounts { AccountList(accounts: accounts) }
             ProfileList(model: model, provider: provider)
         }
         .a11y(.settings("agents", provider.rawValue), kind: "container", label: info.displayName)

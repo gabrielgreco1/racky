@@ -80,6 +80,8 @@ public final class SettingsModel {
 
     /// Página Settings › Diagnostics (T4-04): o controlador é do `AppEnvironment`; aqui só a referência fraca.
     @ObservationIgnored weak var diagnostics: DiagnosticsController?
+    /// Contas do Claude (03 §5.1), mostradas no bloco do Claude Code.
+    @ObservationIgnored var accounts: AccountsController?
 
     public let flags: SliceFlags
     @ObservationIgnored let sections: [SettingsSectionSpec]
