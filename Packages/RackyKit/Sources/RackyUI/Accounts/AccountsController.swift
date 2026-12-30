@@ -349,9 +349,9 @@ final class AccountsController {
 
     func menuEntries() -> [DSMenuEntry] {
         let now = inUse
-        let title = now.localFolder.map { String(localized: "New sessions in \(Self.folderName($0))", bundle: .module) }
+        let header = now.localFolder.map { String(localized: "New sessions in \(Self.folderName($0))", bundle: .module) }
             ?? String(localized: "New sessions", bundle: .module)
-        var entries: [DSMenuEntry] = [.header(title)]
+        var entries: [DSMenuEntry] = [.header(header)]
         entries += snapshot.accounts.map { account in
             .item(DSMenuItem(
                 "account.\(account.id)", title(of: account), detail: detail(of: account), checked: account.id == now.account.id, action: .accountUse,

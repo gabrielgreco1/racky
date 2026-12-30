@@ -191,6 +191,14 @@ struct AccountsControllerTests {
             StatusBarUITests().environment(StatusBarView(controller: bar), registry: world.registry), size: CGSize(width: 1000, height: DS.Layout.statusBarHeight), name: "accounts")
     }
 
+    /// As imagens vão para um repositório público: a tela de demonstração nunca pergunta ao `claude` de quem roda.
+    @Test func theDemoScreenNeverShowsARealLogin() async {
+        let accounts = SettingsSnapshotTests.demoEnv().accounts
+        await accounts.refreshStatuses()
+        #expect(accounts.statuses == ["default": AccountStatus(loggedIn: true, email: "me@example.com", plan: "Max")])
+        #expect(await accounts.probe.status(accounts.snapshot.main) == nil)
+    }
+
     @Test func settingsWithOneAccount() async throws {
         let world = try World()
         world.controller.statuses = ["default": AccountStatus(loggedIn: true, email: "me@example.com", plan: "Max")]
