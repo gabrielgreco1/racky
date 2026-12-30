@@ -16519,17 +16519,6 @@
         }
       }
     },
-    "Account name, like Work": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Account name, like Work"
-          }
-        }
-      }
-    },
     "Add Lines": {
       "extractionState": "manual",
       "localizations": {
@@ -16603,17 +16592,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Claude is still working. It stops, restarts in %@ and continues the same conversation."
-          }
-        }
-      }
-    },
-    "Claude opens in a terminal for you to sign in.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Claude opens in a terminal for you to sign in."
           }
         }
       }
@@ -16794,17 +16772,6 @@
         }
       }
     },
-    "Signed in": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Signed in"
-          }
-        }
-      }
-    },
     "Signed in to %@.": {
       "extractionState": "manual",
       "localizations": {
@@ -16966,6 +16933,72 @@
           "stringUnit": {
             "state": "translated",
             "value": "Add Account…"
+          }
+        }
+      }
+    },
+    "Email of the other account": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Email of the other account"
+          }
+        }
+      }
+    },
+    "Your browser opens to log in. If it shows the account above, switch to the other one there.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your browser opens to log in. If it shows the account above, switch to the other one there."
+          }
+        }
+      }
+    },
+    "Same login as the account above": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Same login as the account above"
+          }
+        }
+      }
+    },
+    "That's the account you already had: %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That's the account you already had: %@."
+          }
+        }
+      }
+    },
+    "Your browser was still in it. Switch accounts at claude.ai, then log in again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your browser was still in it. Switch accounts at claude.ai, then log in again."
+          }
+        }
+      }
+    },
+    "You're already logged in to this account.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You're already logged in to this account."
           }
         }
       }

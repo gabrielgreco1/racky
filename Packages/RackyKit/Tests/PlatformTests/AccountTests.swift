@@ -130,6 +130,32 @@ struct AccountRegistryTests {
         #expect(world.registry.load().main.name == "Personal" && world.registry.load().account(named: "personal")?.isMain == true)
     }
 
+    @Test func anAccountAddedByEmailIsCalledByTheEmail() throws {
+        let world = try AccountHome()
+        defer { world.clean() }
+        let work = try world.registry.add(name: " me@company.example ").account
+        #expect(work.name == "me@company.example" && work.givenName == nil && work.id == "me-company-example")
+        #expect(world.registry.load().main.name == "Default", "a principal nunca ganha um nome sozinha")
+        #expect(throws: AccountError.nameTaken("me@company.example")) { try world.registry.add(name: "ME@company.example") }
+        // O que o Claude diz vence, menos quando a pessoa deu um nome.
+        try world.registry.remember(emails: ["default": "me@example.com", work.id: "other@company.example", "gone": "x@example.com"])
+        #expect(world.registry.load().accounts.map(\.name) == ["me@example.com", "other@company.example"])
+        try world.registry.rename(id: work.id, to: "Work")
+        try world.registry.remember(emails: [work.id: "new@company.example"])
+        let named = try #require(world.registry.load().account(named: "new@company.example"))
+        #expect(named.name == "Work" && named.email == "new@company.example")
+        try world.registry.rename(id: work.id, to: "new@company.example")
+        #expect(world.registry.load().account(id: work.id)?.givenName == nil, "voltar ao e-mail tira o nome próprio")
+    }
+
+    @Test func emailsAreNeverArgumentsNorCreateTheRegistry() throws {
+        let world = try AccountHome()
+        defer { world.clean() }
+        try world.registry.remember(emails: ["default": "me@example.com"])
+        #expect(!world.registry.isPresent, "com uma conta só nada é criado")
+        for bad in ["--sso@x.dev", "-a@x.dev", "a b@x.dev", "a@b", "a@@b.dev", "@x.dev", ""] { #expect(AccountRegistry.cleanEmail(bad) == nil, "\(bad)") }
+    }
+
     @Test func concurrentWritersLoseNothing() async throws {
         let world = try AccountHome()
         defer { world.clean() }

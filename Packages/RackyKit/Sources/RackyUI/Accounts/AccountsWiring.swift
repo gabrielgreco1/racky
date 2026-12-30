@@ -20,7 +20,7 @@ extension AppEnvironment {
         accounts.relaunch = { [workspace] id, account in await workspace.move(id, toAccount: account) }
         accounts.openSettings = { [settings] in settings.open(section: "agents") }
         accounts.openSignIn = { [weak self] account in
-            try await self?.openLoginTerminal(.claude, ["claude", "auth", "login"], account: account)
+            try await self?.openLoginTerminal(.claude, ["claude", "auth", "login"] + (account.email.map { ["--email", $0] } ?? []), account: account)
         }
         // Só quando o login abriu ao lado de outra tab: fechar a única deixaria a sessão vazia.
         accounts.closeSignIn = { [workspace] id in if workspace.tabs.count > 1 { workspace.perform(close: [id]) } }
@@ -29,7 +29,10 @@ extension AppEnvironment {
         settings.accounts = accounts
         palette.accounts = accounts
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak accounts] _ in
-            MainActor.assumeIsolated { accounts?.refresh() }
+            MainActor.assumeIsolated {
+                accounts?.refresh()
+                accounts?.refreshStatusesIfOld()
+            }
         }
         do { try accounts.register(in: registry) } catch { LogFacade(.app, category: "accounts").publicError("duplicate account registration") }
     }

@@ -34,6 +34,7 @@ struct AccountCommand: AsyncParsableCommand {
             let width = snapshot.accounts.map(\.name.count).max() ?? 0
             for account in snapshot.accounts {
                 var notes: [String] = []
+                if account.givenName != nil, let email = account.email { notes.append(email) }
                 if account.id == used.account.id, let folder = used.localFolder { notes.append("chosen in \(short(folder))") }
                 if snapshot.hasChoice, account.id == snapshot.current.id { notes.append("everywhere") }
                 let mark = account.id == used.account.id ? "*" : " "
@@ -82,7 +83,7 @@ struct AccountCommand: AsyncParsableCommand {
 
     struct Add: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Add an account with its own folder. You sign in inside Claude.")
-        @Argument(help: "A name, like Work.") var name: String
+        @Argument(help: "Its email, or a name like Work.") var name: String
         func run() async throws {
             let (account, report) = try registry.add(name: name)
             write("Added \(account.name) in \(short(account.folder.path)).")
@@ -92,7 +93,7 @@ struct AccountCommand: AsyncParsableCommand {
             if !report.sharedSignIn.isEmpty {
                 write("Your settings.json sets \(report.sharedSignIn.joined(separator: ", ")), so every account signs in with it.")
             }
-            write("Sign in with:\n  CLAUDE_CONFIG_DIR=\"\(account.folder.path)\" claude auth login")
+            write("Sign in with:\n  CLAUDE_CONFIG_DIR=\"\(account.folder.path)\" claude auth login\(account.email.map { " --email \($0)" } ?? "")")
         }
     }
 

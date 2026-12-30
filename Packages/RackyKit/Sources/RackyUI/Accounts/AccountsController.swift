@@ -18,7 +18,7 @@ final class AccountsController {
     private(set) var checking: Set<String> = []
     /// Uso das contas além da principal (a principal é a do Insights, como sempre foi).
     private(set) var usage: [String: AccountUsage] = [:]
-    /// Settings: o campo de nome da conta nova está aberto.
+    /// Settings: o campo da conta nova está aberto.
     private(set) var adding = false
     var newName = ""
     private(set) var addError: String?
@@ -34,6 +34,7 @@ final class AccountsController {
     @ObservationIgnored private var watcher: (any DispatchSourceFileSystemObject)?
     @ObservationIgnored private var resolved: [String: AccountResolution] = [:]
     @ObservationIgnored private var usageReadAt: [String: Date] = [:]
+    @ObservationIgnored private var statusesReadAt: Date?
     /// Logins abertos num terminal, à espera do fim dele: terminal → conta.
     @ObservationIgnored private var signIns: [UUID: String] = [:]
     @ObservationIgnored private var pendingRemoval: String?
@@ -105,6 +106,20 @@ final class AccountsController {
         return account.isMain ? nil : AccountUsageOverride(usage: usage[account.id])
     }
 
+    /// Como a conta se chama. O que o Claude acabou de dizer vence o que estava guardado; com uma conta só não há nada guardado.
+    func title(of account: AgentAccount) -> String {
+        if let name = account.givenName { return name }
+        if let email = statuses[account.id]?.email { return email }
+        if account.email == nil, checking.contains(account.id) { return String(localized: "Checking…", bundle: .module) }
+        return account.name
+    }
+
+    /// Outra conta da lista que está no mesmo login: a pessoa autorizou no navegador a conta que já usava.
+    func twin(of account: AgentAccount) -> AgentAccount? {
+        guard let email = statuses[account.id]?.email else { return nil }
+        return snapshot.accounts.prefix { $0.id != account.id }.first { statuses[$0.id]?.email?.caseInsensitiveCompare(email) == .orderedSame }
+    }
+
     // MARK: Leitura
 
     func refresh() {
@@ -135,15 +150,25 @@ final class AccountsController {
         watcher = source
     }
 
-    /// Pergunta ao Claude de cada conta quem está nela. Só com duas contas ou a pedido.
+    /// Pergunta ao Claude de cada conta quem está nela. Sem resposta, fica o que já se sabia.
     func refreshStatuses(only id: String? = nil) async {
-        guard snapshot.hasChoice else { return }
+        if id == nil { statusesReadAt = Date() }
         for account in snapshot.accounts where id == nil || account.id == id {
             guard checking.insert(account.id).inserted else { continue }
             let status = await probe.status(account)
             checking.remove(account.id)
-            statuses[account.id] = status
+            if let status { statuses[account.id] = status }
         }
+        // Um login repetido não vira o e-mail da conta: o próximo Log In ainda precisa do que a pessoa digitou.
+        let repeated = snapshot.accounts.filter { twin(of: $0) != nil }.map(\.id)
+        try? registry.remember(emails: statuses.compactMapValues(\.email).filter { !repeated.contains($0.key) })
+        refresh()
+    }
+
+    /// Ao abrir o app e ao voltar para ele: um `/login` feito numa sessão troca a conta por baixo. Com uma conta só não pergunta nada.
+    func refreshStatusesIfOld() {
+        guard isVisible, statusesReadAt.map({ Date().timeIntervalSince($0) > 300 }) ?? true else { return }
+        Task { await refreshStatuses() }
     }
 
     /// No máximo uma leitura a cada 5 min por conta, e só da conta em uso.
@@ -174,13 +199,20 @@ final class AccountsController {
         Task {
             await refreshStatuses(only: id)
             guard let status = statuses[id] else { return }
-            if status.loggedIn {
+            let name = title(of: account)
+            if status.loggedIn, let twin = twin(of: account) {
                 closeSignIn(terminalID)
-                toasts.show(kind: .success, title: String(localized: "Signed in to \(account.name).", bundle: .module), detail: status.email)
+                toasts.show(
+                    kind: .error, title: String(localized: "That's the account you already had: \(title(of: twin)).", bundle: .module),
+                    detail: String(localized: "Your browser was still in it. Switch accounts at claude.ai, then log in again.", bundle: .module))
+                openSettings()
+            } else if status.loggedIn {
+                closeSignIn(terminalID)
+                toasts.show(kind: .success, title: String(localized: "Signed in to \(name).", bundle: .module), detail: status.email)
                 refreshUsage(force: true)
             } else {
                 toasts.show(
-                    kind: .info, title: String(localized: "\(account.name) isn't signed in yet.", bundle: .module),
+                    kind: .info, title: String(localized: "\(name) isn't signed in yet.", bundle: .module),
                     detail: String(localized: "Sign in from Settings › Agents.", bundle: .module))
             }
         }
@@ -244,6 +276,11 @@ final class AccountsController {
                 return "name"
             }
             let name = arg.kind == .set ? arg.value ?? "" : newName
+            let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if statuses.contains(where: { $0.value.email?.caseInsensitiveCompare(typed) == .orderedSame }) {
+                addError = String(localized: "You're already logged in to this account.", bundle: .module)
+                throw ActionError.failed(.accountAdd, message: addError ?? "")
+            }
             let (created, report): (AgentAccount, AccountFolder.Report)
             do { (created, report) = try registry.add(name: name) } catch let error as AccountError {
                 addError = error.errorDescription
@@ -317,7 +354,7 @@ final class AccountsController {
         var entries: [DSMenuEntry] = [.header(title)]
         entries += snapshot.accounts.map { account in
             .item(DSMenuItem(
-                "account.\(account.id)", account.name, detail: detail(of: account), checked: account.id == now.account.id, action: .accountUse,
+                "account.\(account.id)", title(of: account), detail: detail(of: account), checked: account.id == now.account.id, action: .accountUse,
                 argument: .select(account.id)))
         }
         entries.append(.separator("scope"))
@@ -328,16 +365,19 @@ final class AccountsController {
         }
         if let movable {
             entries.append(.item(DSMenuItem(
-                "move", String(localized: "Move this session to \(movable.to.name)", bundle: .module), icon: .symbol("arrow.right.arrow.left"),
+                "move", String(localized: "Move this session to \(title(of: movable.to))", bundle: .module), icon: .symbol("arrow.right.arrow.left"),
                 action: .accountMoveSession, argument: .select(movable.terminal.id.uuidString))))
         }
         entries.append(.item(DSMenuItem("add", String(localized: "Add Account…", bundle: .module), icon: .symbol("plus"), action: .accountAdd)))
         return entries
     }
 
-    private func detail(of account: AgentAccount) -> String? {
-        guard let status = statuses[account.id] else { return nil }
-        return status.loggedIn ? status.plan : String(localized: "Not signed in", bundle: .module)
+    /// O que o nome não diz: o e-mail de uma conta com nome próprio, o plano, ou que falta entrar.
+    func detail(of account: AgentAccount) -> String? {
+        guard let status = statuses[account.id] else { return account.givenName == nil ? nil : account.email }
+        guard status.loggedIn else { return String(localized: "Not signed in", bundle: .module) }
+        let parts = [account.givenName == nil ? nil : status.email, status.plan].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     static func folderName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathComponent }
@@ -348,7 +388,7 @@ final class AccountsController {
             openSettings()
             return false
         }
-        if statuses.isEmpty { Task { await refreshStatuses() } }
+        if statuses.isEmpty { Task { await refreshStatuses() } } else { refreshStatusesIfOld() }
         DSMenuPanel.present(
             router: overlays, registry: actions, name: "claudeAccounts", anchor: anchor, width: AccountMetrics.menuWidth, entries: menuEntries(), alignment: .leading)
         return true
@@ -373,7 +413,7 @@ final class AccountsController {
                 return inUse.account.id
             }
             pendingMove = target.id
-            if overlays.present(.confirmation(.moveSession(to: inUse.account.name)), from: .statusBarAccountMove) { return "confirming" }
+            if overlays.present(.confirmation(.moveSession(to: title(of: inUse.account))), from: .statusBarAccountMove) { return "confirming" }
             pendingMove = nil
             return "busy"
         }
@@ -407,7 +447,7 @@ final class AccountsController {
                 throw ActionError.failed(.accountRemove, message: String(localized: "Close its sessions first.", bundle: .module))
             }
             pendingRemoval = chosen.id
-            if overlays.present(.confirmation(.removeAccount(name: chosen.name)), from: nil) { return "confirming" }
+            if overlays.present(.confirmation(.removeAccount(name: title(of: chosen))), from: nil) { return "confirming" }
             pendingRemoval = nil
             return "busy"
         }
@@ -497,11 +537,13 @@ struct AccountUsageOverride: Equatable {
 }
 
 enum AccountMetrics {
-    static let menuWidth: CGFloat = 260
+    static let menuWidth: CGFloat = 300
     static let chipIcon: CGFloat = 9
     /// Nome longo não empurra a barra: corta no fim (o nome inteiro fica no tooltip).
-    static let chipName: CGFloat = 140
-    static let nameField: CGFloat = 220
+    static let chipName: CGFloat = 200
+    /// Até aqui o nome cabe inteiro.
+    static let chipLetters = 26
+    static let nameField: CGFloat = 280
 }
 
 extension ConfirmationModel {

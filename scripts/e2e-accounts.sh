@@ -114,6 +114,10 @@ check "a conversa é um arquivo só" sh -c "[ \"\$(cat '$USER_T/.claude/projects
 check "mover: nada mais a oferecer" wait_for 5 hasnt statusBar.account.move
 sleep 1; shot 6-moved
 
+act account.add set me@other.example >/dev/null
+check "adicionar pelo e-mail: o login já abre com ele" wait_for 20 grep -qx me@other.example "$USER_T/.claude-accounts/me-other-example/fake-login"
+check "e a conta se chama pelo e-mail" sh -c "'$RACKY' account --help >/dev/null; HOME='$USER_T' RACKY_USER_HOME='$USER_T' '$RACKY' account | grep -q 'me@other.example'"
+sleep 3
 act settings.openSection select agents >/dev/null; act agent.detect select claude >/dev/null; sleep 3; shot 7-settings
 act account.shell >/dev/null; sleep 1; shot 8-shell-lines; act dialog.accountShell.cancel >/dev/null
 check "cancelar não escreve no arquivo do shell" sh -c "[ ! -e '$USER_T/.zshrc' ]"

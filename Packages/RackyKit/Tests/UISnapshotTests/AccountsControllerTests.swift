@@ -69,6 +69,33 @@ struct AccountsControllerTests {
         #expect(await world.refusal(.accountAdd, .set("work")) == "There is already an account called Work.")
     }
 
+    @Test func theAccountIsCalledByTheEmailClaudeSays() async throws {
+        let world = try World()
+        let main = world.controller.snapshot.main
+        #expect(world.controller.title(of: main) == "Default" && world.controller.detail(of: main) == nil)
+        world.controller.statuses["default"] = AccountStatus(loggedIn: true, email: "me@example.com", plan: "Max")
+        #expect(world.controller.title(of: main) == "me@example.com" && world.controller.detail(of: main) == "Max")
+        #expect(await world.refusal(.accountAdd, .set("Me@example.com")) == "You're already logged in to this account.")
+        #expect(!world.controller.registry.isPresent)
+        _ = try await world.registry.perform(.accountAdd, .set("me@company.example"))
+        await world.controller.refreshStatuses()
+        #expect(world.items().map(\.title).prefix(2) == ["me@example.com", "me@company.example"], "guardado: vale também sem perguntar de novo")
+        #expect(world.controller.registry.load().main.email == "me@example.com")
+    }
+
+    /// O navegador ainda estava na primeira conta: a tela diz, e o próximo Log In ainda leva o e-mail que a pessoa digitou.
+    @Test func theSameLoginTwiceIsSaid() async throws {
+        let world = try World(names: ["me@company.example"])
+        world.controller.statuses = [
+            "default": AccountStatus(loggedIn: true, email: "me@example.com", plan: "Max"),
+            "me-company-example": AccountStatus(loggedIn: true, email: "ME@example.com", plan: "Max"),
+        ]
+        await world.controller.refreshStatuses()
+        let second = try #require(world.controller.snapshot.accounts.last)
+        #expect(world.controller.twin(of: second)?.isMain == true && world.controller.twin(of: world.controller.snapshot.main) == nil)
+        #expect(second.email == "me@company.example")
+    }
+
     @Test func oneClickSwitchesEverywhereOrOnlyInTheFolder() async throws {
         let world = try World(names: ["Work"])
         #expect(world.items().map(\.title) == ["Default", "Work", "Use only in repo", "Add Account…"])
@@ -164,18 +191,29 @@ struct AccountsControllerTests {
             StatusBarUITests().environment(StatusBarView(controller: bar), registry: world.registry), size: CGSize(width: 1000, height: DS.Layout.statusBarHeight), name: "accounts")
     }
 
+    @Test func settingsWithOneAccount() async throws {
+        let world = try World()
+        world.controller.statuses = ["default": AccountStatus(loggedIn: true, email: "me@example.com", plan: "Max")]
+        _ = try await world.registry.perform(.accountAdd, .press)
+        await snapSettings(world, "agents-one-account")
+    }
+
     @Test func settingsWithTwoAccounts() async throws {
-        let world = try World(names: ["Work", "Client"])
+        let world = try World(names: ["me@company.example", "Client", "again@example.com"])
         world.controller.statuses = [
             "default": AccountStatus(loggedIn: true, email: "me@example.com", plan: "Max"),
-            "work": AccountStatus(loggedIn: true, email: "me@company.example", plan: "Team"), "client": AccountStatus(loggedIn: false),
+            "me-company-example": AccountStatus(loggedIn: true, email: "me@company.example", plan: "Team"), "client": AccountStatus(loggedIn: false),
+            "again-example-com": AccountStatus(loggedIn: true, email: "me@example.com", plan: "Max"),
         ]
-        _ = try await world.registry.perform(.accountAdd, .press)
+        await snapSettings(world, "agents-accounts")
+    }
+
+    private func snapSettings(_ world: World, _ name: String) async {
         let env = SettingsSnapshotTests.demoEnv()
         await env.settings.refreshAgents(force: false)
         env.settings.accounts = world.controller
         env.settings.select("agents")
         env.settings.open()
-        SettingsSnapshotTests().snap(SettingsView(model: env.settings), env: env, size: CGSize(width: 1440, height: 1000), name: "agents-accounts")
+        SettingsSnapshotTests().snap(SettingsView(model: env.settings), env: env, size: CGSize(width: 1440, height: 1000), name: name)
     }
 }

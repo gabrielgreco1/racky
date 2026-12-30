@@ -577,6 +577,8 @@ Várias contas do Claude, no modelo do `git config`: uma escolha vale em todo lu
 
 - A primeira conta é o `~/.claude` de sempre, usado como está (sem `CLAUDE_CONFIG_DIR`). As outras têm pasta própria em `~/.claude-accounts/<id>/`, com links para o que é da pessoa (settings, CLAUDE.md, skills, agents, commands, plugins, conversas).
 - Com uma conta só, nada muda: sem chip, sem pasta criada, sem variável no lançamento.
+- Settings › Agents diz sempre em qual conta se está, também com uma só: e-mail, plano e `In use`. A conta se chama pelo e-mail que o Claude diz (`claude auth status`), ou pelo nome que a pessoa der em `Rename…`.
+- `Add Account…` pede o e-mail da outra conta e abre o login com ele preenchido (`--email`). Se o navegador autorizar de novo uma conta que já está na lista, a tela diz (`Same login as the account above`) e oferece `Log In`.
 - Ordem: conta que a sessão já usa > escolha da pasta mais próxima (uma worktree segue o repositório dela) > escolha de todo lugar. Um perfil que já define `CLAUDE_CONFIG_DIR` vence.
 - Trocar vale para as próximas sessões na hora. Uma sessão aberta fica na conta em que começou, também depois de reabrir o app; `Move this session` a relança com a mesma conversa na outra conta (pergunta antes só com o agente trabalhando).
 - O login é sempre dentro do Claude (`claude auth login` num terminal). O Racky nunca lê, copia nem guarda credencial, e nunca troca de conta sozinho.

@@ -65,6 +65,7 @@ struct AccountCLITests {
         #expect(removed.status == 0 && removed.out.hasSuffix("Removed Work.\n"))
         #expect(!AccountRegistry(home: home).load().hasChoice)
         #expect(try run(["path"], home: home, in: repo).out == "")
+        #expect(try run(["add", "me@company.example"], home: home, in: repo).out.hasSuffix("claude auth login --email me@company.example\n"))
     }
 
     @Test func shellPrintsAFunctionThatCallsThisBinary() throws {

@@ -9,7 +9,7 @@ case "$1 $2" in
     if [ -f "$dir/fake-login" ]; then printf '{"loggedIn":true,"authMethod":"claude.ai","email":"%s","subscriptionType":"max"}\n' "$(cat "$dir/fake-login")"
     else echo '{"loggedIn":false,"authMethod":"none"}'; fi
     exit 0 ;;
-  "auth login") mkdir -p "$dir"; echo "$(basename "$dir")@example.com" > "$dir/fake-login"; echo "LOGIN DIR=${CLAUDE_CONFIG_DIR-unset}"; sleep 1; exit 0 ;;
+  "auth login") mkdir -p "$dir"; who="$(basename "$dir")@example.com"; [ "$3" = --email ] && who="$4"; echo "$who" > "$dir/fake-login"; echo "LOGIN DIR=${CLAUDE_CONFIG_DIR-unset}"; sleep 1; exit 0 ;;
 esac
 id=""; mode=new; previous=""
 for arg in "$@"; do

@@ -7,13 +7,19 @@ public struct AgentAccount: Sendable, Equatable, Identifiable {
     public static let mainID = "default"
 
     public var id: String
-    public var name: String
+    /// Nome que a pessoa escolheu; sem ele a conta se chama pelo e-mail.
+    public var givenName: String?
+    /// E-mail do login: o que a pessoa digitou ao adicionar, depois o que o Claude disse por último.
+    public var email: String?
     /// Pasta da conta. Na principal é só informação: ela é usada sem a variável.
     public var folder: URL
     public var isMain: Bool { id == Self.mainID }
 
-    public init(id: String, name: String, folder: URL) {
-        self.id = id; self.name = name; self.folder = folder
+    /// Como ela aparece em toda tela.
+    public var name: String { givenName ?? email ?? (isMain ? "Default" : id) }
+
+    public init(id: String, name: String?, email: String? = nil, folder: URL) {
+        self.id = id; givenName = name; self.email = email; self.folder = folder
     }
 }
 
@@ -41,7 +47,7 @@ public enum AccountError: Error, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .invalidName: "Use a name with 1 to 40 characters."
+        case .invalidName: "Type an email, or a name with up to 40 characters."
         case .nameTaken(let name): "There is already an account called \(name)."
         case .notFound(let name): "No account called \(name)."
         case .mainCannotBeRemoved: "The first account is your normal Claude folder and can't be removed."
@@ -68,10 +74,11 @@ public struct AccountSnapshot: Sendable, Equatable {
 
     public func account(id: String) -> AgentAccount? { accounts.first { $0.id == id } }
 
-    /// Pelo nome (sem diferenciar maiúsculas) ou pelo ID.
+    /// Pelo nome ou e-mail (sem diferenciar maiúsculas), ou pelo ID.
     public func account(named text: String) -> AgentAccount? {
         let wanted = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return accounts.first { $0.name.compare(wanted, options: .caseInsensitive) == .orderedSame } ?? accounts.first { $0.id == wanted.lowercased() }
+        func same(_ other: String?) -> Bool { other?.compare(wanted, options: .caseInsensitive) == .orderedSame }
+        return accounts.first { same($0.name) } ?? accounts.first { same($0.email) } ?? accounts.first { $0.id == wanted.lowercased() }
     }
 
     /// Local vence global: a escolha da pasta mais próxima, senão a de todo lugar.
@@ -173,17 +180,19 @@ public struct AccountRegistry: Sendable {
 
     private func snapshot(_ object: [String: Any], damaged: Bool = false) -> AccountSnapshot {
         var accounts: [AgentAccount] = []
-        var main = AgentAccount(id: AgentAccount.mainID, name: "Default", folder: mainFolder)
+        var main = AgentAccount(id: AgentAccount.mainID, name: nil, folder: mainFolder)
         for entry in (object["accounts"] as? [Any])?.compactMap({ $0 as? [String: Any] }) ?? [] {
             guard let id = entry["id"] as? String, Self.isValidID(id) else { continue }
-            let name = (entry["name"] as? String).flatMap(Self.cleanName) ?? id
+            let name = (entry["name"] as? String).flatMap(Self.cleanName), email = (entry["email"] as? String).flatMap(Self.cleanEmail)
             if id == AgentAccount.mainID {
-                main.name = name
+                // "Default" foi gravado por versões que davam nome à principal sozinhas.
+                main.givenName = name == "Default" ? nil : name
+                main.email = email
                 continue
             }
             guard !accounts.contains(where: { $0.id == id }) else { continue }
             let folder = (entry["folder"] as? String).flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil } ?? defaultFolder(id)
-            accounts.append(AgentAccount(id: id, name: name, folder: folder))
+            accounts.append(AgentAccount(id: id, name: name, email: email, folder: folder))
         }
         let folders = (object["folders"] as? [String: Any])?.compactMapValues { $0 as? String } ?? [:]
         return AccountSnapshot(
@@ -210,6 +219,12 @@ public struct AccountRegistry: Sendable {
         let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 40, !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { return nil }
         return name
+    }
+
+    /// Algo com cara de e-mail. Nunca começa com hífen: vira argumento de `claude auth login --email`.
+    static func cleanEmail(_ text: String) -> String? {
+        let email = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return email.count <= 254 && email.range(of: #"^[A-Za-z0-9][^\s@]*@[^\s@]+\.[^\s@]+$"#, options: .regularExpression) != nil ? email : nil
     }
 
     static func slug(_ name: String) -> String {
@@ -253,16 +268,18 @@ public struct AccountRegistry: Sendable {
         let index = list.firstIndex { ($0 as? [String: Any])?["id"] as? String == account.id }
         var entry = index.flatMap { list[$0] as? [String: Any] } ?? [:]
         entry["id"] = account.id
-        entry["name"] = account.name
+        entry["name"] = account.givenName
+        entry["email"] = account.email
         entry["folder"] = account.folder.path
         if let index { list[index] = entry } else if account.isMain { list.insert(entry, at: 0) } else { list.append(entry) }
         object["accounts"] = list
     }
 
-    /// Conta nova com pasta própria. Quem chama entrega o que fazer com a pasta (`AccountFolder.create`); se falhar, nada é registrado.
+    /// Conta nova com pasta própria, pelo e-mail dela ou por um nome. Quem chama entrega o que fazer com a pasta (`AccountFolder.create`); se falhar, nada é registrado.
     @discardableResult
     public func add(name raw: String) throws -> (account: AgentAccount, report: AccountFolder.Report) {
-        guard let name = Self.cleanName(raw) else { throw AccountError.invalidName }
+        let email = Self.cleanEmail(raw)
+        guard let name = email ?? Self.cleanName(raw) else { throw AccountError.invalidName }
         return try mutate { object, snapshot in
             if let taken = snapshot.account(named: name) { throw AccountError.nameTaken(taken.name) }
             // O login no Keychain é preso ao caminho: o ID de uma conta removida não volta, senão a nova nasceria com o login da antiga.
@@ -273,7 +290,7 @@ public struct AccountRegistry: Sendable {
                 id = "\(base)-\(n)"
                 n += 1
             }
-            let account = AgentAccount(id: id, name: name, folder: defaultFolder(id))
+            let account = AgentAccount(id: id, name: email == nil ? name : nil, email: email, folder: defaultFolder(id))
             let report = try AccountFolder(registry: self).create(account)
             Self.set(snapshot.main, in: &object)
             Self.set(account, in: &object)
@@ -283,12 +300,26 @@ public struct AccountRegistry: Sendable {
     }
 
     public func rename(id: String, to raw: String) throws {
-        guard let name = Self.cleanName(raw) else { throw AccountError.invalidName }
+        guard let name = Self.cleanEmail(raw) ?? Self.cleanName(raw) else { throw AccountError.invalidName }
         try mutate { object, snapshot in
             guard var account = snapshot.account(id: id) else { throw AccountError.notFound(id) }
             if let other = snapshot.account(named: name), other.id != id { throw AccountError.nameTaken(other.name) }
-            account.name = name
+            // Voltar ao e-mail é ficar sem nome próprio.
+            account.givenName = name == account.email ? nil : name
             Self.set(account, in: &object)
+        }
+    }
+
+    /// Guarda o e-mail que o Claude disse de cada conta, para o nome dela nunca ficar para trás. Sem registro (uma conta só) nada é criado.
+    public func remember(emails: [String: String]) throws {
+        let known = load()
+        guard case .object = read(), emails.contains(where: { id, email in known.account(id: id).map { $0.email != email } ?? false }) else { return }
+        try mutate { object, snapshot in
+            for (id, email) in emails {
+                guard var account = snapshot.account(id: id), account.email != email, let email = Self.cleanEmail(email) else { continue }
+                account.email = email
+                Self.set(account, in: &object)
+            }
         }
     }
 
